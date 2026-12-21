@@ -1,0 +1,12 @@
+# ids-maat: respaldo diario a las 03:40 (hora del servidor), lejos del diario de reglas y del informe
+# de las 07:30; con un retraso aleatorio para no coincidir con otros trabajos nocturnos.
+[Unit]
+Description=IDS-MAAT: respaldo diario
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

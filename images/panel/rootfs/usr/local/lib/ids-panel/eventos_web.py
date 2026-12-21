@@ -1187,8 +1187,60 @@ def _ipp(ip, port):
     return str(ip)
 
 
+# --------------------------------------------------------------------------------------------
+# Credenciales que Suricata deja en claro en el eve.json (escaneo del 2026-10-18, F11)
+# --------------------------------------------------------------------------------------------
+# El eve guarda lo que ve en la red: la comunidad SNMP de los equipos, la contraseña del comando
+# FTP PASS, credenciales en las URL (http://usuario:clave@… o ?password=…) y cabeceras de
+# autenticación. Cualquier rol con acceso a Eventos las veía en el detalle. El fichero no se toca
+# (es la evidencia); el panel las enseña tapadas, a todos los roles.
+OCULTO = "••••••"
+_PARAM_SECRETO = re.compile(r"(?i)([?&;](?:pass(?:word|wd)?|pwd|clave|contrase[nñ]a|secret|token|api_?key|"
+                            r"key|auth|session|sid|access_token)=)[^&#;\s]*")
+_USERINFO = re.compile(r"(?i)^([a-z][a-z0-9+.-]*://)([^/@\s]*)@")
+_CABECERAS_SECRETAS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
+
+
+def _url_sin_secretos(u):
+    if not isinstance(u, str):
+        return u
+    u = _USERINFO.sub(lambda m: m.group(1) + OCULTO + "@", u)
+    return _PARAM_SECRETO.sub(lambda m: m.group(1) + OCULTO, u)
+
+
+def ocultar_credenciales(ev):
+    """Copia del evento con las credenciales tapadas (comunidad SNMP, PASS de FTP, secretos en
+    URL y cabeceras de autenticación), a cualquier profundidad: una alerta las trae también en su
+    sub-objeto snmp/ftp/http. No modifica el original."""
+    if isinstance(ev, list):
+        return [ocultar_credenciales(x) for x in ev]
+    if not isinstance(ev, dict):
+        return ev
+    out = {}
+    for k, v in ev.items():
+        kl = str(k).lower()
+        if kl == "community" and isinstance(v, str):
+            out[k] = OCULTO
+        elif kl in ("url", "uri", "http_refer", "referer", "redirect", "location") and isinstance(v, str):
+            out[k] = _url_sin_secretos(v)
+        elif kl in ("request_headers", "response_headers") and isinstance(v, list):
+            out[k] = [dict(h, value=OCULTO) if isinstance(h, dict)
+                      and str(h.get("name", "")).lower() in _CABECERAS_SECRETAS else ocultar_credenciales(h)
+                      for h in v]
+        else:
+            out[k] = ocultar_credenciales(v)
+    # FTP: «PASS <clave>» en command/command_data (y en el texto crudo si lo trae)
+    if str(out.get("command", "")).upper() == "PASS" and "command_data" in out:
+        out["command_data"] = OCULTO
+    for k in ("command_line", "command_raw"):
+        if isinstance(out.get(k), str) and out[k][:5].upper() == "PASS ":
+            out[k] = "PASS " + OCULTO
+    return out
+
+
 def _resumen(ev):
     """Lo mas util de cada tipo, ya escapado."""
+    ev = ocultar_credenciales(ev)
     t = ev.get("event_type")
     if t == "alert" and isinstance(ev.get("alert"), dict):
         al = ev["alert"]
@@ -1446,7 +1498,7 @@ def _detalle(consulta, nodo):
                 + "<div class='banner err'>Referencia de evento no válida: %s.</div></main>" % _e(e))
     try:
         ev = json.loads(ln.decode("utf-8", "replace"))
-        cuerpo = json.dumps(ev, indent=2, ensure_ascii=False)
+        cuerpo = json.dumps(ocultar_credenciales(ev), indent=2, ensure_ascii=False)   # F11
     except (ValueError, RecursionError):
         ev, cuerpo = None, None
     if cuerpo is None:

@@ -73,6 +73,46 @@ class Detalle(Base):
         self.assertEqual((vq["nodo"], vq["ip"], vq["firma"]), (["p001"], ["10.0.0.5"], ["2000010"]))
         self.assertNotIn("s", vq)                                             # la firma no vuelve
 
+    def test_credenciales_tapadas_en_el_detalle(self):
+        """Corrección de defecto (escaneo 2026-10-18, F11): la comunidad SNMP, el PASS de FTP, las
+        credenciales de una URL y las cabeceras de autenticación salían en claro en el detalle, a
+        cualquier rol. Ahora salen tapadas; el resto del evento, igual."""
+        base = {"src_ip": "10.0.0.5", "src_port": 40000, "dest_ip": "192.0.2.20", "proto": "UDP"}
+        evs = [
+            dict(base, timestamp=iso(T0 - 4), event_type="snmp", dest_port=161,
+                 snmp={"version": 2, "community": "COMUNIDAD-SECRETA", "pdu_type": "get_request"}),
+            dict(base, timestamp=iso(T0 - 3), event_type="ftp", dest_port=21, proto="TCP",
+                 ftp={"command": "PASS", "command_data": "CLAVE-FTP-SECRETA", "command_line": "PASS CLAVE-FTP-SECRETA"}),
+            dict(base, timestamp=iso(T0 - 2), event_type="alert", dest_port=161,
+                 alert={"signature_id": 2000555, "signature": "ET SNMP community", "severity": 2, "category": "x"},
+                 snmp={"community": "OTRA-COMUNIDAD"}),
+            dict(base, timestamp=iso(T0 - 1), event_type="http", dest_port=80, proto="TCP",
+                 http={"hostname": "equipo.test", "url": "/login?user=ana&password=CLAVE-URL&x=1",
+                       "http_refer": "http://ana:CLAVE-INFO@equipo.test/",
+                       "request_headers": [{"name": "Authorization", "value": "Basic Q0xBVkU="},
+                                           {"name": "Host", "value": "equipo.test"}]}),
+        ]
+        self.escribir("p002", "eve.json", [linea(e) for e in evs], mtime=T0)
+        qs = self.refs("p002", tipo="todos")            # por defecto la lista solo enseña alertas
+        self.assertEqual(len(qs), 4)
+        todo = "".join(html.unescape(self.ev.detalle(q, "p002")) for q in qs)
+        for secreto in ("COMUNIDAD-SECRETA", "CLAVE-FTP-SECRETA", "OTRA-COMUNIDAD", "CLAVE-URL",
+                        "CLAVE-INFO", "Q0xBVkU="):
+            self.assertNotIn(secreto, todo)
+        self.assertIn(self.ev.OCULTO, todo)
+        for queda in ("get_request", "user=ana", "&x=1", "equipo.test", "ET SNMP community"):
+            self.assertIn(queda, todo)                      # lo que no es secreto sigue a la vista
+        lista = html.unescape(self.ev.pagina(self.q(tipo="todos"), "p002"))
+        self.assertNotIn("CLAVE-URL", lista)                # el resumen de la fila HTTP, también
+
+    def test_ocultar_no_toca_el_original(self):
+        """Conservación: tapar es sobre una copia; el evento leído (la evidencia) no cambia."""
+        ev = {"snmp": {"community": "x"}, "lista": [{"community": "y"}]}
+        tapado = self.ev.ocultar_credenciales(ev)
+        self.assertEqual(ev, {"snmp": {"community": "x"}, "lista": [{"community": "y"}]})
+        self.assertEqual(tapado["snmp"]["community"], self.ev.OCULTO)
+        self.assertEqual(tapado["lista"][0]["community"], self.ev.OCULTO)
+
     def test_detalle_en_todos_y_desde_gz(self):
         """Capacidad nueva: el detalle funciona en «Todos» y con eventos de un .gz rotado."""
         self.escribir("p002", "eve.json.1.gz", [alerta(T0 - 400, sid=2000077), alerta(T0 - 300, sid=2000078)],

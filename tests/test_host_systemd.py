@@ -11,7 +11,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SD = REPO / "host" / "systemd"
 UNIDADES = ["ids-host-fw.service", "ids-orq.service", "ids-reglas.service", "ids-reglas.timer",
-            "ids-logrotate.service", "ids-logrotate.timer", "ids-actualizar.service"]
+            "ids-logrotate.service", "ids-logrotate.timer", "ids-actualizar.service",
+            "ids-respaldo.service", "ids-respaldo.timer"]   # respaldo diario (QA D-16)
 
 
 def unidad(nombre):

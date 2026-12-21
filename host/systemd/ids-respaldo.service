@@ -1,0 +1,12 @@
+# ids-maat: respaldo diario de configuración, historial, PKI y orquestador (QA D-16). Sin master.key.
+[Unit]
+Description=IDS-MAAT: respaldo diario (sin la clave maestra)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ids-orq/ids-respaldo.sh
+Nice=15
+IOSchedulingClass=idle
+# un respaldo no puede quitarle memoria a los Suricata ni al panel
+MemoryMax=512M
+TimeoutStartSec=2h

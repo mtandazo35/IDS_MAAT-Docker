@@ -259,11 +259,19 @@ instalar_commit() {
   install -d -m 0755 "$LIB" "$LIB/plantillas" "$SD" || return 1
   instalar_fichero "$SRC/orquestador/ids_orq.py" "$LIB/ids_orq.py" 0755 || return 1
   instalar_fichero "$SRC/orquestador/ids-actualizar.sh" "$LIB/ids-actualizar.sh" 0755 || return 1
+  if [ -f "$SRC/orquestador/ids-respaldo.sh" ]; then
+    instalar_fichero "$SRC/orquestador/ids-respaldo.sh" "$LIB/ids-respaldo.sh" 0755 || return 1
+  fi
   install -m 0644 "$SRC"/orquestador/plantillas/*.tmpl "$LIB/plantillas/" || return 1
   for u in "$SRC"/host/systemd/*; do install -m 0644 "$u" "$SD/" || return 1; done
   install -m 0644 "$SRC/host/logrotate/ids-maat.conf" "$ETC/logrotate.conf" || return 1
   poner_imagenes >>"$LOG" 2>&1 || return 1
   systemctl daemon-reload >>"$LOG" 2>&1 || return 1
+  # el respaldo diario (QA D-16) llega también a los servidores ya instalados; un fallo aquí no
+  # tumba la actualización, solo queda en el log
+  if [ -f "$SD/ids-respaldo.timer" ]; then
+    systemctl enable --now ids-respaldo.timer >>"$LOG" 2>&1 || log "aviso: no se pudo activar ids-respaldo.timer"
+  fi
 }
 
 reiniciar_orq() {

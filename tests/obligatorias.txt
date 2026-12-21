@@ -27,6 +27,7 @@ test_e2e_guarda.*                       linux   # la guarda que impide la E2E en
 test_vpn_scripts.*                      linux   # scripts de la VPN: bash y modos de fichero POSIX
 test_host_systemd.*                     linux   # unidades de systemd verificadas con systemd-analyze
 test_host_fail2ban.*                    linux   # jaulas de fail2ban probadas con fail2ban-regex
+test_host_respaldo.*                    linux   # respaldo diario real: sin master.key, bases copiadas por SQLite, retención
 # QA T-11: el JavaScript del panel ejecutado de verdad (node, o el shim con docker de run.sh)
 test_envivo_sin_recarga.JS.*            linux   # En vivo sin recarga entera
 test_panel_api_probar.ModalJs.*         linux   # modal de «Probar la conexión»: todo escapado

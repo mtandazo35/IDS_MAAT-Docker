@@ -861,6 +861,8 @@ instalar_orquestador() {
   install -m 0755 "$HOST_DIR/orquestador/ids_orq.py" "$lib/ids_orq.py"
   # el de la unidad ids-actualizar.service (botón «Actualizar» del panel, ACTUALIZACIONES §4)
   install -m 0755 "$HOST_DIR/orquestador/ids-actualizar.sh" "$lib/ids-actualizar.sh"
+  # respaldo diario (ids-respaldo.timer, QA D-16)
+  install -m 0755 "$HOST_DIR/orquestador/ids-respaldo.sh" "$lib/ids-respaldo.sh"
   install -m 0644 "$HOST_DIR"/orquestador/plantillas/*.tmpl "$lib/plantillas/"
   printf '#!/bin/sh\nexec python3 /usr/local/lib/ids-orq/ids_orq.py "$@"\n' > "${R}/usr/local/bin/ids-orq"
   chmod 0755 "${R}/usr/local/bin/ids-orq"
@@ -1076,7 +1078,7 @@ arrancar() {
   [ -S "${R}/run/ids-orq/orq.sock" ] || fallar "ids-orq no abrió su socket (journalctl -u ids-orq)"
   log "reglas: primera descarga y validación (unos minutos)"
   "${R}/usr/local/bin/ids-orq" reglas actualizar || fallar "ids-orq reglas actualizar falló"
-  systemctl enable --now ids-reglas.timer ids-logrotate.timer >/dev/null
+  systemctl enable --now ids-reglas.timer ids-logrotate.timer ids-respaldo.timer >/dev/null
 }
 
 # Núcleo: ids-orq renderiza /srv/ids/core/compose.yml (proyecto ids-core, panel en 10.210.255.2),
