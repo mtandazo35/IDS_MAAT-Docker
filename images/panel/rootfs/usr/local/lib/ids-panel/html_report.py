@@ -1348,7 +1348,7 @@ for (src, sport, dst, dport, proto, sig), (cnt, first, last) in top_flujos:
         f"<td data-s='{dursec}'>{dur(first,last)}</td></tr>")
 
 # columnas de la tabla Detalle (clase, titulo); «Nodo» solo en «Todos», como en las filas
-_COLS_DETALLE = ([("", "IP origen")] + ([("", "Nodo")] if MULTI_ROUTER else [])
+_COLS_DETALLE = ([("", "IP origen")] + ([("", "Punto")] if MULTI_ROUTER else [])
                  + [("num", "Puerto"), ("", "IP destino (atacada)"), ("num", "Puerto"), ("", "Protocolo"),
                     ("", "Firma (tipo de ataque)"), ("num", "Veces"), ("", "Primera &rarr; última"),
                     ("", "Duración")])

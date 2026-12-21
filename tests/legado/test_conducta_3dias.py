@@ -632,7 +632,7 @@ def main():
           rep10 == [("p001", 3), ("p002", 1)], rep10)
     csvt = ns["conducta_csv"](tod).decode("utf-8").lstrip("\ufeff").split("\n")
     check("y el CSV de «Todos» lleva la columna Nodo delante de la IP",
-          csvt[0].split(";")[:3] == ["Nodo", "IP", "Categoría"], csvt[0])
+          csvt[0].split(";")[:3] == ["Punto", "IP", "Categoría"], csvt[0])
     check("con el nombre del punto en cada fila",
           sorted(l.split(";")[0] for l in csvt[1:] if ";192.168.1.10;" in l)
           == ["MikroTik", "Sucursal"], csvt[1:])

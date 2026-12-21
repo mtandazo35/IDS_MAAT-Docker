@@ -65,6 +65,53 @@ def fecha_ec(v, fmt="%d/%m/%Y %H:%M"):
         return d.astimezone(TZ_EC).strftime(fmt)
     except (ValueError, OverflowError):      # fecha imposible o fuera de rango al cambiar de zona
         return s
+def error_es(ex):
+    """La excepcion como la lee una persona (QA U-07): «No conectó: [Errno 111] Connection
+    refused», «timed out» o «[SSL: CERTIFICATE_VERIFY_FAILED]…» no le dicen nada a quien usa el
+    panel. Los fallos de red, certificado y disco salen en espanol; los mensajes propios del
+    panel (ValueError, IOError sin errno, avisos ya redactados) pasan tal cual; un fallo de
+    programacion (TypeError, KeyError…) sale como error interno y su traza va al registro del
+    contenedor, no a la pantalla."""
+    import errno as _en, ssl as _ssl_m
+    if isinstance(ex, _ssl_m.SSLCertVerificationError):
+        return "el certificado del equipo no es válido o no coincide"
+    if isinstance(ex, _ssl_m.SSLError):
+        return "falló la conexión cifrada (TLS) con el equipo"
+    if isinstance(ex, (socket.timeout, TimeoutError)):
+        return "el equipo no respondió a tiempo"
+    if isinstance(ex, ConnectionRefusedError):
+        return "el equipo rechazó la conexión (puerto cerrado o servicio apagado)"
+    if isinstance(ex, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return "el equipo cortó la conexión"
+    if isinstance(ex, socket.gaierror):
+        return "no se pudo resolver el nombre del equipo"
+    if isinstance(ex, urllib.error.HTTPError):
+        return "el servidor respondió con el error %s" % ex.code
+    if isinstance(ex, urllib.error.URLError):
+        return error_es(ex.reason) if isinstance(ex.reason, BaseException) else "no se pudo conectar con el servidor"
+    if isinstance(ex, PermissionError):
+        return "sin permiso para escribir en el disco del panel"
+    if isinstance(ex, FileNotFoundError):
+        return "falta un archivo o carpeta del panel"
+    if isinstance(ex, OSError) and ex.errno is not None:
+        if ex.errno == _en.ENOSPC:
+            return "el disco del servidor está lleno"
+        if ex.errno in (_en.EHOSTUNREACH, _en.ENETUNREACH):
+            return "no hay ruta de red hasta el equipo"
+        if ex.errno == _en.EROFS:
+            return "el disco del panel está en solo lectura"
+        return "error del sistema (código %s)" % ex.errno
+    if type(ex).__name__ == "OperationalError" and "locked" in str(ex):
+        return "la base de datos está ocupada; vuelve a intentarlo en un momento"
+    mod = getattr(type(ex), "__module__", "") or ""
+    if (isinstance(ex, (ValueError, OSError, RuntimeError))
+            or mod in ("__main__", "dashboard", "nodos", "secretos", "permisos", "eventos_web", "puntos_web")):
+        return str(ex) or "error sin detalle"     # mensajes del panel: ya van redactados
+    try:
+        sys.stderr.write("error_es: %s\n" % "".join(traceback.format_exception(type(ex), ex, ex.__traceback__)))
+    except Exception:
+        pass
+    return "error interno del panel (el detalle quedó en el registro)"
 _up = urllib.parse      # alias corto. A NIVEL DE MODULO a proposito: ver abajo.
 # Estuvo como "import urllib.parse as _up" DENTRO de un par de ramas del manejador GET, y
 # eso convierte a _up en una variable LOCAL de todo el metodo. Las ramas que la importaban
@@ -500,7 +547,7 @@ def escribir_threshold(reglas=None, quien=None):
             r = cli.pedir("punto.threshold", {"pid": pid, "contenido": contenido},
                           quien="panel:%s" % quien, ip=getattr(CTX, "ip", "") or "")
         except Exception as ex:          # el cliente no lanza, pero por si acaso
-            r = {"ok": False, "codigo": "FALLO", "mensaje": str(ex)[:200]}
+            r = {"ok": False, "codigo": "FALLO", "mensaje": error_es(ex)[:200]}
         if r.get("ok"):
             nuevo[pid] = huella
             bitacora("THRESHOLD", "punto=%s %d supresión(es) enviadas (%s)" % (
@@ -1323,7 +1370,7 @@ def cargar_routers():
         except secretos.SecretoNoDisponible as ex:
             base["PASS"] = ""
             base["_PASS_ILEGIBLE"] = "1"         # no se borra: al guardar se conserva el cifrado
-            SECRETOS_AVISO[_asoc_router(pid)] = str(ex)
+            SECRETOS_AVISO[_asoc_router(pid)] = error_es(ex)
         salida.append(base)
     return salida
 
@@ -1675,7 +1722,7 @@ def _mk_tls_wrap(host, port, timeout, con_certificado=False):
             else:
                 raise IOError("el MikroTik solo se alcanza por el relé de su punto (unix:...)")
         except Exception as e:
-            raise IOError(str(e))
+            raise IOError(error_es(e))
         ctx = _ssl.create_default_context()
         ctx.check_hostname = False; ctx.verify_mode = _ssl.CERT_NONE
         try: ctx.minimum_version = _ssl.TLSVersion.TLSv1
@@ -1813,7 +1860,7 @@ def mk_probar(pid):
         s.close()
         return (True, f"Conexión OK con '{nombre or d.get('ROUTER_NOMBRE') or pid}'.")
     except Exception as e:
-        return (False, f"No conectó: {e}")
+        return (False, f"No conectó: {error_es(e)}")
 
 def mk_crear_certificado(pid, puerto, timeout=120, quien=None):
     """Le pone el certificado ids-api a la API-SSL del router de ESE punto (el dueno, 2026-10-20:
@@ -2111,7 +2158,7 @@ def _mk_conexion_fallida(pid, ex):
     with _MK_PAUSA_LOCK:
         e = _MK_PAUSA.setdefault(pid, {"fallos": 0, "hasta": 0.0, "desde": 0.0, "error": ""})
         e["fallos"] += 1
-        e["error"] = str(ex)[:160]
+        e["error"] = error_es(ex)[:160]
         if e["fallos"] < MK_PAUSA_FALLOS:
             return
         espera = min(MK_PAUSA_TOPE, MK_PAUSA_BASE * 2 ** min(e["fallos"] - MK_PAUSA_FALLOS, 12))
@@ -2922,10 +2969,10 @@ def estado_reglas(router, m=None, apagadas=()):
                 # sin lectura no se sabe nada de ninguna clase; y tras un fallo de transporte la
                 # conexion puede traer respuestas atrasadas: no se le pregunta nada mas
                 for c in cats:
-                    out.setdefault(c, {"estado": "error", "cambios": 0, "msg": str(ex)[:160]})
+                    out.setdefault(c, {"estado": "error", "cambios": 0, "msg": error_es(ex)[:160]})
                 break
             except Exception as ex:
-                out[cat] = {"estado": "error", "cambios": 0, "msg": str(ex)[:160]}
+                out[cat] = {"estado": "error", "cambios": 0, "msg": error_es(ex)[:160]}
                 continue
             quedan = sum(1 for a in p["acciones"] if a[0] in ("add", "set", "igual"))
             if p["cambios"]:
@@ -3585,7 +3632,7 @@ def mk_publicas_detectadas(router=None):
             _mk_send(s_, [cmd, "=.proplist=" + ",".join(props)] + list(consulta))
             _ok, frases, _err = _mk_reply(s_)
         except Exception as ex:
-            fallidas.append("%s (%s)" % (cmd, str(ex)[:80] or type(ex).__name__))
+            fallidas.append("%s (%s)" % (cmd, error_es(ex)[:80] or type(ex).__name__))
             return []
         if not _ok:
             fallidas.append("%s (%s)" % (cmd, (_err or "el router lo rechazó")[:80]))
@@ -4379,7 +4426,7 @@ def atacantes_enviar(pid, quien="?", forzar=False):
     try:
         filas = atacantes_de_punto(pid)
     except Exception as ex:
-        res["mensaje"] = "no se pudo leer la lista de atacantes del punto: %s" % (str(ex)[:160] or type(ex).__name__)
+        res["mensaje"] = "no se pudo leer la lista de atacantes del punto: %s" % error_es(ex)[:160]
         return res
     hechos = {}          # ip -> "puesta" | "renovada"
     err_ult = ""
@@ -4413,7 +4460,7 @@ def atacantes_enviar(pid, quien="?", forzar=False):
                             hechos[ip] = _atac_add_en(s_, ip, _atac_comentario(f), ents)
                         except ValueError as ex:
                             res["fallos"] += 1          # rechazo de esa IP: se dice, sin espera (M6)
-                            err_ult = "%s: %s" % (ip, str(ex)[:120])
+                            err_ult = "%s: %s" % (ip, error_es(ex)[:120])
                             continue
                         if hechos[ip] == "ajena":
                             res["ajenas"] += 1
@@ -4438,12 +4485,12 @@ def atacantes_enviar(pid, quien="?", forzar=False):
                                 continue
                         _atac_escribir(ATAC_SENT, vivos)
     except PuntoEnBaja as ex:
-        corte = str(ex)
+        corte = error_es(ex)
     except OperacionEnCurso:
         res["en_curso"] = True
         corte = "ya hay un envío de atacantes en curso para este punto; vuelve a intentarlo en un minuto"
     except Exception as ex:
-        corte = "falló hablando con el router: %s" % (str(ex)[:200] or type(ex).__name__)
+        corte = "falló hablando con el router: %s" % error_es(ex)[:200]
     res["renovadas"] = sum(1 for v in hechos.values() if v == "renovada")
     res["enviadas"] = len(hechos) - res["renovadas"]
     res["corte"] = bool(corte) and not res["en_curso"]
@@ -4513,11 +4560,11 @@ def atacantes_apagar(pid, quien="?", sin_limpiar=False):
             guardar_atacantes_modo(pid, "", quien)
             _atac_olvidar(pid)
     except PuntoEnBaja as ex:
-        return False, str(ex)
+        return False, error_es(ex)
     except OperacionEnCurso:
         return False, "hay un envío de atacantes en curso para este punto; vuelve a intentarlo en un minuto"
     except Exception as ex:
-        return False, "falló hablando con el router: %s" % (str(ex)[:200] or type(ex).__name__)
+        return False, "falló hablando con el router: %s" % error_es(ex)[:200]
     if sin_limpiar:
         bitacora("ATACANTES-APAGADO-SIN-LIMPIAR", "punto=%s (lo puesto en el router se quita a mano)" % pid,
                  quien=quien)
@@ -4643,7 +4690,7 @@ def guardar_diagnostico():
             out[rid] = {"ts": int(time.time()), "checks": mk_diagnostico(r)}
             _mk_conexion_ok(rid)
         except Exception as ex:
-            out[rid] = {"ts": int(time.time()), "error": str(ex)[:140]}
+            out[rid] = {"ts": int(time.time()), "error": error_es(ex)[:140]}
             if isinstance(ex, OSError):        # no conecta (TLS, login, timeout): cuenta para la pausa
                 _mk_conexion_fallida(rid, ex)
     try:
@@ -4692,7 +4739,7 @@ def mk_diagnostico(router=None):
             try:
                 _p = _plan_en(s_, _cat, _acc, _m, verificar=False)
             except Exception as ex:
-                _acc_checks.append(("aviso", f"No se pudo comprobar la acción de {_nom}", str(ex)[:120], ""))
+                _acc_checks.append(("aviso", f"No se pudo comprobar la acción de {_nom}", error_es(ex)[:120], ""))
                 continue
             if _p["aviso"] and not _p["acciones"]:
                 _acc_checks.append(("aviso", f"{_nom}: la acción '{ACCIONES.get(_acc, _acc)}' no se puede aplicar",
@@ -5805,7 +5852,7 @@ def telegram_token():
     try:
         return secretos.descifrar(tok, TELEGRAM_ASOC)
     except secretos.SecretoNoDisponible as ex:
-        SECRETOS_AVISO[TELEGRAM_ASOC] = str(ex)
+        SECRETOS_AVISO[TELEGRAM_ASOC] = error_es(ex)
         return ""
 
 # Telegram por punto (bloque D, 2026-10-23): cada punto puede tener su propio chat (el del cliente),
@@ -6908,7 +6955,7 @@ def evidencia_sin_confirmar(clave, q):
     try:
         ev = evidencia_reciente(clave)
     except Exception as ex:
-        return "no se pudo fechar la evidencia (%s)" % str(ex)[:80]
+        return "no se pudo fechar la evidencia (%s)" % error_es(ex)[:80]
     return "" if ev.get("ok") else (ev.get("detalle") or "evidencia vieja")
 
 def _dura_txt(s):
@@ -7308,7 +7355,7 @@ def _feeds_conf_get(clave):
             v = secretos.descifrar(v, "feeds:" + clave)
             SECRETOS_AVISO.pop("feeds:" + clave, None)
         except secretos.SecretoNoDisponible as ex:
-            SECRETOS_AVISO["feeds:" + clave] = str(ex)
+            SECRETOS_AVISO["feeds:" + clave] = error_es(ex)
             return ""
     return v
 
@@ -7326,7 +7373,7 @@ def _feeds_conf_set(clave, val):
         try:
             v = secretos.cifrar(v, "feeds:" + clave)
         except secretos.SecretoNoDisponible as ex:
-            SECRETOS_AVISO["feeds:" + clave] = str(ex)
+            SECRETOS_AVISO["feeds:" + clave] = error_es(ex)
             return False
     if v and not v.isprintable():
         # un salto de linea (o cualquier caracter de control) haria del valor una linea nueva
@@ -11231,7 +11278,7 @@ def qs_nodo(prefijo="&"):
     return prefijo + "nodo=" + _up.quote(nodos.nodo_actual(), safe="")
 
 def _selector_nodo(active):
-    """Selector de nodo de la barra: «Todos los nodos (acumulado)» y cada punto con el estado de
+    """Selector de nodo de la barra: «Todos los puntos (acumulado)» y cada punto con el estado de
     su salud por etapas. Formulario GET con name=nodo: el servidor valida (400/404) y lo guarda.
 
     Un usuario limitado (2026-10-22) ve solo los suyos; con uno solo, su nombre y nada que elegir.
@@ -11242,7 +11289,7 @@ def _selector_nodo(active):
     actual = nodos.nodo_actual()
     fn = globals().get("salud_punto")
     lim = not nodos.todos_visible()    # limitado con un solo punto, o sin el permiso de la vista «Todos»
-    _txt_todos = "Todos mis puntos (acumulado)" if nodos.limitado() else "Todos los nodos (acumulado)"
+    _txt_todos = "Todos mis puntos (acumulado)" if nodos.limitado() else "Todos los puntos (acumulado)"
     ops = [] if lim else ['<option value="%s"%s>%s</option>'
                           % (nodos.TODOS, " selected" if actual == nodos.TODOS else "", _txt_todos)]
     color = ""; sal_txt = ""
@@ -11260,9 +11307,9 @@ def _selector_nodo(active):
     if lim and len(pts) == 1:
         # un solo punto: no hay nada que elegir, se dice cual es (sin formulario)
         p = pts[0]
-        return ('<div class=nodosel>%s<label>Nodo</label><span class=nodouno title="%s">%s (%s)</span></div>'
+        return ('<div class=nodosel>%s<label>Punto</label><span class=nodouno title="%s">%s (%s)</span></div>'
                 % (punto, html.escape(sal_txt), html.escape(p.get("nombre") or p["pid"]), html.escape(p["pid"])))
-    return ('<form method=get action="%s" class=nodosel>%s<label for=nodosel>Nodo</label>'
+    return ('<form method=get action="%s" class=nodosel>%s<label for=nodosel>Punto</label>'
             '<select id=nodosel name=nodo onchange="this.form.submit()">%s</select>'
             '<noscript><button type=submit>Ver</button></noscript></form>'
             % (html.escape(active), punto, "".join(ops)))
@@ -12324,7 +12371,7 @@ def _espejo_resultado(res, mensaje=""):
     return out
 
 def _espejo_fallo(ex):
-    return {"ok": False, "mensaje": str(ex)[:300] or type(ex).__name__, "lineas": [], "avisos": []}
+    return {"ok": False, "mensaje": error_es(ex)[:300] or type(ex).__name__, "lineas": [], "avisos": []}
 
 def _espejo_datos(pid):
     p = nodos.punto(pid) or {}
@@ -12530,7 +12577,7 @@ def _quitar_de_router(s_, pid, m, quien, acum, avance=None):
             try:
                 ok, err = _mk_quitar_en(s_, ip, lst)
             except Exception as ex:          # timeout o conexion rota: no se sigue (H2)
-                raise IOError("%s: %s" % (ip, str(ex)[:160] or type(ex).__name__))
+                raise IOError("%s: %s" % (ip, error_es(ex)[:160] or type(ex).__name__))
             if not ok:
                 return False, err
         return True, ""
@@ -12585,7 +12632,7 @@ def _quitar_de_router(s_, pid, m, quien, acum, avance=None):
                 return
             n_q, errs = _atac_vaciar_en(s_)
         except Exception as ex:          # timeout o conexion rota: no se sigue (H2)
-            raise IOError("%s: %s" % (BL_LISTA, str(ex)[:160] or type(ex).__name__))
+            raise IOError("%s: %s" % (BL_LISTA, error_es(ex)[:160] or type(ex).__name__))
         acum["quitadas"] += n_q
         for e in errs:
             acum["fallos"].append((BL_LISTA, e))
@@ -12648,7 +12695,7 @@ def baja_limpiar_router(pid, usuario=None, op=None, avance=None):
                 return res
             except Exception as ex:
                 res["tocado"] = res["quitadas"] > 0
-                res["mensaje"] = "falló hablando con el router: %s" % (str(ex)[:200] or type(ex).__name__)
+                res["mensaje"] = "falló hablando con el router: %s" % error_es(ex)[:200]
                 return res
             res["tocado"] = res["quitadas"] > 0
             if res["fallos"]:
@@ -12660,7 +12707,7 @@ def baja_limpiar_router(pid, usuario=None, op=None, avance=None):
                 _avisar_avance(avance, "retirar el espejo")
                 esp = espejo_retirar(pid, usuario=quien, **_kw_avance(espejo_retirar, avance))
             except Exception as ex:
-                esp = {"ok": False, "mensaje": str(ex)[:200]}
+                esp = {"ok": False, "mensaje": error_es(ex)[:200]}
             res["espejo"] = esp
             if not esp.get("ok"):
                 res["mensaje"] = ("%d IP(s) quitadas del router, pero no se pudo retirar el espejo: %s"
@@ -13028,10 +13075,17 @@ def _card_listas(m):
         "bx.style.maxWidth='780px';bx.style.alignItems='flex-start';bx.innerHTML=h;mo.style.display='flex';}"
         "function _accCerrar(){document.getElementById('mkwait').style.display='none';}"
         "function _accEsc(t){return t.replace(/&/g,'&amp;').replace(/</g,'&lt;');}"
+        # la respuesta se mira antes de leerla (QA U-08): una sesion caducada redirige al login y un
+        # 403 trae una pagina, y las dos salian como «reglas» con el HTML escapado; y el fallo sale
+        # en espanol (U-07), no como «TypeError: Failed to fetch»
+        "function _accTxt(r){if(r.redirected||/\\/login/.test(r.url||''))throw 'login';if(r.status===403)throw 'permiso';"
+        "if(!r.ok)throw 'http';return r.text();}"
+        "function _accErr(e){return e==='login'?'La sesión caducó: vuelve a entrar.':(e==='permiso'?'Tu usuario no tiene permiso para esto.':"
+        "(e==='http'?'El panel respondió con un error. Vuelve a intentarlo.':'No se pudo hablar con el panel. Vuelve a intentarlo.'));}"
         "function _accPost(ruta,cat,fn){var d=new URLSearchParams();d.set('cat',cat);d.set('rid',_accRid());"
         "fetch(ruta,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:d.toString()})"
-        ".then(function(r){return r.text();}).then(fn)"
-        ".catch(function(e){_accBox(\"<div><b>Error</b><br><span style='font-size:13px'>\"+_accEsc(String(e))+\"</span></div>\");});}"
+        ".then(_accTxt).then(fn)"
+        ".catch(function(e){_accBox(\"<div><b>Error</b><br><span style='font-size:13px'>\"+_accErr(e)+\"</span></div>\");});}"
         # «Ver reglas»: todas las reglas de la clase, cada una con su punto (verde = ya esta en el
         # router, rojo = falta o esta distinta, ambar = sobra, gris = sin comparar). Solo mira.
         "var _accCat='';"
@@ -13095,12 +13149,12 @@ def _card_listas(m):
         "_accBox(\"<div class='mkspin'></div><div><b>Verificando&hellip;</b></div>\");"
         "var d=new URLSearchParams();d.set('cat',cat);d.set('rid',_accRid());d.set('texto',t?t.value:'');"
         "fetch('/mikrotik/reglas/verificar',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:d.toString()})"
-        ".then(function(r){return r.text();}).then(function(x){var L=x.replace(/^OK ?/,'').split(String.fromCharCode(10));var cab=L.shift();"
+        ".then(_accTxt).then(function(x){var L=x.replace(/^OK ?/,'').split(String.fromCharCode(10));var cab=L.shift();"
         "var V=L.filter(function(y){return y.charAt(0)==='!';});var bien=!V.some(function(y){return y.indexOf('!E')===0||y.indexOf('!W')===0;});"
         "_accBox(\"<div style='width:100%'><b>\"+(bien?'&#9989; Sin problemas':'Verificación de tus reglas')+\" &middot; \"+_accEsc(cat)+\"</b>"
         "<div style='font-size:13px;color:#52514e;margin:4px 0 8px'>\"+_accEsc(cab)+\"</div>\"+_accVer(V)+"
         "\"<div class=actions style='margin-top:10px'><button type=button class=cancelbtn onclick='_accCerrar()'>Cerrar</button></div></div>\");})"
-        ".catch(function(e){_accBox(\"<div><b>Error</b><br>\"+_accEsc(String(e))+\"</div>\");});}"
+        ".catch(function(e){_accBox(\"<div><b>Error</b><br>\"+_accErr(e)+\"</div>\");});}"
         "</script>")
     return (
         js_acc +
@@ -13612,7 +13666,7 @@ def perfil_page(msg="", ok=False, edit_user=None):
             ".mkcx th{text-align:left;font-weight:600;color:#52514e;border-bottom:1px solid #e5e8ec;padding:6px 8px}"
             ".mkcx td{border-bottom:1px solid #eef0f3;padding:7px 8px}.mkcx-ok{color:#1a7f37;font-weight:600}"
             ".mkcx-no{color:#b26a00;font-weight:600}.mkcx-u{color:#6b6a66}</style>"
-            "<table class=mkcx><tr><th>Nodo</th><th>API</th><th>Enviar IPs al router</th><th></th></tr>"
+            "<table class=mkcx><tr><th>Punto</th><th>API</th><th>Enviar IPs al router</th><th></th></tr>"
             + "".join(_fila_cx(r) for r in rs_mk) + "</table>"
             "<div class=hint>El usuario y la clave de la API, el permiso para enviar IPs, la prueba de "
             "conexión y la huella del certificado están en la ficha de cada punto (apartado <b>API</b>).</div>"
@@ -13658,7 +13712,7 @@ def perfil_page(msg="", ok=False, edit_user=None):
                 "las reglas de arriba (salvo con «Nada (solo la lista)»); <b>Apagado</b> quita del router lo que "
                 "puso el panel. Hace falta la API del "
                 "punto con <b>Enviar: sí</b>.</p>"
-                "<table class=mkcx><tr><th>Nodo</th><th>API</th><th>Modo</th><th style='text-align:right'>En el router</th>"
+                "<table class=mkcx><tr><th>Punto</th><th>API</th><th>Modo</th><th style='text-align:right'>En el router</th>"
                 "<th></th></tr>" % esc(BL_LISTA)
                 + "".join(_fila_atac(r) for r in rs_mk) + "</table>"
                 "<script>function mkAtac(b,acc){var f=b.form;"
@@ -14510,7 +14564,7 @@ def exclusiones_page(msg="", ok=False, edit_idx=None, edit=None):
     hid_edit = f'<input type=hidden name=editar value="{huella_exclusion(ed)}">' if ed else ""
     # nodo de la exclusion: vacio = todos (las IPs privadas se repiten entre puntos)
     _val_nodo = (ed or {}).get("nodo") or ""
-    sel_nodo = ("<select name=nodo><option value=''>Todos los nodos</option>"
+    sel_nodo = ("<select name=nodo><option value=''>Todos los puntos</option>"
                 + "".join(f'<option value="{html.escape(pt["pid"])}"{" selected" if pt["pid"] == _val_nodo else ""}>'
                           f'{html.escape(pt.get("nombre") or pt["pid"])} ({html.escape(pt["pid"])})</option>'
                           for pt in nodos.puntos()) + "</select>")
@@ -14603,7 +14657,7 @@ Los dos cambios se aplican al instante.</div>
 {banner}
 <div class=exhead><h2>Exclusiones activas</h2>
 <button type=button class=primary onclick="abrirEx()">+ Agregar exclusión</button></div>
-<div class=card><table><thead><tr><th>Tipo</th><th>IP</th><th>Nodo</th><th>Puertos</th><th>Firma (SID)</th><th>Vigencia</th><th>Motivo</th><th></th></tr></thead>
+<div class=card><table><thead><tr><th>Tipo</th><th>IP</th><th>Punto</th><th>Puertos</th><th>Firma (SID)</th><th>Vigencia</th><th>Motivo</th><th></th></tr></thead>
 <tbody>{tabla}</tbody></table></div>
 
 <div class=exmodal id=exmodal data-edit="{es_edit}" onmousedown="this._dn=event.target" onclick="if(event.target===this&&this._dn===this){{cerrarEx()}}">
@@ -14617,8 +14671,8 @@ pase por ella.</p>
 <input type=hidden name=accion value=add>{hid_edit}
 <label>Tipo</label><select name=tipo><option value=dst {sel_dst}>Destino (a dónde va)</option><option value=src {sel_src}>Origen (de donde sale)</option></select>
 <label>IP</label><input name=ip placeholder="10.0.0.2" value="{val_ip}" required>
-<label>Nodo</label>{sel_nodo}
-<div class=hint>A qué punto se aplica. Vacío = todos los nodos (la misma IP privada puede ser de otro abonado en otro nodo).</div>
+<label>Punto</label>{sel_nodo}
+<div class=hint>A qué punto se aplica. Vacío = todos los puntos (la misma IP privada puede ser de otro abonado en otro punto).</div>
 <label>Puertos</label><input name=puertos placeholder="53, 161  (vacío = todos)" value="{val_pts}">
 <div class=hint>Para un DNS suele ser 53; para monitoreo SNMP, 161. Deja vacío para ignorar toda la IP.</div>
 <label>Firma (SID)</label><input name=sid placeholder="p.ej. 2027865  (vacío = cualquier firma)" value="{val_sid}">
@@ -14850,7 +14904,7 @@ firma y <b>Generar informe PDF</b> (de 1, 3, 7 o 30 días) para mandárselo al c
 <tr><td><b>Eventos</b></td><td>Buscador de los <b>eventos de Suricata</b> del nodo elegido (o de
 todos): por fecha y hora, firma (texto o SID), severidad, IP origen o destino, puerto, protocolo y tipo de
 evento. Salen los más recientes primero, paginados, y cada fila abre el <b>JSON completo</b> del evento.
-En «Todos» lleva la columna <b>Nodo</b>. Si una búsqueda llega a su límite de lectura lo dice (parcial,
+En «Todos» lleva la columna <b>Punto</b>. Si una búsqueda llega a su límite de lectura lo dice (parcial,
 hasta donde llegó); nunca lo da por «sin coincidencias».</td></tr>
 <tr><td><b>Exclusiones</b></td><td>Gestiona las IPs/firmas que NO quieres que cuenten (tus DNS,
 tu monitoreo SNMP, un falso positivo puntual). Permite exclusiones <b>temporales</b> y por
@@ -14878,14 +14932,14 @@ gestiona la <b>ficha</b> de los puntos que tiene asignados; solo lectura no entr
 y su Suricata".</td></tr>
 <tr><td><b>Documentación</b> (en Ajustes)</td><td>Esta guía. Se abre desde <b>Ajustes &rarr;
 Documentación</b>.</td></tr>
-<tr><td><b>Selector de nodo</b> (en la barra)</td><td>Elige qué se mira: <b>Todos los nodos
+<tr><td><b>Selector de punto</b> (en la barra)</td><td>Elige qué se mira: <b>Todos los puntos
 (acumulado)</b> o un punto concreto, con el color de su salud. Con un nodo elegido cada pantalla
 muestra solo sus datos. En «Todos» se ve todo junto y una IP repetida en dos nodos sale en <b>dos
 filas</b>, cada una con la etiqueta de su nodo: son dos abonados distintos y nunca se suman. El nodo
 va en la dirección (<code>?nodo=</code>), así que un enlace copiado abre lo mismo en otra pestaña; sin
 elegir, vale el último de tu sesión y, si no hay, «Todos». Un nodo mal escrito da error (no se cambia
 por «Todos»). No sale en Ajustes, Puntos, Registro ni Documentación, que no dependen del nodo.
-Un usuario con <b>puntos asignados</b> solo ve los suyos. Con dos o más, en lugar de «Todos los nodos»
+Un usuario con <b>puntos asignados</b> solo ve los suyos. Con dos o más, en lugar de «Todos los puntos»
 tiene <b>Todos mis puntos (acumulado)</b>: lo mismo, pero solo con sus puntos (nunca los datos de los
 demás), y es lo que abre por defecto. Con uno solo, sale su nombre sin desplegable. Un punto que no es
 suyo no existe para él (la dirección da «Punto inexistente»).</td></tr>
@@ -16002,7 +16056,7 @@ MikroTik), puedes definir IPs/CIDR que <b>jamás</b> van a cuarentena (tu infrae
 críticos), aunque disparen alertas: una IP o CIDR por línea. <b>No es una exclusión</b>: una exclusión
 hace que la IP no se vea; aquí la IP se sigue viendo en el panel y en los reportes con todas sus
 alertas, y solo se impide cortarla. Al guardar, el panel dice cuántas líneas descartó por no ser una IP
-o red válida. Valen para <b>todos los nodos</b>; con el punto delante
+o red válida. Valen para <b>todos los puntos</b>; con el punto delante
 (<code>p001|192.0.2.10</code>) valen <b>solo en ese punto</b>, porque la misma IP privada puede ser otro
 abonado en otro nodo. Se guardan en la configuración del panel (<code>/srv/ids/panel/conf/</code>) y las
 respetan las políticas, el barrido rápido, el envío a mano, <b>Enviar confirmados</b>, <b>Recargar las
@@ -16029,7 +16083,7 @@ positivo puntual de un CPE). <b>Vacío = cualquier firma</b>. El SID sale en la 
 <tr><td>Vigencia</td><td>Exclusión <b>temporal</b>: se ignora hasta que venza (24 h / 7 d / 30 d)
 y luego el tráfico vuelve a analizarse solo. <b>Permanente</b> no vence. Queda registrado quién la creó.</td></tr>
 <tr><td>Motivo</td><td>Una nota para acordarte por qué (p. ej. "DNS interno").</td></tr>
-<tr><td>Nodo</td><td>A qué punto se aplica. <b>Vacío = todos los nodos</b>. Hace falta porque las IPs
+<tr><td>Punto</td><td>A qué punto se aplica. <b>Vacío = todos los puntos</b>. Hace falta porque las IPs
 privadas se repiten entre puntos: el <code>10.0.0.5</code> de un nodo no es el del otro.</td></tr>
 </table>
 <p><b>Ejemplos útiles:</b></p>
@@ -16340,7 +16394,7 @@ asignes uno. El cambio vale en su siguiente clic, sin cerrarle la sesión.</p>
 <p>Un usuario con puntos asignados trabaja como si tuviera <b>su propio panel</b>:</p>
 <ul>
 <li>El selector de nodo solo trae <b>sus puntos</b>; si tiene uno solo, enseña su nombre sin desplegable.
-Nunca ve «Todos los nodos» (mezcla los datos de todos los puntos).</li>
+Nunca ve «Todos los puntos» (mezcla los datos de todos los puntos).</li>
 <li>Con <b>dos o más puntos</b> y el permiso «Vista «Todos»», tiene <b>Todos mis puntos (acumulado)</b>:
 el resumen, el Top, el Histórico, la Cuarentena y el Reporte de sus puntos juntos, y es lo que abre por
 defecto. El panel lo genera aparte para cada combinación de puntos en uso (dos usuarios con los mismos
@@ -18312,7 +18366,7 @@ def conducta_csv(rep_):
         v = str(v)
         return '"' + v.replace('"', '""') + '"' if any(c in v for c in ';"\n\r') else v
     con_nodo = bool(rep_.get("todos"))       # en «Todos», la columna Nodo distingue las IP repetidas
-    out = [("Nodo;" if con_nodo else "") +
+    out = [("Punto;" if con_nodo else "") +
            "IP;Categoría;Alertas;Eventos;Días activos;Destinos distintos;Puertos distintos;"
            "Primera vez;Última vez;Top firmas;Top destinos;Top puertos;Top dominios"]
     for f in rep_.get("filas", []):
@@ -20929,7 +20983,7 @@ def _enviar_confirmados(nodo_form, tipo, por_punto=None):
                     try:
                         ev = evidencia_reciente(clave, cq_pid)
                     except Exception as ex:
-                        ev = {"ok": False, "detalle": str(ex)[:80]}
+                        ev = {"ok": False, "detalle": error_es(ex)[:80]}
                     if not ev.get("ok"):
                         viejas.append("%s (%s)" % (ip, ev.get("detalle", "sin evidencia")))
                         mk_log("OMITIDO-EVIDENCIA-VIEJA", ip, quien, ev.get("detalle", "") + _suf_nodo(clave))
@@ -20955,7 +21009,7 @@ def _enviar_confirmados(nodo_form, tipo, por_punto=None):
                         # Se corta SOLO este nodo y se dice cuantas quedaron sin enviar. Antes
                         # solo cortaban "conexion" y "login": un "timed out" o un error TLS
                         # seguian IP por IP.
-                        err = str(ex) or ex.__class__.__name__
+                        err = error_es(ex)
                         mk_log("ERROR-ENVIO", ip, quien, f"lista={_lst} {err}" + _suf_nodo(clave)); err_n += 1; ult_err = err
                         quedan = 1 + sum(1 for k, _c in lote[i + 1:] if k not in ya)
                         corte = ("; se cortó el envío a este nodo por un fallo de comunicación con el "
@@ -22066,7 +22120,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_empresa({"nombre": nombre, "logo": logo})
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             return self._html(perfil_page("Datos de la empresa guardados.", ok=True))
         if ruta == "/mikrotik":
             if not self._puede("ajustes.mikrotik"):
@@ -22134,7 +22188,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_mk(m)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             conf_dash_set("DOBLE_SENAL", "1" if q.get("doble") else "0")   # doble senal (lo lee el generador)
             # «Nunca bloquear» se edita en Exclusiones: esta tarjeta ya no trae el campo, y guardarla
             # sin el lo borraria entero. Solo si llega (un formulario viejo abierto en otra pestaña)
@@ -22510,7 +22564,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 halladas, aviso_wan = mk_publicas_detectadas(r)
             except Exception as ex:
-                return self._redirect(rep_aviso_url(f"No se pudo preguntar al MikroTik: {ex}"))
+                return self._redirect(rep_aviso_url(f"No se pudo preguntar al MikroTik: {error_es(ex)}"))
             actuales = cargar_publicas().get(rid, [])
             # Detectar solo anade. Lo que una deteccion anterior declaro mal (una LAN, el
             # DNS de otro) se quedaria para siempre: se dice cuales son y se dejan
@@ -22693,7 +22747,7 @@ class H(BaseHTTPRequestHandler):
                                               "(/run/secrets/master_key), y el token nunca se guarda en claro.",
                                               ok=False))
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             if tok or chat:
                 claves_estado_set("telegram", "sin_comprobar" if any("no se pudo" in a for a in _avisos_tg)
                                   else "valida", "; ".join(_avisos_tg) or "token válido")
@@ -22828,7 +22882,7 @@ class H(BaseHTTPRequestHandler):
                 ok, err = mk_add(ip, comment=f"suricata {_cat} riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}",
                                  lista=_lst, ttl=_ttl_efectivo(m, "TTL"), router=r)
             except Exception as ex:
-                ok, err = False, str(ex)
+                ok, err = False, error_es(ex)
             if ok:
                 # se guarda la LISTA usada: si manana cambia la categoria del CPE o el
                 # nombre de la lista, hay que poder sacarlo de donde esta de verdad. Se anota
@@ -22877,7 +22931,7 @@ class H(BaseHTTPRequestHandler):
                             ok, err = mk_add(ip, comment=f"suricata destino malo {time.strftime('%Y-%m-%d %H:%M')}",
                                              lista=lst, ttl=_ttl_efectivo(d, "TTL_DST"), router=r)
                 except Exception as ex:
-                    ok, err = False, str(ex)
+                    ok, err = False, error_es(ex)
                 if ok:
                     hechos.append(r.get("id", ""))
                 else:
@@ -22957,7 +23011,7 @@ class H(BaseHTTPRequestHandler):
                 ok, err = mk_add(ip, comment=f"suricata graduada riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}",
                                  lista=lst, ttl=_ttl_efectivo(m, "TTL_GRAD"), router=r)
             except Exception as ex:
-                ok, err = False, str(ex)
+                ok, err = False, error_es(ex)
             if not ok:
                 mk_log("ERROR-GRADUADA", ip, getattr(CTX, "user", "?"), f"{err}" + _suf_nodo(clave))
                 return _fin_g(False, f"No se pudo enviar {ip}: {err}")
@@ -22991,7 +23045,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 ok, err = mk_remove(ip, lista=lst, router=rt)
             except Exception as ex:
-                ok, err = False, str(ex)
+                ok, err = False, error_es(ex)
             if ok:
                 quitar_enviados([clave], MK_SENT_GRAD)
             mk_log("GRADUADA-QUITADA" if ok else "ERROR-QUITAR", ip,
@@ -23030,7 +23084,7 @@ class H(BaseHTTPRequestHandler):
                 ok, err = mk_remove(ip, lista=_guardada or cargar_mk_de(rt).get("LIST", ""),
                                     router=rt)
             except Exception as ex:
-                ok, err = False, str(ex)
+                ok, err = False, error_es(ex)
             # solo se saca del registro si el router confirmo: si falla y se borraba
             # igual, el CPE quedaba bloqueado en el router pero invisible en el panel,
             # sin forma de reintentarlo ni de liberarlo
@@ -23073,7 +23127,7 @@ class H(BaseHTTPRequestHandler):
                 ok, err = (mk_remove(ip, lista=lst, router=rt) if lst
                            else mk_remove(ip, router=rt))
             except Exception as ex:
-                ok, err = False, str(ex)
+                ok, err = False, error_es(ex)
             if ok:
                 quitar_enviados([clave], reg)
             mk_log("QUITADO" if ok else "ERROR-QUITAR", ip, getattr(CTX, "user", "?"),
@@ -23116,7 +23170,7 @@ class H(BaseHTTPRequestHandler):
                     ok, err = (mk_remove(ip, lista=_ld, router=rt) if _ld
                                else mk_remove(ip, router=rt))
                 except Exception as ex:
-                    ok, err = False, str(ex)
+                    ok, err = False, error_es(ex)
                 if ok:
                     quitadas[reg].append(clave)
                 else:
@@ -23173,7 +23227,7 @@ class H(BaseHTTPRequestHandler):
                 lst = ((cargar_enviados(MK_SENT_DNS).get(clave) or {}).get("lista")
                        or cargar_mk_de(rt).get("LIST_DNS", lst))     # la guardada al mandarla (A-05)
                 try: ok, err = mk_remove(ip, lista=lst, router=rt)
-                except Exception as ex: ok, err = False, str(ex)
+                except Exception as ex: ok, err = False, error_es(ex)
                 if ok:                      # igual que la de infectados: solo si el router confirmo
                     quitar_enviados([clave], MK_SENT_DNS)
                 mk_log("QUITADO" if ok else "ERROR-QUITAR", ip, getattr(CTX, "user", "?"), f"lista={lst} {err}" + _suf_nodo(clave))
@@ -23199,7 +23253,7 @@ class H(BaseHTTPRequestHandler):
                 if _vieja:
                     return self._confirmar_evidencia_vieja(ruta, q, ip, _vieja)
                 try: ok, err = mk_add(ip, comment=f"suricata DNS-sospechoso riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}", lista=lst, ttl=ttl, router=rt)
-                except Exception as ex: ok, err = False, str(ex)
+                except Exception as ex: ok, err = False, error_es(ex)
                 if ok:
                     _registrar_enviados(MK_SENT_DNS, {clave: {
                         "cuando": int(time.time()), "score": score, "por": getattr(CTX, "user", "?"),
@@ -23245,7 +23299,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             # las demas sesiones de este usuario quedan fuera (cambio la marca); la suya sigue
             sesion_renovar(self._sid())
             return self._html(perfil_page("Tu clave fue actualizada.", ok=True))
@@ -23263,7 +23317,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             return self._html(perfil_page("Tu foto fue actualizada." if foto != "__BORRAR__" else "Foto quitada.", ok=True))
         # --- gestion de usuarios (fase 5 de permisos): crear, editar y cambiar el rol con «Crear y
         # editar»; borrar y desactivar con «Borrar y desactivar»; cada uno solo sobre quien puede
@@ -23305,7 +23359,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_roles(d)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             cargar_roles()
             bitacora("ROL-PERMISOS", f"{rol}: {len(pm)} permisos" + ("" if rol in d else " (de fábrica)"))
             return self._html(perfil_page(f"Rol {_ROL_TXT[rol]} guardado: sus usuarios lo notan en su siguiente clic.",
@@ -23319,7 +23373,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 val = normalizar_red(q.get("ip", [""])[0])
             except ValueError as ex:
-                return self._html(perfil_page(str(ex), ok=False))
+                return self._html(perfil_page(error_es(ex), ok=False))
             nota = " ".join(q.get("nota", [""])[0].split())[:CONF_NOTA_MAX]
             det = cargar_confianza_det()
             ya = red_cubierta_por(val, [e["red"] for e in det])
@@ -23334,7 +23388,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_confianza(nueva)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             bitacora("CONFIANZA-AGREGADA", val + (f" ({nota})" if nota else ""))
             return self._html(perfil_page(
                 f"Agregada {val}." + (" Desde ahora solo las IPs de la lista pueden entrar al panel." if not det else ""),
@@ -23350,7 +23404,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_confianza(nueva)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             bitacora("CONFIANZA-QUITADA", val)
             extra = " La lista quedó vacía: acceso abierto con bloqueo por fallos." if not nueva else ""
             return self._html(perfil_page(f"IP {val} quitada de confianza.{extra}", ok=True))
@@ -23399,7 +23453,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             bitacora("USUARIO-CREADO", f"{nu} rol={nrole}"
                      + (" puntos=%s" % (",".join(nuevo["puntos"]) or "ninguno") if "puntos" in nuevo else ""))
             return self._html(perfil_page(f"Usuario '{nu}' creado como {nrole}."
@@ -23421,7 +23475,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             bitacora("USUARIO-ELIMINADO", objetivo)
             # si borra su propia cuenta, cerrar su sesion
             sesiones_cerrar_usuario(objetivo)   # sus sesiones dejan de valer ya
@@ -23451,7 +23505,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             bitacora("USUARIO-ROL", f"{objetivo} -> {nrole}")
             return self._html(perfil_page(f"'{objetivo}' ahora es {nrole}.", ok=True))
         if accion == "edit_user":
@@ -23526,7 +23580,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             _pl = obj.get("puntos")         # una lista mal formada no ve ninguno (puntos_de_usuario)
             _ptxt = ("todos" if _pl is None else
                      (",".join(str(x) for x in _pl) or "ninguno") if isinstance(_pl, list) else "ninguno")
@@ -23558,7 +23612,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_usuarios(us)
             except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {ex}", ok=False))
+                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
             if not obj["activo"]:
                 sesiones_cerrar_usuario(objetivo)
                 if objetivo == yo:
@@ -23642,7 +23696,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_exclusiones(limpio)
             except OSError as ex:
-                return _fin(f"No se pudo guardar: {ex}", False)
+                return _fin(f"No se pudo guardar: {error_es(ex)}", False)
             bitacora("EXCLUSIONES-IMPORT", "importadas=%d descartadas=%d reemplazadas=%d"
                      % (len(limpio), descartadas, len(propias)))
             if descartadas:
@@ -23658,7 +23712,7 @@ class H(BaseHTTPRequestHandler):
             try:
                 guardar_exclusiones([r for r in propias if huella_exclusion(r) != h])
             except OSError as ex:
-                return _fin(f"No se pudo eliminar: {ex}", False)
+                return _fin(f"No se pudo eliminar: {error_es(ex)}", False)
             bitacora("EXCLUSION-BORRADA", "%s %s%s" % (objetivo.get("tipo"), objetivo.get("ip"),
                      (" nodo=" + objetivo["nodo"]) if objetivo.get("nodo") else ""))
             return _fin("Exclusión eliminada: %s." % objetivo.get("ip"), True)
@@ -23750,7 +23804,7 @@ class H(BaseHTTPRequestHandler):
         try:
             guardar_exclusiones(propias)
         except OSError as ex:
-            return _fin(f"No se pudo guardar: {ex}", False)
+            return _fin(f"No se pudo guardar: {error_es(ex)}", False)
         return _fin(msg_ok, True)
 
     def do_HEAD(self):

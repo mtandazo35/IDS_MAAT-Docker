@@ -192,7 +192,7 @@ class TodosMisPuntos(A.Base):
                 self.assertEqual(elegida, "_todos")
                 self.assertEqual(sorted(vals or []), ["_todos", "p001", "p003"])
                 self.esta("Todos mis puntos", sel, ruta)
-                self.no_esta("Todos los nodos", sel, ruta)
+                self.no_esta("Todos los puntos", sel, ruta)
 
     def test_paginas_del_acumulado_sin_ajenos(self):
         """Capacidad nueva: las paginas de su acumulado responden 200 con lo de SUS puntos y sin
@@ -267,7 +267,7 @@ class TodosMisPuntos(A.Base):
                     self.no_esta(A.RES_GRUPO, r.texto, ruta)
                     _vals, elegida, sel = A.selector(r.texto)
                     self.assertEqual(elegida, "_todos")
-                    self.esta("Todos los nodos", sel, ruta)
+                    self.esta("Todos los puntos", sel, ruta)
                     self.no_esta("Todos mis puntos", sel, ruta)
 
     def test_una_lista_que_cambia_cambia_de_grupo(self):

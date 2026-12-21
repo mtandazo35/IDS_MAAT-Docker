@@ -173,7 +173,7 @@ class PorNodo(Entorno):
         doc = self.html("_todos")
         tabla = re.search(r'<table id="detalle">.*?</table>', doc, re.S).group(0)
         cab = re.findall(r'data-col="(\d+)">([^<]+)<', tabla)
-        self.assertEqual([t for _, t in cab][:3], ["IP origen", "Nodo", "Puerto"])
+        self.assertEqual([t for _, t in cab][:3], ["IP origen", "Punto", "Puerto"])
         self.assertEqual([int(i) for i, _ in cab], list(range(len(cab))))
         filas = re.findall(r"<tr><td class='mono' data-s='\d+'>([^<]+)</td><td class='nodo' "
                            r"data-s='[^']*'>([^<]+)</td>", tabla)
@@ -184,7 +184,7 @@ class PorNodo(Entorno):
 
         self.ok("60", "--nodo", "p001")
         tabla1 = re.search(r'<table id="detalle">.*?</table>', self.html("p001"), re.S).group(0)
-        self.assertNotIn(">Nodo<", tabla1)
+        self.assertNotIn(">Punto<", tabla1)
         self.assertNotIn("class='nodo'", tabla1)
 
     def test_ultima_alerta_por_clave(self):

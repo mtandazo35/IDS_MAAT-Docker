@@ -3898,16 +3898,17 @@ def _guia_fallo(msg, info, p):
     if any(x in m for x in ("invalid user name or password", "login rechazado", "cannot log in", "login failure")):
         return ("El MikroTik rechazó el usuario o la clave: comprueba que el usuario existe en el router y vuelve "
                 "a escribir aquí su clave.", ["/user print"])
-    if any(x in m for x in ("relé", "no such file", "errno 2]", "connection refused", "errno 111", "af_unix")):
+    if any(x in m for x in ("relé", "no such file", "errno 2]", "connection refused", "errno 111", "af_unix",
+                                  "rechazó la conexión", "falta un archivo")):
         return ("El panel no pudo abrir el relé de la API del punto en este servidor: mira en el Resumen que el "
                 "contenedor %s esté en marcha (si no, «Arrancar» en Servicio) y vuelve a probar."
                 % ("del punto" if es_directo(p) else "de la VPN"), [])
-    if "timed out" in m or "timeout" in m:
+    if "timed out" in m or "timeout" in m or "no respondió a tiempo" in m:
         donde = (("que el servidor llega a %s por la red local" % (p.get("mk_ip") or "la IP del MikroTik"))
                  if es_directo(p) else "en el Resumen que su VPN está conectada")
         return ("El MikroTik no contestó a tiempo: comprueba %s y, en el router, que %s." % (donde, servicio_ok),
                 revisar)
-    if any(x in m for x in ("conexión cerrada", "eof", "reset", "cerró", "broken pipe")):
+    if any(x in m for x in ("conexión cerrada", "eof", "reset", "cerró", "cortó la conexión", "broken pipe")):
         return "El MikroTik cortó la conexión: revisa en el router que %s." % servicio_ok, revisar
     if not m.startswith("no conectó"):
         # entró y RouterOS contestó con un error (/system/identity): permisos del grupo del usuario

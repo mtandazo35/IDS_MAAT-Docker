@@ -198,7 +198,7 @@ def validar_nodo(nodo):
 def nombre(pid):
     if pid == TODOS:
         # un usuario limitado mira el acumulado de SUS puntos (bloque C), no «Todos los nodos»
-        return "Todos mis puntos" if limitado() else "Todos los nodos"
+        return "Todos mis puntos" if limitado() else "Todos los puntos"
     p = punto(pid)
     return (p or {}).get("nombre") or pid
 

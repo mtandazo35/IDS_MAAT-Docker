@@ -686,7 +686,7 @@ class VistasLimitado(Base):
                     self.assertEqual(r.status, 200, plano(r.texto))
                     vals, _elegida, sel = selector(r.texto)
                     self.assertNotIn("p002", vals or [])
-                    self.no_esta("Todos los nodos", sel)
+                    self.no_esta("Todos los puntos", sel)
                     self.no_esta(AJENO, r.texto)
                     if len(suyos) > 1:
                         self.assertEqual(sorted(vals or []), ["_todos"] + suyos)

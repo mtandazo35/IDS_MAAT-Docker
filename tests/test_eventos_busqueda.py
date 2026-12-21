@@ -150,13 +150,13 @@ class DosNodos(Base):
         self.assertEqual(sorted(filas_html(pag)), ["p001", "p002"])
         fila2 = re.search(r"<tr data-pid='p002'>.*?</tr>", pag, re.S).group(0)
         self.assertIn("<span class='nodochip' title='p002'>sur</span>", fila2)
-        self.assertIn("<th>Nodo</th>", pag)
+        self.assertIn("<th>Punto</th>", pag)
 
         r2 = self.buscar("p002")
         self.assertEqual([x["pid"] for x in r2["filas"]], ["p002"])
         pag2 = self.ev.pagina(self.q(), "p002")
         self.assertEqual(filas_html(pag2), ["p002"])
-        self.assertNotIn("<th>Nodo</th>", pag2)
+        self.assertNotIn("<th>Punto</th>", pag2)
 
     def test_nodo_inexistente_no_amplia(self):
         """Correccion de defecto (§10.1): un nodo que no existe es un error, nunca «Todos»."""

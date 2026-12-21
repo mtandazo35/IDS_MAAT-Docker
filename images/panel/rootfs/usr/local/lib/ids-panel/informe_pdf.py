@@ -131,7 +131,7 @@ def generar(datos, comprimir=True):
                        _E["titulo"]))
     h.append(Spacer(1, 3))
     h.append(Paragraph(
-        "<b>Nodo:</b> %s &nbsp;·&nbsp; <b>Período:</b> %s a %s (%d día%s)<br/>"
+        "<b>Punto:</b> %s &nbsp;·&nbsp; <b>Período:</b> %s a %s (%d día%s)<br/>"
         "<b>Generado:</b> %s%s" % (
             _x(datos.get("nodo", "")), fecha(datos.get("desde"), zona=z), fecha(datos.get("hasta"), zona=z),
             datos.get("dias", 0), "" if datos.get("dias") == 1 else "s",
@@ -175,7 +175,7 @@ def generar(datos, comprimir=True):
                           a.get("nodo", ""), cayo, fecha(a.get("hasta"), zona=z),
                           "{:,}".format(a["alertas"]).replace(",", "."), a.get("dias", 0),
                           a.get("repetido") or "-"])
-        bloque.append(_tabla(["Abonado", "Cliente", "Nodo", "Cayó en la categoría", "Última vez",
+        bloque.append(_tabla(["Abonado", "Cliente", "Punto", "Cayó en la categoría", "Última vez",
                               "Alertas", "Días", "Lo más repetido"], filas,
                              [ancho * w for w in (.12, .16, .10, .15, .13, .10, .06, .18)]))
         h.append(KeepTogether(bloque[:3]))

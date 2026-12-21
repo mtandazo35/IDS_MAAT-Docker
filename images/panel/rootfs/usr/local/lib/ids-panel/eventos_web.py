@@ -1457,7 +1457,7 @@ def _pagina(consulta, nodo):
     if filas:
         tabla = ("<div class='card'><table><thead><tr><th>Fecha</th>%s<th>Tipo</th><th>Evento</th>"
                  "<th>Origen</th><th>Destino</th><th>Proto</th><th></th></tr></thead><tbody>%s</tbody>"
-                 "</table></div>" % ("<th>Nodo</th>" if todos else "", "".join(filas)))
+                 "</table></div>" % ("<th>Punto</th>" if todos else "", "".join(filas)))
     elif res["parcial"]:
         tabla = ("<div class='banner'>No hay coincidencias en lo que se llegó a revisar, pero la búsqueda "
                  "es parcial: puede haber eventos en lo que no se revisó.</div>")
