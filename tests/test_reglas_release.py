@@ -18,7 +18,9 @@ import _ayuda_suricata as A  # noqa: E402
 R = A.cargar("ids-reglas")
 TS = "20261010T081500Z"
 AHORA = 1760090000.0
-HOSTS = b"127.0.0.1 malo.example.com\n127.0.0.1 otro.example.net\n127.0.0.1 192.0.2.1\n"
+# lo que sirven las fuentes de feeds.json: listas de dominios, uno por línea (desde 2026-12-21 ya no
+# hay fuentes «hosts»: las de abuse.ch se retiraron); la IP suelta no es un dominio y se descarta
+HOSTS = b"# lista\nmalo.example.com\notro.example.net\n192.0.2.1\n"
 CLAVES_MANIFEST = {"v", "ts", "suricata_version", "imagen", "fuentes", "reglas", "dominios"}
 
 

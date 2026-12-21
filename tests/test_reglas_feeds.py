@@ -169,6 +169,16 @@ class FeedsJson(unittest.TestCase):
             self.assertTrue(f["url"].startswith("https://"))
             self.assertTrue(f.get("licencia"), f["nombre"])
 
+    def test_sin_las_descargas_retiradas_de_abuse_ch(self):
+        """Corrección de defecto (2026-12-21): urlhaus.abuse.ch y threatfox.abuse.ch/downloads/hostfile
+        responden 410 Gone desde 2026-10 y esas dos fuentes llegaban vacías. La imagen no tiene la
+        Auth-Key (la guarda el panel, cifrada), así que van fuentes sin clave; la más concreta primero,
+        para que el tope de max_dominios no la deje fuera."""
+        c = R.cargar_feeds_json(str(A.SHARE / "feeds.json"))
+        urls = [f["url"] for f in c["fuentes"]]
+        self.assertFalse([u for u in urls if "abuse.ch/downloads" in u], urls)
+        self.assertEqual([f["nombre"] for f in c["fuentes"]], ["urlhaus-filter", "hagezi-tif-mini"])
+
     def test_rechaza_esquemas_malos(self):
         tmp = tempfile.mkdtemp()
         try:
