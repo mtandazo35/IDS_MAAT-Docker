@@ -18,8 +18,8 @@ CATALOGO = (
     ("resumen", "Resumen", (
         ("resumen.ver", "En vivo, Top y Detalle", False),
         ("resumen.historico", "Histórico", False),
-        ("resumen.conducta", "Conducta de abonados (y su CSV)", False),
-        ("resumen.conducta_generar", "Generar el reporte de Conducta ahora", False),
+        ("resumen.conducta", "Reporte de conducta (y su CSV)", False),
+        ("resumen.conducta_generar", "Generar el reporte ahora", False),
         ("resumen.informe", "Informe PDF", False),
         ("resumen.eventos", "Eventos", False),
         ("resumen.todos", "Vista «Todos» (acumulado de los puntos que ve)", False),
@@ -33,7 +33,7 @@ CATALOGO = (
         ("cuarentena.destinos", "Bloquear destinos", False),
         ("cuarentena.confianza", "Destinos de confianza (lista global)", True),
     )),
-    ("reputacion", "Reputación", (
+    ("reputacion", "Consultar IP", (
         ("reputacion.ver", "Ver las IPs públicas y su estado", False),
         ("reputacion.consultar", "Consultar AbuseIPDB", False),
         ("reputacion.denunciar", "Denunciar a AbuseIPDB", True),

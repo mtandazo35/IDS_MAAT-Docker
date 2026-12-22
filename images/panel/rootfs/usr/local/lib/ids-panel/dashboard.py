@@ -900,7 +900,7 @@ def top_page():
     body = (f"<!doctype html><html lang=es><head><meta charset=utf-8>"
             f"<link rel=icon type=image/png href=/favicon.ico>"
             f"<meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<meta http-equiv=refresh content=60><title>Suricata</title>{css}</head><body>"
+            f"<meta http-equiv=refresh content=60><title>IDS MAAT</title>{css}</head><body>"
             + nav("/top") +
             f"<main><h1>Top 5 IPs origen que más peticionan</h1>"
             f"<p class='subx'>Quién ataca más, hacia qué IP destino, desde qué puerto origen y hacia qué puerto destino. "
@@ -12098,7 +12098,7 @@ def nav(active=""):
             continue   # sin el permiso de esa pagina
         cls = "tab on" if h == active else "tab"
         parts.append(f'<a href="{h}" class="{cls}">{t}</a>')
-    brand = '<span class="brand"><img class="applogo" src="/logo.png" alt="Suricata">Estadísticas Suricata</span>'
+    brand = '<span class="brand"><img class="applogo" src="/logo.png" alt="IDS MAAT">IDS MAAT</span>'
     selector = _selector_nodo(active)
     # «Actualizacion disponible» (solo admin): aviso dentro del menu del usuario, como en una app
     _upd_aviso, _upd_ventana = _actualizacion_nav() if puede_ctx("ajustes.actualizar") else ("", "")
@@ -14494,7 +14494,7 @@ def perfil_page(msg="", ok=False, edit_user=None):
              "var mo=document.getElementById('m-'+la),sc=mo&&mo.querySelector('.aptscroll');"
              "if(sc&&sv)sc.scrollTop=parseInt(sv,10)||0;})();</script>")
     return ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'><title>Suricata</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'><title>IDS MAAT</title>"
             f"<style>{css}</style>" + hubcss + "</head><body>"
             + nav("/ajustes") +
             "<main><h1>Ajustes</h1>"
@@ -14619,7 +14619,7 @@ def exclusiones_page(msg="", ok=False, edit_idx=None, edit=None):
         "otro nodo.</div>"
         "<div style='margin-top:10px'><button type=submit class=primary>Guardar</button></div></form></div>")
     body = f"""<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>
-<meta name=viewport content='width=device-width,initial-scale=1'><title>Suricata</title>
+<meta name=viewport content='width=device-width,initial-scale=1'><title>IDS MAAT</title>
 <style>{BASE_CSS}
 main{{max-width:1360px;padding:20px 28px 40px}}.sub{{margin:0 0 18px}}h2{{font-size:15px;margin:24px 0 10px}}
 .excual{{padding:12px 16px;margin:0 0 18px;font-size:13px;color:#33322f;line-height:1.5}}
@@ -14772,7 +14772,7 @@ FAVICON_BYTES = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAA
 def login_page(msg=""):
     err = f'<div class="err">{html.escape(msg)}</div>' if msg else ""
     return f"""<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>
-<meta name=viewport content='width=device-width,initial-scale=1'><title>Entrar - Suricata IDS</title>
+<meta name=viewport content='width=device-width,initial-scale=1'><title>Entrar - IDS MAAT</title>
 <style>
 *{{box-sizing:border-box}}
 body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;
@@ -14803,7 +14803,7 @@ font-size:13px;margin-bottom:8px}}
 padding:9px 12px;font-size:12.5px;line-height:1.4;margin-bottom:10px}}
 </style></head><body>
 <div class="wrap">
-<img class="logo" src="/logo.png" alt="Suricata">
+<img class="logo" src="/logo.png" alt="IDS MAAT">
 <div class="box">
 <div class="sub">Panel de detección de ataques</div>
 <div class="sincifrar" id="sincifrar"><b>Conexión sin cifrar (HTTP).</b> La clave viaja en claro por la red.
@@ -16848,7 +16848,7 @@ líneas)</td></tr>
         "article img{max-width:100%;height:auto}}")
     body = ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>" + refresh_meta +
-            "<title>Suricata</title><style>" + wcss + "</style></head><body>"
+            "<title>IDS MAAT</title><style>" + wcss + "</style></head><body>"
             + ("" if embed else nav("/documentacion")) +
             "<div class=wiki>"
             "<aside class=toc><div class=toch>Documentación</div><nav>" + toc + "</nav></aside>"
@@ -17005,7 +17005,7 @@ def registro_page(embed=False, tipo=""):
               "window.lprev=function(){page--;render();};window.lnext=function(){page++;render();};"
               "if(rows.length)render();})();</script>")
     return ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'><title>Suricata</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'><title>IDS MAAT</title>"
             f"<style>{css}</style></head><body>" + ("" if embed else nav("/ajustes")) +
             "<main><h1>Registro</h1>"
             "<p class=sub2>Todo en un sitio: <b>quién intentó entrar</b> al panel (también los intentos "
@@ -17587,7 +17587,7 @@ def reputacion_page(res=None, texto="", msg="", ok=False, es_admin=False, volver
         ".pedit .padd{display:inline-flex;gap:6px;align-items:center}"
         ".previs{font-size:11px;font-weight:600;color:#2a5fa0}")
     return ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'><title>Suricata</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'><title>IDS MAAT</title>"
             f"<style>{css}</style></head><body>" + nav("/reputacion") +
             "<main><div class=cab><h1 style='margin:0'>Reputación de IPs</h1>"
             # El buscador vive en la cabecera. Antes era una seccion entera con su titulo,
@@ -19065,7 +19065,7 @@ def _cd_doc(cuerpo):
     return ("<!doctype html><html lang=es><head><meta charset=utf-8>"
             "<link rel=icon type=image/png href=/favicon.ico>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>Suricata</title><style>" + BASE_CSS + "</style>" + _CD_CSS
+            "<title>IDS MAAT</title><style>" + BASE_CSS + "</style>" + _CD_CSS
             + "</head><body>" + nav("/conducta") + "<main>" + cuerpo + "</main>"
             + _CD_JS + "</body></html>")
 
@@ -19690,7 +19690,7 @@ def historico_page(dias_n=7):
 
     body = ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>Suricata</title><style>" + BASE_CSS +
+            "<title>IDS MAAT</title><style>" + BASE_CSS +
             "main{max-width:1360px;padding:20px 28px}"
             # rejilla y no flex: con flex, seis cuadros de contenido desigual salian de
             # anchos distintos y las etiquetas a alturas distintas. auto-fit los reparte
@@ -19874,7 +19874,7 @@ def _ficha_elegir_nodo(ip, claves, embed=False):
     cuerpo = ("<p class=sub2>La IP <b>" + esc(ip) + "</b> está en " + str(len(claves))
               + " nodos y en cada uno es un abonado distinto. Elige cuál quieres ver:</p><ul>" + filas + "</ul>")
     return ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'><title>Suricata</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'><title>IDS MAAT</title>"
             "<style>" + BASE_CSS + "</style></head><body>" + ("" if embed else nav("/cuarentena"))
             + "<main><h1>Ficha de evidencia</h1>" + cuerpo + "</main></body></html>")
 
@@ -20220,7 +20220,7 @@ def ficha_page(ip, embed=False):
            ".ficha td{overflow-x:auto}"
            "}")
     return ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'><title>Suricata</title>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'><title>IDS MAAT</title>"
             f"<style>{css}</style></head><body>" + ("" if embed else nav("/cuarentena")) +
             "<main><h1>Ficha de evidencia</h1>" + cuerpo + "</main></body></html>")
 
@@ -20807,7 +20807,7 @@ def cuarentena_page(msg="", es_admin=False):
            "</style>")
     body = ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
             "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>Suricata</title>" + css + "</head><body><main>"
+            "<title>IDS MAAT</title>" + css + "</head><body><main>"
             "<h1>Cuarentena y control de CPEs</h1>"
             f"<p class='sub'>Ventana {vmin} min · lista de hace {edad}. Dos categorías: <b>infectados</b> (malware/CnC) "
             "y <b>DNS sospechoso</b> (consultan dominios de botnet), cada una a su address-list del MikroTik.</p>"
@@ -21760,7 +21760,7 @@ class H(BaseHTTPRequestHandler):
                            "está generando en segundo plano; aparecerá aquí en unos minutos.</p></main>")
             page = ("<!doctype html><html lang=es><head><meta charset=utf-8><link rel=icon type=image/png href=/favicon.ico>"
                     "<meta name=viewport content='width=device-width,initial-scale=1'>"
-                    "<title>Suricata</title>"
+                    "<title>IDS MAAT</title>"
                     f"{_PAGEH_CSS}{head_css}"
                     "<style>main{max-width:1360px;margin:0 auto;padding-top:8px}"
                     # al cambiar un bloque sin recargar, las barras no vuelven a crecer desde cero
@@ -21809,7 +21809,7 @@ class H(BaseHTTPRequestHandler):
                     # el filtro de busqueda persiste en sessionStorage, no se pierde al recargar
                     f"<meta http-equiv=refresh content=120>"
                     # el CSS del reporte trae main a 1200px; el panel usa 1360 (como "/" y el menu)
-                    f"<title>Suricata</title>{head_css}"
+                    f"<title>IDS MAAT</title>{head_css}"
                     "<style>main{max-width:1360px;margin:0 auto}</style>"
                     f"</head><body>{nav('/detalle')}"
                     f"<main>{detalle}</main></body></html>")

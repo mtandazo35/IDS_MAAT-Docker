@@ -124,10 +124,10 @@ certificado») y el router no tiene ninguno (abajo, 2026-10-20).
 ```
 
 El script no lleva reglas de firewall, ni rutas, ni el usuario de la API: crea la VPN (con la CA
-del VPS) y nada más (desde 2026-10-16). El firewall y las rutas del router los gestiona el operador
+del VPS) y nada más (desde 2026-10-16). El firewall y las rutas del router los gestiona el técnico del ISP
 (§1.5).
 
-- **El usuario de la API lo crea el operador**, a mano, si quiere que el panel hable con el router
+- **El usuario de la API lo crea el técnico del ISP**, a mano, si quiere que el panel hable con el router
   por la API: un usuario exclusivo que solo pueda entrar desde el sensor del punto (`100.64.N.1`,
   por el túnel). Igual en v6 y en v7:
 
@@ -136,7 +136,7 @@ del VPS) y nada más (desde 2026-10-16). El firewall y las rutas del router los 
   /user add name=ids-api group=ids-api address=100.64.3.1/32 password=<CLAVE-API>
   ```
 
-  La clave la elige el operador y se pone en la ficha del punto (apartado API), que la guarda
+  La clave la elige el técnico del ISP y se pone en la ficha del punto (apartado API), que la guarda
   cifrada.
 
 - **El cifrado del bloque v7 sale de la versión del punto.** RouterOS 7 no negocia el cifrado de
@@ -201,16 +201,16 @@ con la clave VPN y haría de «sensor» para el router.
 
 - **`/ip service api-ssl` no se toca** (ni la lista `address=` ni el certificado, §1.1). Si la
   lista ya tiene direcciones y no incluye `100.64.3.1`, el paso API del asistente lo detecta y
-  muestra el comando para **añadirla** conservando las demás. Lo aplica el operador.
+  muestra el comando para **añadirla** conservando las demás. Lo aplica el técnico del ISP.
 - **El script no toca el firewall ni las rutas del router** (decisión del dueño). Lo que entra
-  por `ids-vpn` y adónde llega lo decide el firewall del operador: sin reglas propias del IDS, desde
+  por `ids-vpn` y adónde llega lo decide el firewall del técnico del ISP: sin reglas propias del IDS, desde
   el túnel se alcanza lo que ese firewall permita. Para que el panel hable con el router, el `input`
   del router tiene que dejar pasar la API-SSL desde el sensor (`100.64.3.1` → `8729` por
-  `ids-vpn`); si la cadena `input` acaba en `drop`, el operador añade ese `accept` en su firewall.
+  `ids-vpn`); si la cadena `input` acaba en `drop`, el técnico del ISP añade ese `accept` en su firewall.
   Del lado del sensor no cambia nada: su netns solo deja salir el espejo TZSP, la API y la respuesta
   al ping del MikroTik ([RED-Y-FIREWALL.md](RED-Y-FIREWALL.md) §8).
 - **Sin ruta blackhole.** Si el túnel cae, el espejo hacia `100.64.3.1` sigue la ruta por defecto
-  del router ([RED-Y-FIREWALL.md](RED-Y-FIREWALL.md) §3.1); el operador decide si pone su propia
+  del router ([RED-Y-FIREWALL.md](RED-Y-FIREWALL.md) §3.1); el técnico del ISP decide si pone su propia
   ruta o regla para evitarlo.
 - **Comprobar el túnel desde el router:** `/ping 100.64.3.1` (el sensor es `100.64.N.1`, con N el
   número del punto) o `/interface ovpn-client monitor ids-vpn`. El sensor contesta al ping solo si
@@ -225,7 +225,7 @@ con la clave VPN y haría de «sensor» para el router.
 
   Las dos líneas buscan el comentario **exacto** del alta: no tocan el espejo
   (`IDS ids-maat:p003:espejo`) ni las cuarentenas. Antes de quitarlas, si la cadena `input` del
-  router acaba en `drop`, el operador deja puesto su propio `accept` de la API desde el sensor (el
+  router acaba en `drop`, el técnico del ISP deja puesto su propio `accept` de la API desde el sensor (el
   del bloque viejo se va con el `remove`). Si ese script dejó además el certificado `ids-promax`
   asignado a `api-ssl`, lo que se revisa está en §1.1.
 - **El ping necesita también el sensor nuevo.** En un punto creado antes de este cambio, la regla
@@ -254,10 +254,10 @@ pendiente), empezando por uno y comprobando que vuelve a `activo` → los router
 
 ## 2. Espejo
 
-> **Desde 2026-10-16 el espejo lo monta el operador a mano en el MikroTik** (decisión del dueño: «yo uso
+> **Desde 2026-10-16 el espejo lo monta el técnico del ISP a mano en el MikroTik** (decisión del dueño: «yo uso
 > esas reglas para enviar los datos»). La ficha del punto ya no tiene la sección Espejo (ni «Ver el plan»,
 > «Aplicar», «Pausar», «Retirar»). Las reglas que se usan son dos `mangle` `sniff-tzsp` en `forward` sobre
-> la address-list del operador, p. ej.:
+> la address-list del técnico del ISP, p. ej.:
 >
 > ```
 > /ip firewall mangle
@@ -305,7 +305,7 @@ que deciden qué conexiones se aceleran y nunca qué tráfico pasa:
 
 - Por qué no amplía nada: un paquete que no se acelera sigue recorriendo el filtro entero, así que con
   el espejo se evalúan **las mismas reglas o más** que antes, nunca menos. El veredicto de cada paquete
-  lo siguen dando las reglas del operador.
+  lo siguen dando las reglas del técnico del ISP.
 - Si la regla fasttrack ya usa `src-address-list` o `dst-address-list`, el panel **no la modifica**: lo
   muestra en la vista previa y pide resolverlo a mano. Si hay varias reglas fasttrack, se tratan todas
   igual. Sin regla fasttrack, solo van la address-list y los dos mangle.
@@ -331,10 +331,10 @@ que deciden qué conexiones se aceleran y nunca qué tráfico pasa:
 **Qué quita el panel en una baja con API, y qué no.** Antes de encolar la baja, el panel limpia el
 router por la API: saca de las address-lists las IPs que puso él (cuarentenas, destinos
 bloqueados) y **retira el espejo** (address-list `ids-vigilados`, los dos mangle, los fasttrack de
-los vigilados, y devuelve la regla fasttrack del operador a sus valores originales; con el respaldo
+los vigilados, y devuelve la regla fasttrack del técnico del ISP a sus valores originales; con el respaldo
 previo de §2). **Nada más.** Lo del alta se queda en el router porque es el camino por el que el
 panel habla con él: la interfaz `ids-vpn` y la CA del VPS con su fichero, el usuario y el grupo
-`ids-api` si el operador los creó (§1.2) y, en un router dado de alta con el script anterior, la
+`ids-api` si el técnico del ISP los creó (§1.2) y, en un router dado de alta con el script anterior, la
 ruta blackhole y el bloque de aislamiento de `ids-vpn` en `filter`.
 Eso se quita a mano, después de la baja, con el bloque de **terminar una baja con API** de abajo
 (todo menos el espejo, que ya no está). La API-SSL del router no se toca: el script actual no

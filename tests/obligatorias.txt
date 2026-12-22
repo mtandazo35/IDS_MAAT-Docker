@@ -63,3 +63,4 @@ test_panel_errores_es.ReglasJs.*        linux   # QA U-08: reglas MikroTik con s
 test_panel_login_sin_cifrar.*           linux   # escaneo F2/F3: la entrada avisa del HTTP plano (JS real con node)
 test_conducta_csv_formulas.*            todas   # escaneo F7: el CSV de conducta no deja colar fórmulas
 test_panel_directo_huella.*             todas   # escaneo F1: punto directo sin huella confirmada, sin clave
+test_panel_terminologia.*               todas   # QA U-11: «IDS MAAT» y permisos con el nombre de su pestaña
