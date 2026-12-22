@@ -210,7 +210,9 @@ socat UNIX-LISTEN:/run/ids/api-claro.sock,fork,unlink-early,mode=660,max-childre
   - Va siempre al 8728, aunque `API_PUERTO` sea otro, y la tabla del netns abre ese puerto además
     del de la API, solo hacia el MikroTik (§8).
   - Por aquí no hay TLS: el relé solo copia bytes, pero lo que pasa por él, el `/login` con la clave
-    de `ids-api` incluido, va en claro dentro del túnel (en un punto directo, por la LAN).
+    de `ids-api` incluido, va en claro dentro del túnel. En un punto directo iría por la LAN, así que
+    allí el panel no lo usa nunca (escaneo F1): el certificado se pone a mano y la clave solo sale por la
+    API-SSL hacia la huella confirmada.
   - Si el router tiene la API normal apagada (`/ip service api`) o en otro puerto, el socket acepta
     pero la conexión se corta: al momento si el router la rechaza, o a los 5 s (`connect-timeout`)
     si su firewall la descarta.

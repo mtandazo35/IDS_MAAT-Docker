@@ -62,7 +62,14 @@ certificado») y el router no tiene ninguno (abajo, 2026-10-20).
   MikroTik verifica el certificado del servidor con la CA del VPS (§1.4), y sale del netns del
   sensor, que hacia el router solo deja salir la API y la respuesta al ping
   ([RED-Y-FIREWALL.md](RED-Y-FIREWALL.md) §8).
-- **Fijar el certificado (opcional).** Si el router presenta un certificado, la ficha del punto (API)
+- **Punto directo: certificado y huella obligatorios** (escaneo F1, 2026-12-22). Sin túnel, nada
+  protege la clave en la LAN, así que el panel **no hace `/login`** en un punto directo hasta que su
+  certificado tenga la huella confirmada en la ficha (API): con la API-SSL lee la huella que presenta el
+  router y para ahí, y por la API sin SSL (8728) no la manda nunca (tampoco para crear el certificado:
+  en un directo las órdenes del certificado se pegan a mano en el router). «Probar la conexión» lo dice
+  y da las órdenes; después se compara la huella con la del router y se confirma. Los puntos por VPN no
+  cambian.
+- **Fijar el certificado (opcional en los puntos por VPN).** Si el router presenta un certificado, la ficha del punto (API)
   enseña su huella SHA-256 en bloques. Se compara con la del router (`/ip service print detail
   where name=api-ssl` dice qué certificado usa la API-SSL, y `/certificate print detail
   where name=<certificado>` da su `fingerprint`) y se pulsa «La huella coincide: confirmar» (el

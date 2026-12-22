@@ -62,3 +62,4 @@ test_panel_errores_es.ErroresEs.*       todas   # QA U-07: errores en español; 
 test_panel_errores_es.ReglasJs.*        linux   # QA U-08: reglas MikroTik con sesión caducada, 403 o red caída
 test_panel_login_sin_cifrar.*           linux   # escaneo F2/F3: la entrada avisa del HTTP plano (JS real con node)
 test_conducta_csv_formulas.*            todas   # escaneo F7: el CSV de conducta no deja colar fórmulas
+test_panel_directo_huella.*             todas   # escaneo F1: punto directo sin huella confirmada, sin clave

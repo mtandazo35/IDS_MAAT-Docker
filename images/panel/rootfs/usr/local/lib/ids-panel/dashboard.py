@@ -1526,6 +1526,22 @@ class HuellaNoConfirmada(RuntimeError):
 
     def __init__(self, pid, motivo, presentada, esperada=""):
         self.pid, self.motivo, self.presentada, self.esperada = pid, motivo, presentada, esperada
+        if motivo == "sin_directo":
+            # escaneo F1: en un punto directo no hay tunel; sin un certificado confirmado nadie
+            # autentica al router y quien este en medio en esa LAN se llevaria la clave
+            super().__init__(
+                "el punto %s es directo (sin VPN) y su MikroTik no tiene una huella de certificado confirmada: "
+                "la clave de ids-api cruzaría la LAN sin saber quién contesta, así que no se le mandó. Ponle el "
+                "certificado a la API-SSL del router y confirma su huella en Puntos → ficha del punto → API "
+                "(el router presenta %s)" % (pid, ("%s…" % presentada[:16]) if presentada and presentada != SHA256_VACIO
+                                              else "ningún certificado"))
+            return
+        if motivo == "claro_directo":
+            super().__init__(
+                "el punto %s es directo (sin VPN) y está en la API sin SSL: la clave de ids-api viajaría sin "
+                "cifrar por la LAN, así que no se le mandó. Pásalo a la API-SSL (8729) con certificado y "
+                "confirma su huella en Puntos → ficha del punto → API" % pid)
+            return
         txt = ("el MikroTik de %s presenta un certificado API-SSL distinto del confirmado (confirmada "
                "%s…, presenta %s…): puede ser alguien en medio o un certificado cambiado en el router. "
                "No se le mandó la clave de ids-api. Revísalo en el router y, si es correcto, vuelve a "
@@ -1762,6 +1778,10 @@ def _mk_tls_wrap(host, port, timeout, con_certificado=False):
         "el MikroTik cerró la API-SSL sin contestar al saludo TLS" if cerro else "TLS handshake falló",
         pista, len(fallos), " | ".join(fallos)))
 
+def _punto_directo(pid):
+    """El punto va sin VPN (modo «directo» en estado.json): su API se alcanza por la LAN, sin tunel."""
+    return ((nodos.leer_estado().get("puntos") or {}).get(pid) or {}).get("modo") == "directo"
+
 def mk_conectar(d, timeout=6, rele=None):
     """Abre el socket y hace login. Devuelve el socket o lanza excepcion.
 
@@ -1779,7 +1799,12 @@ def mk_conectar(d, timeout=6, rele=None):
     else:
         raise ValueError("relé no admitido para el router %s: solo el de su API normal y sin SSL" % pid)
     port = int(d.get("PORT") or 8729)
+    directo = _punto_directo(pid)
     if str(d.get("TLS", "1")) == "0":
+        if directo:
+            # escaneo F1: sin tunel, la API normal llevaria la clave en claro por la LAN (tambien
+            # la entrada de mk_crear_certificado: en un directo el certificado se pega a mano)
+            raise HuellaNoConfirmada(pid, "claro_directo", "")
         # API normal, sin SSL (el dueno, 2026-10-20: «si no, envia por api normal»): el relé del punto
         # lleva el TCP al puerto de la API del router y aqui se habla en claro, sin certificado ni
         # huella que comprobar. La clave de ids-api viaja sin cifrar por la red del punto.
@@ -1802,6 +1827,12 @@ def mk_conectar(d, timeout=6, rele=None):
             except Exception: pass
             _avisar_huella_distinta(pid, esperada, fp)
             raise HuellaNoConfirmada(pid, "distinta", fp, esperada)
+        if directo and not esperada:
+            # escaneo F1: en un punto directo la clave solo sale hacia el certificado confirmado. La
+            # huella que presenta ya quedo vista (_ver_huella): la ficha ofrece confirmarla
+            try: sock.close()
+            except Exception: pass
+            raise HuellaNoConfirmada(pid, "sin_directo", fp)
     sock.settimeout(timeout)
     # login moderno (6.43+/v7): usuario y clave directos
     _mk_send(sock, ["/login", f"=name={d['USER']}", f"=password={d['PASS']}"])

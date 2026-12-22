@@ -3877,6 +3877,16 @@ def _guia_fallo(msg, info, p):
     if info.get("falta"):
         return ("Escribe el usuario y la clave de la API (los del usuario del MikroTik para el panel, ids-api de "
                 "serie) y vuelve a probar.", [])
+    if "es directo (sin vpn)" in m:
+        # escaneo F1: el panel no manda la clave a un punto directo sin certificado confirmado
+        if "api sin ssl" in m:
+            return ("Este punto es directo (sin VPN): por la API sin SSL la clave cruzaría la LAN en claro. Pásalo a "
+                    "la API-SSL (8729) con «Con certificado», ponle el certificado al router con estas órdenes y "
+                    "confirma su huella abajo.", [x.strip() for x in CMD_CERT_API_SSL.split(";")])
+        return ("Este punto es directo (sin VPN): el panel solo le manda la clave al certificado que confirmes. "
+                "Si el router aún no tiene certificado, pega estas órdenes en su terminal; después compara la huella "
+                "que se ve abajo con la del router y pulsa «La huella coincide: confirmar».",
+                [x.strip() for x in CMD_CERT_API_SSL.split(";")] + [CMD_HUELLA_ROUTER])
     if "distinto del confirmado" in m:
         return ("El router presenta otro certificado que el de la huella fijada y el panel no le mandó la clave: "
                 "compara la huella en el router y, si el cambio es tuyo, vuelve a confirmarla abajo (u olvídala si "
