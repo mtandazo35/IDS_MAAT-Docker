@@ -728,3 +728,31 @@ la lista global de destinos de confianza y denunciar a AbuseIPDB.
   puntos;
 - la baja de un punto lo quita de la lista `puntos` de cada usuario; quien se queda sin ninguno ve
   «Sin puntos asignados» hasta que el admin le asigne otro.
+
+## 7. El IDS alimenta tu DNS
+
+En **Ajustes → Dominios para tu DNS** (apagado de serie; permiso «Dominios para tu DNS», global) el
+panel propone los dominios de malware, C2, botnet o phishing que **una firma de Suricata** vio consultar
+a los abonados, con evidencia (2 abonados distintos, o 3 consultas en la ventana del resumen). Solo lo
+que el técnico del ISP **aprueba** se publica; lo rechazado o retirado no vuelve a proponerse; lo que no
+se ve en 7 días caduca. Lo de URLhaus y ThreatFox no se propone: el DNS ya carga esas listas.
+
+- **La lista:** `GET /dns/ids-dominios.txt?token=<token>`, `text/plain`, un dominio por línea
+  (`plain-list`). Sin sesión y sin pasar por las IPs de confianza, pero solo con el token vigente; un
+  token malo cuenta como intento fallido de la IP (8 en 10 minutos la bloquean). Apagado: 404.
+- **El token** se genera en la tarjeta (se guarda como hash, y cifrado con la clave maestra para
+  enseñarlo). **Regenerar** invalida el anterior.
+- **En el Unbound** (repo `unbound-malware-blocklist`, fase 2), una línea en `sources.conf`:
+
+  ```
+  ids|https://<panel>/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain
+  ```
+
+  La lista blanca del DNS (`00-whitelist`) manda siempre sobre esta zona.
+- **Estado:** `conf/dns-ids.json` (0600). Cada aprobación, rechazo y cambio va a la bitácora.
+- **Ojo con la IP del DNS:** el bloqueo por token malo es el mismo que el de la entrada al panel. Si el
+  DNS sale por la misma IP pública que los administradores (misma NAT), tras **Regenerar** el DNS con el
+  token viejo bloquea esa IP 10 minutos, también para entrar al panel: pon el token nuevo en el DNS
+  enseguida, o que el DNS salga por otra IP.
+- **Revisa antes de aprobar:** algunas firmas de DNS sospechoso marcan también servicios legítimos (DNS
+  dinámico, almacenamiento en la nube). Lo aprobado se bloquea en el DNS de todos los abonados.

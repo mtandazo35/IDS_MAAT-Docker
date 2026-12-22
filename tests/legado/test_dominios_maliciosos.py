@@ -51,8 +51,8 @@ def piezas(nombres, extra=None):
 
 def main():
     td = tempfile.mkdtemp()
-    ns = piezas(("dom_cnt", "dom_src", "dom_por", "dom_res", "MAX_DOM", "MAX_CARD",
-                 "_apuntar_dominio", "esc", "dominios_section"),
+    ns = piezas(("dom_cnt", "dom_src", "dom_por", "dom_res", "dom_org", "dom_sid", "dom_fcnt", "dom_fsrc", "dom_fpor", "SID_FEEDS_DOMINIOS",
+                 "MAX_DOM", "MAX_CARD", "_apuntar_dominio", "esc", "dominios_section"),
                 {"ip_de": lambda k: k.split("|")[-1], "VENTANA_MIN": 360})
     ns["DOMINIOS_FILE"] = os.path.join(td, "dom.json")
     ap = ns["_apuntar_dominio"]
@@ -73,7 +73,7 @@ def main():
 
     # tope de dominios: los nuevos se descartan, los ya vistos siguen sumando
     ns["MAX_DOM"] = 2
-    exec("def _apuntar_dominio(dom, src, dst, por):\n" + "\n".join(
+    exec("def _apuntar_dominio(dom, src, dst, por, sid=\"\"):\n" + "\n".join(
         l for l in ast.get_source_segment(GEN, [n for n in extraer.arbol("HREP").body
                                                  if getattr(n, "name", "") == "_apuntar_dominio"][0]).split("\n")[1:]), ns)
     ns["_apuntar_dominio"]("tercero.example", "r1|10.0.0.1", "", "feed: x")
@@ -89,8 +89,8 @@ def main():
           and '"feed: " + dominio_malo(_dom)' in camino_b, "")
     alerta = GEN[GEN.index("if _es_dns:                            # consulta DNS a dominio malicioso"):]
     alerta = alerta[:alerta.index("# evidencia por alerta")]
-    check("la alerta DNS con rrname apunta con la firma como 'por que'",
-          '_apuntar_dominio(_rr, src, dst, "firma: " + sig[:70])' in alerta, "")
+    check("la alerta DNS con rrname apunta con la firma como 'por que' y su SID",
+          '_apuntar_dominio(_rr, src, dst, "firma: " + sig[:70], g("sid"))' in alerta, "")
 
     # --- la seccion -------------------------------------------------------------------
     h = ns["dominios_section"](n=1, n_ips=1)

@@ -64,3 +64,5 @@ test_panel_login_sin_cifrar.*           linux   # escaneo F2/F3: la entrada avis
 test_conducta_csv_formulas.*            todas   # escaneo F7: el CSV de conducta no deja colar fórmulas
 test_panel_directo_huella.*             todas   # escaneo F1: punto directo sin huella confirmada, sin clave
 test_panel_terminologia.*               todas   # QA U-11: «IDS MAAT» y permisos con el nombre de su pestaña
+test_dns_ids.*                          linux   # DNS desde el IDS: solo firma, evidencia, revisión, caducidad y token
+test_panel_dns_ids.*                    linux   # DNS desde el IDS: ruta con token sin IPs de confianza, bloqueo y Ajustes

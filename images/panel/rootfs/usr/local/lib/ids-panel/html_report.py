@@ -801,13 +801,35 @@ dom_cnt = Counter()                # dominio malicioso -> consultas
 dom_src = defaultdict(Counter)     # dominio -> Counter(CPE) (quien y cuantas veces)
 dom_por = {}                       # dominio -> por que es malo ("feed: urlhaus" | "firma: ...")
 dom_res = defaultdict(Counter)     # dominio -> Counter(resolutor usado)
+dom_org = defaultdict(set)         # dominio -> de donde sale: "feed" | "firma-feed" (sid 9000050) | "firma"
+dom_sid = {}                       # dominio -> SID de la firma que lo vio (la de Suricata gana a la de los feeds)
+dom_fcnt = Counter()               # dominio -> consultas vistas por una firma de Suricata (no feeds)
+dom_fsrc = defaultdict(set)        # dominio -> CPEs que la firma vio (acotado como dom_src)
+dom_fpor = {}                      # dominio -> la primera firma de Suricata que lo vio
 MAX_DOM = 3000                     # tope de dominios distintos (DGA/tunel DNS crecen sin fin)
 
-def _apuntar_dominio(dom, src, dst, por):
+def _apuntar_dominio(dom, src, dst, por, sid=""):
     """Una consulta a un dominio malicioso: la apunta al dominio, al CPE y al resolutor.
-    Acotado: dominios nuevos solo hasta MAX_DOM; CPEs por dominio hasta MAX_CARD."""
+    Acotado: dominios nuevos solo hasta MAX_DOM; CPEs por dominio hasta MAX_CARD.
+    `sid` (solo las alertas) separa lo que vio una firma de Suricata de lo que sale de los feeds:
+    la regla propia de los feeds (SID_FEEDS_DOMINIOS) es un feed aunque llegue como alerta."""
     if not dom or (dom not in dom_cnt and len(dom_cnt) >= MAX_DOM):
         return
+    sid = str(sid or "")
+    if not sid:
+        dom_org[dom].add("feed")
+    elif sid == SID_FEEDS_DOMINIOS:
+        dom_org[dom].add("firma-feed")
+        dom_sid.setdefault(dom, sid)
+    else:
+        dom_org[dom].add("firma")
+        if dom_sid.get(dom) in (None, SID_FEEDS_DOMINIOS):
+            dom_sid[dom] = sid
+        dom_fcnt[dom] += 1
+        if src and (src in dom_fsrc[dom] or len(dom_fsrc[dom]) < MAX_CARD):
+            dom_fsrc[dom].add(src)
+        if por:
+            dom_fpor.setdefault(dom, por[:90])
     dom_cnt[dom] += 1
     if src and (src in dom_src[dom] or len(dom_src[dom]) < MAX_CARD):
         dom_src[dom][src] += 1
@@ -1044,7 +1066,7 @@ for _pid, p in files:
                     elif len(dns_sids[src]) < MAX_CARD:
                         dns_sids[src].add("dom:" + _rr[:80])
                     if _rr:
-                        _apuntar_dominio(_rr, src, dst, "firma: " + sig[:70])
+                        _apuntar_dominio(_rr, src, dst, "firma: " + sig[:70], g("sid"))
                     if (ts or 0) >= dns_sig_ts.get(src, 0):
                         dns_sig[src] = ("DNS a dominio malo: " + _rr[:60]) if (_feeds and _rr) else sig
                         dns_sig_ts[src] = ts or 0
@@ -2129,7 +2151,14 @@ def dominios_section(n=15, n_ips=4):
         salida = []
         for d, nq in dom_cnt.most_common(200):
             quien = dom_src.get(d, Counter())
+            org = dom_org.get(d, ())
             salida.append({"dominio": d, "por": dom_por.get(d, ""), "consultas": nq,
+                           # el origen mas fuerte: una firma de Suricata gana a la regla de los feeds
+                           "origen": next((o for o in ("firma", "firma-feed", "feed") if o in org), "feed"),
+                           "sid": dom_sid.get(d, ""),
+                           # lo que vio SOLO la firma (el panel de DNS no cuenta lo de los feeds)
+                           "consultas_firma": dom_fcnt.get(d, 0), "cpes_firma": len(dom_fsrc.get(d, ())),
+                           "por_firma": dom_fpor.get(d, ""),
                            "cpes": len(quien),
                            "ips": [[ip_de(k), c] for k, c in quien.most_common(8)],
                            "resolutores": [r for r, _c in dom_res.get(d, Counter()).most_common(3)]})

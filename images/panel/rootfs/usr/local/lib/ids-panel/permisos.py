@@ -65,6 +65,7 @@ CATALOGO = (
         ("ajustes.feeds", "Feeds e IA", True),
         ("ajustes.telegram", "Telegram", True),
         ("ajustes.dns", "Resolutores DNS", True),
+        ("ajustes.dnsids", "Dominios para tu DNS (aprobar y publicar)", True),
         ("ajustes.exclusiones", "Exclusiones", True),
         ("ajustes.confianza", "IPs de confianza del panel", True),
         ("ajustes.ventana", "Ventana del resumen", True),

@@ -32,7 +32,7 @@ class Catalogo(unittest.TestCase):
         for g, _t, ps in permisos.CATALOGO:
             for p, _e, _gl in ps:
                 self.assertTrue(p.startswith(g + "."), p)
-        self.assertEqual(permisos.activos(permisos.TODOS, "ajustes"), (12, 12))
+        self.assertEqual(permisos.activos(permisos.TODOS, "ajustes"), (13, 13))   # 2026-12-22: + Dominios para tu DNS
         # bloque D: + Telegram; 2026-10-28: + Cortar atacantes
         self.assertEqual(permisos.activos(permisos.PLANTILLAS["lectura"], "puntos"), (0, 12))
         self.assertTrue(all(p.startswith("ajustes.") for p in permisos.GLOBALES if p.startswith("ajustes")))

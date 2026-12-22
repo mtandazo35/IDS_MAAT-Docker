@@ -43,6 +43,27 @@ class SinListaDeDominios(Entorno):
         self.assertEqual(c["10.0.0.5"]["firma"], "DNS a dominio malo: malo.example")
         dom = {d["dominio"]: d["ips"] for d in self.salida("p001", "dominios-malos.json")["dominios"]}
         self.assertEqual(dom["malo.example"], [["10.0.0.5", 3], ["10.0.0.7", 1]])
+        org = {d["dominio"]: (d["origen"], d["sid"]) for d in self.salida("p001", "dominios-malos.json")["dominios"]}
+        self.assertEqual(org["malo.example"], ("firma-feed", "9000050"))   # la regla de los feeds es un feed
+
+    def test_origen_firma_de_suricata(self):
+        """Capacidad nueva (DNS desde el IDS, fase 1): el JSON dice de donde sale cada dominio y con
+        que SID; una firma de Suricata gana a la regla de los feeds para el mismo dominio."""
+        mal = "ET MALWARE DNS Query to Known C2 Domain"
+        self.eventos("p001", "eve.json",
+                     feeds("10.0.0.5", "ambos.example", 2, 100)
+                     + [alerta("10.0.0.5", "192.0.2.53", sig=mal, sid=2030001, dport=53, rrname=r,
+                               cat="Domain Observed Used for C2 Detected", hace_s=30 + i, flow_id=500 + i)
+                        for i, r in enumerate(("c2.example", "c2.example", "ambos.example"))])
+        self.ok("60", "--nodo", "p001")
+        org = {d["dominio"]: (d["origen"], d["sid"]) for d in self.salida("p001", "dominios-malos.json")["dominios"]}
+        self.assertEqual(org["c2.example"], ("firma", "2030001"))
+        self.assertEqual(org["ambos.example"], ("firma", "2030001"))
+        dm = {d["dominio"]: d for d in self.salida("p001", "dominios-malos.json")["dominios"]}
+        # solo lo de la firma: ambos.example tuvo 2 consultas por la regla de los feeds y 1 por la firma
+        self.assertEqual((dm["ambos.example"]["consultas"], dm["ambos.example"]["consultas_firma"]), (3, 1))
+        self.assertEqual(dm["c2.example"]["consultas_firma"], 2)
+        self.assertTrue(dm["ambos.example"]["por_firma"].startswith("firma: ET MALWARE"))
 
 
 class ConListaDeDominios(Entorno):
@@ -64,6 +85,9 @@ class ConListaDeDominios(Entorno):
         dom = {d["dominio"]: d["ips"] for d in self.salida("p001", "dominios-malos.json")["dominios"]}
         self.assertEqual(dom["malo.example"], [["10.0.0.5", 3]])
         self.assertEqual(dom["otro.example"], [["10.0.0.6", 3]])
+        org = {d["dominio"]: (d["origen"], d["sid"]) for d in self.salida("p001", "dominios-malos.json")["dominios"]}
+        self.assertEqual(org["malo.example"], ("feed", ""))            # Camino B: el feed del panel
+        self.assertEqual(org["otro.example"], ("firma-feed", "9000050"))
 
 
 if __name__ == "__main__":
