@@ -1154,6 +1154,10 @@ ip_publica() {   # IP de origen de la ruta por defecto (sin enviar nada); vacío
   ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true
 }
 
+sin_proxy_https() {   # sin un proxy de --proxy (el que pone el HTTPS), el panel solo se ve en HTTP plano
+  [ -z "$PROXY" ] || [ "$PROXY" = "$ABIERTO" ]
+}
+
 resumen_texto() {   # resumen_texto <clave tal como se muestra>
   local ip nota=""
   ip=$(ip_publica)
@@ -1205,6 +1209,13 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
   else
     echo "  proxy de confianza ninguno   (el panel no hace caso de ninguna cabecera X-Forwarded-*)"
   fi
+  # F2/F3 del escaneo: el panel solo habla HTTP; el HTTPS lo pone un proxy de fuera. No se cierra
+  # nada (el acceso lo decide el cliente): se dice claro para que lo decida sabiendo
+  if sin_proxy_https; then
+    echo "  cifrado           NINGUNO: HTTP plano (la clave y la sesión viajan en claro por la red)"
+  else
+    echo "  cifrado           HTTPS por el proxy de --proxy; quien entre directo o por túnel, HTTP"
+  fi
   echo "  usuario           $USUARIO_PANEL"
   if [ "$PANEL_ESTADO" = nuevo ]; then
     echo "  clave             $1"
@@ -1217,6 +1228,12 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
     echo
     echo "AVISO: acceso ABIERTO ($([ "$GESTION_ABIERTA" = 1 ] && echo 'SSH')$([ "$GESTION_ABIERTA$PROXY_ABIERTO" = 11 ] && echo ' y ')$([ "$PROXY_ABIERTO" = 1 ] && echo 'panel') desde cualquier IP; fail2ban activo). Para cerrarlo:"
     echo "  bash /root/ids-maat-install.sh --gestion <redes de gestión> --panel <redes que abren el panel>"
+  fi
+  if sin_proxy_https; then
+    echo
+    echo "AVISO: el panel va SIN CIFRAR (HTTP). Para HTTPS, pon delante un proxy inverso con su certificado"
+    echo "  (NPM, Caddy…) que reenvíe a http://$NOMBRE:$PUERTO_PANEL y vuelve a ejecutar el instalador con"
+    echo "  --proxy <IP del proxy>; o entra solo por un túnel SSH. Ejemplo: docs/OPERACION.md, sección 4.2"
   fi
   echo
   echo "Siguiente paso:  entra al panel, o desde SSH: ids-orq punto crear --nombre norte --redes 10.0.0.0/24"

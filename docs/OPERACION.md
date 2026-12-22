@@ -514,6 +514,32 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
   (`/srv/ids/core/compose.yml`). `ids-orq panel aplicar` lo vuelve a generar y levantar;
   `docker logs ids-core-panel` (o `journalctl CONTAINER_TAG=ids-panel`) muestra su registro.
 
+### 4.2 HTTPS con un proxy inverso
+
+El panel solo habla HTTP: sin un proxy delante, la clave y la cookie de sesión viajan **en claro**
+por la red. Por eso el resumen del instalador dice «cifrado NINGUNO» y la pantalla de entrada avisa
+«Conexión sin cifrar» cuando se abre por `http://` desde fuera (por el túnel SSH, `localhost`, no
+avisa). El IDS no cierra nada por su cuenta: el acceso lo decide quien administra el servidor.
+
+Para HTTPS, un proxy inverso con su propio certificado (Let's Encrypt del proxy) reenvía al 5637:
+
+- **Caddy** (pone `X-Forwarded-Proto` y `X-Forwarded-For` solo):
+
+  ```
+  ids.empresa.example {
+      reverse_proxy http://203.0.113.10:5637
+  }
+  ```
+
+- **Nginx Proxy Manager:** *Proxy Host* con dominio `ids.empresa.example`, esquema `http`, destino
+  `203.0.113.10`, puerto `5637`; en *SSL*, certificado de Let's Encrypt y *Force SSL*.
+
+Después se vuelve a ejecutar el instalador con la IP del proxy (y las redes de gestión), por ejemplo
+`bash /root/ids-maat-install.sh --gestion 198.51.100.0/25 --proxy 192.0.2.50`. Con `--proxy` el 5637
+solo se abre desde el proxy, el panel se fía de sus cabeceras `X-Forwarded-*` (la IP real del cliente)
+y la cookie de sesión sale con `Secure`. Las redes de `--panel`, si se dan, siguen entrando directo
+en HTTP.
+
 ## 5. Mantenimiento
 
 | Tarea | Cómo |

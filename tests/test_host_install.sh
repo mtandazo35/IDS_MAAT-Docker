@@ -675,6 +675,9 @@ p_resumen_abierto() {
   grep -qF "AVISO: acceso ABIERTO (SSH y panel desde cualquier IP; fail2ban activo)" "$r" || { cat "$r"; return 7; }
   grep -qF -- "--gestion <redes de gestión> --panel <redes que abren el panel>" "$r" || return 8
   grep -qF "ssh -L" "$r" && return 9                                       # el túnel solo con proxy
+  grep -qx "  cifrado           NINGUNO: HTTP plano (la clave y la sesión viajan en claro por la red)" "$r" || { cat "$r"; return 11; }
+  grep -qF "AVISO: el panel va SIN CIFRAR (HTTP)" "$r" || return 12          # F2/F3: dicho, no cerrado
+  grep -qF -- "--proxy <IP del proxy>; o entra solo por un túnel SSH" "$r" || return 13
   return 0
 }
 
@@ -729,6 +732,7 @@ p_resumen_panel_sin_proxy() {
   grep -qF "proxy de confianza ninguno" "$r" || { cat "$r"; return 3; }
   grep -qF "solo se abre desde las IP de --proxy" "$r" && return 4
   grep -qF "AVISO: acceso ABIERTO" "$r" && return 5
+  grep -qF "AVISO: el panel va SIN CIFRAR (HTTP)" "$r" || { cat "$r"; return 6; }   # --panel sin proxy: HTTP
   return 0
 }
 
@@ -1084,6 +1088,8 @@ p_panel_nuevo_resumen_y_log_enmascarado() {
   local r="$T/resumen"
   grep -qF "URL               http://ids.empresa.example:5637   (o http://203.0.113.10:5637)" "$r" || { cat "$r"; return 6; }
   grep -qF "solo se abre desde las IP de --proxy: 203.0.113.50" "$r" || return 7
+  grep -qF "cifrado           HTTPS por el proxy de --proxy" "$r" || { cat "$r"; return 16; }
+  grep -qF "SIN CIFRAR" "$r" && return 17                                  # con proxy, sin el aviso
   grep -qF "ssh -L 5637:10.210.255.2:5637 root@ids.empresa.example" "$r" || return 8
   grep -qx "  usuario           admin" "$r" || return 9
   grep -qx "  clave             $CLAVE_PRUEBA" "$r" || return 10

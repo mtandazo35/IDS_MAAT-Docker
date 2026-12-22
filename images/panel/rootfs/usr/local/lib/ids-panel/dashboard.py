@@ -14768,11 +14768,23 @@ button:hover{{filter:brightness(1.08)}}
 .err{{background:#fbeaea;color:#c0392b;border:1px solid #f0c9c9;border-radius:9px;padding:9px 12px;
 font-size:13px;margin-bottom:8px}}
 .foot{{color:#b8b7b2;font-size:11px;text-align:center;margin-top:16px}}
+.sincifrar{{display:none;background:#fff6e0;color:#7a5200;border:1px solid #f0d9a0;border-radius:9px;
+padding:9px 12px;font-size:12.5px;line-height:1.4;margin-bottom:10px}}
 </style></head><body>
 <div class="wrap">
 <img class="logo" src="/logo.png" alt="Suricata">
 <div class="box">
 <div class="sub">Panel de detección de ataques</div>
+<div class="sincifrar" id="sincifrar"><b>Conexión sin cifrar (HTTP).</b> La clave viaja en claro por la red.
+Para HTTPS, pon delante un proxy inverso con su certificado (NPM, Caddy) e instala con <code>--proxy</code>,
+o entra por un túnel SSH.</div>
+<script>
+// F2/F3 del escaneo: el panel solo habla HTTP; quien decide el acceso es el cliente, pero lo decide
+// sabiendo. Lo mira el navegador: por un proxy con HTTPS la página llega como https, y por el túnel
+// SSH la dirección es localhost, que no cruza la red
+(function(){{var h=location.hostname;if(location.protocol==='http:'&&h!=='localhost'&&h!=='[::1]'&&h.indexOf('127.')!==0)
+document.getElementById('sincifrar').style.display='block';}})();
+</script>
 <form method=post action="/login">
 {err}
 <label>Usuario</label><input name=usuario autocomplete=username autofocus required>

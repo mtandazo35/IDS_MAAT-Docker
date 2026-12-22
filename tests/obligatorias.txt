@@ -60,3 +60,4 @@ test_f3_lab.*                           linux   # B-02/B-05/B-06: lab-actualizar
 test_f4_nodos_separados.*               todas   # apartado 2: cada nodo ve lo suyo (A-18) y la baja limpia el MikroTik (A-21(5))
 test_panel_errores_es.ErroresEs.*       todas   # QA U-07: errores en español; mensajes del panel tal cual; diagnóstico de la ficha
 test_panel_errores_es.ReglasJs.*        linux   # QA U-08: reglas MikroTik con sesión caducada, 403 o red caída
+test_panel_login_sin_cifrar.*           linux   # escaneo F2/F3: la entrada avisa del HTTP plano (JS real con node)
