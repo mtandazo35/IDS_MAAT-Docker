@@ -318,6 +318,7 @@ def rutas_del_panel():
         "ip_confiable": lambda *a, **k: True, "cargar_confianza": lambda *a, **k: [],
         # el router sale del rid validado (_router_de_pid real), no de router_por_id (§10.1)
         "_router_de_pid": ns["_router_de_pid"],
+        "error_es": ns["error_es"],       # el traductor real (QA U-07): el mensaje que ve el usuario
         "mk_publicas_detectadas": mk,
         "cargar_publicas": lambda: {k: list(v) for k, v in disco["nodos"].items()},
         "origen_publicas": lambda: {k: dict(v) for k, v in disco["origen"].items()},
