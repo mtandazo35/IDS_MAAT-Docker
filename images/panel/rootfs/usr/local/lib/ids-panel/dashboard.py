@@ -18374,9 +18374,16 @@ def cargar_conducta(nodo=None):
 
 def conducta_csv(rep_):
     """CSV con punto y coma: es lo que abre Excel en es-EC sin pedir nada. El BOM es
-    para que no destroce los acentos ni los dominios con caracteres raros."""
+    para que no destroce los acentos ni los dominios con caracteres raros.
+
+    Escaneo F7: las firmas, destinos y dominios salen del trafico, y un abonado puede hacer que
+    un dominio empiece por «=», «+», «-» o «@»: Excel o LibreOffice lo ejecutarian como formula
+    (enlaces, DDE). Esas celdas llevan delante un apostrofo, que la hoja muestra como texto (OWASP
+    «CSV Injection»). Los numeros del panel no pasan por ahi: son enteros sin signo."""
     def q(v):
         v = str(v)
+        if v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            v = "'" + v
         return '"' + v.replace('"', '""') + '"' if any(c in v for c in ';"\n\r') else v
     con_nodo = bool(rep_.get("todos"))       # en «Todos», la columna Nodo distingue las IP repetidas
     out = [("Punto;" if con_nodo else "") +
