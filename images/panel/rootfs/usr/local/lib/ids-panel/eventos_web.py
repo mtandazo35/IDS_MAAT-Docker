@@ -1199,6 +1199,9 @@ _PARAM_SECRETO = re.compile(r"(?i)([?&;](?:pass(?:word|wd)?|pwd|clave|contrase[n
                             r"key|auth|session|sid|access_token)=)[^&#;\s]*")
 _USERINFO = re.compile(r"(?i)^([a-z][a-z0-9+.-]*://)([^/@\s]*)@")
 _CABECERAS_SECRETAS = {"authorization", "proxy-authorization", "cookie", "set-cookie", "x-api-key"}
+# campos que son el secreto entero: la comunidad SNMP y la clave del CONNECT de MQTT (Suricata la
+# escribe en claro en mqtt.connect.password; camaras y sensores IoT de los abonados). El usuario no.
+_CLAVES_SECRETAS = {"community", "password", "passwd", "pass"}
 
 
 def _url_sin_secretos(u):
@@ -1209,7 +1212,7 @@ def _url_sin_secretos(u):
 
 
 def ocultar_credenciales(ev):
-    """Copia del evento con las credenciales tapadas (comunidad SNMP, PASS de FTP, secretos en
+    """Copia del evento con las credenciales tapadas (comunidad SNMP, clave de MQTT, PASS de FTP, secretos en
     URL y cabeceras de autenticación), a cualquier profundidad: una alerta las trae también en su
     sub-objeto snmp/ftp/http. No modifica el original."""
     if isinstance(ev, list):
@@ -1219,7 +1222,7 @@ def ocultar_credenciales(ev):
     out = {}
     for k, v in ev.items():
         kl = str(k).lower()
-        if kl == "community" and isinstance(v, str):
+        if kl in _CLAVES_SECRETAS and isinstance(v, str):
             out[k] = OCULTO
         elif kl in ("url", "uri", "http_refer", "referer", "redirect", "location") and isinstance(v, str):
             out[k] = _url_sin_secretos(v)

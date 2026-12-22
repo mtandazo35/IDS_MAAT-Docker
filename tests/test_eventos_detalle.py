@@ -105,6 +105,31 @@ class Detalle(Base):
         lista = html.unescape(self.ev.pagina(self.q(tipo="todos"), "p002"))
         self.assertNotIn("CLAVE-URL", lista)                # el resumen de la fila HTTP, también
 
+    def test_clave_mqtt_tapada(self):
+        """Corrección de defecto (F11, resto): Suricata escribe la clave del CONNECT de MQTT en claro
+        (mqtt.connect.password) y salía en el detalle y en la lista. Ahora sale tapada; el usuario y
+        el resto del evento siguen a la vista."""
+        ev = {"timestamp": iso(T0 - 1), "event_type": "mqtt", "src_ip": "10.0.0.7", "src_port": 40001,
+              "dest_ip": "192.0.2.30", "dest_port": 1883, "proto": "TCP",
+              "mqtt": {"connect": {"qos": 0, "retain": False, "protocol_string": "MQTT",
+                                   "protocol_version": 4, "client_id": "camara-patio",
+                                   "username": "usuario-mqtt", "password": "CLAVE-MQTT-SECRETA"}}}
+        self.escribir("p002", "eve.json", [linea(ev)], mtime=T0)
+        qs = self.refs("p002", tipo="todos")
+        self.assertEqual(len(qs), 1)
+        det = html.unescape(self.ev.detalle(qs[0], "p002"))
+        lista = html.unescape(self.ev.pagina(self.q(tipo="todos"), "p002"))
+        for out in (det, lista):
+            self.assertNotIn("CLAVE-MQTT-SECRETA", out)
+        self.assertIn(self.ev.OCULTO, det)
+        for queda in ("usuario-mqtt", "camara-patio", "1883"):
+            self.assertIn(queda, det)
+        # otras formas del mismo secreto, a cualquier profundidad; un número no se toca
+        t = self.ev.ocultar_credenciales({"a": {"passwd": "x1", "pass": "x2"}, "b": [{"Password": "x3"}],
+                                          "password": 7})
+        self.assertEqual((t["a"]["passwd"], t["a"]["pass"], t["b"][0]["Password"], t["password"]),
+                         (self.ev.OCULTO, self.ev.OCULTO, self.ev.OCULTO, 7))
+
     def test_ocultar_no_toca_el_original(self):
         """Conservación: tapar es sobre una copia; el evento leído (la evidencia) no cambia."""
         ev = {"snmp": {"community": "x"}, "lista": [{"community": "y"}]}

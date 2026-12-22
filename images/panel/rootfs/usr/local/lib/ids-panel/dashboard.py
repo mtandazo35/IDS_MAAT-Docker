@@ -14948,6 +14948,8 @@ firma y <b>Generar informe PDF</b> (de 1, 3, 7 o 30 días) para mandárselo al c
 <tr><td><b>Eventos</b></td><td>Buscador de los <b>eventos de Suricata</b> del nodo elegido (o de
 todos): por fecha y hora, firma (texto o SID), severidad, IP origen o destino, puerto, protocolo y tipo de
 evento. Salen los más recientes primero, paginados, y cada fila abre el <b>JSON completo</b> del evento.
+Las credenciales que Suricata ve pasar (comunidad SNMP, clave de FTP o de MQTT, claves en una URL y
+cabeceras de autenticación) se enseñan tapadas a todos los roles; el archivo de eventos no se toca.
 En «Todos» lleva la columna <b>Punto</b>. Si una búsqueda llega a su límite de lectura lo dice (parcial,
 hasta donde llegó); nunca lo da por «sin coincidencias».</td></tr>
 <tr><td><b>Exclusiones</b></td><td>Gestiona las IPs/firmas que NO quieres que cuenten (tus DNS,
