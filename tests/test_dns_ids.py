@@ -5,6 +5,7 @@ con revisión (solo se publica lo aprobado) y solo por firma de Suricata (nada d
 Datos de prueba: dominios .example y redes 10.x / RFC 5737.
 """
 import importlib
+import importlib.util
 import json
 import os
 import shutil
@@ -18,11 +19,7 @@ LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 T0 = 1791700000
 CLAVE_MAESTRA = "11" * 32
 
-try:
-    import cryptography  # noqa: F401
-    HAY_CRYPTO = True
-except ImportError:
-    HAY_CRYPTO = False
+HAY_CRYPTO = importlib.util.find_spec("cryptography") is not None
 
 
 def dom(d, origen="firma", sid="2030001", cpes=2, consultas=2, por="firma: ET MALWARE DNS Query to C2"):

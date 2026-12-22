@@ -4,6 +4,7 @@ Tipo: capacidad nueva. Se piden de verdad al servidor del panel (fixture PanelP)
 (2026-12-22): con revisión (solo lo aprobado se publica) y solo por firma de Suricata.
 Datos: dominios .example, redes RFC 5737.
 """
+import importlib.util
 import json
 import os
 import sys
@@ -14,11 +15,7 @@ from urllib.parse import quote
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from fixtures.panel2._dash_p import PanelP  # noqa: E402
 
-try:
-    import cryptography  # noqa: F401
-    HAY_CRYPTO = True
-except ImportError:
-    HAY_CRYPTO = False
+HAY_CRYPTO = importlib.util.find_spec("cryptography") is not None
 
 RUTA = "/dns/ids-dominios.txt"
 
