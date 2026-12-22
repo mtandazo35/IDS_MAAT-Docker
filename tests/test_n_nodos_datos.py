@@ -99,7 +99,7 @@ class Aislamiento(Base):
         self.assertEqual(sorted((f["nodo"], f["ip"], f["alertas"]) for f in rt["filas"]),
                          [("p001", _dash.IP, 3), ("p002", _dash.IP, 3)])
         self.assertEqual(len(ct["filas"]), 2)
-        self.assertTrue(csv.startswith("Nodo;IP;"))
+        self.assertTrue(csv.startswith("Punto;IP;"))
         self.assertEqual(sum(1 for l in csv.splitlines() if _dash.IP in l), 2)
 
     def test_conducta_lee_rotados_y_no_sigue_enlaces(self):

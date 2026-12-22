@@ -71,8 +71,9 @@ def error_es(ex):
     panel. Los fallos de red, certificado y disco salen en espanol; los mensajes propios del
     panel (ValueError, IOError sin errno, avisos ya redactados) pasan tal cual; un fallo de
     programacion (TypeError, KeyError…) sale como error interno y su traza va al registro del
-    contenedor, no a la pantalla."""
-    import errno as _en, ssl as _ssl_m
+    contenedor, no a la pantalla. Sus imports van dentro: las pruebas heredadas la cargan suelta
+    (ast) en un espacio sin los del modulo."""
+    import errno as _en, socket, ssl as _ssl_m, sys, traceback, urllib.error
     if isinstance(ex, _ssl_m.SSLCertVerificationError):
         return "el certificado del equipo no es válido o no coincide"
     if isinstance(ex, _ssl_m.SSLError):

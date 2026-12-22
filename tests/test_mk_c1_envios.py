@@ -193,7 +193,7 @@ class EnvioMasivo(_Base):
         rt.colgar_en = 2                      # la segunda se aplica y el router se queda callado
         n, msg = self.d._enviar_confirmados(self.d.nodos.TODOS, "cuar")
         self.assertEqual(n, 2, msg)           # la primera de p001 y la de p002
-        self.assertIn("norte: 1 enviado(s), 1 con error (timed out", msg)
+        self.assertIn("norte: 1 enviado(s), 1 con error (el equipo no respondió a tiempo", msg)
         self.assertIn("se cortó el envío a este nodo", msg)
         self.assertIn("2 sin enviar", msg)    # la que fallo y la que ya no se intento
         self.assertFalse(self.en_router("p001", IPS1[2]))           # no se siguio con la tercera

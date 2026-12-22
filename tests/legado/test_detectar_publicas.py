@@ -68,7 +68,7 @@ TMP = tempfile.TemporaryDirectory()
 PIEZAS = ("_a_cidr", "_params_accion", "_ifaces_de_ruta", "_redes_de",
           "mk_publicas_detectadas", "publicas_ya_no_detectadas",
           "_REP_AVISOS", "_REP_AVISOS_TTL", "rep_aviso_guardar", "rep_aviso_tomar",
-          "rep_aviso_url", "_router_destino", "_router_de_pid")
+          "rep_aviso_url", "_router_destino", "_router_de_pid", "error_es")
 R1 = {"id": "p001"}     # el router del punto p001 (antes r1)
 
 fallos = 0
