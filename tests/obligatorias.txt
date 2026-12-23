@@ -71,3 +71,4 @@ test_imagen_web.*                       linux   # imagen web, rutas y validació
 test_orq_dns.*                          linux   # DNS por punto y órdenes del orquestador
 test_orq_web.*                          linux   # compose y órdenes de la web
 test_api_v1.*                           linux   # API pública de la fase 1
+test_api_lectura.*                      linux   # API de lectura

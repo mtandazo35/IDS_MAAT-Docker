@@ -1,0 +1,243 @@
+"""Pruebas de las rutas de lectura con dependencias controladas."""
+
+import glob
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import timezone
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+LIB = os.path.join(os.path.dirname(os.path.dirname(__file__)), "images", "panel", "rootfs",
+                   "usr", "local", "lib", "ids-panel")
+if LIB not in sys.path:
+    sys.path.insert(0, LIB)
+
+import api_lectura
+from api_v1 import ErrorApi
+from test_hrep_nodos import Entorno, alerta
+from test_eventos_busqueda import Base as EntornoEventos, T0, alerta as alerta_evento
+from fixtures.panel2._dash_p import PanelP
+
+
+class Lectura(unittest.TestCase):
+    @staticmethod
+    def pet(d, query=None, cuerpo=None):
+        valores = query or {}
+        return SimpleNamespace(d=d, query=valores, cuerpo=cuerpo or {}, nodo="p001",
+                               q=lambda nombre, defecto=None: valores.get(nombre, [defecto])[0])
+
+    def test_ventana_valida_y_delega(self):
+        d = SimpleNamespace(VENTANAS=[(30, "30 min"), (60, "1 hora")], accion_ventana=Mock())
+        pet = SimpleNamespace(d=d, cuerpo={"min": 30})
+        self.assertEqual(api_lectura.ventana(pet), (200, {"ok": True}))
+        d.accion_ventana.assert_called_once_with(30)
+
+    def test_ventana_invalida_no_ejecuta(self):
+        d = SimpleNamespace(VENTANAS=[(30, "30 min")], accion_ventana=Mock())
+        with self.assertRaises(ErrorApi):
+            api_lectura.ventana(SimpleNamespace(d=d, cuerpo={"min": 31}))
+        d.accion_ventana.assert_not_called()
+
+    def test_estado_reutiliza_logica(self):
+        d = SimpleNamespace(estado_ventana=Mock(return_value={"v": "v1", "pendiente": False}))
+        self.assertEqual(api_lectura.estado(SimpleNamespace(d=d)),
+                         (200, {"ok": True, "v": "v1", "pendiente": False}))
+
+    def test_regenerar_delega(self):
+        d = SimpleNamespace(accion_conducta_regenerar=Mock())
+        self.assertEqual(api_lectura.conducta_regenerar(SimpleNamespace(d=d)), (200, {"ok": True}))
+        d.accion_conducta_regenerar.assert_called_once_with()
+
+    def test_pdf_sin_dependencia(self):
+        with self.assertRaises(ErrorApi):
+            api_lectura.informe_pdf(SimpleNamespace(d=SimpleNamespace(informe_pdf=None)))
+
+    def test_csv_y_pdf_reutilizan_los_generadores(self):
+        nodos = SimpleNamespace(nodo_actual=lambda: "p001", es_todos=lambda: False)
+        pdf = Mock(return_value=b"%PDF-prueba")
+        d = SimpleNamespace(nodos=nodos, cargar_conducta=lambda: {"filas": []},
+                            conducta_csv=Mock(return_value=b"ip\n"), informe_pdf=SimpleNamespace(generar=pdf),
+                            informe_datos=Mock(return_value={"dias": 7}), CTX=SimpleNamespace(user="operador"),
+                            CONDUCTA_DIAS=3, INFORME_DIAS=(1, 3, 7, 30))
+        csv = api_lectura.conducta_csv(self.pet(d))
+        self.assertEqual((csv.estado, csv.datos, csv.tipo), (200, b"ip\n", "text/csv; charset=utf-8"))
+        informe = api_lectura.informe_pdf(self.pet(d, {"dias": ["7"]}))
+        self.assertEqual((informe.estado, informe.datos, informe.tipo), (200, b"%PDF-prueba", "application/pdf"))
+        d.informe_datos.assert_called_once_with(7, "operador")
+        pdf.assert_called_once_with({"dias": 7})
+
+    def test_reporte_pendiente_y_datos(self):
+        with tempfile.TemporaryDirectory() as directorio:
+            ruta = os.path.join(directorio, "report-20260101-1200.html")
+            d = SimpleNamespace(newest_report=lambda: ruta, version_resumen=lambda: ("v1", 1),
+                                estado_ventana=lambda: {"pendiente": False}, ventana_actual=lambda: 60)
+            pet = self.pet(d)
+            for funcion in (api_lectura.resumen, api_lectura.top, api_lectura.detalle):
+                self.assertEqual(funcion(pet), (200, {"ok": True, "pendiente": True}))
+            datos = {"generado": "2026-01-01T12:00:00-05:00", "ventana_min": 60,
+                     "punto": "p001", "nombre": "Punto A", "cobertura": "última hora",
+                     "resumen": {"alertas": 3}, "top": [{"ip": "192.0.2.1"}],
+                     "detalle": [{"destino": "192.0.2.2"}], "top_destinos": [], "dominios": [],
+                     "entrantes": [], "resolutores": []}
+            with open(ruta[:-5] + ".json", "w", encoding="utf-8") as archivo:
+                json.dump(datos, archivo)
+            self.assertEqual(api_lectura.resumen(pet)[1]["resumen"], datos["resumen"])
+            self.assertEqual(api_lectura.resumen(pet)[1]["version"], "v1")
+            self.assertEqual(api_lectura.top(pet)[1]["filas"], datos["top"])
+            self.assertEqual(api_lectura.detalle(pet)[1]["filas"], datos["detalle"])
+
+    def test_duenos_delega_la_restriccion_de_ips(self):
+        consulta = Mock(return_value={"192.0.2.1": {"org": "Ejemplo"}})
+        pet = self.pet(SimpleNamespace(datos_duenos=consulta), {"ip": ["192.0.2.1", "192.0.2.2"]})
+        self.assertEqual(api_lectura.duenos(pet)[1]["duenos"], {"192.0.2.1": {"org": "Ejemplo"}})
+        consulta.assert_called_once_with(["192.0.2.1", "192.0.2.2"])
+
+    def test_conducta_paginacion_e_historico(self):
+        datos = {"pendiente": False, "reporte": {"dias": 3, "filas": [1, 2]}, "q": "x",
+                 "trozo": [2], "orden": ["otros"], "total_n": 2, "pag": 2,
+                 "paginas": 2, "por": 1, "porcat": {"otros": [1, 2]},
+                 "alertas": 3, "graves": 0, "firmas_ruidosas": [], "actividad": []}
+        d = SimpleNamespace(datos_conducta=Mock(return_value=datos),
+                            datos_historico=Mock(return_value={"total": 4}))
+        pet = self.pet(d, {"q": ["x"], "p": ["2"], "n": ["10"], "d": ["90"]})
+        self.assertEqual(api_lectura.conducta(pet)[1]["filas"], [2])
+        self.assertNotIn("filas", api_lectura.conducta(pet)[1]["reporte"])
+        d.datos_conducta.assert_called_with("x", 2, "10")
+        self.assertEqual(api_lectura.historico(pet)[1]["total"], 4)
+        d.datos_historico.assert_called_once_with(90)
+
+    def test_registro_cursor_y_filtros(self):
+        filas = [{"tipo": "accesos", "origen": "accesos", "que": str(i)} for i in range(51)]
+        filas.append({"tipo": "accesos", "origen": "auditoria", "que": "acción"})
+        d = SimpleNamespace(registro_eventos=lambda con_origen: filas, TZ_EC=timezone.utc)
+        primera = api_lectura.registro(self.pet(d, {"tipo": ["accesos"]}))[1]
+        self.assertEqual(len(primera["filas"]), 50)
+        segunda = api_lectura.registro(self.pet(d, {"tipo": ["accesos"],
+                                                    "cursor": [primera["siguiente"]]}))[1]
+        self.assertEqual([f["que"] for f in segunda["filas"]], ["50"])
+        self.assertIsNone(segunda["siguiente"])
+        self.assertEqual(len(api_lectura.registro(self.pet(d, {"tipo": ["auditoria"]}))[1]["filas"]), 1)
+        with self.assertRaises(ErrorApi):
+            api_lectura.registro(self.pet(d, {"cursor": ["inválido"]}))
+
+    def test_permisos_de_las_rutas(self):
+        permisos = {(r.metodo, r.patron): r.permiso for r in api_lectura.RUTAS}
+        self.assertEqual(permisos[("GET", "/api/v1/resumen")], "resumen.ver")
+        self.assertEqual(permisos[("GET", "/api/v1/eventos")], "resumen.eventos")
+        self.assertEqual(permisos[("PUT", "/api/v1/resumen/ventana")], "ajustes.ventana")
+        self.assertEqual(permisos[("POST", "/api/v1/conducta/regenerar")], "resumen.conducta_generar")
+        self.assertEqual(permisos[("GET", "/api/v1/registro")], "ajustes.bitacora")
+
+
+class ReporteJson(Entorno):
+    PUNTOS = {"p001": {"nombre": "Punto A", "redes": ["192.0.2.0/24"]}}
+
+    def test_json_refleja_los_datos_del_html(self):
+        self.eventos("p001", "eve.json", [alerta("192.0.2.5", "198.51.100.9")])
+        self.ok("60", "--nodo", "p001")
+        html = self.html("p001")
+        ruta = glob.glob(os.path.join(self.panel, "nodos", "p001", "report-*.json"))
+        self.assertEqual(len(ruta), 1)
+        with open(ruta[0], encoding="utf-8") as archivo:
+            datos = json.load(archivo)
+        self.assertEqual(datos["ventana_min"], 60)
+        self.assertEqual(datos["resumen"]["alertas"], 1)
+        self.assertIn("1 alertas graves", html)
+        self.assertIn("192.0.2.5", html)
+        self.assertEqual(datos["top"][0]["ip"], "192.0.2.5")
+        self.assertEqual(datos["detalle"][0]["destino"], "198.51.100.9")
+        self.assertIn("198.51.100.9", html)
+        self.assertIn("paises", datos["resumen"]["mapa"])
+        self.assertIn('<section class="card">\n    <h2>Detalle:', html)
+
+    def test_poda_el_json_al_podar_el_html(self):
+        carpeta = os.path.join(self.panel, "nodos", "p001")
+        os.makedirs(carpeta, exist_ok=True)
+        for extension in ("html", "json"):
+            ruta = os.path.join(carpeta, "report-20000101-0000." + extension)
+            with open(ruta, "w", encoding="utf-8") as archivo:
+                archivo.write("antiguo")
+            os.utime(ruta, (1, 1))
+        self.ok("60", "--nodo", "p001")
+        self.assertEqual(len(glob.glob(os.path.join(carpeta, "report-*.html"))), 1)
+        self.assertEqual(len(glob.glob(os.path.join(carpeta, "report-*.json"))), 1)
+        self.assertFalse(glob.glob(os.path.join(carpeta, "report-*.tmp")))
+
+
+class LogicaPagina(unittest.TestCase):
+    def setUp(self):
+        self.panel = PanelP()
+        self.addCleanup(self.panel.cerrar)
+        self.d = self.panel.d
+
+    def test_estado_http_exige_sesion_y_usa_el_estado_anterior(self):
+        self.assertEqual(self.panel.pedir("GET", "/api/v1/resumen/estado").status, 401)
+        cookie = self.panel.entrar("ana")
+        datos = {"elegida": 60, "generada": 60, "pendiente": False, "listos": 1, "total": 1, "v": "v1"}
+        with patch.object(self.d, "estado_ventana", return_value=datos):
+            respuesta = self.panel.pedir("GET", "/api/v1/resumen/estado", cookie=cookie)
+        self.assertEqual(respuesta.status, 200)
+        self.assertEqual(json.loads(respuesta.texto), {"ok": True, **datos})
+
+    def test_ventana_comparte_bitacora_con_la_pagina(self):
+        d = self.d
+        with patch.object(d, "ventana_actual", return_value=60), patch.object(d, "set_ventana") as guardar, \
+             patch.object(d, "bitacora") as bitacora, patch.object(d, "_DESPERTAR") as despertar, \
+             patch.object(d, "FORCE_REGEN", False):
+            api_lectura.ventana(Lectura.pet(d, cuerpo={"min": 30}))
+            guardar.assert_called_once_with(30)
+            bitacora.assert_called_once_with("CONFIG-VENTANA", "60 -> 30 min (OJO: 30 min deja casi ciego al detector)")
+            despertar.set.assert_called_once_with()
+            self.assertTrue(d.FORCE_REGEN)
+
+    def test_conducta_real_filtra_y_corta_por_categoria(self):
+        d = self.d
+        filas = [{"ip": "192.0.2.%d" % i, "alertas": i, "firmas": [["firma", 1]]}
+                 for i in range(1, 13)]
+        with patch.object(d, "cargar_conducta", return_value={"dias": 3, "filas": filas}), \
+             patch.object(d, "conducta_categoria", return_value="otros"):
+            resultado = api_lectura.conducta(Lectura.pet(d, {"q": ["192.0.2."], "p": ["2"], "n": ["10"]}))[1]
+        self.assertEqual(resultado["total"], 12)
+        self.assertEqual(len(resultado["filas"]), 2)
+        self.assertEqual(resultado["alertas"], sum(range(1, 13)))
+
+    def test_duenos_no_consulta_ips_fuera_de_las_tablas(self):
+        d = self.d
+        resolver = Mock(return_value={})
+        with patch.object(d, "partes_top", return_value=("", "<span data-dueno='192.0.2.1'>")), \
+             patch.object(d, "blocklist_borde", return_value=[{"ip": "192.0.2.2"}]), \
+             patch.object(d.duenos, "resolver", resolver):
+            d.datos_duenos(["192.0.2.1", "192.0.2.2", "192.0.2.3"])
+        resolver.assert_called_once_with(["192.0.2.1", "192.0.2.2"], espera=d.DUENOS_ESPERA)
+
+    def test_registro_distingue_fuente_y_tipo(self):
+        d = self.d
+        acceso = [("2026-01-01 12:00:00", "192.0.2.1", "operador", "FAIL")]
+        auditoria = ["2026-01-01 12:01:00\toperador\t192.0.2.1\tSIN-PERMISO\tprueba"]
+        with patch.object(d, "accesos_recientes", return_value=acceso), \
+             patch.object(d, "_cola_lineas", return_value=auditoria):
+            salida = api_lectura.registro(Lectura.pet(d, {"tipo": ["auditoria"]}))[1]
+        self.assertEqual(len(salida["filas"]), 1)
+        self.assertEqual(salida["filas"][0]["tipo"], "accesos")
+        self.assertEqual(salida["filas"][0]["origen"], "auditoria")
+        self.assertIn("T12:01:00", salida["filas"][0]["fecha"])
+
+
+class EventosApi(EntornoEventos):
+    def test_referencia_firmada_y_detalle(self):
+        linea = alerta_evento(T0 - 10, src="192.0.2.5")
+        self.escribir("p001", "eve.json", [linea], mtime=T0)
+        consulta = {k: [v] for k, v in self.q().items()}
+        d = SimpleNamespace(eventos_web=self.ev, TZ_EC=timezone.utc)
+        pet = Lectura.pet(d, consulta)
+        listado = api_lectura.eventos(pet)[1]
+        self.assertEqual(len(listado["filas"]), 1)
+        self.assertTrue(listado["filas"][0]["fecha"].endswith("+00:00"))
+        referencia = listado["filas"][0]["ref"]
+        detalle = api_lectura.evento_detalle(Lectura.pet(d, {"ref": [referencia]}))[1]
+        self.assertEqual(detalle["evento"]["src_ip"], "192.0.2.5")
+        with self.assertRaises(ErrorApi):
+            api_lectura.evento_detalle(Lectura.pet(d, {"ref": [referencia + "x"]}))
