@@ -17,6 +17,10 @@ class DNS(unittest.TestCase):
                      "suricata": "ghcr.io/mtandazo35/ids-maat-suricata@sha256:<digest>",
                      "dns": "dns:prueba"}
 
+    def contexto(self, orq):
+        orq._progreso = lambda ctx: None
+        return self.mod.Contexto(orq, "prueba", "sistema.dns")
+
     def test_render_y_directo(self):
         p = punto3(self.mod)
         apagado = self.mod.render_compose(p, self.imgs, "0.1.0", 4, dns_activo=False)
@@ -51,12 +55,13 @@ class DNS(unittest.TestCase):
     def test_estado_zona_y_referencia_ausente(self):
         orq = object.__new__(self.mod.Orquestador)
         orq.puntos = lambda: []
+        ctx = self.contexto(orq)
         with patch.object(self.mod, "imagenes", return_value={"dns": None}):
             with self.assertRaises(self.mod.ErrorOrden):
-                orq.o_dns(None, {"activo": True})
+                orq.o_dns(ctx, {"activo": True})
         self.assertFalse(self.entorno.ruta("/srv/ids/dns").exists())
         with patch.object(self.mod, "imagenes", return_value=self.imgs):
-            orq.o_dns(None, {"activo": True})
+            orq.o_dns(ctx, {"activo": True})
         self.assertTrue(self.mod.estado_dns())
         self.assertEqual(json.loads(self.entorno.ruta("/srv/ids/estado/dns.json").read_text()),
                          {"v": 1, "activo": True})
@@ -76,6 +81,7 @@ class DNS(unittest.TestCase):
         puntos = [dict(punto3(self.mod), deseado="activo"),
                   dict(punto3(self.mod), pid="p004", deseado="parado")]
         orq.puntos = lambda: puntos
+        ctx = self.contexto(orq)
         originales = {}
         for p in puntos:
             path = self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
@@ -84,18 +90,62 @@ class DNS(unittest.TestCase):
             path.write_text(originales[p["pid"]], encoding="utf-8")
         llamadas = []
         with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ncpu", return_value=4), \
              patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: llamadas.append(args)):
-            orq.o_dns(None, {"activo": True})
+            orq.o_dns(ctx, {"activo": True})
             for p in puntos:
                 texto = self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]).read_text(encoding="utf-8")
-                inicio, fin = texto.index("  dns:\n"), texto.index("\nnetworks:")
-                self.assertEqual(texto[:inicio] + texto[fin + 1:], originales[p["pid"]])
-            orq.o_dns(None, {"activo": False})
+                esperado = self.mod.render_compose(p, self.imgs, "0.1.0", 4,
+                                                   raiz_host=self.mod.raiz(), dns_activo=True)
+                self.assertEqual(texto, esperado)
+            orq.o_dns(ctx, {"activo": False})
         self.assertEqual(len(llamadas), 2)
         self.assertTrue(all("ids-p003" in cmd and "--remove-orphans" in cmd for cmd in llamadas))
         for p in puntos:
-            self.assertEqual(self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]).read_text(encoding="utf-8"),
-                             originales[p["pid"]])
+            esperado = self.mod.render_compose(p, self.imgs, "0.1.0", 4,
+                                               raiz_host=self.mod.raiz(), dns_activo=False)
+            self.assertEqual(self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]).read_text(encoding="utf-8"), esperado)
+
+    def test_conserva_imagenes_propias(self):
+        orq = object.__new__(self.mod.Orquestador)
+        p = dict(punto3(self.mod), deseado="parado", imagen_vpn="vpn:propia",
+                 imagen_suricata="suricata:propia")
+        orq.puntos = lambda: [p]
+        path = self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
+        path.parent.mkdir(parents=True)
+        path.write_text("anterior\n", encoding="utf-8")
+        propias = dict(self.imgs, vpn=p["imagen_vpn"], suricata=p["imagen_suricata"])
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), patch.object(self.mod, "ncpu", return_value=4):
+            orq.o_dns(self.contexto(orq), {"activo": True})
+        esperado = self.mod.render_compose(p, propias, "0.1.0", 4, raiz_host=self.mod.raiz(), dns_activo=True)
+        self.assertEqual(path.read_text(encoding="utf-8"), esperado)
+
+    def test_fallo_segundo_punto_restaura_composes_y_estado(self):
+        orq = object.__new__(self.mod.Orquestador)
+        puntos = [dict(punto3(self.mod), pid=pid, deseado="activo") for pid in ("p003", "p004")]
+        orq.puntos = lambda: puntos
+        rutas = [self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]) for p in puntos]
+        for i, path in enumerate(rutas):
+            path.parent.mkdir(parents=True)
+            path.write_text("anterior %d\n" % i, encoding="utf-8")
+        estado = self.entorno.ruta("/srv/ids/estado/dns.json")
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        estado.write_text('{"v":1,"activo":false}\n', encoding="utf-8")
+        llamadas = []
+
+        def ejecutar(args, timeout):
+            llamadas.append(args)
+            if len(llamadas) == 2:
+                raise self.mod.ErrorOrden("FALLO", "fallo simulado")
+
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=ejecutar):
+            with self.assertRaises(self.mod.ErrorOrden):
+                orq.o_dns(self.contexto(orq), {"activo": True})
+        self.assertEqual([p.read_text(encoding="utf-8") for p in rutas], ["anterior 0\n", "anterior 1\n"])
+        self.assertEqual(estado.read_text(encoding="utf-8"), '{"v":1,"activo":false}\n')
+        self.assertEqual(len(llamadas), 4)
+        self.assertTrue(all("ids-" + p["pid"] in cmd for p, cmd in zip(puntos, llamadas[2:])))
 
     def test_recarga_continua_tras_error(self):
         orq = object.__new__(self.mod.Orquestador)

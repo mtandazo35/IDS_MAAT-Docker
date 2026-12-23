@@ -2937,26 +2937,45 @@ class Orquestador:
             raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
         puntos = [p for p in self.puntos() if not es_directo(p)]
         cfg = config()
-        textos = []
-        for p in puntos:
-            path = ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
-            actual = path.read_text(encoding="utf-8")
-            actual = re.sub(r"(?ms)^  dns:\n.*?(?=^  [a-zA-Z0-9_-]+:|^networks:)", "", actual)
-            if activo:
-                generado = render_compose(p, imgs, cfg.version, ncpu(), raiz_host=raiz(), dns_activo=True)
-                bloque = generado[generado.index("  dns:\n"):generado.index("\nnetworks:") + 1]
-                actual = actual.replace("\nnetworks:\n", "\n" + bloque + "networks:\n", 1)
-            textos.append((p, path, actual))
-        directorio = asegurar_dir(ruta("/srv/ids/dns"), 0o755, 10500, 10500)
-        zona = directorio / "ids.zone"
-        if not zona.exists():
-            escribir_atomico(zona, "$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( 1 3600 1200 604800 60 )\n@ NS localhost.\n", modo=0o644, uid=10500, gid=10500)
-        asegurar_dir(ruta("/srv/ids/estado"), 0o700)
-        escribir_atomico(ruta("/srv/ids/estado/dns.json"), canon({"v": 1, "activo": activo}) + "\n", modo=0o600)
-        for p, path, texto in textos:
-            escribir_atomico(path, texto, modo=0o600)
-            if p["deseado"] == "activo":
-                ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--remove-orphans"), timeout=600)
+        ctx.total = 3 + len(puntos)
+        with ctx.paso("generar composes DNS"):
+            textos = []
+            for p in puntos:
+                propias = dict(imgs, vpn=p.get("imagen_vpn") or imgs["vpn"],
+                               suricata=p.get("imagen_suricata") or imgs["suricata"])
+                path = ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
+                texto = render_compose(p, propias, cfg.version, ncpu(), raiz_host=raiz(), dns_activo=activo)
+                textos.append((p, path, texto))
+            anteriores = {path: path.read_text(encoding="utf-8") for _, path, _ in textos}
+        tocados = []
+        try:
+            with ctx.paso("preparar zona DNS"):
+                directorio = asegurar_dir(ruta("/srv/ids/dns"), 0o755, 10500, 10500)
+                zona = directorio / "ids.zone"
+                if not zona.exists():
+                    escribir_atomico(zona, "$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( 1 3600 1200 604800 60 )\n@ NS localhost.\n", modo=0o644, uid=10500, gid=10500)
+                asegurar_dir(ruta("/srv/ids/estado"), 0o700)
+            for p, path, texto in textos:
+                with ctx.paso("aplicar DNS en %s" % p["pid"]):
+                    tocados.append((p, path))
+                    escribir_atomico(path, texto, modo=0o600)
+                    if p["deseado"] == "activo":
+                        ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--remove-orphans"), timeout=600)
+            with ctx.paso("guardar estado DNS"):
+                escribir_atomico(ruta("/srv/ids/estado/dns.json"), canon({"v": 1, "activo": activo}) + "\n", modo=0o600)
+        except Exception:
+            for p, path in tocados:
+                try:
+                    escribir_atomico(path, anteriores[path], modo=0o600)
+                except OSError as e:
+                    ctx.registrar("vuelta atrás: no se pudo restaurar %s: %s" % (p["pid"], e))
+            for p, path in tocados:
+                if p["deseado"] == "activo":
+                    try:
+                        ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--remove-orphans"), timeout=600)
+                    except (ErrorOrden, OSError) as e:
+                        ctx.registrar("vuelta atrás: falló el arranque de %s: %s" % (p["pid"], e))
+            raise
         return {"activo": activo}
 
     def recargar_dns(self):
