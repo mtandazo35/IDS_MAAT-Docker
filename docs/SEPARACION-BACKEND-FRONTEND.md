@@ -1,6 +1,6 @@
 # Separación de backend y frontend del panel — auditoría y plan
 
-Estado: **fase 1 en curso** (decisiones en §7, contrato en §8). Rama `separacion-front-back`.
+Estado: **fase 1 hecha (sin probar), fase 2 en curso** (decisiones en §7, contratos en §8 y §9, migración de clientes en §10). Rama `separacion-front-back`.
 
 ## 1. Situación actual
 
@@ -73,7 +73,7 @@ backend. Así no hay un «día del cambio» y no se pierde nada.
 |---|---|---|
 | F1 Infraestructura | Imagen `ids-maat-web` (Nginx): sirve `frontend/dist/`, hace de proxy de todo lo demás hacia el panel y muestra una página propia «Panel no disponible» si el backend no responde. El panel deja de publicarse. `frontend/` con su compilación y Tailwind propio. Scripts de despliegue. Orquestador, release e instalador con la 5.ª imagen. | Mismo panel que hoy, pero detrás de Nginx; apagar el panel deja ver el aviso. |
 | F2 API | `/api/v1/…` JSON para sesión, permisos, puntos y cada pantalla, reutilizando las funciones de lógica actuales (sin duplicarlas). Tabla de permisos por endpoint. Pruebas de la API sin frontend. | El backend se prueba entero sin `frontend/`. |
-| F3 Pantallas | Migración pantalla por pantalla al frontend (login → barra y selector de punto → Eventos → Puntos → Cuarentena → Reputación → Conducta → Histórico → Ficha → Exclusiones → Registro → Ajustes → Documentación). Cada pantalla: igualdad de funciones contra la vieja + capturas con Playwright. | Cada pantalla migrada sale del backend. |
+| F3 Pantallas | Migración pantalla por pantalla al frontend (login → barra y selector de punto → En vivo → Eventos → Puntos → Cuarentena → Reputación → Conducta → Histórico → Ficha → Exclusiones → Registro → Ajustes → Documentación). Cada pantalla: igualdad de funciones contra la vieja + capturas con Playwright. | Cada pantalla migrada sale del backend. |
 | F4 Limpieza | Quitar del backend el HTML/CSS/JS y las rutas de páginas; reescribir las pruebas que leían `dashboard.py` como texto para que prueben la API o el frontend. | El backend no contiene interfaz. |
 
 Pantallas a migrar: 13 grandes + tarjetas de Ajustes. F2 y F3 son la mayor parte del trabajo (semanas).
@@ -169,9 +169,177 @@ instalando). `ids-actualizar.sh` y `lab-actualizar.sh` construyen `web` del mism
 `/etc/ids-maat/imagenes.anterior.json`, comprueba compatibilidad (`api_requerida` del frontend entre `api_min` y
 `api` del backend) y recrea solo su contenedor. `install.sh` es el instalador actual.
 
-## 9. Pendiente
+## 9. Contrato de la fase 2 (API `/api/v1`)
 
-- Contrato de F2 (API por pantalla) y F3 (pantallas) al terminar F1.
+Objetivo: que **todo lo que hoy hace una pantalla se pueda hacer por la API**, con los mismos permisos, la misma
+bitácora y los mismos datos, sin quitar nada del HTML viejo (sección 10, regla 5). El backend se prueba entero
+sin `frontend/`.
+
+### 9.1 Reglas generales
+
+- **Prefijo y versión.** Todo bajo `/api/v1/`. Añadir rutas o campos no cambia la versión (`api` sigue en 1);
+  quitar o cambiar el significado de algo sube `api` a 2.
+- **Despacho.** `api_v1.py` deja de ser una función suelta y pasa a una **tabla de rutas**: cada entrada es
+  `(método, patrón, permiso, función)`. Los módulos de cada pantalla (`api_<pantalla>.py`, en la misma carpeta
+  del panel) exportan su lista `RUTAS` y `api_v1.py` las junta. Patrones con parámetros de ruta tipo
+  `/api/v1/puntos/{pid}`.
+- **Orden en `_get`/`_post`.** Solo `/api/v1/salud` y `/api/v1/version` quedan antes de la comprobación de IP y
+  de sesión (como hoy). El resto de `/api/v1/…` pasa, en este orden, por `ip_confiable` → sesión (`_auth_ok`
+  sin redirigir) → punto (`_ctx_nodo`) → permiso de la tabla (`_puede`). Mismos datos de sesión que el HTML.
+- **Permiso obligatorio.** Cada ruta declara uno de: un permiso del catálogo (`permisos.CATALOGO`),
+  `"sesion"` (cualquier usuario con sesión), `"admin"` (`es_admin_ctx`) o `"publico"` (solo salud, version y
+  login). Una prueba falla si alguna ruta no lo declara o usa un permiso que no existe. Los permisos son los
+  mismos que hoy exige el HTML para esa acción (inventario en el apéndice A).
+- **Sesión.** La misma cookie `sid` (HttpOnly, SameSite=Strict, 12 h). El frontend está en el mismo origen
+  (Nginx), así que no hay tokens nuevos.
+- **Peticiones que cambian algo** (POST, PUT, PATCH, DELETE): cuerpo JSON (`Content-Type: application/json`,
+  si no 415), límite de 1 MiB, y además la comprobación de mismo origen que ya hacen los POST
+  (`_post_mismo_origen`). Nunca un GET cambia nada (el `GET /logout` viejo se queda, la API usa `DELETE`).
+- **Punto activo.** Parámetro `nodo` en la query (`pNNN` o `_todos`), igual que hoy, validado con
+  `nodos.poner_nodo`. Sin `nodo`, el de la sesión. La API **no** cambia el punto guardado en la sesión.
+- **Respuestas.** Éxito: `200` con el objeto (`{"ok": true, …}`), `201` al crear, `202 {"ok": true, "op_id"}`
+  para operaciones largas que se siguen con `GET /api/v1/operaciones/{op_id}`. Error:
+  `{"ok": false, "codigo": "…", "mensaje": "…"}` con mensaje en español para mostrar tal cual, y `campos` en los
+  errores de validación. Códigos:
+
+  | HTTP | `codigo` | Cuándo |
+  |---|---|---|
+  | 400 | `NODO_INVALIDO`, `PETICION_INVALIDA` | parámetro mal formado |
+  | 401 | `NO_SESION` | sin sesión o caducada |
+  | 403 | `PROHIBIDO`, `IP_NO_PERMITIDA`, `ORIGEN` | sin permiso / IP fuera de confianza / otro origen |
+  | 404 | `NO_EXISTE` | ruta, punto (o punto ajeno) o recurso inexistente |
+  | 409 | `CONFLICTO` | ya existe / operación en curso |
+  | 415 | `TIPO_NO_ADMITIDO` | cuerpo que no es JSON |
+  | 422 | `DATOS_INVALIDOS` | validación (con `campos: {campo: mensaje}`) |
+  | 429 | `DEMASIADOS_INTENTOS` | límite de login u otros límites existentes |
+  | 500 | `INTERNO` | fallo inesperado (detalle solo en el log) |
+  | 503 | `NO_DISPONIBLE` | dependencia caída (orquestador, MikroTik, AbuseIPDB…) |
+
+- **Login.** Fallo = siempre «Usuario o contraseña incorrectos» (401); el bloqueo por intentos no se revela al
+  usuario, solo queda en el registro (regla vigente).
+- **Listas largas.** `cursor` opaco + `limite`; la respuesta trae `siguiente` (o `null`).
+- **Fechas.** ISO 8601 con zona (`-05:00`), como las guarda el backend; el frontend las muestra en hora de
+  Ecuador.
+- **Misma lógica, sin copiarla.** Si los datos de una pantalla se calculan dentro de su función `*_page`, se
+  extraen a una función `datos_<pantalla>()` que usan **las dos**: la página vieja y la API. La página vieja debe
+  dar el mismo HTML que antes (sus pruebas siguen pasando sin cambios). Las acciones igual: la parte que valida y
+  ejecuta se separa de la que redirige, y la usan el POST viejo y la API.
+- **Bitácora.** Cada acción por la API deja la misma línea de bitácora que su equivalente viejo.
+- **Formatos no JSON** que se quedan: CSV de conducta, PDF del informe, texto RouterOS (`.rsc`),
+  `/dns/ids-dominios.txt`, la foto de usuario y el logo de la empresa (imagen). Van bajo `/api/v1/` salvo
+  `/dns/ids-dominios.txt`, que lo pide el MikroTik y conserva su ruta.
+- **Documentación.** El contenido pasa al frontend como estático (fase 3); no hay API para ella.
+
+### 9.2 Endpoints por pantalla
+
+Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica la ruta de hoy que cubre.
+
+**Sesión y barra**
+- `POST /api/v1/sesion` {usuario, clave} → cookie + datos de sesión (publico) → `POST /login`
+- `GET /api/v1/sesion` → usuario, nombre, rol, permisos, puntos visibles `[{id, nombre}]`, si puede ver
+  «Todos», punto inicial, `sin_puntos`, pantalla inicial (`inicio_permitido`), empresa (nombre, si hay logo),
+  versión (sesion)
+- `DELETE /api/v1/sesion` (sesion) → `GET /logout`
+- `GET /api/v1/empresa/logo`, `GET /api/v1/yo/foto` (sesion) → `/logo.png`, `/mi-foto`
+
+**En vivo (inicio)** — pantalla `/`; falta en la lista vieja de la fase 3 y se añade tras la barra
+- `GET /api/v1/resumen?nodo=` datos del resumen y su `version` (resumen.ver) → `/`, `/r/report-*.html`
+- `GET /api/v1/resumen/estado?nodo=` (resumen.ver) → `/ventana-estado`
+- `PUT /api/v1/resumen/ventana` {min} (ajustes.ventana) → `POST /ventana`
+- `GET /api/v1/top`, `GET /api/v1/detalle` (resumen.ver) → `/top`, `/detalle`
+- `GET /api/v1/duenos?ip=…` (resumen.ver) → `/duenos`
+
+**Eventos**
+- `GET /api/v1/eventos?desde,hasta,tipo,firma,sev,ip,ipdir,puerto,pdir,proto,por,cursor` (resumen.eventos)
+- `GET /api/v1/eventos/detalle?ref=` referencia firmada igual que hoy (resumen.eventos)
+
+**Puntos**
+- `GET /api/v1/puntos` (puntos.ver); `POST /api/v1/puntos` {nombre} → 202 op_id (puntos.crear)
+- `GET /api/v1/operaciones/{op_id}` (puntos.ver) → `/operaciones/<id>?json=1`
+- `GET /api/v1/puntos/{pid}` ficha (puntos.ver); `GET …/logs?parte=vpn|suricata` (puntos.logs);
+  `GET …/huella` (puntos.api)
+- `DELETE /api/v1/puntos/{pid}` {confirmar, limpiar_router} (puntos.borrar)
+- `POST /api/v1/puntos/{pid}/regenerar` (puntos.vpn_regenerar); `POST …/arrancar|parar|reiniciar`
+  (puntos.arrancar)
+- `PUT …/prefijos` {redes} (puntos.prefijos); `POST …/api` {accion: guardar|probar|confirmar|olvidar, …}
+  (puntos.api); `POST …/desbanear` {ip} (puntos.desbanear); `PUT …/telegram` (puntos.telegram);
+  `PUT …/atacantes` (puntos.atacantes)
+
+**Cuarentena** (y su ficha)
+- `GET /api/v1/cuarentena?nodo=` (cuarentena.ver); `GET /api/v1/cuarentena/ficha?ip=` (cuarentena.ver)
+- `POST /api/v1/cuarentena/ips` {ip, score, lista: normal|graduada|dns} y `DELETE /api/v1/cuarentena/ips`
+  {ips[], lista} (cuarentena.enviar | .graduada | .dns según lista)
+- `POST /api/v1/cuarentena/enviar-confirmados` {lista: normal|dns} (cuarentena.masivo [+ .dns])
+- `POST|DELETE /api/v1/cuarentena/destinos-bloqueados` {ip} (cuarentena.destinos)
+- `POST|DELETE /api/v1/cuarentena/destinos-confianza` {destino} (cuarentena.confianza)
+
+**Reputación**
+- `GET /api/v1/reputacion?ips=&refrescar=` (reputacion.consultar; sin `ips`, reputacion.ver)
+- `GET /api/v1/reputacion/{ip}` ficha (reputacion.consultar); `POST /api/v1/reputacion/denuncias`
+  (reputacion.denunciar)
+- Redes públicas: `GET /api/v1/redes-publicas`, `GET …/estado`, `POST …/{rid}/entradas`,
+  `DELETE …/{rid}/entradas`, `POST …/{rid}/detectar`, `POST /api/v1/redes-publicas/revisar` (ajustes.publicas)
+
+**Conducta e Histórico**
+- `GET /api/v1/conducta?q,p,n`, `GET /api/v1/conducta.csv` (resumen.conducta);
+  `POST /api/v1/conducta/regenerar` (resumen.conducta_generar); `GET /api/v1/informe.pdf?dias` (resumen.informe)
+- `GET /api/v1/historico?d=7|30|90|365` (resumen.historico); `POST /api/v1/atacantes/enviar` (puntos.atacantes)
+
+**Exclusiones**
+- `GET /api/v1/exclusiones`, `POST /api/v1/exclusiones`, `PUT|DELETE /api/v1/exclusiones/{id}`,
+  `POST /api/v1/exclusiones/importar`, `GET /api/v1/exclusiones/exportar` (ajustes.exclusiones)
+
+**Registro**
+- `GET /api/v1/registro?tipo=accesos|auditoria|log&cursor` (ajustes.bitacora)
+
+**Ajustes** (una sección por tarjeta)
+- Perfil: `PUT /api/v1/yo/clave`, `PUT /api/v1/yo/foto` (sesion)
+- Empresa: `GET|PUT /api/v1/ajustes/empresa` (ajustes.empresa)
+- Usuarios: `GET|POST /api/v1/usuarios`, `PUT /api/v1/usuarios/{u}`, `PUT …/{u}/rol` (usuarios.editar);
+  `DELETE …/{u}`, `PUT …/{u}/activo` (usuarios.borrar). Se respeta `usuario_gestionable`.
+- Roles: `GET|PUT /api/v1/roles/{rol}` (admin)
+- IPs de confianza: `GET|POST|DELETE /api/v1/ajustes/confianza`, `POST …/desbloquear` (ajustes.confianza)
+- Feeds y reputación: `GET /api/v1/ajustes/feeds` (+ tabla), `PUT …/authkey`, `PUT …/aidb`, `PUT …/groq`,
+  `PUT …/reportar`, `POST …/probar`, `POST …/actualizar` (ajustes.feeds)
+- DNS resolutores: `GET|PUT /api/v1/ajustes/dns` (ajustes.dns)
+- Telegram: `GET|PUT /api/v1/ajustes/telegram`, `POST …/detectar`, `POST …/prueba` (ajustes.telegram)
+- Dominios para tu DNS: `GET /api/v1/ajustes/dns-ids`, `PUT …/activo`, `PUT …/propio`, `POST …/token`,
+  `POST …/decidir` (ajustes.dnsids)
+- MikroTik: `GET|PUT /api/v1/ajustes/mikrotik`; reglas `GET …/reglas/estado`, `GET …/reglas/ver?cat`,
+  `POST …/reglas/{verificar|plan|aplicar|quitar}`, `POST …/listas/recargar` — todas JSON
+  `{ok, texto}` (el texto RouterOS va dentro); `GET /api/v1/mikrotik/destinos.rsc|blocklist.rsc`
+  (ajustes.mikrotik)
+- Reglas de Suricata: `POST /api/v1/ajustes/reglas/actualizar` (ajustes.reglas)
+- Actualizar el panel: `GET /api/v1/actualizacion`, `POST …/buscar`, `POST …/pedir` {commit} (ajustes.actualizar)
+
+### 9.3 Pruebas obligatorias de la fase 2
+
+- `tests/test_api_rutas.py`: toda ruta de la tabla tiene permiso válido; sin sesión → 401 JSON; sin permiso →
+  403; nodo ajeno → 404; POST sin JSON → 415; otro origen → 403.
+- **Cobertura contra lo viejo:** una lista (`tests/api_cobertura.py`) mapea cada ruta vieja del apéndice A a su
+  endpoint; la prueba falla si una ruta vieja no tiene equivalente o motivo escrito.
+- Por cada pantalla, `tests/test_api_<pantalla>.py`: misma respuesta que la lógica vieja con los mismos datos
+  de prueba (fixtures sin datos reales), misma bitácora, mismo permiso.
+- Toda la suite del backend debe pasar **con `frontend/` borrado** (validación 1).
+- Las pruebas viejas del HTML no se tocan en esta fase.
+
+### 9.4 Reparto
+
+Tandas por grupo de pantallas, cada una en su rama desde `separacion-front-back`. La 0 va primero; luego 1–4
+en paralelo, cada una en sus propios `api_<pantalla>.py`. Se integran en este orden y, en cuanto una tanda
+está, su pantalla pasa a la fase 3 (la API de la siguiente se construye mientras se hace la pantalla anterior).
+
+| Tanda | Contenido |
+|---|---|
+| F2-0 Núcleo | tabla de rutas, orden de comprobaciones, errores, cuerpo JSON, sesión (login, datos, logout), logo y foto, operaciones, `test_api_rutas.py`, `api_cobertura.py` |
+| F2-1 Lectura | En vivo, Top, Detalle, dueños, Eventos, Conducta, Histórico, Registro |
+| F2-2 Puntos | Puntos completo |
+| F2-3 Protección | Cuarentena, Reputación, redes públicas, Exclusiones, atacantes |
+| F2-4 Ajustes | todas las tarjetas de Ajustes y Actualizar |
+
+### Apéndice A. Inventario de rutas viejas
+
+Inventario de rutas, parámetros, permisos y líneas (2026-12-23) en `docs/separacion/inventario-rutas.md`.
 
 ## 10. Migración de los clientes instalados (decisión del dueño, 2026-12-23)
 
