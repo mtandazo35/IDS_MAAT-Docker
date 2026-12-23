@@ -112,7 +112,8 @@ describe('Eventos', () => {
       )
     })
 
-    fireEvent.click(screen.getByRole('button', { name: /Ver JSON/i }))
+    const botonDetalle = await screen.findByRole('button', { name: /Ver JSON/i })
+    fireEvent.click(botonDetalle)
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(screen.getByText(/Fichero: eve.json/i)).toBeInTheDocument()

@@ -106,7 +106,7 @@ describe('Conducta', () => {
       expect(screen.getByText('Conducta de 192.0.2.40')).toBeInTheDocument()
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' })[0])
     fireEvent.click(screen.getByRole('button', { name: /Generar ahora/i }))
 
     await waitFor(() => {
