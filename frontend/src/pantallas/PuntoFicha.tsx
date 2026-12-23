@@ -12,7 +12,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   accionAtacantesPunto,
@@ -38,6 +38,7 @@ import { ModalBajaPunto } from '../componentes/puntos/ModalBajaPunto'
 import { ModalOperacion } from '../componentes/puntos/ModalOperacion'
 import { SeccionApi } from '../componentes/puntos/SeccionApi'
 import { SeccionLogs } from '../componentes/puntos/SeccionLogs'
+import { SeccionVpnComandos } from '../componentes/puntos/SeccionVpnComandos'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
@@ -60,10 +61,12 @@ export function PuntoFicha() {
   const { pid = '' } = useParams()
   const { puede } = useSesion()
   const navigate = useNavigate()
+  const location = useLocation()
   const queryClient = useQueryClient()
 
   const puedeVer = puede('puntos.ver')
   const puedeArrancar = puede('puntos.arrancar')
+  const puedeVerVpn = puede('puntos.vpn_ver')
   const puedeRegenerar = puede('puntos.vpn_regenerar')
   const puedeDesbanear = puede('puntos.desbanear')
   const puedeApi = puede('puntos.api')
@@ -108,6 +111,15 @@ export function PuntoFicha() {
     setAtacModo(m === 'auto' || m === 'manual' ? m : '')
     setSinLimpiarAtac(false)
   }, [punto])
+
+  React.useEffect(() => {
+    if (!punto || !location.hash) return
+    const id = location.hash.slice(1)
+    const el = document.getElementById(id)
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }
+  }, [punto, location.hash])
 
   const mutServicio = useMutation({
     mutationFn: (acc: AccionServicioConfirm) => {
@@ -664,12 +676,13 @@ export function PuntoFicha() {
               </>
             )}
           </div>
-          {!directo && (
-            <p className="text-xs text-ink-2">
-              Por seguridad, la clave VPN no se muestra en la ficha de la API. Si necesitas una clave nueva,
-              usa «Regenerar la clave VPN» en el apartado Servicio.
-            </p>
-          )}
+          <SeccionVpnComandos
+            pid={punto.id}
+            directo={directo}
+            puedeVerVpn={puedeVerVpn}
+            puedeRegenerar={puedeRegenerar}
+            onRegenerar={() => setConfirmarServicio('regenerar')}
+          />
         </TarjetaCuerpo>
       </Tarjeta>
 
@@ -1003,6 +1016,7 @@ export function PuntoFicha() {
         onCerrar={() => setOpActiva(null)}
         onTerminada={() => {
           void queryClient.invalidateQueries({ queryKey: ['punto-ficha', pid] })
+          void queryClient.invalidateQueries({ queryKey: ['punto-comandos', pid] })
           void queryClient.invalidateQueries({ queryKey: ['puntos-lista'] })
         }}
       />

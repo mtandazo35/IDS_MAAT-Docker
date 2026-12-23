@@ -160,6 +160,16 @@ export interface RespuestaLogs {
   lineas: string[]
 }
 
+export interface RespuestaComandosPunto {
+  ok: boolean
+  directo: boolean
+  comandos: string
+  clave_puesta: boolean
+  usuario: string | null
+  clave: string | null
+  ros_version: string | number | null
+}
+
 export interface CertificadoPruebaApi {
   huella: string
   fijada: boolean
@@ -433,6 +443,12 @@ export function accionAtacantesPunto(pid: string, datos: AccionAtacantesPayload)
 export function obtenerLogsPunto(pid: string, parte: 'vpn' | 'suricata') {
   return consultarApi<RespuestaLogs>(
     `/api/v1/puntos/${encodeURIComponent(pid)}/logs?parte=${encodeURIComponent(parte)}`,
+  )
+}
+
+export function obtenerComandosPunto(pid: string) {
+  return consultarApi<RespuestaComandosPunto>(
+    `/api/v1/puntos/${encodeURIComponent(pid)}/comandos`,
   )
 }
 

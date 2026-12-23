@@ -217,6 +217,12 @@ export function ContenidoOperacion({
                 <p className="font-medium">
                   {estado.mensaje || (estado.ok ? 'La operación terminó bien.' : 'La operación no terminó bien.')}
                 </p>
+                {estado.ok && estado.orden === 'punto.crear' && (
+                  <p className="text-xs opacity-90">
+                    Los comandos de la VPN (con la clave puesta) o los datos del espejo están listos en la
+                    ficha del punto.
+                  </p>
+                )}
                 {estado.ok && estado.orden === 'punto.ajustar' && (
                   <p className="text-xs opacity-90">
                     Si tu espejo del MikroTik filtra por una address-list (p. ej. «Redes Privadas»), añade ahí
@@ -256,8 +262,19 @@ export function ContenidoOperacion({
           {estado.terminada && (
             <div className="flex flex-wrap justify-end gap-2 pt-1">
               {estado.ok && estado.pid && estado.orden !== 'punto.borrar' && (
-                <Boton variante="primario" onClick={() => irA(`/puntos/${estado.pid}`)}>
-                  Ir a la ficha del punto
+                <Boton
+                  variante="primario"
+                  onClick={() =>
+                    irA(
+                      estado.orden === 'punto.crear' || estado.orden === 'punto.vpn.regenerar'
+                        ? `/puntos/${estado.pid}#vpn`
+                        : `/puntos/${estado.pid}`,
+                    )
+                  }
+                >
+                  {estado.orden === 'punto.crear' || estado.orden === 'punto.vpn.regenerar'
+                    ? 'Ver comandos en la ficha'
+                    : 'Ir a la ficha del punto'}
                 </Boton>
               )}
               {estado.ok && estado.orden === 'punto.borrar' && (

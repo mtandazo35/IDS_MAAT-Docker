@@ -18,6 +18,7 @@ const sesionCompleta = {
   permisos: [
     'puntos.ver',
     'puntos.arrancar',
+    'puntos.vpn_ver',
     'puntos.vpn_regenerar',
     'puntos.desbanear',
     'puntos.api',
@@ -101,6 +102,16 @@ const huellaEjemplo = {
   texto: 'a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90',
 }
 
+const comandosEjemplo = {
+  ok: true,
+  directo: false,
+  comandos: '/interface ovpn-client add name=ids-vpn connect-to=198.51.100.50 port=11941 user=p001-norte password=clave-ejemplo-vpn-01',
+  clave_puesta: true,
+  usuario: 'p001-norte',
+  clave: 'clave-ejemplo-vpn-01',
+  ros_version: 6,
+}
+
 describe('PuntoFicha', () => {
   it('muestra todos los apartados y permite probar API, enviar atacantes y cambiar logs', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
@@ -112,6 +123,9 @@ describe('PuntoFicha', () => {
       }
       if (url === '/api/v1/puntos/p001/huella') {
         return Promise.resolve(crearRespuesta(huellaEjemplo))
+      }
+      if (url === '/api/v1/puntos/p001/comandos') {
+        return Promise.resolve(crearRespuesta(comandosEjemplo))
       }
       if (url.startsWith('/api/v1/puntos/p001/logs?parte=vpn')) {
         return Promise.resolve(crearRespuesta({ ok: true, parte: 'vpn', lineas: ['vpn linea 1', 'vpn linea 2'] }))
@@ -170,6 +184,13 @@ describe('PuntoFicha', () => {
     expect(screen.getByText('Avisos por Telegram')).toBeInTheDocument()
     expect(screen.getByText('Logs del punto')).toBeInTheDocument()
 
+    // Comandos VPN y credenciales visibles
+    await waitFor(() => {
+      expect(screen.getByText('p001-norte')).toBeInTheDocument()
+    })
+    expect(screen.getByText('clave-ejemplo-vpn-01')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copiar comandos' })).toBeInTheDocument()
+
     // Logs: carga VPN y permite cambiar a Suricata
     await waitFor(() => {
       expect(screen.getByText(/vpn linea 1/)).toBeInTheDocument()
@@ -203,5 +224,45 @@ describe('PuntoFicha', () => {
     await waitFor(() => {
       expect(screen.getByText('Se enviaron 5 IPs al MikroTik.')).toBeInTheDocument()
     })
+  })
+
+  it('muestra aviso y botón de regenerar cuando el panel no tiene la clave vigente', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionCompleta))
+      if (url === '/api/v1/puntos/p001') return Promise.resolve(crearRespuesta(fichaEjemplo))
+      if (url === '/api/v1/puntos/p001/huella') return Promise.resolve(crearRespuesta(huellaEjemplo))
+      if (url === '/api/v1/puntos/p001/comandos') {
+        return Promise.resolve(
+          crearRespuesta({
+            ok: true,
+            directo: false,
+            comandos: '/interface ovpn-client add name=ids-vpn user=p001-norte password=<CLAVE-VPN>',
+            clave_puesta: false,
+            usuario: null,
+            clave: null,
+            ros_version: 6,
+          }),
+        )
+      }
+      if (url.startsWith('/api/v1/puntos/p001/logs')) {
+        return Promise.resolve(crearRespuesta({ ok: true, parte: 'vpn', lineas: [] }))
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/puntos/p001']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getByText(/El panel no tiene la clave vigente de la VPN/)).toBeInTheDocument()
+    })
+    expect(screen.getAllByRole('button', { name: 'Regenerar la clave VPN' }).length).toBeGreaterThanOrEqual(2)
   })
 })

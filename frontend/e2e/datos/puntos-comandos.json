@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "directo": false,
+  "comandos": "# Punto p001 (norte) · puerto 11941/tcp · túnel 10.99.1.0/24\n/interface ovpn-client add name=ids-vpn connect-to=198.51.100.50 port=11941 mode=ip protocol=tcp user=p001-norte password=clave-ejemplo-norte-2026 auth=sha256 cipher=aes256-cbc verify-server-certificate=yes disabled=no\n",
+  "clave_puesta": true,
+  "usuario": "p001-norte",
+  "clave": "clave-ejemplo-norte-2026",
+  "ros_version": 6
+}

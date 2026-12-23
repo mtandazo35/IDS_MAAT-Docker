@@ -4,6 +4,7 @@ import { cargarJson, capturar, mockApi, ponerTema, type RutaSimulada } from './a
 const sesionBase = cargarJson('sesion.json') as Record<string, unknown>
 const listaBase = cargarJson('puntos-lista.json') as Record<string, unknown>
 const fichaData = cargarJson('puntos-ficha.json')
+const comandosData = cargarJson('puntos-comandos.json')
 const huellaData = cargarJson('puntos-huella.json')
 const logsVpnData = cargarJson('puntos-logs-vpn.json')
 const logsSuricataData = cargarJson('puntos-logs-suricata.json')
@@ -34,6 +35,7 @@ async function prepararMockPuntos(page: Page) {
   const listaFresca = { ...listaBase, estado_actualizado: ahoraIso }
   const rutas: RutaSimulada[] = [
     { patron: '/api/v1/operaciones/', metodo: 'GET', cuerpo: opCursoData },
+    { patron: '/api/v1/puntos/p001/comandos', metodo: 'GET', cuerpo: comandosData },
     { patron: '/api/v1/puntos/p001/huella', metodo: 'GET', cuerpo: huellaData },
     { patron: '/api/v1/puntos/p001/logs?parte=suricata', metodo: 'GET', cuerpo: logsSuricataData },
     { patron: '/api/v1/puntos/p001/logs', metodo: 'GET', cuerpo: logsVpnData },
@@ -113,8 +115,13 @@ test('capturas de Ficha de punto en escritorio, teléfono, oscuro y modales', as
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/app/puntos/p001')
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
+  await expect(page.getByText('p001-norte')).toBeVisible()
   await expect(page.getByText(/OpenVPN 2\.6\.9/)).toBeVisible()
   await capturar(page, 'puntos-ficha-escritorio-claro')
+
+  // Captura específica de la sección VPN con credenciales y comandos
+  await page.locator('#vpn').scrollIntoViewIfNeeded()
+  await page.locator('#vpn').screenshot({ path: 'capturas/puntos-ficha-vpn-comandos.png' })
 
   // Modal Probar conexión API
   await page.getByRole('button', { name: 'Probar la conexión' }).click()
