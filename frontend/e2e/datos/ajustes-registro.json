@@ -1,0 +1,116 @@
+{
+  "ok": true,
+  "filas": [
+    {
+      "ts": "2026-12-23 10:42:11",
+      "tipo": "accesos",
+      "usuario": "admin",
+      "ip": "192.0.2.10",
+      "que": "ENTRÓ",
+      "detalle": "",
+      "fallo": false,
+      "origen": "accesos",
+      "fecha": "2026-12-23T10:42:11-05:00"
+    },
+    {
+      "ts": "2026-12-23 10:40:02",
+      "tipo": "accesos",
+      "usuario": "desconocido",
+      "ip": "203.0.113.77",
+      "que": "CLAVE INCORRECTA",
+      "detalle": "",
+      "fallo": true,
+      "origen": "accesos",
+      "fecha": "2026-12-23T10:40:02-05:00"
+    },
+    {
+      "ts": "2026-12-23 10:39:58",
+      "tipo": "accesos",
+      "usuario": "desconocido",
+      "ip": "203.0.113.77",
+      "que": "BLOQUEADO",
+      "detalle": "",
+      "fallo": true,
+      "origen": "accesos",
+      "fecha": "2026-12-23T10:39:58-05:00"
+    },
+    {
+      "ts": "2026-12-23 10:31:40",
+      "tipo": "cuarentena",
+      "usuario": "operador",
+      "ip": "192.0.2.11",
+      "que": "ENVIADO",
+      "detalle": "192.0.2.150 → clientes-botnet en Punto Norte",
+      "fallo": false,
+      "origen": "auditoria",
+      "fecha": "2026-12-23T10:31:40-05:00"
+    },
+    {
+      "ts": "2026-12-23 10:12:05",
+      "tipo": "configuracion",
+      "usuario": "admin",
+      "ip": "192.0.2.10",
+      "que": "MIKROTIK-AJUSTES",
+      "detalle": "Acción de botnet: solo-web",
+      "fallo": false,
+      "origen": "auditoria",
+      "fecha": "2026-12-23T10:12:05-05:00"
+    },
+    {
+      "ts": "2026-12-23 09:58:44",
+      "tipo": "usuarios",
+      "usuario": "admin",
+      "ip": "192.0.2.10",
+      "que": "USUARIO-CREADO",
+      "detalle": "lectura1 (Solo lectura)",
+      "fallo": false,
+      "origen": "auditoria",
+      "fecha": "2026-12-23T09:58:44-05:00"
+    },
+    {
+      "ts": "2026-12-23 09:30:00",
+      "tipo": "sistema",
+      "usuario": "sistema",
+      "ip": "",
+      "que": "FEEDS-ACTUALIZADOS",
+      "detalle": "urlhaus 1.204 indicadores, threatfox 842",
+      "fallo": false,
+      "origen": "auditoria",
+      "fecha": "2026-12-23T09:30:00-05:00"
+    },
+    {
+      "ts": "2026-12-23 09:05:17",
+      "tipo": "cuarentena",
+      "usuario": "sistema",
+      "ip": "",
+      "que": "ERROR-ENVIO",
+      "detalle": "Punto Sur: el router no contesta (198.51.100.1)",
+      "fallo": true,
+      "origen": "auditoria",
+      "fecha": "2026-12-23T09:05:17-05:00"
+    },
+    {
+      "ts": "2026-12-23 08:47:30",
+      "tipo": "accesos",
+      "usuario": "operador",
+      "ip": "192.0.2.11",
+      "que": "ENTRÓ",
+      "detalle": "",
+      "fallo": false,
+      "origen": "accesos",
+      "fecha": "2026-12-23T08:47:30-05:00"
+    },
+    {
+      "ts": "2026-12-22 22:15:09",
+      "tipo": "configuracion",
+      "usuario": "admin",
+      "ip": "192.0.2.10",
+      "que": "VENTANA",
+      "detalle": "Ventana del resumen: 24 h",
+      "fallo": false,
+      "origen": "auditoria",
+      "fecha": "2026-12-22T22:15:09-05:00"
+    }
+  ],
+  "siguiente": "MTA="
+}

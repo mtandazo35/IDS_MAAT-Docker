@@ -1,0 +1,25 @@
+{
+  "ok": true,
+  "redes": [
+    {
+      "red": "192.0.2.0/24",
+      "nota": "Oficina central"
+    },
+    {
+      "red": "198.51.100.20",
+      "nota": "VPN de soporte"
+    }
+  ],
+  "bloqueos": [
+    {
+      "ip": "203.0.113.77",
+      "segundos": 842,
+      "intentos": 5
+    },
+    {
+      "ip": "203.0.113.140",
+      "segundos": 120,
+      "intentos": 6
+    }
+  ]
+}

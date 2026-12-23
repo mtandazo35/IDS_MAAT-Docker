@@ -3,11 +3,12 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { Marco } from '../componentes/ui/Marco'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
 import { Cuarentena } from '../pantallas/Cuarentena'
+import { Ajustes } from '../pantallas/Ajustes'
+import { Documentacion } from '../pantallas/Documentacion'
 import { EnVivo } from '../pantallas/EnVivo'
 import { Exclusiones } from '../pantallas/Exclusiones'
 import { Login } from '../pantallas/Login'
 import { OperacionPunto } from '../pantallas/OperacionPunto'
-import { Proximamente } from '../pantallas/Proximamente'
 import { PuntoFicha } from '../pantallas/PuntoFicha'
 import { Puntos } from '../pantallas/Puntos'
 import { Reputacion } from '../pantallas/Reputacion'
@@ -16,6 +17,7 @@ import { Detalle } from '../pantallas/Detalle'
 import { Eventos } from '../pantallas/Eventos'
 import { Historico } from '../pantallas/Historico'
 import { TopOrigenes } from '../pantallas/TopOrigenes'
+import { Registro } from '../pantallas/Registro'
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
   const { sesion, cargando } = useSesion()
@@ -143,7 +145,7 @@ export function RutasAplicacion() {
           path="/registro"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Registro" rutaVieja="/registro" />
+              <Registro />
             </RutaProtegida>
           }
         />
@@ -151,7 +153,7 @@ export function RutasAplicacion() {
           path="/ajustes/*"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Ajustes" rutaVieja="/ajustes" />
+              <Ajustes />
             </RutaProtegida>
           }
         />
@@ -159,7 +161,7 @@ export function RutasAplicacion() {
           path="/documentacion"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Documentación" rutaVieja="/documentacion" />
+              <Documentacion />
             </RutaProtegida>
           }
         />

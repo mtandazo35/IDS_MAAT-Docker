@@ -1,0 +1,831 @@
+import { useQuery } from '@tanstack/react-query'
+import { consultarApi, enviarApi } from './cliente'
+
+export type RolUsuario = 'admin' | 'operador' | 'lectura'
+
+export interface DefinicionPermiso {
+  id: string
+  etiqueta: string
+  global: boolean
+}
+
+export interface GrupoPermisosCatalogo {
+  clave: string
+  titulo: string
+  permisos: readonly DefinicionPermiso[]
+}
+
+/** Catálogo oficial de permisos (`permisos.CATALOGO` del backend). */
+export const CATALOGO_PERMISOS: readonly GrupoPermisosCatalogo[] = [
+  {
+    clave: 'resumen',
+    titulo: 'Resumen',
+    permisos: [
+      { id: 'resumen.ver', etiqueta: 'En vivo, Top y Detalle', global: false },
+      { id: 'resumen.historico', etiqueta: 'Histórico', global: false },
+      { id: 'resumen.conducta', etiqueta: 'Reporte de conducta (y su CSV)', global: false },
+      { id: 'resumen.conducta_generar', etiqueta: 'Generar el reporte ahora', global: false },
+      { id: 'resumen.informe', etiqueta: 'Informe PDF', global: false },
+      { id: 'resumen.eventos', etiqueta: 'Eventos', global: false },
+      { id: 'resumen.todos', etiqueta: 'Vista «Todos» (acumulado de los puntos que ve)', global: false },
+    ],
+  },
+  {
+    clave: 'cuarentena',
+    titulo: 'Cuarentena',
+    permisos: [
+      { id: 'cuarentena.ver', etiqueta: 'Ver candidatos, enviados y destinos', global: false },
+      { id: 'cuarentena.enviar', etiqueta: 'Enviar y quitar de cuarentena', global: false },
+      { id: 'cuarentena.graduada', etiqueta: 'Cuarentena graduada', global: false },
+      { id: 'cuarentena.dns', etiqueta: 'Lista DNS', global: false },
+      { id: 'cuarentena.masivo', etiqueta: 'Envío masivo de confirmados', global: false },
+      { id: 'cuarentena.destinos', etiqueta: 'Bloquear destinos', global: false },
+      { id: 'cuarentena.confianza', etiqueta: 'Destinos de confianza (lista global)', global: true },
+    ],
+  },
+  {
+    clave: 'reputacion',
+    titulo: 'Consultar IP',
+    permisos: [
+      { id: 'reputacion.ver', etiqueta: 'Ver las IPs públicas y su estado', global: false },
+      { id: 'reputacion.consultar', etiqueta: 'Consultar AbuseIPDB', global: false },
+      { id: 'reputacion.denunciar', etiqueta: 'Denunciar a AbuseIPDB', global: true },
+    ],
+  },
+  {
+    clave: 'puntos',
+    titulo: 'Puntos',
+    permisos: [
+      { id: 'puntos.ver', etiqueta: 'Ver la lista y la ficha', global: false },
+      { id: 'puntos.api', etiqueta: 'API del MikroTik (guardar, probar, huella)', global: false },
+      { id: 'puntos.prefijos', etiqueta: 'Prefijos', global: false },
+      { id: 'puntos.vpn_ver', etiqueta: 'Ver los comandos y la clave de la VPN', global: false },
+      { id: 'puntos.vpn_regenerar', etiqueta: 'Regenerar la clave de la VPN', global: false },
+      { id: 'puntos.arrancar', etiqueta: 'Arrancar, parar y reiniciar', global: false },
+      { id: 'puntos.logs', etiqueta: 'Logs', global: false },
+      { id: 'puntos.telegram', etiqueta: 'Avisos por Telegram del punto (su chat)', global: false },
+      { id: 'puntos.atacantes', etiqueta: 'Cortar atacantes (mandarlos al MikroTik del punto)', global: false },
+      { id: 'puntos.crear', etiqueta: 'Crear puntos', global: true },
+      { id: 'puntos.borrar', etiqueta: 'Borrar puntos (libera su puerto y su firewall)', global: true },
+      { id: 'puntos.desbanear', etiqueta: 'Desbanear una IP (fail2ban, global)', global: true },
+    ],
+  },
+  {
+    clave: 'usuarios',
+    titulo: 'Usuarios',
+    permisos: [
+      { id: 'usuarios.ver', etiqueta: 'Ver los usuarios', global: false },
+      { id: 'usuarios.editar', etiqueta: 'Crear y editar usuarios', global: false },
+      { id: 'usuarios.borrar', etiqueta: 'Borrar y desactivar usuarios', global: false },
+    ],
+  },
+  {
+    clave: 'ajustes',
+    titulo: 'Ajustes',
+    permisos: [
+      { id: 'ajustes.empresa', etiqueta: 'Empresa (nombre y logo)', global: true },
+      { id: 'ajustes.mikrotik', etiqueta: 'MikroTik: políticas, listas y reglas globales', global: true },
+      { id: 'ajustes.publicas', etiqueta: 'IPs públicas de los puntos', global: true },
+      { id: 'ajustes.feeds', etiqueta: 'Feeds e IA', global: true },
+      { id: 'ajustes.telegram', etiqueta: 'Telegram', global: true },
+      { id: 'ajustes.dns', etiqueta: 'Resolutores DNS', global: true },
+      { id: 'ajustes.dnsids', etiqueta: 'Dominios para tu DNS (aprobar y publicar)', global: true },
+      { id: 'ajustes.exclusiones', etiqueta: 'Exclusiones', global: true },
+      { id: 'ajustes.confianza', etiqueta: 'IPs de confianza del panel', global: true },
+      { id: 'ajustes.ventana', etiqueta: 'Ventana del resumen', global: true },
+      { id: 'ajustes.reglas', etiqueta: 'Actualizar las reglas', global: true },
+      { id: 'ajustes.actualizar', etiqueta: 'Actualizar el panel', global: true },
+      { id: 'ajustes.bitacora', etiqueta: 'Bitácora y registro', global: true },
+    ],
+  },
+] as const
+
+export const GRUPOS_EDITABLES = CATALOGO_PERMISOS.map((g) => g.clave).join(',')
+
+export const TODOS_PERMISOS: string[] = CATALOGO_PERMISOS.flatMap((g) =>
+  g.permisos.map((p) => p.id),
+)
+
+const PLANTILLA_LECTURA: string[] = [
+  'resumen.ver',
+  'resumen.historico',
+  'resumen.conducta',
+  'resumen.informe',
+  'resumen.eventos',
+  'resumen.todos',
+  'cuarentena.ver',
+  'reputacion.ver',
+]
+
+const PLANTILLA_OPERADOR: string[] = [
+  ...PLANTILLA_LECTURA,
+  'resumen.conducta_generar',
+  'cuarentena.enviar',
+  'cuarentena.graduada',
+  'cuarentena.dns',
+  'cuarentena.masivo',
+  'cuarentena.destinos',
+  'cuarentena.confianza',
+  'reputacion.consultar',
+  'reputacion.denunciar',
+  'puntos.ver',
+  'puntos.api',
+  'puntos.prefijos',
+  'puntos.vpn_ver',
+  'puntos.vpn_regenerar',
+  'puntos.arrancar',
+  'puntos.logs',
+  'puntos.telegram',
+  'puntos.atacantes',
+]
+
+export const PLANTILLAS_ROL: Record<RolUsuario, string[]> = {
+  lectura: PLANTILLA_LECTURA,
+  operador: PLANTILLA_OPERADOR,
+  admin: TODOS_PERMISOS,
+}
+
+export const ROLES_EDITABLES: readonly RolUsuario[] = ['operador', 'lectura']
+
+export const ROL_ETIQUETA: Record<RolUsuario, string> = {
+  admin: 'Administrador',
+  operador: 'Operador',
+  lectura: 'Solo lectura',
+}
+
+export const ROL_DESCRIPCION: Record<RolUsuario, string> = {
+  admin:
+    'Todo: usuarios, MikroTik, puntos, exclusiones, listas y actualizaciones. Con «Solo estos puntos», solo esos y como operador: sin ajustes, usuarios ni actualizaciones.',
+  operador:
+    'La cuarentena y la ficha de sus puntos: envía y quita CPEs de las listas del MikroTik; si ve todos los puntos, además excluye destinos y denuncia IPs. No toca usuarios ni ajustes.',
+  lectura: 'Ve paneles, eventos y reportes de sus puntos. No cambia nada.',
+}
+
+export const CLAVE_MINIMA = 10
+
+export const FEEDS_ENLACES = {
+  abusech: 'https://auth.abuse.ch/',
+  abusech_perfil: 'https://auth.abuse.ch/user/me',
+  aidb_registro: 'https://www.abuseipdb.com/register',
+  aidb_cuenta: 'https://www.abuseipdb.com/account/api/keys',
+  groq: 'https://console.groq.com/',
+  groq_claves: 'https://console.groq.com/keys',
+  botfather: 'https://t.me/BotFather',
+  telegram_guia: 'https://core.telegram.org/bots/tutorial',
+} as const
+
+export const ACCIONES_MIKROTIK: Record<string, string> = {
+  nada: 'Nada (solo la lista)',
+  cortar: 'Cortar todo',
+  'solo-web': 'Solo navegación (DNS, web 80/443 y hora)',
+  'sin-correo': 'Sin correo, envío y recepción (25/110/465/587/993/995/2525)',
+  'dns-protegido': 'DNS protegido (Quad9, sin DoT/DoQ, tope 50/s)',
+  'redirigir-dns': 'Redirigir DNS a tu resolutor (sin DoT/DoQ)',
+  'frenar-escaneo': 'Frenar escaneo (tope 30 SYN/s y escaneo de puertos)',
+  limitar: 'Limitar ancho de banda',
+  'cortar-mineria': 'Cortar puertos de minería (stratum)',
+  propias: 'Mis reglas (pegadas en RouterOS)',
+  'cortar-entrada': 'Cortar sus conexiones nuevas (forward e input)',
+}
+
+export const ACCIONES_POR_CATEGORIA: Record<string, readonly string[]> = {
+  botnet: ['solo-web', 'cortar', 'propias', 'nada'],
+  escaneo: ['frenar-escaneo', 'cortar', 'solo-web', 'propias', 'nada'],
+  fuerza: ['cortar', 'solo-web', 'propias', 'nada'],
+  spam: ['sin-correo', 'cortar', 'propias', 'nada'],
+  dns: ['dns-protegido', 'redirigir-dns', 'cortar', 'propias', 'nada'],
+  minado: ['limitar', 'cortar-mineria', 'cortar', 'propias', 'nada'],
+  p2p: ['limitar', 'cortar', 'propias', 'nada'],
+  atacantes: ['cortar-entrada', 'nada'],
+}
+
+export const ACCION_DEFECTO_CATEGORIA: Record<string, string> = {
+  botnet: 'solo-web',
+  escaneo: 'frenar-escaneo',
+  fuerza: 'cortar',
+  spam: 'sin-correo',
+  dns: 'dns-protegido',
+  minado: 'nada',
+  p2p: 'nada',
+  atacantes: 'cortar-entrada',
+}
+
+export const LISTA_DEFECTO_CATEGORIA: Record<string, string> = {
+  botnet: 'clientes-botnet',
+  escaneo: 'clientes-escaneo',
+  fuerza: 'clientes-fuerza-bruta',
+  spam: 'clientes-spam',
+  dns: 'clientes-dns-malware',
+  minado: 'clientes-minado',
+  p2p: 'clientes-p2p',
+}
+
+export const POLITICAS_CLASE: readonly { valor: string; etiqueta: string }[] = [
+  { valor: 'nada', etiqueta: 'Nada (solo mostrar)' },
+  { valor: 'notificar', etiqueta: 'Solo notificar (bitácora)' },
+  { valor: 'alto', etiqueta: 'Cuarentena si el riesgo es ALTO' },
+  { valor: 'medio', etiqueta: 'Cuarentena si el riesgo es MEDIO o ALTO' },
+  { valor: 'siempre', etiqueta: 'Cuarentena en cuanto aparezca en el Top' },
+]
+
+export interface RespuestaMensaje {
+  ok: boolean
+  mensaje?: string
+}
+
+// --- Perfil (Mi cuenta) ---
+export function actualizarMiClave(actual: string, nueva: string, nueva2: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/yo/clave', { actual, nueva, nueva2 })
+}
+
+export function actualizarMiFoto(avatar: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/yo/foto', { avatar })
+}
+
+// --- Empresa ---
+export interface EmpresaAjustesRespuesta {
+  ok: true
+  nombre: string
+  logo: string
+  tiene_logo: boolean
+}
+
+export function obtenerEmpresaAjustes() {
+  return consultarApi<EmpresaAjustesRespuesta>('/api/v1/ajustes/empresa')
+}
+
+export function guardarEmpresaAjustes(nombre: string, logo: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/empresa', { nombre, logo })
+}
+
+export function useEmpresaAjustes(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-empresa'],
+    queryFn: obtenerEmpresaAjustes,
+    enabled: habilitado,
+  })
+}
+
+// --- Usuarios ---
+export interface UsuarioAjustes {
+  user: string
+  nombre?: string
+  correo?: string
+  role: RolUsuario
+  activo?: boolean
+  avatar?: string
+  puntos?: string[]
+  permisos?: string[]
+}
+
+export interface UsuariosRespuesta {
+  ok: true
+  usuarios: UsuarioAjustes[]
+}
+
+export interface DatosAltaUsuario {
+  usuario: string
+  clave: string
+  rol: RolUsuario
+  nombre: string
+  correo: string
+  avatar?: string
+  puntos_modo: 'todos' | 'solo'
+  puntos?: string[]
+  perm_grupos?: string
+  perm?: string[]
+}
+
+export interface DatosEdicionUsuario {
+  nombre: string
+  correo: string
+  rol: RolUsuario
+  clave?: string
+  avatar?: string
+  puntos_modo: 'todos' | 'solo'
+  puntos?: string[]
+  usar_rol?: string
+  perm_grupos?: string
+  perm?: string[]
+}
+
+export function obtenerUsuarios() {
+  return consultarApi<UsuariosRespuesta>('/api/v1/usuarios')
+}
+
+export function crearUsuario(datos: DatosAltaUsuario) {
+  return enviarApi<RespuestaMensaje>('POST', '/api/v1/usuarios', datos)
+}
+
+export function editarUsuario(usuario: string, datos: DatosEdicionUsuario) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/usuarios/${encodeURIComponent(usuario)}`, datos)
+}
+
+export function cambiarRolUsuario(usuario: string, rol: RolUsuario) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/usuarios/${encodeURIComponent(usuario)}/rol`, { rol })
+}
+
+export function cambiarActivoUsuario(usuario: string, activo: boolean) {
+  return enviarApi<{ ok: boolean; activo: boolean; mensaje?: string }>(
+    'PUT',
+    `/api/v1/usuarios/${encodeURIComponent(usuario)}/activo`,
+    { activo },
+  )
+}
+
+export function eliminarUsuario(usuario: string) {
+  return enviarApi<RespuestaMensaje>('DELETE', `/api/v1/usuarios/${encodeURIComponent(usuario)}`, {})
+}
+
+export function useUsuarios(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-usuarios'],
+    queryFn: obtenerUsuarios,
+    enabled: habilitado,
+  })
+}
+
+// --- Roles ---
+export interface RolRespuesta {
+  ok: true
+  rol: RolUsuario
+  permisos: string[]
+}
+
+export function obtenerRol(rol: RolUsuario) {
+  return consultarApi<RolRespuesta>(`/api/v1/roles/${encodeURIComponent(rol)}`)
+}
+
+export function guardarPermisosRol(rol: RolUsuario, permisos: string[]) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/roles/${encodeURIComponent(rol)}`, { permisos })
+}
+
+export function useRol(rol: RolUsuario, habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-rol', rol],
+    queryFn: () => obtenerRol(rol),
+    enabled: habilitado,
+  })
+}
+
+// --- IPs de confianza y bloqueos ---
+export interface RedConfianza {
+  red: string
+  nota: string
+}
+
+export interface BloqueoIp {
+  ip: string
+  segundos: number
+  intentos: number
+}
+
+export interface ConfianzaRespuesta {
+  ok: true
+  redes: RedConfianza[]
+  bloqueos: BloqueoIp[]
+}
+
+export function obtenerConfianza() {
+  return consultarApi<ConfianzaRespuesta>('/api/v1/ajustes/confianza')
+}
+
+export function agregarConfianza(ip: string, nota: string) {
+  return enviarApi<RespuestaMensaje>('POST', '/api/v1/ajustes/confianza', { ip, nota })
+}
+
+export function quitarConfianza(ip: string) {
+  return enviarApi<RespuestaMensaje>('DELETE', '/api/v1/ajustes/confianza', { ip })
+}
+
+export function desbloquearIp(ip: string) {
+  return enviarApi<RespuestaMensaje>('POST', '/api/v1/ajustes/confianza/desbloquear', { ip })
+}
+
+export function useConfianza(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-confianza'],
+    queryFn: obtenerConfianza,
+    enabled: habilitado,
+  })
+}
+
+// --- Feeds y reputación ---
+export interface EstadoClaveFeed {
+  tiene_clave: boolean
+  estado: 'valida' | 'invalida' | 'sin_comprobar' | string | null
+  comprobada: string | null
+}
+
+export interface FeedsRespuesta {
+  ok: true
+  tabla: string
+  generado: string | null
+  generado_texto: string
+  corriendo: boolean
+  abusech: EstadoClaveFeed
+  aidb: EstadoClaveFeed & { reportar: boolean }
+  groq: EstadoClaveFeed & { modelo: string }
+}
+
+export interface ProbarClaveRespuesta {
+  ok: boolean
+  estado: 'valida' | 'invalida' | 'sin_comprobar' | 'sin_clave' | string
+  msg: string
+  guardada?: boolean
+}
+
+export function obtenerFeeds() {
+  return consultarApi<FeedsRespuesta>('/api/v1/ajustes/feeds')
+}
+
+export function guardarClaveAbuseCh(clave: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/authkey', { clave })
+}
+
+export function guardarClaveAidb(clave: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/aidb', { clave })
+}
+
+export function guardarReportarAidb(reportar: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/reportar', { reportar })
+}
+
+export function guardarClaveGroq(clave: string, modelo: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/groq', { clave, modelo })
+}
+
+export function probarClaveFeed(
+  servicio: 'abusech' | 'aidb' | 'groq' | 'telegram',
+  clave = '',
+  chat?: string,
+) {
+  const cuerpo: Record<string, string> = { servicio, clave }
+  if (chat !== undefined) cuerpo.chat = chat
+  return enviarApi<ProbarClaveRespuesta>('POST', '/api/v1/ajustes/feeds/probar', cuerpo)
+}
+
+export function actualizarFeedsAhora() {
+  return enviarApi<{ ok: boolean; corriendo?: boolean; mensaje?: string }>(
+    'POST',
+    '/api/v1/ajustes/feeds/actualizar',
+    {},
+  )
+}
+
+export function useFeeds(habilitado = true, sondear = false) {
+  return useQuery({
+    queryKey: ['ajustes-feeds'],
+    queryFn: obtenerFeeds,
+    enabled: habilitado,
+    refetchInterval: (query) => {
+      if (sondear || query.state.data?.corriendo) return 2_000
+      return false
+    },
+    refetchIntervalInBackground: false,
+  })
+}
+
+// --- DNS resolutores ---
+export interface ResolutoresRespuesta {
+  ok: true
+  resolutores: string
+}
+
+export function obtenerResolutores() {
+  return consultarApi<ResolutoresRespuesta>('/api/v1/ajustes/dns')
+}
+
+export function guardarResolutores(resolutores: string) {
+  return enviarApi<{ ok: boolean; cantidad: number }>('PUT', '/api/v1/ajustes/dns', { resolutores })
+}
+
+export function useResolutores(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-dns'],
+    queryFn: obtenerResolutores,
+    enabled: habilitado,
+  })
+}
+
+// --- Telegram ---
+export interface TelegramRespuesta {
+  ok: true
+  tiene_clave: boolean
+  chat: string
+}
+
+export interface ChatTelegramDetectado {
+  id: string
+  nombre?: string
+  tipo?: string
+}
+
+export interface TelegramDetectarRespuesta {
+  ok: boolean
+  chats?: ChatTelegramDetectado[]
+  msg?: string
+  bot?: string
+}
+
+export interface TelegramPruebaRespuesta {
+  ok: boolean
+  msg?: string
+}
+
+export function obtenerTelegram() {
+  return consultarApi<TelegramRespuesta>('/api/v1/ajustes/telegram')
+}
+
+export function guardarTelegram(token: string, chat: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/telegram', { token, chat })
+}
+
+export function detectarChatsTelegram(token: string, chat: string) {
+  return enviarApi<TelegramDetectarRespuesta>('POST', '/api/v1/ajustes/telegram/detectar', {
+    token,
+    chat,
+  })
+}
+
+export function probarMensajeTelegram(token: string, chat: string) {
+  return enviarApi<TelegramPruebaRespuesta>('POST', '/api/v1/ajustes/telegram/prueba', {
+    token,
+    chat,
+  })
+}
+
+export function useTelegram(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-telegram'],
+    queryFn: obtenerTelegram,
+    enabled: habilitado,
+  })
+}
+
+// --- Dominios para tu DNS ---
+export interface DatosDominioDnsIds {
+  estado: 'propuesto' | 'aprobado' | 'rechazado' | string
+  primera: string | null
+  ultima: string | null
+  por: string
+  sid: string
+  puntos: string[]
+  cpes: number
+  consultas: number
+  quien?: string
+  cuando?: string | null
+}
+
+export type ParDominioDnsIds = [string, DatosDominioDnsIds]
+
+export interface DnsIdsRespuesta {
+  ok: true
+  activo: boolean
+  propio: boolean
+  tiene_token: boolean
+  token: string
+  dominios: {
+    propuesto: ParDominioDnsIds[]
+    aprobado: ParDominioDnsIds[]
+    rechazado: ParDominioDnsIds[]
+  }
+}
+
+export function obtenerDnsIds() {
+  return consultarApi<DnsIdsRespuesta>('/api/v1/ajustes/dns-ids')
+}
+
+export function cambiarActivoDnsIds(activo: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/activo', { activo })
+}
+
+export function cambiarPropioDnsIds(activo: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/propio', { activo })
+}
+
+export function regenerarTokenDnsIds() {
+  return enviarApi<{ ok: boolean; mensaje?: string; token: string }>(
+    'POST',
+    '/api/v1/ajustes/dns-ids/token',
+    {},
+  )
+}
+
+export function decidirDominioDnsIds(dominio: string, accion: 'aprobar' | 'rechazar') {
+  return enviarApi<RespuestaMensaje>('POST', '/api/v1/ajustes/dns-ids/decidir', {
+    dominio,
+    accion,
+  })
+}
+
+export function useDnsIds(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-dns-ids'],
+    queryFn: obtenerDnsIds,
+    enabled: habilitado,
+  })
+}
+
+// --- MikroTik ---
+export interface CategoriaMikrotik {
+  id: string
+  nombre: string
+  lista: string
+  politica: string
+  reglas: string
+}
+
+export interface MikrotikAjustesRespuesta {
+  ok: true
+  configuracion: Record<string, string>
+  categorias: CategoriaMikrotik[]
+  doble: boolean
+}
+
+export interface EstadoReglaClase {
+  estado?: 'aplicadas' | 'pendientes' | 'ninguna' | 'apagado' | 'error' | string
+  cambios?: number
+  msg?: string
+}
+
+export interface EstadoReglasMikrotikRespuesta {
+  ok: boolean
+  texto: string
+  estado: Record<string, EstadoReglaClase | string | undefined> & { _error?: string }
+}
+
+export interface AccionTextoMikrotikRespuesta {
+  ok: boolean
+  texto: string
+}
+
+export function obtenerMikrotikAjustes() {
+  return consultarApi<MikrotikAjustesRespuesta>('/api/v1/ajustes/mikrotik')
+}
+
+export function guardarMikrotikAjustes(cuerpo: Record<string, string | boolean>) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/mikrotik', cuerpo)
+}
+
+export function obtenerEstadoReglasMikrotik(rid: string) {
+  const qs = rid ? `?rid=${encodeURIComponent(rid)}` : ''
+  return consultarApi<EstadoReglasMikrotikRespuesta>(
+    `/api/v1/ajustes/mikrotik/reglas/estado${qs}`,
+  )
+}
+
+export function verReglasMikrotik(rid: string, cat: string) {
+  const qs = new URLSearchParams()
+  if (rid) qs.set('rid', rid)
+  qs.set('cat', cat)
+  return consultarApi<AccionTextoMikrotikRespuesta>(
+    `/api/v1/ajustes/mikrotik/reglas/ver?${qs.toString()}`,
+  )
+}
+
+export function verificarReglasMikrotik(rid: string, cat: string, texto: string) {
+  return enviarApi<AccionTextoMikrotikRespuesta>('POST', '/api/v1/ajustes/mikrotik/reglas/verificar', {
+    rid,
+    cat,
+    texto,
+  })
+}
+
+export function planReglasMikrotik(rid: string, cat: string) {
+  return enviarApi<AccionTextoMikrotikRespuesta>('POST', '/api/v1/ajustes/mikrotik/reglas/plan', {
+    rid,
+    cat,
+  })
+}
+
+export function aplicarReglasMikrotik(rid: string, cat: string) {
+  return enviarApi<AccionTextoMikrotikRespuesta>('POST', '/api/v1/ajustes/mikrotik/reglas/aplicar', {
+    rid,
+    cat,
+  })
+}
+
+export function quitarReglasMikrotik(rid: string, cat: string) {
+  return enviarApi<AccionTextoMikrotikRespuesta>('POST', '/api/v1/ajustes/mikrotik/reglas/quitar', {
+    rid,
+    cat,
+  })
+}
+
+export function recargarListasMikrotik(rid: string) {
+  return enviarApi<AccionTextoMikrotikRespuesta>('POST', '/api/v1/ajustes/mikrotik/listas/recargar', {
+    rid,
+  })
+}
+
+export function useMikrotikAjustes(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-mikrotik'],
+    queryFn: obtenerMikrotikAjustes,
+    enabled: habilitado,
+  })
+}
+
+export function useEstadoReglasMikrotik(rid: string, habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-mikrotik-estado', rid],
+    queryFn: () => obtenerEstadoReglasMikrotik(rid),
+    enabled: habilitado && Boolean(rid),
+  })
+}
+
+// --- Reglas de Suricata ---
+export function actualizarReglasSuricata() {
+  return enviarApi<{ ok: boolean }>('POST', '/api/v1/ajustes/reglas/actualizar', {})
+}
+
+// --- Actualizar el panel ---
+export interface HistorialCommit {
+  sha: string
+  asunto: string
+  fecha: string
+  nuevo: boolean
+}
+
+export interface BusquedaActualizacion {
+  v?: number
+  checked?: number
+  instalada?: string
+  instalada_sha?: string
+  ref?: string
+  disponible?: boolean
+  objetivo?: string
+  ultimo?: string
+  fecha?: string
+  n?: number
+  mejoras?: string[]
+  historial?: HistorialCommit[]
+  error?: string
+}
+
+export interface PasoActualizacion {
+  nombre: string
+  estado: 'ok' | 'fallo' | 'en_curso' | 'pendiente' | 'revertido' | string
+}
+
+export interface AvanceActualizacion {
+  id?: string
+  estado?: 'en_curso' | 'ok' | 'revertida' | 'colgada' | 'fallo' | string
+  mensaje?: string
+  pasos?: PasoActualizacion[]
+  desde?: string
+  a?: string
+  quien?: string
+  inicio?: number
+  fin?: number
+  ts?: number
+}
+
+export interface EstadoOpActualizacion {
+  estado?: string
+  codigo?: string
+  delante?: number
+  mensaje?: string
+}
+
+export interface ActualizacionRespuesta {
+  ok: true
+  avance: AvanceActualizacion
+  busqueda: BusquedaActualizacion
+  op?: EstadoOpActualizacion
+}
+
+export function obtenerActualizacion(opId?: string) {
+  const qs = opId ? `?op=${encodeURIComponent(opId)}` : ''
+  return consultarApi<ActualizacionRespuesta>(`/api/v1/actualizacion${qs}`)
+}
+
+export function buscarActualizacionAhora() {
+  return enviarApi<{ ok: boolean; busqueda: BusquedaActualizacion }>(
+    'POST',
+    '/api/v1/actualizacion/buscar',
+    {},
+  )
+}
+
+export function pedirActualizacionPanel(commit: string) {
+  return enviarApi<{ ok: boolean; op_id: string }>('POST', '/api/v1/actualizacion/pedir', { commit })
+}
+
+export function useActualizacion(opId: string, habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-actualizacion', opId],
+    queryFn: () => obtenerActualizacion(opId || undefined),
+    enabled: habilitado,
+    refetchInterval: (query) => {
+      const av = query.state.data?.avance
+      const op = query.state.data?.op
+      if (av?.estado === 'en_curso') return 2_000
+      if (opId && op?.estado && op.estado !== 'terminada') return 2_000
+      if (opId && !av?.estado && !op?.estado) return 2_000
+      return false
+    },
+    refetchIntervalInBackground: false,
+  })
+}

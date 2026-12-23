@@ -1,0 +1,42 @@
+{
+  "ok": true,
+  "usuarios": [
+    {
+      "user": "admin",
+      "nombre": "Ana Administradora",
+      "correo": "admin@example.com",
+      "role": "admin",
+      "activo": true
+    },
+    {
+      "user": "operador",
+      "nombre": "Carlos Operador",
+      "correo": "operador@example.com",
+      "role": "operador",
+      "activo": true,
+      "puntos": [
+        "p001"
+      ]
+    },
+    {
+      "user": "lectura1",
+      "nombre": "Lucía Lectura",
+      "correo": "",
+      "role": "lectura",
+      "activo": true,
+      "permisos": [
+        "resumen.ver",
+        "resumen.historico",
+        "cuarentena.ver"
+      ]
+    },
+    {
+      "user": "soporte",
+      "nombre": "Soporte Externo",
+      "correo": "soporte@example.net",
+      "role": "operador",
+      "activo": false,
+      "puntos": []
+    }
+  ]
+}

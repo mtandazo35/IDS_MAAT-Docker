@@ -6,10 +6,11 @@ export interface PropsCopiar {
   texto: string | null | undefined
   className?: string
   flotante?: boolean
+  bloque?: boolean
 }
 
 /** Muestra un dato técnico en monoespaciado con botón para copiarlo al portapapeles. */
-export function Copiar({ texto, className, flotante = false }: PropsCopiar) {
+export function Copiar({ texto, className, flotante = false, bloque = false }: PropsCopiar) {
   const [copiado, setCopiado] = React.useState(false)
 
   if (!texto) return <span className={className}>—</span>
@@ -22,6 +23,26 @@ export function Copiar({ texto, className, flotante = false }: PropsCopiar) {
     } catch {
       // Sin permiso de portapapeles; el texto sigue seleccionable.
     }
+  }
+
+  if (bloque) {
+    return (
+      <div className={cn('relative rounded-[10px] border border-line bg-surface-2 p-3', className)}>
+        <button
+          type="button"
+          onClick={alCopiar}
+          aria-label={copiado ? 'Copiado' : 'Copiar bloque'}
+          title={copiado ? 'Copiado' : 'Copiar'}
+          className="absolute right-2.5 top-2.5 inline-flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-line bg-surface px-2.5 py-1 font-sans text-xs font-semibold text-ink-2 shadow-xs transition-colors hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+        >
+          {copiado ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+          <span>{copiado ? 'Copiado' : 'Copiar'}</span>
+        </button>
+        <pre className="overflow-x-auto pr-20 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-ink">
+          {texto}
+        </pre>
+      </div>
+    )
   }
 
   return (

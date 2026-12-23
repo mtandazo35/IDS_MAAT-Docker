@@ -1,0 +1,55 @@
+{
+  "usuario": "admin",
+  "nombre": "Ana Administradora",
+  "rol": "admin",
+  "permisos": [
+    "ajustes.actualizar",
+    "ajustes.bitacora",
+    "ajustes.confianza",
+    "ajustes.dns",
+    "ajustes.dnsids",
+    "ajustes.empresa",
+    "ajustes.exclusiones",
+    "ajustes.feeds",
+    "ajustes.mikrotik",
+    "ajustes.publicas",
+    "ajustes.reglas",
+    "ajustes.telegram",
+    "ajustes.ventana",
+    "cuarentena.enviar",
+    "cuarentena.ver",
+    "puntos.crear",
+    "puntos.ver",
+    "reputacion.consultar",
+    "reputacion.ver",
+    "resumen.conducta",
+    "resumen.conducta_generar",
+    "resumen.eventos",
+    "resumen.historico",
+    "resumen.informe",
+    "resumen.todos",
+    "resumen.ver",
+    "usuarios.borrar",
+    "usuarios.editar",
+    "usuarios.ver"
+  ],
+  "puntos": [
+    {
+      "id": "p001",
+      "nombre": "Punto Norte"
+    },
+    {
+      "id": "p002",
+      "nombre": "Punto Sur"
+    }
+  ],
+  "puede_todos": true,
+  "nodo_inicial": "_todos",
+  "sin_puntos": false,
+  "inicio": "/",
+  "empresa": {
+    "nombre": "Empresa Ejemplo S.A.",
+    "tiene_logo": false
+  },
+  "version": "0.1.19"
+}

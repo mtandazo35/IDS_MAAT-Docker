@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "texto": "{\"botnet\": {\"estado\": \"aplicadas\", \"cambios\": 0}, \"escaneo\": {\"estado\": \"pendientes\", \"cambios\": 2}, \"fuerza\": {\"estado\": \"aplicadas\", \"cambios\": 0}, \"spam\": {\"estado\": \"ninguna\", \"cambios\": 0}, \"dns\": {\"estado\": \"aplicadas\", \"cambios\": 0}, \"minado\": {\"estado\": \"pendientes\", \"cambios\": 1}, \"p2p\": {\"estado\": \"ninguna\", \"cambios\": 0}, \"atacantes\": {\"estado\": \"apagado\", \"cambios\": 0}}",
+  "estado": {
+    "botnet": {
+      "estado": "aplicadas",
+      "cambios": 0
+    },
+    "escaneo": {
+      "estado": "pendientes",
+      "cambios": 2
+    },
+    "fuerza": {
+      "estado": "aplicadas",
+      "cambios": 0
+    },
+    "spam": {
+      "estado": "ninguna",
+      "cambios": 0
+    },
+    "dns": {
+      "estado": "aplicadas",
+      "cambios": 0
+    },
+    "minado": {
+      "estado": "pendientes",
+      "cambios": 1
+    },
+    "p2p": {
+      "estado": "ninguna",
+      "cambios": 0
+    },
+    "atacantes": {
+      "estado": "apagado",
+      "cambios": 0
+    }
+  }
+}

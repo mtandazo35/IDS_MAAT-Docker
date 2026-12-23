@@ -1,0 +1,80 @@
+{
+  "ok": true,
+  "configuracion": {
+    "AUTO_MANTENER": "1",
+    "LISTA_BOTNET": "clientes-botnet",
+    "ACCION_BOTNET": "solo-web",
+    "POL_BOTNET": "alto",
+    "LISTA_ESCANEO": "clientes-escaneo",
+    "ACCION_ESCANEO": "frenar-escaneo",
+    "POL_ESCANEO": "medio",
+    "LISTA_FUERZA": "clientes-fuerza-bruta",
+    "ACCION_FUERZA": "cortar",
+    "POL_FUERZA": "alto",
+    "LISTA_SPAM": "clientes-spam",
+    "ACCION_SPAM": "sin-correo",
+    "POL_SPAM": "notificar",
+    "LISTA_DNS": "clientes-dns-malware",
+    "ACCION_DNS": "dns-protegido",
+    "POL_DNS": "notificar",
+    "LISTA_MINADO": "clientes-minado",
+    "ACCION_MINADO": "limitar",
+    "POL_MINADO": "nada",
+    "LISTA_P2P": "clientes-p2p",
+    "ACCION_P2P": "nada",
+    "POL_P2P": "nada",
+    "ACCION_LIMITE_MINADO": "2M/2M"
+  },
+  "categorias": [
+    {
+      "id": "botnet",
+      "nombre": "Botnet / CnC",
+      "lista": "clientes-botnet",
+      "politica": "alto",
+      "reglas": ""
+    },
+    {
+      "id": "escaneo",
+      "nombre": "Escaneo",
+      "lista": "clientes-escaneo",
+      "politica": "medio",
+      "reglas": ""
+    },
+    {
+      "id": "fuerza",
+      "nombre": "Fuerza bruta",
+      "lista": "clientes-fuerza-bruta",
+      "politica": "alto",
+      "reglas": ""
+    },
+    {
+      "id": "spam",
+      "nombre": "Spam",
+      "lista": "clientes-spam",
+      "politica": "notificar",
+      "reglas": ""
+    },
+    {
+      "id": "dns",
+      "nombre": "DNS de malware",
+      "lista": "clientes-dns-malware",
+      "politica": "notificar",
+      "reglas": ""
+    },
+    {
+      "id": "minado",
+      "nombre": "Criptominado",
+      "lista": "clientes-minado",
+      "politica": "nada",
+      "reglas": ""
+    },
+    {
+      "id": "p2p",
+      "nombre": "P2P",
+      "lista": "clientes-p2p",
+      "politica": "nada",
+      "reglas": ""
+    }
+  ],
+  "doble": true
+}

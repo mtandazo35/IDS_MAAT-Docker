@@ -1,0 +1,17 @@
+{
+  "ok": true,
+  "filas": [
+    {
+      "ts": "2026-12-22 18:02:41",
+      "tipo": "accesos",
+      "usuario": "lectura1",
+      "ip": "198.51.100.20",
+      "que": "ENTRÓ",
+      "detalle": "",
+      "fallo": false,
+      "origen": "accesos",
+      "fecha": "2026-12-22T18:02:41-05:00"
+    }
+  ],
+  "siguiente": null
+}

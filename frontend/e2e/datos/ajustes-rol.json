@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "rol": "operador",
+  "permisos": [
+    "cuarentena.enviar",
+    "cuarentena.ver",
+    "puntos.logs",
+    "puntos.ver",
+    "reputacion.consultar",
+    "reputacion.ver",
+    "resumen.conducta",
+    "resumen.eventos",
+    "resumen.historico",
+    "resumen.informe",
+    "resumen.todos",
+    "resumen.ver"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "ok": true,
+  "avance": {},
+  "busqueda": {
+    "v": 1,
+    "checked": 1766500000,
+    "instalada": "0.1.19",
+    "instalada_sha": "a1b2c3d",
+    "ref": "main",
+    "disponible": true,
+    "objetivo": "e4f5a6b",
+    "ultimo": "e4f5a6b",
+    "fecha": "2026-12-22T18:00:00-05:00",
+    "n": 3,
+    "mejoras": [
+      "Registro con paginación por cursor",
+      "Ajustes en tarjetas separadas",
+      "Documentación en el panel nuevo"
+    ],
+    "historial": [
+      {
+        "sha": "e4f5a6b",
+        "asunto": "Documentación en el panel nuevo",
+        "fecha": "2026-12-22T18:00:00-05:00",
+        "nuevo": true
+      },
+      {
+        "sha": "d3c2b1a",
+        "asunto": "Ajustes en tarjetas separadas",
+        "fecha": "2026-12-22T12:00:00-05:00",
+        "nuevo": true
+      },
+      {
+        "sha": "c1d2e3f",
+        "asunto": "Registro con paginación por cursor",
+        "fecha": "2026-12-21T16:00:00-05:00",
+        "nuevo": true
+      },
+      {
+        "sha": "a1b2c3d",
+        "asunto": "Versión instalada",
+        "fecha": "2026-12-20T10:00:00-05:00",
+        "nuevo": false
+      }
+    ]
+  }
+}

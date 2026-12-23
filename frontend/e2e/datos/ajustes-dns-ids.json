@@ -1,0 +1,80 @@
+{
+  "ok": true,
+  "activo": true,
+  "propio": false,
+  "tiene_token": true,
+  "token": "tok-ejemplo-0000000000000000",
+  "dominios": {
+    "propuesto": [
+      [
+        "malo.example.com",
+        {
+          "estado": "propuesto",
+          "primera": "2026-12-22T14:00:00-05:00",
+          "ultima": "2026-12-23T10:10:00-05:00",
+          "por": "feed urlhaus",
+          "sid": "2042001",
+          "puntos": [
+            "p001",
+            "p002"
+          ],
+          "cpes": 4,
+          "consultas": 128
+        }
+      ],
+      [
+        "c2.example.net",
+        {
+          "estado": "propuesto",
+          "primera": "2026-12-23T08:00:00-05:00",
+          "ultima": "2026-12-23T10:30:00-05:00",
+          "por": "firma ET MALWARE",
+          "sid": "2030011",
+          "puntos": [
+            "p001"
+          ],
+          "cpes": 1,
+          "consultas": 37
+        }
+      ]
+    ],
+    "aprobado": [
+      [
+        "phishing.example.org",
+        {
+          "estado": "aprobado",
+          "primera": "2026-12-20T09:00:00-05:00",
+          "ultima": "2026-12-21T18:00:00-05:00",
+          "por": "feed threatfox",
+          "sid": "2042001",
+          "puntos": [
+            "p002"
+          ],
+          "cpes": 2,
+          "consultas": 54,
+          "quien": "admin",
+          "cuando": "2026-12-21T19:00:00-05:00"
+        }
+      ]
+    ],
+    "rechazado": [
+      [
+        "cdn.example.com",
+        {
+          "estado": "rechazado",
+          "primera": "2026-12-19T10:00:00-05:00",
+          "ultima": "2026-12-19T12:00:00-05:00",
+          "por": "firma ET INFO",
+          "sid": "2013504",
+          "puntos": [
+            "p001"
+          ],
+          "cpes": 12,
+          "consultas": 880,
+          "quien": "admin",
+          "cuando": "2026-12-19T13:00:00-05:00"
+        }
+      ]
+    ]
+  }
+}

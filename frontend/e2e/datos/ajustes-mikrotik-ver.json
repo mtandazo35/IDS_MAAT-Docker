@@ -1,0 +1,4 @@
+{
+  "ok": true,
+  "texto": "OK Reglas de Escaneo en Punto Norte (2 cambios pendientes)\n!I La plantilla se comprobó sin errores\n@ok\tSalto a la cadena de la clase\t/ip firewall filter add chain=forward src-address-list=clientes-escaneo action=jump jump-target=ids-escaneo comment=\"Suricata:escaneo:01\"\n@falta\tTope de SYN por segundo\t/ip firewall filter add chain=ids-escaneo protocol=tcp tcp-flags=syn connection-limit=30,32 action=drop comment=\"Suricata:escaneo:02\"\n@distinta\tDetección de escaneo de puertos\t/ip firewall filter add chain=ids-escaneo protocol=tcp psd=21,3s,3,1 action=drop comment=\"Suricata:escaneo:03\""
+}
