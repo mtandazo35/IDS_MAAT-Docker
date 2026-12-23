@@ -237,6 +237,9 @@ describe('Ajustes: lo que traía la página anterior', () => {
       )
     })
     expect(await screen.findByText('Mandadas 12 IPs al MikroTik.')).toBeInTheDocument()
+    // con el aviso abierto, Radix oculta el resto de la página a la accesibilidad: se cierra antes
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
+    await waitFor(() => expect(screen.queryByText('Mandadas 12 IPs al MikroTik.')).not.toBeInTheDocument())
 
     const selector = screen.getByLabelText('Punto de blocklist.rsc')
     fireEvent.change(selector, { target: { value: 'p002' } })
