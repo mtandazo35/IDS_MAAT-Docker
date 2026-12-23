@@ -88,10 +88,11 @@ esperar 1 "--imagenes sin --desde-repo"                    bash install.sh --sol
 esperar 1 "opción desconocida"                             bash install.sh --solo-validar "${V[@]}" --nada
 esperar 1 "opción sin valor"                               bash install.sh --solo-validar "${V[@]}" --proxy
 LAB=(--nombre ids.empresa.example --gestion 192.0.2.0/25 --proxy 203.0.113.50 --desde-repo "$CHECKOUT")
-IMGS_CI="vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,panel=ids-maat-panel:ci"
+IMGS_CI="vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,panel=ids-maat-panel:ci,dns=ids-maat-dns:ci"
 esperar 0 "laboratorio --desde-repo (versión del repo)"    bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI"
-esperar 0 "laboratorio: panel= en cualquier orden"         bash install.sh --solo-validar "${LAB[@]}" --imagenes panel=ids-maat-panel:ci,vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci
-esperar 1 "laboratorio sin panel=: no sigue"               bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci
+esperar 0 "laboratorio: panel= en cualquier orden"         bash install.sh --solo-validar "${LAB[@]}" --imagenes dns=ids-maat-dns:ci,panel=ids-maat-panel:ci,vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci
+esperar 1 "laboratorio sin dns=: no sigue"                 bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c
+esperar 1 "laboratorio sin panel=: no sigue"               bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,dns=ids-maat-dns:ci
 esperar 1 "--imagenes con una parte desconocida"           bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI,web=x"
 esperar 1 "--desde-repo sin --imagenes"                    bash install.sh --solo-validar "${LAB[@]}"
 esperar 1 "--desde-repo que no es el repo"                 bash install.sh --solo-validar --nombre ids.empresa.example --gestion 192.0.2.0/25 --proxy 203.0.113.50 --desde-repo "$T" --imagenes vpn=a,suricata=b,panel=c
@@ -908,27 +909,30 @@ p_imagenes_lab() {
   imagenes >/dev/null || return 1
   grep -q "docker pull" "$LLAMADAS" && return 2               # ya están en local: no se descargan
   grep -q "docker image inspect ids-maat-panel:ci" "$LLAMADAS" || return 5
+  grep -q "docker image inspect ids-maat-dns:ci" "$LLAMADAS" || return 6
   $PY - "$IDS_RAIZ/etc/ids-maat/imagenes.json" <<'PY' || return 3
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d == {"v": 1, "version": "0.1.0", "dev": True,
              "imagenes": {"vpn": "ids-maat-vpn:ci", "suricata": "ids-maat-suricata:ci",
-                          "panel": "ids-maat-panel:ci"}}, d
+                          "panel": "ids-maat-panel:ci", "dns": "ids-maat-dns:ci"}}, d
 PY
 }
 
-p_imagenes_produccion_descarga_las_tres() {
+p_imagenes_produccion_descarga_las_cuatro() {
   DEV=false VERSION=v0.2.0
   IMG_VPN="ghcr.io/mtandazo35/ids-maat-vpn@sha256:$(printf '1%.0s' {1..64})"
   IMG_SUR="ghcr.io/mtandazo35/ids-maat-suricata@sha256:$(printf '2%.0s' {1..64})"
   IMG_PANEL="ghcr.io/mtandazo35/ids-maat-panel@sha256:$(printf '3%.0s' {1..64})"
+  IMG_DNS="ghcr.io/mtandazo35/ids-maat-dns@sha256:$(printf '4%.0s' {1..64})"
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
   docker() { echo "docker $*" >> "$LLAMADAS"; return 0; }
   imagenes >/dev/null || return 1
-  for i in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"; do
+  for i in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
     grep -qx "docker pull -q $i" "$LLAMADAS" || { echo "no se descargó $i"; return 2; }
   done
   grep -q "\"panel\": \"$IMG_PANEL\"" "$IDS_RAIZ/etc/ids-maat/imagenes.json" || return 3
+  grep -q "\"dns\": \"$IMG_DNS\"" "$IDS_RAIZ/etc/ids-maat/imagenes.json" || return 4
 }
 
 p_imagen_privada_error_claro() {   # paquete de GHCR privado: el error dice qué hacer y dónde
@@ -936,6 +940,7 @@ p_imagen_privada_error_claro() {   # paquete de GHCR privado: el error dice qué
   IMG_VPN="ghcr.io/mtandazo35/ids-maat-vpn@sha256:$(printf '1%.0s' {1..64})"
   IMG_SUR="ghcr.io/mtandazo35/ids-maat-suricata@sha256:$(printf '2%.0s' {1..64})"
   IMG_PANEL="ghcr.io/mtandazo35/ids-maat-panel@sha256:$(printf '3%.0s' {1..64})"
+  IMG_DNS="ghcr.io/mtandazo35/ids-maat-dns@sha256:$(printf '4%.0s' {1..64})"
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
   sleep() { echo "$1" >> "$T/esperas"; }
   : > "$T/esperas"
@@ -967,6 +972,7 @@ p_reintentos_red_inestable() {   # GitHub/ghcr cortan conexiones al azar (curl 3
   IMG_VPN="ghcr.io/mtandazo35/ids-maat-vpn@sha256:$(printf '1%.0s' {1..64})"
   IMG_SUR="ghcr.io/mtandazo35/ids-maat-suricata@sha256:$(printf '2%.0s' {1..64})"
   IMG_PANEL="ghcr.io/mtandazo35/ids-maat-panel@sha256:$(printf '3%.0s' {1..64})"
+  IMG_DNS="ghcr.io/mtandazo35/ids-maat-dns@sha256:$(printf '4%.0s' {1..64})"
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
   sleep() { echo "$1" >> "$T/esperas"; }
   : > "$T/esperas"
@@ -1230,7 +1236,7 @@ if [ -n "$PY" ]; then
 else
   echo "  (sin Python: se omiten daemon.json e imagenes.json)"
 fi
-esperar 0 "imagenes.json de producción: las tres por digest" en_instalador p_imagenes_produccion_descarga_las_tres
+esperar 0 "imagenes.json de producción: las cuatro por digest" en_instalador p_imagenes_produccion_descarga_las_cuatro
 esperar 0 "imagen privada en GHCR: error claro con enlace" en_instalador p_imagen_privada_error_claro
 esperar 0 "red inestable con GitHub: se reintenta"        en_instalador p_reintentos_red_inestable
 esperar 0 "ids.conf: ZONA_HORARIA siempre (o Ecuador)"    en_instalador p_zona_en_ids_conf

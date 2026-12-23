@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+unbound-control status >/dev/null
+drill @127.0.0.1 localhost A >/dev/null

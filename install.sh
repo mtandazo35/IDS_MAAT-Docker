@@ -19,7 +19,7 @@
 #
 # Laboratorio (canario antes de la primera release; NO verifica firmas):
 #   bash install.sh --desde-repo /root/IDS_MAAT-Docker \
-#        --imagenes vpn=<ref>,suricata=<ref>,panel=<ref> [--nombre …] [--gestion …] [--panel …]
+#        --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>,dns=<ref> [--nombre …] [--gestion …] [--panel …]
 #
 # Opciones (todas opcionales; en una reinstalación, la que falta conserva lo que ya había):
 #   --version          release vX.Y.Z; por defecto la de este instalador. Con --version se queda en
@@ -72,7 +72,7 @@ GESTION_ABIERTA=0 PROXY_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
 VERSION="" NOMBRE="" GESTION="" PROXY="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
 DESDE_REPO="" IMAGENES="" SOLO_VALIDAR=0 CONFIRMAR=0 SIN_REVERSION=0 FORZAR_ACCESO=0
 SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA=""
-HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" DEV=false TS="" T0_REVERSION="" ZONA=""
+HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" DEV=false TS="" T0_REVERSION="" ZONA=""
 USUARIO_PANEL=admin PANEL_ESTADO="" CLAVE_PANEL="" LOG_INSTALL=""
 PANEL_IP=10.210.255.2      # IP fija del panel en la red ids-core (túnel SSH de emergencia)
 
@@ -321,17 +321,19 @@ validar_args() {
   fi
   if [ -n "$DESDE_REPO" ]; then
     [ -f "$DESDE_REPO/orquestador/ids_orq.py" ] || fallar "--desde-repo: $DESDE_REPO no es un checkout de $REPO"
-    [ -n "$IMAGENES" ] || fallar "--desde-repo exige --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>"
+    [ -n "$IMAGENES" ] || fallar "--desde-repo exige --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>,dns=<ref>"
     for c in ${IMAGENES//,/ }; do
       case "$c" in
         vpn=*) IMG_VPN="${c#vpn=}" ;;
         suricata=*) IMG_SUR="${c#suricata=}" ;;
         panel=*) IMG_PANEL="${c#panel=}" ;;
-        *) fallar "--imagenes: '$c' no es vpn=<ref>, suricata=<ref> ni panel=<ref>" ;;
+        dns=*) IMG_DNS="${c#dns=}" ;;
+        *) fallar "--imagenes: '$c' no es vpn=<ref>, suricata=<ref>, panel=<ref> ni dns=<ref>" ;;
       esac
     done
     [ -n "$IMG_PANEL" ] || fallar "--imagenes: falta panel=<ref> (el instalador levanta el panel y crea su admin)"
-    for c in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"; do
+    [ -n "$IMG_DNS" ] || fallar "--imagenes: falta dns=<ref>"
+    for c in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
       [[ "$c" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]] || fallar "--imagenes: referencia inválida '$c'"
     done
     if [ -z "$VERSION" ]; then
@@ -825,21 +827,21 @@ obtener_release() {
 import json, re, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 assert d.get("v") == 1
-for parte in ("vpn", "suricata", "panel"):
+for parte in ("vpn", "suricata", "panel", "dns"):
     ref = d["imagenes"][parte]
     assert re.fullmatch(r"ghcr\.io/mtandazo35/ids-maat-%s@sha256:[0-9a-f]{64}" % parte, ref), ref
 t = d["host_tar"]
 assert re.fullmatch(r"ids-maat-host-[0-9.]+\.tar\.gz", t["nombre"]) and re.fullmatch(r"[0-9a-f]{64}", t["sha256"])
-print(d["version"], d["imagenes"]["vpn"], d["imagenes"]["suricata"], d["imagenes"]["panel"], t["nombre"],
+print(d["version"], d["imagenes"]["vpn"], d["imagenes"]["suricata"], d["imagenes"]["panel"], d["imagenes"]["dns"], t["nombre"],
       t["sha256"])
 PY
-) || fallar "release.json no tiene el formato esperado (¿release anterior a F1b, sin la imagen del panel?)"
-  read -r v IMG_VPN IMG_SUR IMG_PANEL tar_nombre tar_sha <<<"$datos"
+) || fallar "release.json no tiene el formato esperado o no incluye la imagen DNS"
+  read -r v IMG_VPN IMG_SUR IMG_PANEL IMG_DNS tar_nombre tar_sha <<<"$datos"
   [ "v$v" = "$VERSION" ] || fallar "release.json es de la versión $v, no de $VERSION"
   descargar "$rel/$tar_nombre" "$base/$tar_nombre" \
     || fallar "no se pudo descargar $tar_nombre tras $REINTENTOS intentos"
   echo "$tar_sha  $rel/$tar_nombre" | sha256sum -c --status || fallar "sha256 de $tar_nombre incorrecto"
-  for v in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"; do
+  for v in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
     salida=$(con_reintentos "$cosign" verify --certificate-identity-regexp "$id" --certificate-oidc-issuer "$iss" "$v") \
       || fallar "la firma de la imagen $v no se pudo verificar: $(motivo_registro "$v" "$salida")"
   done
@@ -1055,11 +1057,11 @@ confirmar_acceso() {
 
 imagenes() {
   local f="${R}/etc/ids-maat/imagenes.json" img salida
-  printf '{"v": 1, "version": "%s", "dev": %s,\n "imagenes": {"vpn": "%s",\n              "suricata": "%s",\n              "panel": "%s"}}\n' \
-    "${VERSION#v}" "$DEV" "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" > "$f.nuevo"
+  printf '{"v": 1, "version": "%s", "dev": %s,\n "imagenes": {"vpn": "%s",\n              "suricata": "%s",\n              "panel": "%s",\n              "dns": "%s"}}\n' \
+    "${VERSION#v}" "$DEV" "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS" > "$f.nuevo"
   chmod 0644 "$f.nuevo"
   mv "$f.nuevo" "$f"
-  for img in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"; do
+  for img in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
     if [ "$DEV" = true ] && docker image inspect "$img" >/dev/null 2>&1; then
       continue
     fi

@@ -45,17 +45,18 @@ class ReleaseJson(unittest.TestCase):
     VPN = "ghcr.io/mtandazo35/ids-maat-vpn@sha256:" + "1" * 64
     SUR = "ghcr.io/mtandazo35/ids-maat-suricata@sha256:" + "2" * 64
     PANEL = "ghcr.io/mtandazo35/ids-maat-panel@sha256:" + "3" * 64
+    DNS = "ghcr.io/mtandazo35/ids-maat-dns@sha256:" + "4" * 64
 
     def test_formato_del_contrato_con_panel(self):
-        d = self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.tar)
+        d = self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.DNS, self.tar)
         self.assertEqual(d, {"v": 1, "version": "0.1.0",
-                             "imagenes": {"vpn": self.VPN, "suricata": self.SUR, "panel": self.PANEL},
+                             "imagenes": {"vpn": self.VPN, "suricata": self.SUR, "panel": self.PANEL, "dns": self.DNS},
                              "host_tar": {"nombre": "ids-maat-host-0.1.0.tar.gz",
                                           "sha256": hashlib.sha256(b"contenido del tar").hexdigest()},
                              "min_orq": "0.1.0", "migraciones": []})
 
     def test_version_exacta_de_suricata(self):
-        d = self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.tar, suricata_version="7.0.10")
+        d = self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.DNS, self.tar, suricata_version="7.0.10")
         self.assertEqual(d["suricata_version"], "7.0.10")
         import io
         import contextlib
@@ -63,20 +64,28 @@ class ReleaseJson(unittest.TestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             rc = self.mod.main(["--version", "0.1.0", "--vpn", self.VPN, "--suricata", self.SUR, "--panel", self.PANEL,
-                                "--tar", str(self.tar), "--suricata-version", "7.0.10"])
+                                "--dns", self.DNS, "--tar", str(self.tar), "--suricata-version", "7.0.10"])
         self.assertEqual(rc, 0)
         d = json.loads(out.getvalue())
         self.assertEqual(d["suricata_version"], "7.0.10")
         self.assertEqual(d["imagenes"]["panel"], self.PANEL)
         for mala in ("7.0", "", "7.0.10\n", "7.0.x"):
             with self.assertRaises(ValueError, msg=repr(mala)):
-                self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.tar, suricata_version=mala)
+                self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.DNS, self.tar, suricata_version=mala)
 
     def test_sin_panel_no_hay_release(self):
         import io
         import contextlib
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.mod.main(["--version", "0.1.0", "--vpn", self.VPN, "--suricata", self.SUR, "--tar", str(self.tar)])
+            self.mod.main(["--version", "0.1.0", "--vpn", self.VPN, "--suricata", self.SUR,
+                           "--dns", self.DNS, "--tar", str(self.tar)])
+
+    def test_sin_dns_no_hay_release(self):
+        import io
+        import contextlib
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.mod.main(["--version", "0.1.0", "--vpn", self.VPN, "--suricata", self.SUR,
+                           "--panel", self.PANEL, "--tar", str(self.tar)])
 
     def test_rechaza_referencias_malas(self):
         buena, sur, panel = self.VPN, self.SUR, self.PANEL
@@ -88,7 +97,9 @@ class ReleaseJson(unittest.TestCase):
                                 (buena, sur, panel.replace("panel@", "vpn@"), "0.1.0"),
                                 (buena, sur, "", "0.1.0")):
             with self.assertRaises(ValueError, msg=(vpn, s, pn, ver)):
-                self.mod.construir(ver, vpn, s, pn, self.tar)
+                self.mod.construir(ver, vpn, s, pn, self.DNS, self.tar)
+        with self.assertRaises(ValueError):
+            self.mod.construir("0.1.0", buena, sur, panel, panel, self.tar)
 
 
 class GhcrPublico(unittest.TestCase):
@@ -260,6 +271,14 @@ class BuildSh(unittest.TestCase):
                                     "ids-maat-panel:ci", "panel"])
         self.assertNotIn("SURICATA_VERSION", "\n".join(args))
 
+    def test_dns_con_base_fijada(self):
+        r = self.correr("dns", "ci")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.reg.read_text(encoding="utf-8").split("\n")
+        base = (REPO / "images" / "base.env").read_text(encoding="utf-8").strip()
+        self.assertEqual(args[:8], ["build", "--build-arg", base, "--build-arg", "VERSION=dev", "-t",
+                                    "ids-maat-dns:ci", "dns"])
+
     def test_argumentos_malos(self):
         self.assertEqual(self.correr("otro").returncode, 2)
         self.assertEqual(self.correr("panel;x").returncode, 2)
@@ -308,7 +327,7 @@ class Workflows(unittest.TestCase):
         rel = self.leer("release.yml")
         self.assertRegex(rel, r'tags: \["v\*"\]')
         matriz = re.search(r"(?m)^\s+img: \[([^\]]*)\]$", rel).group(1)
-        self.assertEqual([x.strip() for x in matriz.split(",")], ["panel", "vpn", "suricata"])
+        self.assertEqual([x.strip() for x in matriz.split(",")], ["panel", "vpn", "suricata", "dns"])
         # no repite el CI: exige que ci.yml esté en verde para el commit etiquetado
         self.assertNotIn("uses: ./.github/workflows/ci.yml", rel)
         self.assertIn("actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=success", rel)

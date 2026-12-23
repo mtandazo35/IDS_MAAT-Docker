@@ -1,0 +1,68 @@
+#!/bin/sh
+set -eu
+
+ipv4_valida() {
+    case "$1" in *[!0-9.]*|.*|*.|*..*) return 1 ;; esac
+    IFS=. read -r primero segundo tercero cuarto <<EOF
+$1
+EOF
+    for octeto in "$primero" "$segundo" "$tercero" "$cuarto"; do
+        [ -n "$octeto" ] || return 1
+        case "$octeto" in *[!0-9]*) return 1 ;; esac
+        [ "${#octeto}" -le 3 ] && [ "$octeto" -le 255 ] || return 1
+        case "$octeto" in 0|[1-9]|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) return 1 ;; esac
+    done
+}
+
+ipv4_valida "${TUN_SENSOR:-}" || { echo "DNS: TUN_SENSOR debe contener una IPv4 válida" >&2; exit 1; }
+ipv4_valida "${TUN_MK:-}" || { echo "DNS: TUN_MK debe contener una IPv4 válida" >&2; exit 1; }
+[ -n "${PUNTO:-}" ] || { echo "DNS: falta PUNTO" >&2; exit 1; }
+[ -f /dns/ids.zone ] && [ -r /dns/ids.zone ] || { echo "DNS: falta o no se puede leer /dns/ids.zone" >&2; exit 1; }
+
+mkdir -p /run/unbound
+chmod 1777 /run /run/unbound
+cat > /run/unbound/unbound.conf <<EOF
+server:
+    interface: 127.0.0.1
+    interface: ${TUN_SENSOR}
+    port: 53
+    do-ip6: no
+    access-control: 0.0.0.0/0 refuse
+    access-control: ${TUN_MK}/32 allow
+    access-control: ${TUN_SENSOR}/32 allow
+    access-control: 127.0.0.0/8 allow
+    username: "ids-dns"
+    chroot: ""
+    directory: "/run/unbound"
+    pidfile: "/run/unbound/unbound.pid"
+    num-threads: 1
+    msg-cache-size: 8m
+    rrset-cache-size: 16m
+    key-cache-size: 4m
+    so-reuseport: no
+    hide-identity: yes
+    hide-version: yes
+    qname-minimisation: yes
+    harden-glue: yes
+    harden-dnssec-stripped: yes
+    harden-below-nxdomain: yes
+    use-syslog: no
+    logfile: ""
+    verbosity: 1
+    log-queries: no
+    log-replies: no
+    ratelimit: 1000
+    trust-anchor-file: "/usr/share/dns/root.key"
+    module-config: "respip validator iterator"
+rpz:
+    name: rpz-ids.local
+    zonefile: /dns/ids.zone
+    rpz-action-override: nxdomain
+    rpz-log: yes
+    rpz-log-name: "ids"
+remote-control:
+    control-enable: yes
+    control-interface: /run/unbound.ctl
+    control-use-cert: no
+EOF
+exec unbound -d -c /run/unbound/unbound.conf
