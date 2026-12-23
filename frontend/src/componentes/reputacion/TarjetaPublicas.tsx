@@ -16,7 +16,7 @@ import { Chip } from '../ui/Chip'
 import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Tabla, Td, Th } from '../ui/Tabla'
-import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+import { Tarjeta, TarjetaCabecera, TarjetaCuerpo } from '../ui/Tarjeta'
 import { formatearFechaEc, varianteScore } from './FichaIpModal'
 
 export function TarjetaPublicas({
