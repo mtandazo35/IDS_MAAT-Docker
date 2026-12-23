@@ -1,6 +1,6 @@
 # Separación de backend y frontend del panel — auditoría y plan
 
-Estado: **auditoría (fase 0)**. Ningún cambio de código ni de producción. Rama `separacion-front-back`.
+Estado: **fase 1 en curso** (decisiones en §7, contrato en §8). Rama `separacion-front-back`.
 
 ## 1. Situación actual
 
@@ -108,13 +108,67 @@ necesita en su `dist/`. Un cambio incompatible sube la versión mayor de la API.
 8. Tecnologías: sin cambios de lenguaje.
 9. Laboratorio antes de producción: ver D3.
 
-## 7. Decisiones pendientes del dueño
+## 7. Decisiones del dueño (2026-12-22)
 
-- **D1. systemd o contenedor.** Propuesta: backend y Nginx como contenedores independientes del núcleo (es la
-  arquitectura del IDS; cada uno se reinicia y actualiza por separado). Una unidad systemd por servicio
-  rompería el modelo de instalación y de actualización.
-- **D2. TLS.** Propuesta: mantener la regla vigente (el TLS lo pone un proxy externo); Nginx solo HTTP dentro.
-  Alternativa: Nginx con certificados propios, lo que contradice esa regla.
-- **D3. Laboratorio.** Hace falta una VPS de pruebas con el IDS instalado y sin clientes (el .149 es producción),
-  alcanzable por SSH desde maat-vps-ia.
-- **D4. Ritmo.** Propuesta: F1 primero (sin cambios visibles) y revisión; después F2+F3 pantalla por pantalla.
+- **D1:** backend y Nginx como **contenedores** independientes del núcleo.
+- **D2:** TLS en **los dos modos**: por defecto Nginx solo HTTP detrás del proxy externo (regla vigente); si hay
+  certificado y clave en `/srv/ids/tls/`, Nginx termina HTTPS él mismo.
+- **D3:** pruebas de módulos limitadas en el .149 (`systemd-run`, tope de memoria y CPU); la prueba real la hace
+  el dueño con «Actualizar».
+- **D4:** F1 a F4 seguidas, pantalla por pantalla, informando al terminar cada una.
+- **D5:** frontend con **TypeScript, React, Vite, TanStack (Query y Table) y React Router**. Node solo para
+  compilar (en el build de la imagen), nunca en producción. El backend sigue en Python.
+
+## 8. Contrato de la fase 1
+
+**Imagen `ids-maat-web`** (`images/web/`): build multi-etapa; etapa 1 Node 22 compila `frontend/` (`npm ci &&
+npm run build`); etapa 2 `BASE_IMAGE` (`images/base.env`) + `nginx-light`, con `frontend/dist/` en
+`/usr/share/ids-web/`. UID/GID fijos **10510**, `read_only`, tmpfs para los temporales de Nginx. El contexto de
+build es la raíz del repo (`images/build.sh web` usa `-f images/web/Dockerfile .`).
+
+**Contenedor `ids-core-web`** en la red `ids-core`, IP **10.210.255.3**, escucha en **8080** dentro. Entorno:
+`IDS_WEB_UPSTREAM` (por defecto `http://10.210.255.2:5637`). El entrypoint genera la configuración de Nginx al
+arrancar: si existen `/tls/cert.pem` y `/tls/key.pem` (montaje `ro` de `/srv/ids/tls`), escucha con `ssl`;
+si no, HTTP.
+
+**Rutas de Nginx:**
+
+| Ruta | Destino |
+|---|---|
+| `/app/assets/` | archivos de `dist/assets/` (caché larga, inmutables) |
+| `/app/` y sus subrutas | SPA: `dist/index.html` como respaldo de las rutas internas de React Router |
+| `/api/` | proxy al panel; si no responde: `503` JSON `{"ok": false, "codigo": "SIN_SERVICIO"}` |
+| todo lo demás | proxy al panel (pantallas viejas mientras dura la migración); si no responde: `no-disponible.html` estática con `503` |
+
+Cabeceras hacia el panel: `Host` original, `X-Forwarded-For` (`$proxy_add_x_forwarded_for`),
+`X-Forwarded-Proto`, `X-Forwarded-Host`. Cuerpo de subida hasta 20 MB. Preparado para WebSocket en `/api/`
+(`Upgrade`/`Connection`), sin usarlo todavía.
+
+**Orquestador:** si `imagenes.json` trae `web`, `core.yml` lleva el servicio `web` (publica
+`PUERTO_PANEL:8080`) y el panel **deja de publicar puertos**; sin `web`, todo queda como hoy. La IP del `web`
+entra en `IDS_PROXY` del panel (si no, todas las peticiones parecerían venir de 10.210.255.3: rompería la lista de
+IPs de confianza y el bloqueo por intentos). Órdenes nuevas: `ids-orq web aplicar` (recrea solo `web`) y
+`panel aplicar` deja de recrear `web` (`--no-deps`).
+
+**Backend (F1):** `GET /api/v1/salud` → `{"ok": true, "version": "<ORQ>", "api": 1}` sin sesión;
+`GET /api/v1/version` → `{"api": 1, "api_min": 1, "version": "<ORQ>"}` sin sesión; cualquier otra `/api/…`
+→ `404` JSON. Respuestas `Content-Type: application/json; charset=utf-8` y `Cache-Control: no-store`.
+
+**Frontend (F1):** Vite + React + TypeScript (`strict`) + TanStack Query + React Router, `base: "/app/"`.
+Cliente de API único (`src/api/`) que llama a rutas relativas `/api/v1/...`; ante error de red, `502`, `503` o
+`504` muestra un **modal** «API no disponible» y reintenta solo. Pantalla inicial que muestra la versión del
+backend. `dist/ids-web.json` con `{"api_requerida": 1, "version": "<package.json>"}`. Scripts `build`,
+`typecheck`, `lint`, `test` (Vitest). Sin secretos ni URLs absolutas.
+
+**Release y actualización:** `web` es la 5.ª imagen, **opcional** como `dns` (una release sin `web` sigue
+instalando). `ids-actualizar.sh` y `lab-actualizar.sh` construyen `web` del mismo commit.
+
+**Scripts** (`scripts/despliegue/`, en el servidor, como root, sobre `ids-orq` e `imagenes.json`):
+`deploy-backend.sh`, `deploy-frontend.sh`, `deploy-all.sh`, `rollback-backend.sh`, `rollback-frontend.sh`,
+`healthcheck.sh`. Cada deploy guarda la referencia anterior de su imagen en
+`/etc/ids-maat/imagenes.anterior.json`, comprueba compatibilidad (`api_requerida` del frontend entre `api_min` y
+`api` del backend) y recrea solo su contenedor. `install.sh` es el instalador actual.
+
+## 9. Pendiente
+
+- Contrato de F2 (API por pantalla) y F3 (pantallas) al terminar F1.
