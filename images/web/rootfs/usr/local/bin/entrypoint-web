@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+upstream=${IDS_WEB_UPSTREAM:-http://10.210.255.2:5637}
+# Solo se admite una dirección IPv4 y un puerto numérico válidos.
+direccion=${upstream#http://}
+if [ "$direccion" = "$upstream" ]; then
+    echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1
+fi
+ip=${direccion%:*}
+puerto=${direccion##*:}
+if [ "$ip" = "$direccion" ] || [ -z "$puerto" ]; then
+    echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1
+fi
+case "$puerto" in *[!0-9]*|'') echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1;; esac
+if [ ${#puerto} -gt 5 ] || [ "$puerto" -lt 1 ] || [ "$puerto" -gt 65535 ]; then
+    echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1
+fi
+case "$ip" in *[!0-9.]*|.*|*.|*..*) echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1;; esac
+antiguo_ifs=$IFS
+IFS=.
+set -- $ip
+IFS=$antiguo_ifs
+if [ "$#" -ne 4 ]; then echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1; fi
+for octeto do
+    if [ ${#octeto} -gt 3 ] || [ "$octeto" -gt 255 ]; then
+        echo 'IDS_WEB_UPSTREAM no válido' >&2; exit 1
+    fi
+done
+
+escucha='listen 8080;'
+if [ -f /tls/cert.pem ] && [ -f /tls/key.pem ]; then
+    escucha='listen 8080 ssl; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem;'
+fi
+mkdir -p /run/ids-web
+sed -e "s|@UPSTREAM@|$upstream|g" -e "s|@ESCUCHA@|$escucha|g" \
+    /usr/local/share/ids-web/nginx.conf > /run/ids-web/nginx.conf
+exec nginx -e stderr -g 'daemon off;' -c /run/ids-web/nginx.conf
