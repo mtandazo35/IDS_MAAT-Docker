@@ -1,0 +1,36 @@
+{
+  "ok": true,
+  "pendiente": false,
+  "filas": [
+    {
+      "origen": "192.0.2.15",
+      "punto": "p001",
+      "nombre_punto": "Punto Norte",
+      "puerto_origen": "51422",
+      "destino": "198.51.100.10",
+      "puerto_destino": "23",
+      "protocolo": "TCP",
+      "firma": "ET SCAN Telnet",
+      "firma_es": "Escaneo Telnet",
+      "alertas": 95,
+      "primera": "2026-12-23T10:00:00-05:00",
+      "ultima": "2026-12-23T10:15:00-05:00",
+      "duracion_s": 900
+    },
+    {
+      "origen": "192.0.2.25",
+      "punto": "p002",
+      "nombre_punto": "Punto Sur",
+      "puerto_origen": "44120",
+      "destino": "203.0.113.20",
+      "puerto_destino": "443",
+      "protocolo": "TCP",
+      "firma": "ET MALWARE CnC",
+      "firma_es": "Botnet CnC",
+      "alertas": 30,
+      "primera": "2026-12-23T11:00:00-05:00",
+      "ultima": "2026-12-23T11:02:00-05:00",
+      "duracion_s": 120
+    }
+  ]
+}

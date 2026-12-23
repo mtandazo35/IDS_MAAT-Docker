@@ -1,0 +1,98 @@
+import { expect, test } from '@playwright/test'
+import { capturar, cargarJson, mockApi, ponerTema, type RutaSimulada } from './ayudas'
+
+const topData = cargarJson('lectura-top.json')
+const duenosData = cargarJson('lectura-duenos.json')
+const detalleData = cargarJson('lectura-detalle.json')
+const eventosData = cargarJson('lectura-eventos.json')
+const eventoDetalleData = cargarJson('lectura-evento-detalle.json')
+const historicoData = cargarJson('lectura-historico.json')
+const conductaData = cargarJson('lectura-conducta.json')
+
+const rutasLectura: RutaSimulada[] = [
+  { patron: '/api/v1/eventos/detalle', cuerpo: eventoDetalleData },
+  { patron: '/api/v1/eventos', cuerpo: eventosData },
+  { patron: '/api/v1/detalle', cuerpo: detalleData },
+  { patron: '/api/v1/top', cuerpo: topData },
+  { patron: '/api/v1/duenos', cuerpo: duenosData },
+  { patron: '/api/v1/historico', cuerpo: historicoData },
+  { patron: '/api/v1/conducta', cuerpo: conductaData },
+]
+
+test('capturas de Top orígenes, Detalle, Eventos, Histórico y Conducta', async ({ page }) => {
+  await mockApi(page, { autenticado: true, rutas: rutasLectura })
+
+  // 1. Top orígenes (escritorio y móvil, claro)
+  await ponerTema(page, 'light')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/top')
+  await expect(page.getByText('192.0.2.15').first()).toBeVisible()
+  await capturar(page, 'lectura-top-escritorio')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/app/top')
+  await expect(page.getByText('192.0.2.15').first()).toBeVisible()
+  await capturar(page, 'lectura-top-movil')
+
+  // 2. Detalle (escritorio y móvil, claro)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/detalle')
+  await expect(page.getByText('Escaneo Telnet')).toBeVisible()
+  await capturar(page, 'lectura-detalle-escritorio')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/app/detalle')
+  await expect(page.getByText('Escaneo Telnet')).toBeVisible()
+  await capturar(page, 'lectura-detalle-movil')
+
+  // 3. Eventos (escritorio, móvil y modal de detalle JSON)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/eventos')
+  await expect(page.getByText('ET SCAN Telnet')).toBeVisible()
+  await capturar(page, 'lectura-eventos-escritorio')
+
+  await page.getByRole('button', { name: /Ver JSON/i }).first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await expect(page.getByText(/Fichero: eve\.json/)).toBeVisible()
+  await capturar(page, 'lectura-eventos-modal')
+  await page.keyboard.press('Escape')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/app/eventos')
+  await expect(page.getByText('ET SCAN Telnet')).toBeVisible()
+  await capturar(page, 'lectura-eventos-movil')
+
+  // 4. Histórico (escritorio claro, escritorio oscuro, móvil claro)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/historico')
+  await expect(page.getByText('715').first()).toBeVisible()
+  await capturar(page, 'lectura-historico-escritorio')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/app/historico')
+  await expect(page.getByText('715').first()).toBeVisible()
+  await capturar(page, 'lectura-historico-movil')
+
+  await ponerTema(page, 'dark')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/historico')
+  await expect(page.getByText('715').first()).toBeVisible()
+  await capturar(page, 'lectura-historico-oscuro')
+
+  // 5. Conducta (escritorio claro, modal de detalle, móvil claro)
+  await ponerTema(page, 'light')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/conducta')
+  await expect(page.getByText('192.0.2.40').first()).toBeVisible()
+  await capturar(page, 'lectura-conducta-escritorio')
+
+  await page.getByRole('button', { name: /Ver detalle/i }).first().click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  await capturar(page, 'lectura-conducta-modal')
+  await page.keyboard.press('Escape')
+
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/app/conducta')
+  await expect(page.getByText('192.0.2.40').first()).toBeVisible()
+  await capturar(page, 'lectura-conducta-movil')
+})

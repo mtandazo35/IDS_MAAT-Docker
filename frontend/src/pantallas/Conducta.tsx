@@ -1,0 +1,655 @@
+import * as React from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Download,
+  Eye,
+  FileDown,
+  Loader2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+} from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { ErrorApi } from '../api/cliente'
+import {
+  obtenerConducta,
+  regenerarConducta,
+  urlConductaCsv,
+  urlInformePdf,
+  type ConductaFila,
+} from '../api/lectura'
+import { AccionesFila } from '../componentes/ui/AccionesFila'
+import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
+import { Boton } from '../componentes/ui/Boton'
+import { Chip, type VarianteChip } from '../componentes/ui/Chip'
+import { Copiar } from '../componentes/ui/Copiar'
+import { Kpi } from '../componentes/ui/Kpi'
+import { Modal } from '../componentes/ui/Modal'
+import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
+import { useSesion } from '../contexto/SesionContexto'
+
+const OPCIONES_POR_PAGINA = [10, 25, 50, 100]
+const DIAS_INFORME = [1, 3, 7, 30]
+
+const CATEGORIAS_INFO: Record<
+  string,
+  { nombre: string; nivel: string; variante: VarianteChip; descripcion: string }
+> = {
+  botnet: {
+    nombre: 'Botnet / C2',
+    nivel: 'Crítico',
+    variante: 'bad',
+    descripcion: 'Equipos con comunicación a servidores de control o malware activo.',
+  },
+  escaneo: {
+    nombre: 'Escaneo',
+    nivel: 'Alto',
+    variante: 'bad',
+    descripcion: 'Equipos sondeando puertos o servicios hacia internet.',
+  },
+  fuerza: {
+    nombre: 'Fuerza bruta',
+    nivel: 'Alto',
+    variante: 'bad',
+    descripcion: 'Intentos repetidos de contraseña contra servicios remotos.',
+  },
+  spam: {
+    nombre: 'Spam',
+    nivel: 'Medio',
+    variante: 'warn',
+    descripcion: 'Envío masivo de correo que puede ensuciar tus IPs públicas.',
+  },
+  dns: {
+    nombre: 'DNS sospechoso',
+    nivel: 'Medio',
+    variante: 'warn',
+    descripcion: 'Consultas repetidas a dominios de malware o C2.',
+  },
+  minado: {
+    nombre: 'Criptominado',
+    nivel: 'Medio',
+    variante: 'warn',
+    descripcion: 'Tráfico compatible con minería de criptomonedas.',
+  },
+  p2p: {
+    nombre: 'P2P',
+    nivel: 'Bajo',
+    variante: 'muted',
+    descripcion: 'Intercambio de archivos; consume enlace pero no ensucia reputación.',
+  },
+  otros: {
+    nombre: 'Otros',
+    nivel: 'Informativo',
+    variante: 'muted',
+    descripcion: 'Otras alertas registradas en el periodo.',
+  },
+}
+
+function formatearFechaHora(epochS: number): string {
+  if (!epochS) return '—'
+  return new Date(epochS * 1000).toLocaleString('es-EC', {
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'America/Guayaquil',
+  })
+}
+
+function MiniBarras({
+  titulo,
+  datos,
+  vacio,
+}: {
+  titulo: string
+  datos: [string | number, number][] | undefined
+  vacio: string
+}) {
+  const items = (datos ?? []).slice(0, 6)
+  const maxVal = items.reduce((m, [, v]) => (v > m ? v : m), 0) || 1
+  return (
+    <div className="space-y-2">
+      <h4 className="text-xs font-bold uppercase tracking-wider text-ink-2">{titulo}</h4>
+      {items.length === 0 ? (
+        <p className="text-xs text-ink-3">{vacio}</p>
+      ) : (
+        <ul className="space-y-1.5">
+          {items.map(([k, v], i) => (
+            <li key={`${String(k)}-${i}`} className="grid grid-cols-[1fr_auto] items-center gap-2 text-xs">
+              <span className="truncate text-ink" title={String(k)}>
+                {String(k)}
+              </span>
+              <span className="font-mono font-semibold text-ink-2">
+                {v.toLocaleString('es-EC')}
+              </span>
+              <div className="col-span-2 h-2 overflow-hidden rounded-full bg-surface-2">
+                <div
+                  className="h-full rounded-full bg-brand"
+                  style={{ width: `${Math.max(4, Math.round((v / maxVal) * 100))}%` }}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** Pantalla «Conducta / Reporte»: informe por categoría de abuso, búsqueda, CSV, PDF y regeneración. */
+export function Conducta() {
+  const { sesion, nodoActivo, puede } = useSesion()
+  const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  const qUrl = searchParams.get('q') ?? ''
+  const pUrl = Math.max(1, Number(searchParams.get('p') ?? '1') || 1)
+  const nRaw = Number(searchParams.get('n') ?? '10')
+  const nUrl = OPCIONES_POR_PAGINA.includes(nRaw) ? nRaw : 10
+
+  const [busqueda, setBusqueda] = React.useState(qUrl)
+  const [diasPdf, setDiasPdf] = React.useState(7)
+  const [detalleCpe, setDetalleCpe] = React.useState<ConductaFila | null>(null)
+  const [aviso, setAviso] = React.useState<{
+    titulo: string
+    mensaje: string
+    tono: TonoAviso
+  } | null>(null)
+
+  React.useEffect(() => {
+    setBusqueda(qUrl)
+  }, [qUrl])
+
+  const consulta = useQuery({
+    queryKey: ['conducta', nodoActivo, qUrl, pUrl, nUrl],
+    queryFn: () => obtenerConducta({ q: qUrl || undefined, p: pUrl, n: nUrl }, nodoActivo || undefined),
+  })
+
+  const mutRegenerar = useMutation({
+    mutationFn: () => regenerarConducta(nodoActivo || undefined),
+    onSuccess: () => {
+      setAviso({
+        titulo: 'Generación solicitada',
+        mensaje:
+          'Se adelantó la generación del reporte de conducta. Puede tardar unos minutos mientras recorre los logs.',
+        tono: 'ok',
+      })
+      void queryClient.invalidateQueries({ queryKey: ['conducta', nodoActivo] })
+    },
+    onError: (err) => {
+      setAviso({
+        titulo: 'No se pudo regenerar el reporte',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al solicitar la regeneración.',
+        tono: 'bad',
+      })
+    },
+  })
+
+  const actualizarUrl = (cambios: { q?: string; p?: number; n?: number }) => {
+    const siguientes = new URLSearchParams(searchParams)
+    if (cambios.q !== undefined) {
+      if (cambios.q.trim()) siguientes.set('q', cambios.q.trim())
+      else siguientes.delete('q')
+    }
+    if (cambios.p !== undefined) {
+      if (cambios.p > 1) siguientes.set('p', String(cambios.p))
+      else siguientes.delete('p')
+    }
+    if (cambios.n !== undefined) {
+      if (cambios.n !== 10) siguientes.set('n', String(cambios.n))
+      else siguientes.delete('n')
+    }
+    setSearchParams(siguientes)
+  }
+
+  const nombresPuntos = React.useMemo(() => {
+    const mapa = new Map<string, string>()
+    for (const p of sesion?.puntos ?? []) mapa.set(p.id, p.nombre)
+    return mapa
+  }, [sesion?.puntos])
+
+  const data = consulta.data
+  const maxActividad = React.useMemo(() => {
+    if (!data || data.pendiente || data.actividad.length === 0) return 1
+    return Math.max(1, ...data.actividad.map((f) => f.alertas))
+  }, [data])
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-[22px] font-extrabold tracking-tight text-ink">
+            Reporte de conducta por abonado
+          </h2>
+          <p className="mt-1 text-xs text-ink-2">
+            Abonados ordenados por gravedad de abuso, firmas ruidosas y exportación CSV/PDF.
+          </p>
+        </div>
+
+        {puede('resumen.conducta_generar') && (
+          <Boton
+            variante="contorno"
+            tamano="sm"
+            disabled={mutRegenerar.isPending}
+            onClick={() => mutRegenerar.mutate()}
+          >
+            <RefreshCw
+              className={mutRegenerar.isPending ? 'size-3.5 animate-spin' : 'size-3.5'}
+              aria-hidden="true"
+            />
+            Generar ahora
+          </Boton>
+        )}
+      </div>
+
+      {consulta.isLoading ? (
+        <Tarjeta>
+          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            Cargando reporte de conducta…
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : consulta.isError ? (
+        <Tarjeta>
+          <TarjetaCuerpo>
+            <EstadoVacio
+              titulo="No se pudo cargar el reporte"
+              descripcion={
+                consulta.error instanceof ErrorApi
+                  ? consulta.error.mensaje
+                  : 'Error al consultar la API.'
+              }
+            />
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : !data || data.pendiente ? (
+        <Tarjeta>
+          <TarjetaCuerpo className="space-y-3 py-8 text-center">
+            <EstadoVacio
+              titulo="Todavía no se ha generado el informe"
+              descripcion="Se arma automáticamente cada pocas horas recorriendo los logs recientes. Puedes adelantarlo si tienes permiso."
+            />
+            {puede('resumen.conducta_generar') && (
+              <div className="flex justify-center">
+                <Boton
+                  variante="primario"
+                  disabled={mutRegenerar.isPending}
+                  onClick={() => mutRegenerar.mutate()}
+                >
+                  Generar ahora
+                </Boton>
+              </div>
+            )}
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : (
+        <>
+          <Tarjeta>
+            <TarjetaCuerpo className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-2">
+                <span>
+                  Periodo: {data.reporte.dias ?? 7} días ·{' '}
+                  {(data.reporte.lineas ?? 0).toLocaleString('es-EC')} líneas de log analizadas
+                </span>
+                {data.reporte.generado && (
+                  <span>Generado: {formatearFechaHora(data.reporte.generado)}</span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <Kpi
+                  valor={data.total.toLocaleString('es-EC')}
+                  etiqueta="Abonados con alertas"
+                  tono="brand"
+                />
+                <Kpi
+                  valor={data.alertas.toLocaleString('es-EC')}
+                  etiqueta="Alertas en el periodo (sin ruido)"
+                  tono="warn"
+                />
+                <Kpi
+                  valor={data.graves.toLocaleString('es-EC')}
+                  etiqueta="Para cortar (botnet, escaneo, fuerza bruta)"
+                  tono="bad"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {data.categorias
+                  .filter((c) => (data.por_categoria[c] ?? 0) > 0)
+                  .map((c) => {
+                    const info = CATEGORIAS_INFO[c] ?? CATEGORIAS_INFO.otros
+                    return (
+                      <a key={c} href={`#cat-${c}`} className="no-underline">
+                        <Chip variante={info.variante}>
+                          {info.nombre}: {(data.por_categoria[c] ?? 0).toLocaleString('es-EC')}
+                        </Chip>
+                      </a>
+                    )
+                  })}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-2 pt-3">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault()
+                    actualizarUrl({ q: busqueda, p: 1 })
+                  }}
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  <input
+                    type="search"
+                    aria-label="Filtrar por IP o firma"
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    placeholder="Filtrar por IP o firma…"
+                    className="h-9 w-60 rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                  />
+                  <Boton type="submit" tamano="sm" variante="secundario">
+                    <Search className="size-3.5" aria-hidden="true" />
+                    Filtrar
+                  </Boton>
+                  {qUrl && (
+                    <Boton
+                      type="button"
+                      tamano="sm"
+                      variante="contorno"
+                      onClick={() => {
+                        setBusqueda('')
+                        actualizarUrl({ q: '', p: 1 })
+                      }}
+                    >
+                      <RotateCcw className="size-3.5" aria-hidden="true" />
+                      Limpiar
+                    </Boton>
+                  )}
+                </form>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={urlConductaCsv(nodoActivo || undefined)}
+                    download
+                    className="inline-flex h-8 items-center gap-1.5 rounded-[8px] border border-line bg-surface px-3 text-xs font-semibold text-ink transition-colors hover:bg-surface-2"
+                  >
+                    <Download className="size-3.5" aria-hidden="true" />
+                    Descargar CSV
+                  </a>
+
+                  {puede('resumen.informe') && (
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label="Periodo del informe PDF"
+                        value={diasPdf}
+                        onChange={(e) => setDiasPdf(Number(e.target.value))}
+                        className="h-8 rounded-[8px] border border-line bg-surface px-2 text-xs font-medium text-ink focus:outline-none focus:ring-2 focus:ring-brand/40"
+                      >
+                        {DIAS_INFORME.map((d) => (
+                          <option key={d} value={d}>
+                            {d === 1 ? '1 día' : `${d} días`}
+                          </option>
+                        ))}
+                      </select>
+                      <a
+                        href={urlInformePdf(diasPdf, nodoActivo || undefined)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-gradient-to-b from-[#3a8af0] to-[#2a78d6] px-3 text-xs font-semibold text-white shadow-sm hover:from-[#2a78d6] hover:to-[#1c5cab]"
+                      >
+                        <FileDown className="size-3.5" aria-hidden="true" />
+                        Generar informe PDF
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </TarjetaCuerpo>
+          </Tarjeta>
+
+          {data.actividad.length > 0 && (
+            <Tarjeta>
+              <TarjetaCabecera>
+                <div>
+                  <TarjetaTitulo>Abonados con más actividad sospechosa</TarjetaTitulo>
+                  <p className="mt-0.5 text-xs text-ink-2">
+                    Los {Math.min(10, data.actividad.length)} primeros en el periodo del reporte.
+                  </p>
+                </div>
+              </TarjetaCabecera>
+              <TarjetaCuerpo>
+                <ul className="space-y-2.5">
+                  {data.actividad.slice(0, 10).map((f, idx) => {
+                    const ancho = Math.max(3, Math.round((f.alertas / maxActividad) * 100))
+                    return (
+                      <li
+                        key={`${f.ip}-${f.nodo ?? ''}-${idx}`}
+                        className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[220px_1fr_64px]"
+                      >
+                        <div className="flex items-center gap-1.5 truncate">
+                          <Copiar texto={f.ip} className="text-xs font-semibold text-ink" />
+                          {f.nodo && (
+                            <Chip variante="nodo">{nombresPuntos.get(f.nodo) ?? f.nodo}</Chip>
+                          )}
+                        </div>
+                        <span className="text-right font-mono text-xs font-bold text-ink sm:order-3">
+                          {f.alertas.toLocaleString('es-EC')}
+                        </span>
+                        <div className="col-span-2 h-4 overflow-hidden rounded-[4px] bg-surface-2 sm:col-span-1 sm:order-2">
+                          <div
+                            className="h-full rounded-[4px] bg-brand"
+                            style={{ width: `${ancho}%` }}
+                          />
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </TarjetaCuerpo>
+            </Tarjeta>
+          )}
+
+          {data.firmas_ruidosas.length > 0 && (
+            <Tarjeta className="overflow-hidden">
+              <TarjetaCabecera>
+                <div>
+                  <TarjetaTitulo>Firmas que aparecen en demasiados abonados</TarjetaTitulo>
+                  <p className="mt-0.5 text-xs text-ink-2">
+                    Cuando una firma dispara en muchos abonados a la vez, conviene revisarla antes de cortar.
+                  </p>
+                </div>
+              </TarjetaCabecera>
+              <Tabla id="conducta-ruidosas">
+                <thead>
+                  <tr>
+                    <Th>Firma</Th>
+                    <Th className="text-right">Abonados</Th>
+                    <Th className="text-right">Del total</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.firmas_ruidosas.map((r) => (
+                    <tr key={r.firma}>
+                      <Td encoge title={r.firma}>
+                        {r.firma}
+                      </Td>
+                      <Td className="text-right font-mono" valor={r.cpes}>
+                        {r.cpes} de {r.total}
+                      </Td>
+                      <Td className="text-right" valor={r.pct}>
+                        <Chip variante={r.nivel === 'alto' ? 'bad' : 'warn'}>{r.pct}%</Chip>
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Tabla>
+            </Tarjeta>
+          )}
+
+          {data.filas.length === 0 ? (
+            <Tarjeta>
+              <TarjetaCuerpo>
+                <EstadoVacio
+                  titulo="Ningún abonado coincide con el filtro"
+                  descripcion="Prueba con otra IP, firma o limpia el filtro."
+                />
+              </TarjetaCuerpo>
+            </Tarjeta>
+          ) : (
+            data.categorias.map((cat) => {
+              const grupo = data.filas.filter((f) => (f._cat || 'otros') === cat)
+              if (grupo.length === 0) return null
+              const info = CATEGORIAS_INFO[cat] ?? CATEGORIAS_INFO.otros
+              const totalCat = data.por_categoria[cat] ?? grupo.length
+
+              return (
+                <Tarjeta key={cat} id={`cat-${cat}`} className="overflow-hidden">
+                  <TarjetaCabecera>
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <TarjetaTitulo>{info.nombre}</TarjetaTitulo>
+                        <Chip variante={info.variante}>{info.nivel}</Chip>
+                        <Chip variante="muted">{totalCat.toLocaleString('es-EC')} abonados</Chip>
+                      </div>
+                      <p className="text-xs text-ink-2">{info.descripcion}</p>
+                    </div>
+                  </TarjetaCabecera>
+
+                  <Tabla id={`conducta-${cat}`}>
+                    <thead>
+                      <tr>
+                        <Th>Abonado</Th>
+                        <Th>Punto</Th>
+                        <Th className="text-right">Alertas</Th>
+                        <Th className="text-right">Días activo</Th>
+                        <Th>Última vez</Th>
+                        <Th>Lo más repetido</Th>
+                        <Th sinOrden className="text-center">
+                          Detalle
+                        </Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {grupo.map((f, idx) => (
+                        <tr key={`${f.ip}-${f.nodo ?? ''}-${idx}`}>
+                          <Td valor={f.ip}>
+                            <Copiar texto={f.ip} />
+                          </Td>
+                          <Td valor={f.nodo ?? ''}>
+                            {f.nodo ? (
+                              <Chip variante="nodo">{nombresPuntos.get(f.nodo) ?? f.nodo}</Chip>
+                            ) : (
+                              '—'
+                            )}
+                          </Td>
+                          <Td className="text-right font-mono font-semibold" valor={f.alertas}>
+                            {f.alertas.toLocaleString('es-EC')}
+                          </Td>
+                          <Td className="text-right font-mono" valor={f.dias}>
+                            {f.dias}
+                          </Td>
+                          <Td className="font-mono text-xs text-ink-2" valor={f.ultima}>
+                            {formatearFechaHora(f.ultima)}
+                          </Td>
+                          <Td encoge title={f.firmas?.[0]?.[0] ?? ''}>
+                            {f.firmas?.[0]?.[0] ?? '—'}
+                          </Td>
+                          <Td className="text-center">
+                            <AccionesFila
+                              sujeto={f.ip}
+                              acciones={[
+                                {
+                                  texto: 'Ver detalle',
+                                  icono: Eye,
+                                  onSelect: () => setDetalleCpe(f),
+                                },
+                              ]}
+                            />
+                          </Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Tabla>
+                </Tarjeta>
+              )
+            })
+          )}
+
+          <Tarjeta>
+            <Paginacion
+              pagina={data.pagina}
+              paginas={data.paginas}
+              total={data.total}
+              tamano={data.por_pagina}
+              onPagina={(p) => actualizarUrl({ p })}
+              onTamano={(n) => actualizarUrl({ n, p: 1 })}
+              tamanos={OPCIONES_POR_PAGINA}
+              unidad="abonados"
+            />
+          </Tarjeta>
+        </>
+      )}
+
+      <Modal
+        abierto={detalleCpe !== null}
+        onCerrar={() => setDetalleCpe(null)}
+        titulo={detalleCpe ? `Conducta de ${detalleCpe.ip}` : ''}
+        descripcion={
+          detalleCpe
+            ? `${detalleCpe.alertas.toLocaleString('es-EC')} alertas en ${detalleCpe.dias} día(s) · ${detalleCpe.destinos_n} destino(s) distinto(s)`
+            : undefined
+        }
+        tamano="lg"
+        pie={
+          <Boton variante="contorno" onClick={() => setDetalleCpe(null)}>
+            Cerrar
+          </Boton>
+        }
+      >
+        {detalleCpe && (
+          <div className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <MiniBarras
+                titulo="Qué hizo (firmas)"
+                datos={detalleCpe.firmas}
+                vacio="Sin firmas destacadas."
+              />
+              <MiniBarras
+                titulo="Puertos usados"
+                datos={detalleCpe.puertos}
+                vacio="Sin puertos destacados."
+              />
+              <MiniBarras
+                titulo="Dominios sospechosos"
+                datos={detalleCpe.malos}
+                vacio="Sin dominios sospechosos."
+              />
+              <MiniBarras
+                titulo="Destinos principales"
+                datos={detalleCpe.destinos}
+                vacio="Sin destinos registrados."
+              />
+            </div>
+
+            {detalleCpe.dominios && detalleCpe.dominios.length > 0 && (
+              <div className="border-t border-line-2 pt-3 text-xs text-ink-2">
+                <p className="font-semibold text-ink">Dominios más consultados:</p>
+                <p className="mt-1 font-mono break-all">
+                  {detalleCpe.dominios.map(([d, n]) => `${d} (${n})`).join(', ')}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      <Aviso
+        abierto={aviso !== null}
+        onCerrar={() => setAviso(null)}
+        titulo={aviso?.titulo ?? ''}
+        mensaje={aviso?.mensaje ?? ''}
+        tono={aviso?.tono ?? 'info'}
+      />
+    </div>
+  )
+}
