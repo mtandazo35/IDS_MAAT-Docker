@@ -115,7 +115,7 @@ test('capturas de Ficha de punto en escritorio, teléfono, oscuro y modales', as
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/app/puntos/p001')
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
-  await expect(page.getByText('p001-norte')).toBeVisible()
+  await expect(page.getByText('p001-norte').first()).toBeVisible()
   await expect(page.getByText(/OpenVPN 2\.6\.9/)).toBeVisible()
   await capturar(page, 'puntos-ficha-escritorio-claro')
 
