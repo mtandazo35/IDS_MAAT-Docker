@@ -160,10 +160,6 @@ def activo():
     return cargar()["activo"]
 
 
-def propio_activo():
-    return cargar()["dns_propio"]
-
-
 def poner_propio(valor):
     with _lock:
         st = cargar()
@@ -178,7 +174,7 @@ def zona_texto(ahora):
     return ("$ORIGIN rpz-ids.local.\n$TTL 60\n"
             "@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n"
             "@ NS localhost.\n" % int(ahora)
-            + "".join(d + " CNAME .\n" for d in aprobados))
+            + "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in aprobados))
 
 
 def escribir_zona(ruta=None):

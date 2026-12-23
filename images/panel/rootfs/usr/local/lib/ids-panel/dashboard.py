@@ -11148,10 +11148,10 @@ def _vuelta_refrescador(estado):
             # el IDS alimenta tu DNS: con los dominios-malos.json recien generados, propone los nuevos
             # (solo si esta encendido en Ajustes; las exclusiones ya las aplico el generador)
             try:
-                if dns_ids.activo() or dns_ids.propio_activo():
+                if dns_ids.activo() or _dns_ids_estado_real() is True:
                     _antes = dns_ids.publicada()
                     _despues = dns_ids.actualizar(pids)
-                    if dns_ids.propio_activo() and _antes != dns_ids.publicada(_despues):
+                    if _dns_ids_estado_real() is True and _antes != dns_ids.publicada(_despues):
                         _dns_ids_recargar()
             except Exception as _e:
                 sys.stderr.write("dns_ids: %s\n" % _e)
@@ -13311,7 +13311,23 @@ def aviso_modal(msg, tipo="ok"):
 
 DNS_IDS_FILAS = 200   # filas por tabla en Ajustes (la lista publicada puede llegar a dns_ids.TOPE_PUBLICADOS)
 
+def _dns_ids_estado_real():
+    import time
+    ahora = time.monotonic()
+    cache = getattr(_dns_ids_estado_real, "cache", None)
+    if cache is not None and ahora - cache[0] < 5:
+        return cache[1]
+    r = puntos_web.cliente().pedir("sistema.estado", {})
+    datos = r.get("datos") if r.get("ok") else None
+    dns = datos.get("dns") if isinstance(datos, dict) else None
+    valor = dns.get("activo") if isinstance(dns, dict) else None
+    estado = valor if isinstance(valor, bool) else None
+    _dns_ids_estado_real.cache = (ahora, estado)
+    return estado
+
 def _dns_ids_recargar():
+    if _dns_ids_estado_real() is not True:
+        return False
     if not dns_ids.escribir_zona():
         bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona", quien="panel")
         return False
@@ -13385,6 +13401,9 @@ def _card_dns_ids():
              + "?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain")
     n_pub, n_pro, n_rec = len(grupos["aprobado"]), len(grupos["propuesto"]), len(grupos["rechazado"])
     propio = st.get("dns_propio", False)
+    real = _dns_ids_estado_real()
+    estado_propio = "desconocido" if real is None else ("encendido" if real else "apagado")
+    pendiente = " <span class=hint>Cambio en curso.</span>" if real is not None and propio != real else ""
     accion = "Apagar" if propio else "Encender"
     filas_dns = ""
     for punto in nodos.puntos():
@@ -13398,14 +13417,14 @@ def _card_dns_ids():
                  "<th>Comando MikroTik</th></tr></thead><tbody>%s</tbody></table></div>" % filas_dns
                  if filas_dns else "<p class=hint>No hay puntos de túnel con dirección disponible.</p>")
     bloque_propio = (
-        "<h3>DNS del IDS</h3><p>Estado solicitado: <b>%s</b>.</p>"
+        "<h3>DNS del IDS</h3><p>Estado: <b>%s</b>.%s</p>"
         "<p>El MikroTik de cada punto usa como DNS la IP del IDS dentro del túnel. "
         "Configura siempre un DNS secundario de respaldo. Solo se bloquean los dominios aprobados aquí; "
         "los puntos directos no disponen de este DNS.</p>"
         "<form method=post action='/dns-ids/propio' onsubmit=\"return ask(this,'DNS del IDS',"
         "'Se cambiará el DNS del IDS para los puntos de túnel.','%s')\">"
         "<input type=hidden name=activo value='%s'><button class='%s' type=submit>%s</button></form>%s"
-        % ("encendido" if propio else "apagado", accion, "0" if propio else "1",
+        % (estado_propio, pendiente, accion, "0" if propio else "1",
            "cancelbtn" if propio else "primary", accion, tabla_dns))
     return (
         "<section class=card><h2>Dominios para tu DNS</h2>"
@@ -22918,7 +22937,7 @@ class H(BaseHTTPRequestHandler):
                         bitacora("DNS-IDS-FALLO", "No se pudo cambiar el DNS: " + str(r.get("codigo") or "error"))
                         return self._redirect(ajustes_aviso_url("No se pudo pedir el cambio del DNS del IDS.", False, "dnsids"))
                     dns_ids.poner_propio(on)
-                    bitacora("CONFIG-DNS-IDS", "DNS del IDS " + ("encendido" if on else "apagado"))
+                    bitacora("CONFIG-DNS-IDS", "Cambio solicitado del DNS del IDS: " + ("encender" if on else "apagar"))
                     return self._redirect(ajustes_aviso_url("Cambio del DNS del IDS solicitado.", True, "dnsids"))
                 if ruta == "/dns-ids/activar":
                     on = q.get("activo", [""])[0] == "1"
@@ -22944,7 +22963,7 @@ class H(BaseHTTPRequestHandler):
                 if motivo:
                     return self._html(perfil_page("No se pudo: " + motivo + ".", ok=False))
                 bitacora("DNS-IDS-" + acc.upper(), dom)
-                if dns_ids.propio_activo():
+                if _dns_ids_estado_real() is True:
                     _dns_ids_recargar()
                 return self._html(perfil_page(
                     ("Aprobado: %s sale en la lista del DNS en su próxima descarga." if acc == "aprobar" else

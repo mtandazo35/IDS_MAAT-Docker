@@ -30,6 +30,8 @@ class DnsIds(unittest.TestCase):
         self.luis = self.p.entrar("luis")      # lectura
         self.d = self.p.d
         self.ids = self.d.dns_ids
+        if hasattr(self.d._dns_ids_estado_real, "cache"):
+            del self.d._dns_ids_estado_real.cache
         self.d.LOGIN_FAILS.clear()
         self.addCleanup(self.d.LOGIN_FAILS.clear)
 
@@ -136,12 +138,24 @@ class DnsIds(unittest.TestCase):
 
     def test_dns_propio_y_recarga(self):
         cliente = mock.Mock()
-        cliente.pedir.return_value = {"ok": True, "codigo": "ACEPTADA", "datos": {}}
+        estado = {"activo": False}
+        def pedir(orden, params, **kwargs):
+            if orden == "sistema.estado":
+                return {"ok": True, "datos": {"dns": estado.copy()}}
+            return {"ok": True, "codigo": "ACEPTADA", "datos": {}}
+        cliente.pedir.side_effect = pedir
         with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente), \
                 mock.patch.object(self.ids, "escribir_zona", return_value=True) as escribir:
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "1"}, cookie=self.ana)
-            self.assertTrue(self.ids.propio_activo())
+            self.assertTrue(self.ids.cargar()["dns_propio"])
             self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": True}))
+            tarjeta = self.d._card_dns_ids()
+            self.assertIn("Estado: <b>apagado</b>", tarjeta)
+            self.assertIn("Cambio en curso", tarjeta)
+            cliente.pedir.assert_any_call("sistema.estado", {})
+            self.assertFalse(self.d._dns_ids_recargar())
+            estado["activo"] = True
+            del self.d._dns_ids_estado_real.cache
             self.json_punto("p001", [("c2.example.net", "firma", "2030001")])
             self.ids.actualizar(["p001"])
             escribir.reset_mock()
@@ -149,8 +163,21 @@ class DnsIds(unittest.TestCase):
             escribir.assert_called_once_with()
             cliente.pedir.assert_called_with("dns.recargar", {})
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "0"}, cookie=self.ana)
-            self.assertFalse(self.ids.propio_activo())
+            self.assertFalse(self.ids.cargar()["dns_propio"])
             self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": False}))
+
+    def test_estado_real_cache_y_orquestador_caido(self):
+        cliente = mock.Mock()
+        cliente.pedir.return_value = {"ok": True, "datos": {"dns": {"activo": True}}}
+        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente):
+            self.assertTrue(self.d._dns_ids_estado_real())
+            self.assertTrue(self.d._dns_ids_estado_real())
+            cliente.pedir.assert_called_once_with("sistema.estado", {})
+            del self.d._dns_ids_estado_real.cache
+            cliente.pedir.return_value = {"ok": False, "codigo": "SIN_SERVICIO", "datos": {}}
+            tarjeta = self.d._card_dns_ids()
+            self.assertIn("Estado: <b>desconocido</b>", tarjeta)
+            self.assertFalse(self.d._dns_ids_recargar())
 
     def test_tabla_solo_tuneles(self):
         puntos = [{"pid": "p001", "nombre": "Punto uno", "sensor": "100.64.1.1"},
