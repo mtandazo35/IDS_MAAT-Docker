@@ -44,6 +44,8 @@ export function Modal({
             anchoModal[tamano],
             className,
           )}
+          // sin descripción no se repite el título en un texto oculto (las pruebas lo veían dos veces)
+          {...(descripcion ? {} : { 'aria-describedby': undefined })}
         >
           <div className="space-y-1 pr-7">
             <DialogPrimitive.Title className="text-lg font-bold leading-tight text-ink">
@@ -53,9 +55,7 @@ export function Modal({
               <DialogPrimitive.Description className="text-sm text-ink-2">
                 {descripcion}
               </DialogPrimitive.Description>
-            ) : (
-              <DialogPrimitive.Description className="sr-only">{titulo}</DialogPrimitive.Description>
-            )}
+            ) : null}
           </div>
           <div>{children}</div>
           {pie && <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{pie}</div>}
