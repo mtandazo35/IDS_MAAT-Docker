@@ -149,10 +149,10 @@ describe('Cuarentena', () => {
     )
 
     await waitFor(() => {
-      expect(screen.getByText('Cuarentena y control de CPEs')).toBeInTheDocument()
+      expect(screen.getByText('192.0.2.15')).toBeInTheDocument()
     })
 
-    expect(screen.getByText('192.0.2.15')).toBeInTheDocument()
+    expect(screen.getByText('Cuarentena y control de CPEs')).toBeInTheDocument()
     expect(screen.getByText('192.0.2.99')).toBeInTheDocument()
     expect(screen.getByText('198.51.100.77')).toBeInTheDocument()
     expect(screen.getByText('203.0.113.53')).toBeInTheDocument()
