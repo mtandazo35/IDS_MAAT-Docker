@@ -94,6 +94,23 @@ class TextoNft(unittest.TestCase):
         esperado = (ay.FIXTURES / "ids_mon.nft").read_text(encoding="utf-8")
         self.assertEqual(render.nft_mon(), esperado)
 
+    def test_dns_limitado_al_mikrotik_y_al_usuario_del_resolver(self):
+        for n in (3, 12):
+            with self.subTest(n=n):
+                txt = render.nft_punto(render.validar(entorno(
+                    N=str(n), TUN_NET=f"100.64.{n}.0/24", TUN_SENSOR=f"100.64.{n}.1",
+                    TUN_MK=f"100.64.{n}.2")))
+                entrada = txt.split("chain input", 1)[1].split("chain output", 1)[0]
+                salida = txt.split("chain output", 1)[1].split("chain forward", 1)[0]
+                self.assertEqual([l.strip() for l in entrada.splitlines() if "dport 53" in l], [
+                    f'iifname "tun0" ip saddr 100.64.{n}.2 meta l4proto {{ udp, tcp }} th dport 53 '
+                    'limit rate 300/second burst 600 packets accept comment "DNS del IDS"'])
+                self.assertEqual([l.strip() for l in salida.splitlines() if "dport 53" in l], [
+                    'oifname "eth0" meta skuid 10530 meta l4proto { udp, tcp } th dport 53 '
+                    'accept comment "DNS del IDS: recursion"'])
+                self.assertLess(entrada.index('comment "DNS del IDS"'), entrada.index('comment "resto"'))
+                self.assertLess(salida.index('comment "DNS del IDS: recursion"'), salida.index('comment "resto"'))
+
 
 DIRECTO = {"MODO": "directo", "MK_IP": "192.168.88.1"}
 
@@ -142,6 +159,12 @@ class Directo(unittest.TestCase):
     def test_nft_directo_exacto(self):
         esperado = (ay.FIXTURES / "ids_punto_p003_directo.nft").read_text(encoding="utf-8")
         self.assertEqual(render.nft_punto(render.validar(entorno(**DIRECTO))), esperado)
+
+    def test_nft_directo_sin_reglas_dns(self):
+        txt = render.nft_punto(render.validar(entorno(**DIRECTO)))
+        self.assertNotIn("dport 53", txt)
+        self.assertNotIn("DNS del IDS", txt)
+        self.assertNotIn("skuid 10530", txt)
 
     def test_nft_directo_sin_tun0_ni_openvpn(self):
         txt = render.nft_punto(render.validar(entorno(API_PUERTO="8728", TZSP_PUERTO="40000", **DIRECTO)))
@@ -202,6 +225,7 @@ LISTADO_PUNTO = """table inet ids_punto {
 \t\tiifname "eth0" tcp dport 1194 accept comment "OpenVPN (DNAT del host)"
 \t\tiifname "tun0" ip saddr 100.64.3.2 udp dport 37008 counter packets 12 bytes 3456 accept comment "espejo TZSP"
 \t\tiifname "tun0" ip saddr 100.64.3.2 icmp type echo-request limit rate 5/second accept comment "ping del MikroTik"
+\t\tiifname "tun0" ip saddr 100.64.3.2 meta l4proto { udp, tcp } th dport 53 limit rate 300/second burst 600 packets accept comment "DNS del IDS"
 \t\tcounter packets 0 bytes 0 comment "resto"
 \t}
 
@@ -210,6 +234,7 @@ LISTADO_PUNTO = """table inet ids_punto {
 \t\toif "lo" accept
 \t\tct state established,related accept
 \t\toifname "tun0" ip daddr 100.64.3.2 tcp dport { 8728, 8729 } accept comment "API via rele"
+\t\toifname "eth0" meta skuid 10530 meta l4proto { udp, tcp } th dport 53 accept comment "DNS del IDS: recursion"
 \t\tcounter packets 0 bytes 0 comment "resto"
 \t}
 

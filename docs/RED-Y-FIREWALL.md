@@ -372,6 +372,7 @@ table inet ids_punto {
     iifname "eth0" tcp dport 1194 accept comment "OpenVPN (DNAT del host)"
     iifname "tun0" ip saddr 100.64.3.2 udp dport 37008 counter accept comment "espejo TZSP"
     iifname "tun0" ip saddr 100.64.3.2 icmp type echo-request limit rate 5/second accept comment "ping del MikroTik"
+    iifname "tun0" ip saddr 100.64.3.2 meta l4proto { udp, tcp } th dport 53 limit rate 300/second burst 600 packets accept comment "DNS del IDS"
     counter comment "resto"
   }
   chain output {
@@ -379,6 +380,7 @@ table inet ids_punto {
     oif lo accept
     ct state established,related accept
     oifname "tun0" ip daddr 100.64.3.2 tcp dport { 8728, 8729 } accept comment "API via rele"
+    oifname "eth0" meta skuid 10530 meta l4proto { udp, tcp } th dport 53 accept comment "DNS del IDS: recursion"
     counter comment "resto"
   }
   chain forward { type filter hook forward priority filter; policy drop; }
@@ -389,7 +391,7 @@ table netdev ids_mon {
 }
 ```
 
-- Por la VPN **solo entran el espejo, el ping del MikroTik y las respuestas** a lo que abre el
+- Por la VPN **solo entran el espejo, el ping y las consultas DNS del MikroTik, y las respuestas** a lo que abre el
   sensor, que es la API. No se llega al panel, al SSH ni a otros puntos.
 - **La API sale a dos puertos del MikroTik:** el del punto (`API_PUERTO`, relé `api.sock`) y el
   8728 (relé claro, `api-claro.sock`, §4), en una regla con el conjunto en orden ascendente
@@ -399,7 +401,8 @@ table netdev ids_mon {
 - **El MikroTik del punto puede hacer ping al sensor** (`100.64.N.1`), para comprobar el túnel desde
   el router: solo `echo-request`, solo desde su IP del túnel (`100.64.N.2`) y con tope de 5 por
   segundo. La respuesta sale por `ct state established,related`; `output` no abre nada nuevo.
-- La salida a internet del `vpn` está cerrada. Si se compromete, no sirve de pivote.
+- El DNS admite consultas UDP y TCP por `tun0` solo desde el MikroTik, con límite de 300 por segundo y ráfaga de 600. La recursión sale por `eth0` al puerto 53 solo con el UID 10530; las respuestas usan `ct state established,related`.
+- La demás salida a internet del `vpn` está cerrada.
 - **`netdev ids_mon` descarta lo inyectado.** AF_PACKET recibe su copia antes del hook de ingreso,
   así que Suricata ve las tramas pero conntrack y la pila IP no las procesan. En el canario se
   comprueba que `capture.kernel_packets` sigue subiendo con esta tabla cargada.

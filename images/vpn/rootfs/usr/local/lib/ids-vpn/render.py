@@ -145,6 +145,7 @@ def nft_punto(cfg):
         # ping del MikroTik del punto al sensor (el user, 2026-10-15: para comprobar el tunel);
         # solo echo-request y desde su IP del tunel, con tope. La respuesta sale por established.
         f'    iifname "tun0" ip saddr {mk} icmp type echo-request limit rate 5/second accept comment "ping del MikroTik"\n'
+        f'    iifname "tun0" ip saddr {mk} meta l4proto {{ udp, tcp }} th dport 53 limit rate 300/second burst 600 packets accept comment "DNS del IDS"\n'
         '    counter comment "resto"\n'
         "  }\n"
         "  chain output {\n"
@@ -153,6 +154,7 @@ def nft_punto(cfg):
         "    ct state established,related accept\n"
         # la API sale solo hacia el MikroTik del tunel: su puerto (rele-api) y el 8728 (rele-api-claro)
         f'    oifname "tun0" ip daddr {mk} {_dport_api(cfg)} accept comment "API via rele"\n'
+        '    oifname "eth0" meta skuid 10530 meta l4proto { udp, tcp } th dport 53 accept comment "DNS del IDS: recursion"\n'
         '    counter comment "resto"\n'
         "  }\n"
         "  chain forward { type filter hook forward priority filter; policy drop; }\n"
