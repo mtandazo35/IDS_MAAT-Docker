@@ -40,7 +40,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-ORQ_VERSION = "0.1.18"
+ORQ_VERSION = "0.1.19"
 UID_PANEL = 10500
 GID_PANEL = 10500
 REGISTRO = "ghcr.io/mtandazo35"
