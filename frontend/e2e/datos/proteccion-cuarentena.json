@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "datos": {
+    "generado": 1734960000,
+    "ventana_min": 1440,
+    "umbral_dns": 3,
+    "candidatos": [
+      {
+        "ip": "192.0.2.15",
+        "router": "p001",
+        "riesgo": 88,
+        "banda": "ALTO",
+        "confianza": "alta",
+        "n_evidencias": 3,
+        "evidencias": ["2 firmas CnC", "destino en Feodo", "persistencia"],
+        "firma": "ET MALWARE Mirai Botnet CnC Traffic",
+        "destinos": 2,
+        "puertos": 1,
+        "total_alertas": 42
+      },
+      {
+        "ip": "192.0.2.28",
+        "router": "p002",
+        "riesgo": 45,
+        "banda": "MEDIO",
+        "confianza": "sospechoso",
+        "n_evidencias": 1,
+        "evidencias": ["1 firma CnC"],
+        "firma": "ET TROJAN Possible C2 Beacon",
+        "destinos": 1,
+        "puertos": 1,
+        "total_alertas": 9
+      }
+    ],
+    "dns_candidatos": [
+      {
+        "ip": "192.0.2.41",
+        "router": "p001",
+        "riesgo": 72,
+        "banda": "MEDIO",
+        "confianza": "alta",
+        "n_evidencias": 2,
+        "evidencias": ["dominio en URLhaus", "3 consultas DNS"],
+        "firma": "ET DNS Query for Suspicious Botnet Domain",
+        "destinos": 1,
+        "puertos": 1,
+        "total_alertas": 14
+      }
+    ]
+  },
+  "listos": ["p001", "p002"],
+  "enviados": {
+    "p001|192.0.2.99": {
+      "cuando": 1734955000,
+      "por": "operador",
+      "lista": "suricata-botnet",
+      "motivo": { "firma": "ET TROJAN Generic CnC", "tipo": "infeccion" }
+    }
+  },
+  "enviados_dns": {},
+  "enviados_graduada": {},
+  "destinos": [
+    {
+      "ip": "198.51.100.77",
+      "pais": "DE",
+      "categoria": "Botnet C2",
+      "fuente": "feodo",
+      "cpes": 2,
+      "alertas": 15,
+      "enviado": false
+    }
+  ],
+  "destinos_confianza": ["203.0.113.53"]
+}

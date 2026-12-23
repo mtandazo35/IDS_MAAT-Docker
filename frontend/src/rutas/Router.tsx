@@ -2,9 +2,12 @@ import * as React from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Marco } from '../componentes/ui/Marco'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
+import { Cuarentena } from '../pantallas/Cuarentena'
 import { EnVivo } from '../pantallas/EnVivo'
+import { Exclusiones } from '../pantallas/Exclusiones'
 import { Login } from '../pantallas/Login'
 import { Proximamente } from '../pantallas/Proximamente'
+import { Reputacion } from '../pantallas/Reputacion'
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
   const { sesion, cargando } = useSesion()
@@ -60,7 +63,7 @@ export function RutasAplicacion() {
           path="/cuarentena"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Cuarentena" rutaVieja="/cuarentena" />
+              <Cuarentena />
             </RutaProtegida>
           }
         />
@@ -68,7 +71,7 @@ export function RutasAplicacion() {
           path="/reputacion"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Consultar IP" rutaVieja="/reputacion" />
+              <Reputacion />
             </RutaProtegida>
           }
         />
@@ -100,7 +103,7 @@ export function RutasAplicacion() {
           path="/exclusiones"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Exclusiones" rutaVieja="/exclusiones" />
+              <Exclusiones />
             </RutaProtegida>
           }
         />

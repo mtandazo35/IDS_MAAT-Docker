@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "exclusiones": [
+    {
+      "id": "exc001",
+      "tipo": "dst",
+      "ip": "203.0.113.53",
+      "puertos": [53],
+      "sid": "",
+      "hasta": 0,
+      "motivo": "DNS interno",
+      "autor": "operador",
+      "nodo": ""
+    },
+    {
+      "id": "exc002",
+      "tipo": "src",
+      "ip": "192.0.2.50",
+      "puertos": [161],
+      "sid": "2027865",
+      "hasta": 1766500000,
+      "motivo": "Monitoreo SNMP",
+      "autor": "operador",
+      "nodo": "p001"
+    }
+  ]
+}
