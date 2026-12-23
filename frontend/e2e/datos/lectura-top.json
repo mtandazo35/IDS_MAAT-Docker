@@ -1,0 +1,109 @@
+{
+  "ok": true,
+  "pendiente": false,
+  "filas": [
+    {
+      "identidad": "p001|192.0.2.15",
+      "ip": "192.0.2.15",
+      "punto": "Punto Norte",
+      "alertas": 142,
+      "riesgo": 82,
+      "banda": "ALTO",
+      "cuarentena": false,
+      "destinos": 4,
+      "puertos": 3,
+      "filas": [
+        {
+          "puerto_origen": "51422",
+          "destino": "198.51.100.10",
+          "puerto_destino": "23",
+          "protocolo": "tcp",
+          "alertas": 95,
+          "dueno": {
+            "org": null,
+            "legit": false,
+            "via": "",
+            "pendiente": true,
+            "fuente": ""
+          }
+        },
+        {
+          "puerto_origen": "51428",
+          "destino": "203.0.113.20",
+          "puerto_destino": "443",
+          "protocolo": "tcp",
+          "alertas": 47,
+          "dueno": {
+            "org": "Nube Ejemplo",
+            "legit": true,
+            "via": "ptr",
+            "pendiente": false,
+            "fuente": ""
+          }
+        }
+      ]
+    }
+  ],
+  "destinos": [
+    {
+      "ip": "198.51.100.10",
+      "alertas": 120,
+      "origenes": 3,
+      "dueno": {
+        "org": null,
+        "legit": false,
+        "via": "",
+        "pendiente": false,
+        "fuente": "cins"
+      },
+      "filas": [
+        {
+          "origen": "192.0.2.15",
+          "punto": "Punto Norte",
+          "puerto_origen": "51422",
+          "puerto_destino": "23",
+          "protocolo": "tcp",
+          "alertas": 95
+        }
+      ]
+    }
+  ],
+  "dominios": [
+    {
+      "dominio": "c2.example.com",
+      "por": "ThreatFox",
+      "consultas": 18,
+      "cpes": 2,
+      "origenes": [["192.0.2.15", 12], ["192.0.2.25", 6]],
+      "resolutores": ["203.0.113.53"]
+    }
+  ],
+  "entrantes": [
+    {
+      "ip": "203.0.113.45",
+      "punto": "Punto Norte",
+      "pais": "DE",
+      "dueno": {
+        "org": "Hosting Ejemplo",
+        "legit": false,
+        "via": "rdap",
+        "pendiente": false,
+        "fuente": ""
+      },
+      "alertas": 64,
+      "destinos": 2,
+      "filas": [
+        {
+          "destino": "192.0.2.15",
+          "puerto_destino": "22",
+          "protocolo": "tcp",
+          "firma": "ET SCAN Potential SSH Scan",
+          "alertas": 64
+        }
+      ]
+    }
+  ],
+  "resolutores": [
+    { "ip": "203.0.113.53", "consultas": 18, "cpes": 2 }
+  ]
+}
