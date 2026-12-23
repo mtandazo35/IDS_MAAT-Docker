@@ -321,21 +321,21 @@ validar_args() {
   fi
   if [ -n "$DESDE_REPO" ]; then
     [ -f "$DESDE_REPO/orquestador/ids_orq.py" ] || fallar "--desde-repo: $DESDE_REPO no es un checkout de $REPO"
-    [ -n "$IMAGENES" ] || fallar "--desde-repo exige --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>,dns=<ref>"
+    [ -n "$IMAGENES" ] || fallar "--desde-repo exige --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>"
     for c in ${IMAGENES//,/ }; do
       case "$c" in
         vpn=*) IMG_VPN="${c#vpn=}" ;;
         suricata=*) IMG_SUR="${c#suricata=}" ;;
         panel=*) IMG_PANEL="${c#panel=}" ;;
-        dns=*) IMG_DNS="${c#dns=}" ;;
+        dns=*) IMG_DNS="${c#dns=}"; [ -n "$IMG_DNS" ] || fallar "--imagenes: referencia dns vacía" ;;
         *) fallar "--imagenes: '$c' no es vpn=<ref>, suricata=<ref>, panel=<ref> ni dns=<ref>" ;;
       esac
     done
     [ -n "$IMG_PANEL" ] || fallar "--imagenes: falta panel=<ref> (el instalador levanta el panel y crea su admin)"
-    [ -n "$IMG_DNS" ] || fallar "--imagenes: falta dns=<ref>"
-    for c in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
+    for c in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"; do
       [[ "$c" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]] || fallar "--imagenes: referencia inválida '$c'"
     done
+    [ -z "$IMG_DNS" ] || [[ "$IMG_DNS" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]] || fallar "--imagenes: referencia inválida '$IMG_DNS'"
     if [ -z "$VERSION" ]; then
       VERSION="v$(sed -n 's/^ORQ_VERSION = "\(.*\)"$/\1/p' "$DESDE_REPO/orquestador/ids_orq.py")"
     fi
@@ -827,21 +827,26 @@ obtener_release() {
 import json, re, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 assert d.get("v") == 1
-for parte in ("vpn", "suricata", "panel", "dns"):
+for parte in ("vpn", "suricata", "panel"):
     ref = d["imagenes"][parte]
     assert re.fullmatch(r"ghcr\.io/mtandazo35/ids-maat-%s@sha256:[0-9a-f]{64}" % parte, ref), ref
+if "dns" in d["imagenes"]:
+    ref = d["imagenes"]["dns"]
+    assert re.fullmatch(r"ghcr\.io/mtandazo35/ids-maat-dns@sha256:[0-9a-f]{64}", ref), ref
 t = d["host_tar"]
 assert re.fullmatch(r"ids-maat-host-[0-9.]+\.tar\.gz", t["nombre"]) and re.fullmatch(r"[0-9a-f]{64}", t["sha256"])
-print(d["version"], d["imagenes"]["vpn"], d["imagenes"]["suricata"], d["imagenes"]["panel"], d["imagenes"]["dns"], t["nombre"],
+print(d["version"], d["imagenes"]["vpn"], d["imagenes"]["suricata"], d["imagenes"]["panel"], d["imagenes"].get("dns", "-"), t["nombre"],
       t["sha256"])
 PY
-) || fallar "release.json no tiene el formato esperado o no incluye la imagen DNS"
+) || fallar "release.json no tiene el formato esperado"
   read -r v IMG_VPN IMG_SUR IMG_PANEL IMG_DNS tar_nombre tar_sha <<<"$datos"
+  [ "$IMG_DNS" != "-" ] || IMG_DNS=""
   [ "v$v" = "$VERSION" ] || fallar "release.json es de la versión $v, no de $VERSION"
   descargar "$rel/$tar_nombre" "$base/$tar_nombre" \
     || fallar "no se pudo descargar $tar_nombre tras $REINTENTOS intentos"
   echo "$tar_sha  $rel/$tar_nombre" | sha256sum -c --status || fallar "sha256 de $tar_nombre incorrecto"
   for v in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
+    [ -n "$v" ] || continue
     salida=$(con_reintentos "$cosign" verify --certificate-identity-regexp "$id" --certificate-oidc-issuer "$iss" "$v") \
       || fallar "la firma de la imagen $v no se pudo verificar: $(motivo_registro "$v" "$salida")"
   done
@@ -1057,11 +1062,16 @@ confirmar_acceso() {
 
 imagenes() {
   local f="${R}/etc/ids-maat/imagenes.json" img salida
-  printf '{"v": 1, "version": "%s", "dev": %s,\n "imagenes": {"vpn": "%s",\n              "suricata": "%s",\n              "panel": "%s",\n              "dns": "%s"}}\n' \
-    "${VERSION#v}" "$DEV" "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS" > "$f.nuevo"
+  {
+    printf '{"v": 1, "version": "%s", "dev": %s,\n "imagenes": {"vpn": "%s",\n              "suricata": "%s",\n              "panel": "%s"' \
+      "${VERSION#v}" "$DEV" "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"
+    [ -z "$IMG_DNS" ] || printf ',\n              "dns": "%s"' "$IMG_DNS"
+    printf '}}\n'
+  } > "$f.nuevo"
   chmod 0644 "$f.nuevo"
   mv "$f.nuevo" "$f"
   for img in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
+    [ -n "$img" ] || continue
     if [ "$DEV" = true ] && docker image inspect "$img" >/dev/null 2>&1; then
       continue
     fi

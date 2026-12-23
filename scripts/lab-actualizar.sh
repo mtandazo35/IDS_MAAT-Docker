@@ -9,7 +9,7 @@
 # Qué hace: respaldo verificado en /root/backups (sin la clave maestra); checkout del commit en
 # /root/IDS_MAAT-Docker; exige que ese commit tenga el CI «ci» en verde en GitHub (API pública, sin
 # token; --sin-ci lo salta con aviso y queda anotado); construye las imágenes pedidas (por defecto
-# solo el panel) con images/build.sh; instala el orquestador, sus plantillas, unidades y logrotate de
+# panel y DNS) con images/build.sh; instala el orquestador, sus plantillas, unidades y logrotate de
 # ese commit; pone imagenes.json en modo dev con las imágenes locales (las demás siguen por digest);
 # `ids-orq panel aplicar` y espera a que el panel esté sano. Los puntos y sus datos no se tocan.
 set -euo pipefail
@@ -197,6 +197,7 @@ exigir_ci "$(git -C "$SRC" rev-parse HEAD)" "$SIN_CI"
 
 declare -A REFS=()
 IFS=, read -r -a lista <<< "$IMGS"
+[[ ",$IMGS," == *",dns,"* ]] || lista+=(dns)   # la DNS siempre, sin construirla dos veces
 for img in "${lista[@]}"; do
   log "construyendo ids-maat-$img:lab-$SHA"
   VERSION="lab-$SHA" bash "$SRC/images/build.sh" "$img" "lab-$SHA" >/root/ids-maat/lab-build-"$img".log 2>&1 \
@@ -214,15 +215,15 @@ systemctl daemon-reload
 log "host del commit $SHA (fail2ban y journald)"
 instalar_host
 
-python3 - "$ETC/imagenes.json" "$SHA" "${REFS[panel]:-}" "${REFS[vpn]:-}" "${REFS[suricata]:-}" \
+python3 - "$ETC/imagenes.json" "$SHA" "${REFS[panel]:-}" "${REFS[vpn]:-}" "${REFS[suricata]:-}" "${REFS[dns]}" \
     "$(git -C "$SRC" rev-parse HEAD)" <<'PY'
 import json, os, sys
-p, sha, panel, vpn, suri, completo = sys.argv[1:7]
+p, sha, panel, vpn, suri, dns, completo = sys.argv[1:8]
 d = json.load(open(p, encoding="utf-8"))
 d["dev"] = True
 d["version"] = "lab-" + sha
 d["commit"] = completo           # el botón «Actualizar» del panel compara desde aquí
-for k, v in (("panel", panel), ("vpn", vpn), ("suricata", suri)):
+for k, v in (("panel", panel), ("vpn", vpn), ("suricata", suri), ("dns", dns)):
     if v:
         d["imagenes"][k] = v
 t = p + ".tmp"

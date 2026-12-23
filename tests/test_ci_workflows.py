@@ -348,7 +348,7 @@ class Workflows(unittest.TestCase):
 
     def test_cada_imagen_de_la_matriz_llega_a_release_json_e_install(self):
         """Lo que publica la matriz es lo que release.json lleva por digest, lo que verifica la
-        visibilidad, lo que install.sh exige en release.json y lo que build.sh acepta."""
+        visibilidad, lo que install.sh valida en release.json y lo que build.sh acepta."""
         rel = self.leer("release.yml")
         inst = (REPO / "install.sh").read_text(encoding="utf-8")
         build = (REPO / "images" / "build.sh").read_text(encoding="utf-8")
@@ -360,7 +360,11 @@ class Workflows(unittest.TestCase):
         for img in matriz:
             self.assertIn('ref_%s="ghcr.io/mtandazo35/ids-maat-%s@$(digest %s)"' % (img, img, img), rel)
             self.assertIn('--%s "$ref_%s"' % (img, img), rel)
-            self.assertIn('"%s"' % img, exigidas)
+            if img == "dns":
+                self.assertIn('if "dns" in d["imagenes"]:', inst)
+                self.assertIn('ids-maat-dns@sha256:', inst)
+            else:
+                self.assertIn('"%s"' % img, exigidas)
             self.assertIn(img, re.search(r"^  ([a-z|]+)\) ;;$", build, re.M).group(1).split("|"))
 
     def test_cosign_igual_que_install(self):

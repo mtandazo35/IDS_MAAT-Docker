@@ -44,11 +44,11 @@ GID_PANEL=10500
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 LOG="$GUARDA/$TS.log"
 
-NOMBRES=("descargar el commit" "validar" "construir la imagen del panel" "respaldo"
+NOMBRES=("descargar el commit" "validar" "construir las imágenes del panel y DNS" "respaldo"
          "instalar el orquestador" "reiniciar el orquestador" "recrear el panel")
 ESTADOS=(pendiente pendiente pendiente pendiente pendiente pendiente pendiente)
 P=0
-COMMIT="" QUIEN="" ID="" DESDE="" SHA7="" IMG="" IMG_ANTES="" RESPALDO=""
+COMMIT="" QUIEN="" ID="" DESDE="" SHA7="" IMG="" IMG_ANTES="" IMG_DNS="" DNS_ANTES="" RESPALDO=""
 INICIO=$(date +%s)
 
 uso() { sed -n '2,25p' "$0"; }
@@ -199,6 +199,13 @@ print((json.load(open(sys.argv[1], encoding="utf-8")).get("imagenes") or {}).get
 PY
 }
 
+dns_instalado() {
+  python3 - "$ETC/imagenes.json" <<'PY' 2>/dev/null || true
+import json, sys
+print((json.load(open(sys.argv[1], encoding="utf-8")).get("imagenes") or {}).get("dns", ""))
+PY
+}
+
 respaldar() {
   local f="$BACKUPS/ids-maat-actualizar-${TS}.tar.gz" rutas=() r
   install -d -m 0700 "$BACKUPS" || return 1
@@ -238,14 +245,15 @@ instalar_fichero() {   # $1 = origen, $2 = destino, $3 = modo; con rename: el sc
 }
 
 poner_imagenes() {
-  python3 - "$ETC/imagenes.json" "$SHA7" "$COMMIT" "$IMG" <<'PY'
+  python3 - "$ETC/imagenes.json" "$SHA7" "$COMMIT" "$IMG" "$IMG_DNS" <<'PY'
 import json, os, sys
-p, sha7, commit, panel = sys.argv[1:5]
+p, sha7, commit, panel, dns = sys.argv[1:6]
 d = json.load(open(p, encoding="utf-8"))
 d["dev"] = True                  # imagen del panel construida aquí, sin firma
 d["version"] = "main-" + sha7
 d["commit"] = commit
 d.setdefault("imagenes", {})["panel"] = panel
+d["imagenes"]["dns"] = dns
 t = p + ".tmp"
 with open(t, "w", encoding="utf-8") as f:
     json.dump(d, f, indent=1)
@@ -324,12 +332,15 @@ host_pendiente() {
 }
 
 podar_imagenes() {   # quedan la imagen nueva y la anterior (para volver atrás a mano)
-  local img
-  docker image ls ids-maat-panel --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep ':main-' \
+  local img parte nueva anterior
+  for parte in panel dns; do
+    if [ "$parte" = panel ]; then nueva="$IMG"; anterior="$IMG_ANTES"; else nueva="$IMG_DNS"; anterior="$DNS_ANTES"; fi
+    docker image ls "ids-maat-$parte" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep ':main-' \
     | while read -r img; do
-        [ "$img" = "$IMG" ] || [ "$img" = "$IMG_ANTES" ] && continue
+        [ "$img" = "$nueva" ] || [ "$img" = "$anterior" ] && continue
         docker image rm "$img" >>"$LOG" 2>&1 && log "imagen vieja borrada: $img"
       done
+  done
   ls -1t "$GUARDA"/*.log 2>/dev/null | tail -n +11 | xargs -r rm -f --
   return 0
 }
@@ -350,6 +361,7 @@ exec 9>"$GUARDA/.cerrojo"
 flock -n 9 || { echo "ya hay una actualización en curso" >&2; exit 1; }
 DESDE=$(lo_instalado)
 IMG_ANTES=$(panel_instalado)
+DNS_ANTES=$(dns_instalado)
 log "actualización $ID pedida por $QUIEN: ${DESDE:-?} -> $COMMIT"
 escribir_avance en_curso "Empezando…"
 
@@ -381,12 +393,13 @@ git -C "$SRC" clean -q -fdx >>"$LOG" 2>&1 || true
 COMMIT="$COMPLETO"
 SHA7="${COMMIT:0:7}"
 IMG="ids-maat-panel:main-$SHA7"
+IMG_DNS="ids-maat-dns:main-$SHA7"
 log "commit $SHA7: $(git -C "$SRC" log -1 --format=%s | cut -c1-100)"
 hecho
 
 # 2. validar --------------------------------------------------------------------------------
 empezar 1
-for f in orquestador/ids_orq.py orquestador/ids-actualizar.sh images/build.sh images/panel/Dockerfile \
+for f in orquestador/ids_orq.py orquestador/ids-actualizar.sh images/build.sh images/panel/Dockerfile images/dns/Dockerfile \
          host/logrotate/ids-maat.conf host/systemd/ids-orq.service host/systemd/ids-actualizar.service; do
   [ -f "$SRC/$f" ] || abortar "al commit le falta $f"
 done
@@ -400,6 +413,9 @@ empezar 2
 log "construyendo $IMG (unos minutos)"
 VERSION="main-$SHA7" bash "$SRC/images/build.sh" panel "main-$SHA7" >>"$LOG" 2>&1 \
   || abortar "falló la construcción de la imagen del panel (detalle en $LOG)"
+log "construyendo $IMG_DNS (unos minutos)"
+VERSION="main-$SHA7" bash "$SRC/images/build.sh" dns "main-$SHA7" >>"$LOG" 2>&1 \
+  || abortar "falló la construcción de la imagen DNS (detalle en $LOG)"
 hecho
 
 # 4. respaldo -------------------------------------------------------------------------------

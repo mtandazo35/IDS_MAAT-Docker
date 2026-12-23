@@ -91,7 +91,9 @@ LAB=(--nombre ids.empresa.example --gestion 192.0.2.0/25 --proxy 203.0.113.50 --
 IMGS_CI="vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,panel=ids-maat-panel:ci,dns=ids-maat-dns:ci"
 esperar 0 "laboratorio --desde-repo (versión del repo)"    bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI"
 esperar 0 "laboratorio: panel= en cualquier orden"         bash install.sh --solo-validar "${LAB[@]}" --imagenes dns=ids-maat-dns:ci,panel=ids-maat-panel:ci,vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci
-esperar 1 "laboratorio sin dns=: no sigue"                 bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c
+esperar 0 "laboratorio sin dns=: sigue"                    bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c
+esperar 1 "laboratorio con dns vacío"                      bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c,dns=
+esperar 1 "laboratorio con dns peligroso"                  bash install.sh --solo-validar "${LAB[@]}" --imagenes 'vpn=a,suricata=b,panel=c,dns=--privileged'
 esperar 1 "laboratorio sin panel=: no sigue"               bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,dns=ids-maat-dns:ci
 esperar 1 "--imagenes con una parte desconocida"           bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI,web=x"
 esperar 1 "--desde-repo sin --imagenes"                    bash install.sh --solo-validar "${LAB[@]}"
@@ -935,6 +937,66 @@ p_imagenes_produccion_descarga_las_cuatro() {
   grep -q "\"dns\": \"$IMG_DNS\"" "$IDS_RAIZ/etc/ids-maat/imagenes.json" || return 4
 }
 
+p_imagenes_sin_dns() {
+  DEV=true VERSION=v0.1.0 IMG_VPN=vpn:ci IMG_SUR=suricata:ci IMG_PANEL=panel:ci IMG_DNS=""
+  mkdir -p "$IDS_RAIZ/etc/ids-maat"
+  docker() { echo "docker $*" >> "$LLAMADAS"; return 0; }
+  imagenes >/dev/null || return 1
+  $PY - "$IDS_RAIZ/etc/ids-maat/imagenes.json" <<'PY' || return 2
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert set(d["imagenes"]) == {"vpn", "suricata", "panel"}, d
+PY
+  [ "$(wc -l < "$LLAMADAS")" -eq 3 ] || return 3
+  grep -qx 'docker image inspect panel:ci' "$LLAMADAS" || return 4
+}
+
+p_release_dns() {
+  local modo="$1"
+  VERSION=v0.1.0 DESDE_REPO=""
+  $PY - "$T" "$modo" <<'PY' || return 1
+import hashlib, json, pathlib, sys, tarfile
+p, modo = pathlib.Path(sys.argv[1]), sys.argv[2]
+tar = p / "ids-maat-host-0.1.0.tar.gz"
+with tarfile.open(tar, "w:gz"):
+    pass
+imagenes = {k: "ghcr.io/mtandazo35/ids-maat-%s@sha256:%s" % (k, str(i) * 64)
+            for i, k in enumerate(("vpn", "suricata", "panel"), 1)}
+if modo != "sin":
+    imagenes["dns"] = "ghcr.io/mtandazo35/ids-maat-dns@sha256:" + "4" * 64
+if modo == "invalida":
+    imagenes["dns"] = "dns:latest"
+d = {"v": 1, "version": "0.1.0", "imagenes": imagenes,
+     "host_tar": {"nombre": tar.name, "sha256": hashlib.sha256(tar.read_bytes()).hexdigest()}}
+(p / "release-fixture.json").write_text(json.dumps(d), encoding="utf-8")
+PY
+  asegurar_cosign() { echo cosign-falso; }
+  descargar() {
+    case "$2" in
+      */release.json) cp "$T/release-fixture.json" "$1" ;;
+      */release.json.bundle) : > "$1" ;;
+      *) cp "$T/ids-maat-host-0.1.0.tar.gz" "$1" ;;
+    esac
+  }
+  con_reintentos() {
+    echo "$*" >> "$LLAMADAS"
+    case "$modo:$*" in firma-mala:*verify*ids-maat-dns*) return 1 ;; esac
+    return 0
+  }
+  if [ "$modo" = invalida ] || [ "$modo" = firma-mala ]; then
+    ( obtener_release ) >/dev/null 2>&1 && return 2
+    return 0
+  fi
+  obtener_release >/dev/null || return 3
+  [ -d "$HOST_DIR" ] || return 4
+  [ "$(grep -c 'cosign-falso verify ' "$LLAMADAS")" -eq "$([ "$modo" = sin ] && echo 3 || echo 4)" ] || return 5
+  if [ "$modo" = sin ]; then
+    [ -z "$IMG_DNS" ] || return 6
+  else
+    grep -q 'cosign-falso verify .*ids-maat-dns@sha256:' "$LLAMADAS" || return 7
+  fi
+}
+
 p_imagen_privada_error_claro() {   # paquete de GHCR privado: el error dice qué hacer y dónde
   DEV=false VERSION=v0.2.0
   IMG_VPN="ghcr.io/mtandazo35/ids-maat-vpn@sha256:$(printf '1%.0s' {1..64})"
@@ -1233,6 +1295,11 @@ esperar 0 "journald: límites instalados y respaldados"    en_instalador p_journ
 if [ -n "$PY" ]; then
   esperar 0 "daemon.json: fusión y comprobaciones"        en_instalador p_daemon_json
   esperar 0 "imagenes.json de laboratorio (con panel)"    en_instalador p_imagenes_lab
+  esperar 0 "imagenes.json sin DNS"                       en_instalador p_imagenes_sin_dns
+  esperar 0 "release sin DNS"                             en_instalador p_release_dns sin
+  esperar 0 "release con DNS y firma"                     en_instalador p_release_dns con
+  esperar 0 "release rechaza DNS inválido"                en_instalador p_release_dns invalida
+  esperar 0 "release rechaza firma DNS inválida"           en_instalador p_release_dns firma-mala
 else
   echo "  (sin Python: se omiten daemon.json e imagenes.json)"
 fi
