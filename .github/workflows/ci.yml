@@ -77,3 +77,47 @@ jobs:
           python -m unittest -v "${mods[@]}"
       - name: scripts de despliegue por componente
         run: bash tests/test_despliegue.sh
+
+  frontend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      # Sin package-lock.json (todavía): npm install lo genera y se publica como artefacto para commitearlo.
+      - name: dependencias
+        run: if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+      - name: package-lock.json (artefacto)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-lock
+          path: frontend/package-lock.json
+          if-no-files-found: ignore
+      - name: tipos
+        run: npm run typecheck
+      - name: lint
+        run: npm run lint
+      - name: pruebas (Vitest)
+        run: npm test
+      - name: compilación (sin backend)
+        run: npm run build
+      - name: capturas con Playwright (API simulada, escritorio y 390 px)
+        run: |
+          if [ -f playwright.config.ts ]; then
+            npx playwright install --with-deps chromium
+            npx playwright test
+          else
+            echo "sin playwright.config.ts todavía"
+          fi
+      - name: capturas (artefacto)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: capturas
+          path: frontend/capturas/
+          if-no-files-found: ignore

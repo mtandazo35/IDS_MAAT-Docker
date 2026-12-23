@@ -1,0 +1,89 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@layer base {
+  /* Tema claro: equivalente del sistema oscuro, que es el de referencia. */
+  :root {
+    --background: 215 28% 95%;
+    --foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --primary: 221 83% 53%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 214 32% 93%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 214 32% 95%;
+    --muted-foreground: 215 19% 35%;
+    --accent: 214 60% 93%;
+    --accent-foreground: 224 76% 36%;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 160 84% 26%;
+    --warning: 32 95% 32%;
+    --border: 214 32% 86%;
+    --input: 214 25% 78%;
+    --ring: 221 83% 53%;
+    --consola: 214 32% 95%;
+    /* Tinte violeta al que tiende el degradado del menú lateral. */
+    --menu-tinte: 262 60% 96%;
+    --radius: 0.5rem;
+  }
+
+  /* Tema oscuro: lienzo #090D16, superficie #111827, elevado #1F2937,
+     borde #1E293B. Nunca negro puro. */
+  .dark {
+    --background: 222 42% 6%;
+    --foreground: 210 40% 98%;
+    --card: 221 39% 11%;
+    --card-foreground: 210 40% 98%;
+    --primary: 217 91% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 215 28% 17%;
+    --secondary-foreground: 210 40% 98%;
+    --muted: 215 28% 17%;
+    --muted-foreground: 215 20% 65%;
+    --accent: 215 28% 17%;
+    --accent-foreground: 210 40% 98%;
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 160 84% 39%;
+    --warning: 38 92% 50%;
+    --border: 217 33% 17%;
+    --input: 217 25% 27%;
+    --ring: 217 91% 60%;
+    --consola: 222 50% 4%;
+    --menu-tinte: 290 18% 13%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  /* Escala compacta: con 15px de raíz, el texto habitual (text-sm) queda en
+     13px y el pequeño (text-xs) en 11px. */
+  html {
+    font-size: 15px;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground antialiased;
+  }
+
+  /* Los datos técnicos no deben bailar al refrescarse. */
+  .font-mono,
+  code,
+  pre {
+    font-variant-numeric: tabular-nums;
+  }
+}
