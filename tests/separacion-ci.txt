@@ -1,0 +1,17 @@
+# Pruebas que el CI corre en cada push mientras dure la separación backend/frontend (decisión del dueño,
+# 2026-12-23: solo las de la API, la web y lo que la separación toca; la suite completa sigue en la VPS antes
+# de una versión). Un módulo por línea, relativo a tests/ (legado.test_x para tests/legado/). Los test_api_*
+# se añaden solos.
+test_api_v1
+test_orq_web
+test_orq_panel
+test_imagen_web
+test_n_web
+test_ajustes_confianza
+legado.test_abuso_saliente
+legado.test_conducta_3dias
+legado.test_cuarentena_identidad
+legado.test_detectar_publicas
+legado.test_publicas_limpiar
+legado.test_ruta_quitar_uno
+legado.test_usuario_fijo

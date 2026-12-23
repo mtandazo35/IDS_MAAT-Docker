@@ -1,5 +1,6 @@
 # ids-maat — CI (CONTRATO-F1a §6.4). Acciones fijadas por SHA de commit (Dependabot/Renovate las suben).
-# Solo lint: las pruebas (tests/run.sh, también --imagenes y --integracion) se corren en la VPS
+# Lint + las pruebas de la separación backend/frontend (tests/separacion-ci.txt, decisión del dueño
+# 2026-12-23). La suite completa (tests/run.sh, también --imagenes y --integracion) se corre en la VPS
 # (decisión del dueño, 2026-10-15). release.yml exige este CI en verde para el commit etiquetado.
 name: ci
 
@@ -52,3 +53,20 @@ jobs:
           base=$(sed -n 's/^BASE_IMAGE=//p' images/base.env)
           docker run --rm --cap-add NET_ADMIN -v "$RUNNER_TEMP/nft:/nft:ro" "$base" sh -ec \
             'apt-get update -qq; apt-get install -y -qq --no-install-recommends nftables iproute2 >/dev/null; ip link add ids-mon type dummy; for f in /nft/*.nft; do echo "nft -c $f"; nft -c -f "$f"; done'
+
+  pruebas-separacion:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: dependencias de las pruebas (las de la imagen del panel)
+        run: python -m pip install --quiet -r tests/requisitos-pruebas.txt
+      - name: API, web y lo que toca la separación (tests/separacion-ci.txt + test_api_*)
+        run: |
+          cd tests
+          mapfile -t mods < <({ grep -v '^#' separacion-ci.txt | sed '/^\s*$/d'; ls test_api_*.py | sed 's/\.py$//'; } | sort -u)
+          python -m unittest -v "${mods[@]}"
+      - name: scripts de despliegue por componente
+        run: bash tests/test_despliegue.sh
