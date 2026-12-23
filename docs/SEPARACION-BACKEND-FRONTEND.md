@@ -1,6 +1,6 @@
 # Separación de backend y frontend del panel — auditoría y plan
 
-Estado: **fase 1 hecha (sin probar), fase 2 en curso** (decisiones en §7, contratos en §8 y §9, migración de clientes en §10). Rama `separacion-front-back`.
+Estado: **fases 1 y 2 hechas (pruebas de la API en el CI; suite completa pendiente en la VPS), fase 3 en curso** (decisiones en §7, contratos en §8 y §9, migración de clientes en §10). Rama `separacion-front-back`.
 
 ## 1. Situación actual
 
@@ -311,6 +311,17 @@ Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica 
   (ajustes.mikrotik)
 - Reglas de Suricata: `POST /api/v1/ajustes/reglas/actualizar` (ajustes.reglas)
 - Actualizar el panel: `GET /api/v1/actualizacion`, `POST …/buscar`, `POST …/pedir` {commit} (ajustes.actualizar)
+
+**Diferencias aceptadas al construirla (2026-12-23):**
+- `POST /api/v1/ajustes/feeds/actualizar` y `POST /api/v1/ajustes/reglas/actualizar` responden 200 (no 202 con
+  `op_id`): esos procesos no son operaciones del orquestador. El avance se sigue como hoy, con
+  `GET /api/v1/ajustes/feeds` (`corriendo`) y el estado de las reglas.
+- El reporte del resumen se publica también como `report-*.json` junto al HTML (lo escribe `html_report.py`
+  en la misma pasada; si falla, el HTML se escribe igual). Hasta la primera pasada tras actualizar, la API
+  responde `{"ok": true, "pendiente": true}`.
+- El formulario viejo de login conserva sus mensajes; solo la API usa «Usuario o contraseña incorrectos» para
+  fallo y bloqueo.
+- Pruebas en el CI (decisión del dueño): job `pruebas-separacion` con `tests/separacion-ci.txt` + `test_api_*`.
 
 ### 9.3 Pruebas obligatorias de la fase 2
 
