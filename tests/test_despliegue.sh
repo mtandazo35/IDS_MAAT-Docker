@@ -66,7 +66,7 @@ reiniciar() {
 valor() {
   python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["imagenes"][sys.argv[2]])' "$IDS_RAIZ/etc/ids-maat/imagenes.json" "$1"
 }
-ejecutar() { bash "$REPO/scripts/despliegue/$@"; }
+ejecutar() { local s="$1"; shift; bash "$REPO/scripts/despliegue/$s" "$@"; }
 exigir() { "$@" || { echo "FALLÓ: $*" >&2; exit 1; }; }
 
 reiniciar
