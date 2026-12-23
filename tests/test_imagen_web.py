@@ -31,7 +31,7 @@ class ImagenWeb(unittest.TestCase):
             plantilla = str(PLANTILLA)
             script = ENTRADA.read_text(encoding='utf-8').replace('/run/ids-web', str(base / 'run')).replace('/tls/', str(base / 'tls') + '/').replace('/usr/local/share/ids-web/nginx.conf', plantilla)
             # Sustituye solo la ejecución final; se conserva toda la validación real.
-            script = script.replace("exec nginx -g 'daemon off;' -c", 'cat')
+            script = script.replace("exec nginx -e stderr -g 'daemon off;' -c", 'cat')
             def ejecutar(upstream):
                 entorno = dict(os.environ, IDS_WEB_UPSTREAM=upstream)
                 return subprocess.run(['bash', '-c', script], env=entorno, capture_output=True, text=True, check=False)

@@ -165,7 +165,7 @@ class Aplicar(Base):
                          self.mod.render_core(self.mod.config(), A.IMG_PANEL, "0.1.0", raiz_host=str(self.e.dir)))
         up = self.s.ordenes("docker compose -p ids-core")
         self.assertEqual(len(up), 1)
-        self.assertEqual(up[0][5:], [str(compose), "up", "-d", "--pull", "never", "--no-deps", "panel"])
+        self.assertEqual(up[0][5:], [str(compose), "up", "-d", "--pull", "never", "--remove-orphans"])   # sin web, como siempre
         self.assertEqual(self.s.contenedores["ids-core-panel"]["estado"], "running")
         self.assertTrue(self.e.ruta("/srv/ids/panel").is_dir())
         if sys.platform.startswith("linux"):
