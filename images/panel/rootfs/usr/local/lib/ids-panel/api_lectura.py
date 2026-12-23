@@ -1,0 +1,227 @@
+"""Datos de lectura y acciones de las pantallas de resumen."""
+
+import base64
+import binascii
+import json
+import re
+import time
+from datetime import datetime
+from urllib.parse import parse_qs, urlencode
+
+from api_v1 import Binario, ErrorApi, Ruta
+
+
+def _reporte(pet):
+    ruta = pet.d.newest_report()
+    if not ruta:
+        return None
+    try:
+        with open(ruta[:-5] + ".json", encoding="utf-8") as archivo:
+            return json.load(archivo)
+    except FileNotFoundError:
+        return None
+
+
+def resumen(pet):
+    version, _ = pet.d.version_resumen()
+    datos = _reporte(pet)
+    if datos is None:
+        return 200, {"ok": True, "pendiente": True}
+    return 200, {"ok": True, "pendiente": False, "version": version,
+                 "generado": datos["generado"], "ventana_min": datos["ventana_min"],
+                 "punto": datos["punto"], "nombre": datos["nombre"], "cobertura": datos["cobertura"],
+                 "estado": pet.d.estado_ventana(), "ventana": pet.d.ventana_actual(),
+                 "resumen": datos["resumen"]}
+
+
+def top(pet):
+    datos = _reporte(pet)
+    if datos is None:
+        return 200, {"ok": True, "pendiente": True}
+    return 200, {"ok": True, "pendiente": False, "filas": datos["top"],
+                 "destinos": datos["top_destinos"], "dominios": datos["dominios"],
+                 "entrantes": datos["entrantes"], "resolutores": datos["resolutores"]}
+
+
+def detalle(pet):
+    datos = _reporte(pet)
+    if datos is None:
+        return 200, {"ok": True, "pendiente": True}
+    return 200, {"ok": True, "pendiente": False, "filas": datos["detalle"]}
+
+
+def duenos(pet):
+    return 200, {"ok": True, "duenos": pet.d.datos_duenos(pet.query.get("ip", []))}
+
+
+def conducta(pet):
+    try:
+        pagina = int(pet.q("p", "1"))
+    except (ValueError, TypeError):
+        pagina = 1
+    datos = pet.d.datos_conducta(pet.q("q", ""), pagina, pet.q("n", ""))
+    if datos["pendiente"]:
+        return 200, {"ok": True, "pendiente": True}
+    reporte = {k: v for k, v in datos["reporte"].items() if k != "filas"}
+    return 200, {"ok": True, "pendiente": False, "reporte": reporte, "q": datos["q"],
+                 "filas": datos["trozo"], "categorias": datos["orden"],
+                 "por_categoria": {k: len(v) for k, v in datos["porcat"].items()},
+                 "alertas": datos["alertas"], "graves": datos["graves"],
+                 "firmas_ruidosas": datos["firmas_ruidosas"], "actividad": datos["actividad"],
+                 "total": datos["total_n"], "pagina": datos["pag"],
+                 "paginas": datos["paginas"], "por_pagina": datos["por"]}
+
+
+def historico(pet):
+    try:
+        dias = int(pet.q("d", "7"))
+    except (ValueError, TypeError):
+        dias = 7
+    if dias not in (7, 30, 90, 365):
+        dias = 7
+    datos = pet.d.datos_historico(dias)
+    return 200, {"ok": True, **{k: v for k, v in datos.items() if not k.startswith("_")}}
+
+
+def registro(pet):
+    tipo = pet.q("tipo", "log")
+    if tipo not in ("accesos", "auditoria", "log"):
+        raise ErrorApi(400, "PETICION_INVALIDA", "El tipo de registro no es válido.")
+    cursor = pet.q("cursor", "")
+    try:
+        inicio = int(base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True)) if cursor else 0
+        if inicio < 0:
+            raise ValueError
+    except (ValueError, UnicodeEncodeError, binascii.Error):
+        raise ErrorApi(400, "PETICION_INVALIDA", "El cursor no es válido.")
+    try:
+        limite = int(pet.q("limite", "50"))
+        if not 1 <= limite <= 100:
+            raise ValueError
+    except (ValueError, TypeError):
+        raise ErrorApi(400, "PETICION_INVALIDA", "El límite debe estar entre 1 y 100.")
+    filas = pet.d.registro_eventos(con_origen=True)
+    if tipo != "log":
+        filas = [f for f in filas if f["origen"] == tipo]
+    fin = inicio + limite
+    siguiente = base64.urlsafe_b64encode(str(fin).encode("ascii")).decode("ascii") if fin < len(filas) else None
+    pagina = []
+    for fila in filas[inicio:fin]:
+        entrada = dict(fila)
+        try:
+            entrada["fecha"] = datetime.strptime(entrada.get("ts", ""), "%Y-%m-%d %H:%M:%S").replace(
+                tzinfo=pet.d.TZ_EC).isoformat()
+        except ValueError:
+            entrada["fecha"] = None
+        pagina.append(entrada)
+    return 200, {"ok": True, "filas": pagina, "siguiente": siguiente}
+
+
+def estado(pet):
+    return 200, {"ok": True, **pet.d.estado_ventana()}
+
+
+def ventana(pet):
+    valor = pet.cuerpo.get("min")
+    try:
+        if isinstance(valor, bool) or isinstance(valor, float):
+            raise ValueError
+        minutos = int(valor)
+    except (ValueError, TypeError):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "La ventana no es válida.",
+                       {"min": "Seleccione una ventana válida."})
+    if minutos not in [v for v, _ in pet.d.VENTANAS]:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "La ventana no es válida.",
+                       {"min": "Seleccione una ventana válida."})
+    pet.d.accion_ventana(minutos)
+    return 200, {"ok": True}
+
+
+def eventos(pet):
+    ev = pet.d.eventos_web
+    ev.nodos.nodos_de(pet.nodo)
+    if not ev._CONSULTAS.acquire(timeout=ev.ESPERA_OCUPADO):
+        raise ErrorApi(503, "NO_DISPONIBLE", "El buscador de eventos está ocupado.")
+    try:
+        try:
+            filtros = ev.filtros(pet.query)
+            resultado = ev.buscar(filtros, pet.nodo)
+        except ev.FiltroInvalido as exc:
+            raise ErrorApi(400, "PETICION_INVALIDA", str(exc))
+    finally:
+        ev._CONSULTAS.release()
+    filas = []
+    for fila in resultado["filas"]:
+        ref = ev.ref(fila["pid"], fila["fichero"], fila["offset"], fila["huella"])
+        fecha = datetime.fromtimestamp(fila["ts_us"] / 1000000, pet.d.TZ_EC).isoformat()
+        filas.append({"pid": fila["pid"], "fecha": fecha, "fecha_us": fila["ts_us"],
+                      "evento": ev.ocultar_credenciales(fila["ev"]), "ref": urlencode(ref)})
+    datos = dict(resultado)
+    datos["filas"] = filas
+    datos["siguiente"] = ev.cursor_txt(resultado["siguiente"]) if resultado["siguiente"] else None
+    return 200, {"ok": True, **datos}
+
+
+def evento_detalle(pet):
+    ev = pet.d.eventos_web
+    consulta = parse_qs(pet.q("ref", ""), keep_blank_values=True)
+    ev.nodos.nodos_de(pet.nodo)
+    if not ev._CONSULTAS.acquire(timeout=ev.ESPERA_OCUPADO):
+        raise ErrorApi(503, "NO_DISPONIBLE", "El buscador de eventos está ocupado.")
+    try:
+        try:
+            pid, nombre, offset, linea = ev.leer_evento(consulta, pet.nodo)
+        except ev.RefInvalida:
+            raise ErrorApi(404, "NO_EXISTE", "La referencia del evento no es válida.")
+    finally:
+        ev._CONSULTAS.release()
+    try:
+        datos = json.loads(linea.decode("utf-8", "replace"))
+    except (ValueError, RecursionError):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "El evento no contiene JSON válido.")
+    return 200, {"ok": True, "pid": pid, "fichero": nombre, "offset": offset,
+                 "evento": ev.ocultar_credenciales(datos)}
+
+
+def conducta_csv(pet):
+    d = pet.d
+    nombre = "conducta-%s-%s.csv" % (d.nodos.nodo_actual().strip("_"), time.strftime("%Y%m%d"))
+    return Binario(200, d.conducta_csv(d.cargar_conducta()), "text/csv; charset=utf-8", nombre)
+
+
+def conducta_regenerar(pet):
+    pet.d.accion_conducta_regenerar()
+    return 200, {"ok": True}
+
+
+def informe_pdf(pet):
+    d = pet.d
+    if d.informe_pdf is None:
+        raise ErrorApi(503, "NO_DISPONIBLE", "Falta reportlab para generar el PDF.")
+    try:
+        dias = int(pet.q("dias", str(d.CONDUCTA_DIAS)))
+    except (ValueError, TypeError):
+        dias = d.CONDUCTA_DIAS
+    cuerpo = d.informe_pdf.generar(d.informe_datos(dias, getattr(d.CTX, "user", "") or ""))
+    nodo = "todos" if d.nodos.es_todos() else re.sub(r"[^a-z0-9]", "", d.nodos.nodo_actual())
+    nombre = "informe-%s-%dd-%s.pdf" % (nodo, dias if dias in d.INFORME_DIAS else d.CONDUCTA_DIAS,
+                                       time.strftime("%Y%m%d-%H%M"))
+    return Binario(200, cuerpo, "application/pdf", nombre)
+
+
+RUTAS = [
+    Ruta("GET", "/api/v1/resumen", "resumen.ver", resumen),
+    Ruta("GET", "/api/v1/resumen/estado", "resumen.ver", estado),
+    Ruta("PUT", "/api/v1/resumen/ventana", "ajustes.ventana", ventana),
+    Ruta("GET", "/api/v1/top", "resumen.ver", top),
+    Ruta("GET", "/api/v1/detalle", "resumen.ver", detalle),
+    Ruta("GET", "/api/v1/duenos", "resumen.ver", duenos),
+    Ruta("GET", "/api/v1/eventos", "resumen.eventos", eventos),
+    Ruta("GET", "/api/v1/eventos/detalle", "resumen.eventos", evento_detalle),
+    Ruta("GET", "/api/v1/conducta", "resumen.conducta", conducta),
+    Ruta("GET", "/api/v1/conducta.csv", "resumen.conducta", conducta_csv),
+    Ruta("POST", "/api/v1/conducta/regenerar", "resumen.conducta_generar", conducta_regenerar),
+    Ruta("GET", "/api/v1/informe.pdf", "resumen.informe", informe_pdf),
+    Ruta("GET", "/api/v1/historico", "resumen.historico", historico),
+    Ruta("GET", "/api/v1/registro", "ajustes.bitacora", registro),
+]

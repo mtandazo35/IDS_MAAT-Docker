@@ -7303,6 +7303,20 @@ def etiqueta_ventana(minutos):
             return t
     return "%d min" % minutos
 
+def accion_ventana(m):
+    global FORCE_REGEN
+    antes = ventana_actual()
+    set_ventana(m)
+    bitacora("CONFIG-VENTANA", "%s -> %d min%s" % (
+        antes, m, " (OJO: 30 min deja casi ciego al detector)" if m <= 30 else ""))
+    FORCE_REGEN = True
+    _DESPERTAR.set()
+
+
+def accion_conducta_regenerar():
+    globals()["FORCE_CONDUCTA"] = True
+
+
 def ventana_actual():
     try:
         return int(CFG.get("VENTANA_MIN", "1440") or "1440")
@@ -10568,6 +10582,15 @@ def partes_top():
     css = f"<style>{mh.group(1)}</style>" if mh else ""
     mt = _TOP_RE.search(doc)
     return css, (mt.group(0) if mt else "")
+
+
+def datos_duenos(pedidas):
+    pendientes = set(re.findall(r"data-dueno='([0-9.]+)'", partes_top()[1]))
+    if any(ip not in pendientes for ip in pedidas):
+        pendientes |= {x["ip"] for x in blocklist_borde(tope=BL_VISTAS)}
+    encontrados = duenos.resolver([ip for ip in pedidas if ip in pendientes], espera=DUENOS_ESPERA)
+    return {ip: {"org": e.get("org", "-"), "legit": bool(e.get("legit")),
+                 "via": e.get("via", "")} for ip, e in encontrados.items()}
 
 # --- Mapa y base GeoIP (las dos en la imagen; la GeoIP la renueva el panel) ---
 # Los ficheros del mapa (TopoJSON + topojson-client) van DENTRO de la imagen, en nodos.MAPA:
@@ -17087,7 +17110,7 @@ def _registro_tipo(accion):
 # lo que dice cada resultado de login.log, en castellano
 _ACCESO_TXT = {"OK": "ENTRÓ", "FAIL": "CLAVE INCORRECTA", "BLOQUEADO": "BLOQUEADO"}
 
-def registro_eventos(n=2500):
+def registro_eventos(n=2500, con_origen=False):
     """Un solo registro (el user, 2026-10-14: «vamos hacer un solo LOG»): los intentos de entrar
     (login.log) y lo que se hizo dentro (bitacora.log), mezclados por fecha, mas nuevo primero.
     [{ts, tipo, fallo, usuario, ip, que, detalle}].
@@ -17098,16 +17121,22 @@ def registro_eventos(n=2500):
     evs = []
     for ts, ip, us, est in accesos_recientes(n):
         e = (est or "").upper()
-        evs.append({"ts": ts, "tipo": "accesos", "usuario": us, "ip": ip,
-                    "que": _ACCESO_TXT.get(e, est), "detalle": "",
-                    "fallo": e in ("FAIL", "BLOQUEADO") or e.startswith("ERROR")})
+        entrada = {"ts": ts, "tipo": "accesos", "usuario": us, "ip": ip,
+                   "que": _ACCESO_TXT.get(e, est), "detalle": "",
+                   "fallo": e in ("FAIL", "BLOQUEADO") or e.startswith("ERROR")}
+        if con_origen:
+            entrada["origen"] = "accesos"
+        evs.append(entrada)
     for ln in _cola_lineas(BITACORA_LOG, 600000)[-n:]:
         p = ln.rstrip("\n").split("\t")
         if len(p) < 4 or p[3].upper() == "LOGIN":
             continue
         tipo, fallo = _registro_tipo(p[3])
-        evs.append({"ts": p[0], "tipo": tipo, "usuario": p[1], "ip": p[2], "que": p[3],
-                    "detalle": p[4] if len(p) > 4 else "", "fallo": fallo})
+        entrada = {"ts": p[0], "tipo": tipo, "usuario": p[1], "ip": p[2], "que": p[3],
+                   "detalle": p[4] if len(p) > 4 else "", "fallo": fallo}
+        if con_origen:
+            entrada["origen"] = "auditoria"
+        evs.append(entrada)
     evs.sort(key=lambda e: e["ts"], reverse=True)
     return evs[:n]
 
@@ -19427,11 +19456,41 @@ def ruidosas_html(filas, esc=None, tope=8):
             "<th class=num>Abonados</th><th class=num>Del total</th>"
             "</tr></thead><tbody>%s</tbody></table></div></div>" % cuerpo)
 
+def datos_conducta(q="", pag=1, por=None):
+    rep_ = cargar_conducta()
+    if not rep_:
+        return {"pendiente": True}
+    filas = rep_.get("filas", [])
+    q = (q or "").strip()
+    if q:
+        filas = [f for f in filas if q in f["ip"]
+                 or any(q.lower() in a.lower() for a, _ in (f.get("firmas") or []))]
+    for f in filas:
+        f["_cat"] = conducta_categoria(f)
+    orden = [c for c, _n, _cs, _l in CAT_CPE] + [CAT_OTROS[0]]
+    porcat = {c: [f for f in filas if f["_cat"] == c] for c in orden}
+    plano = [f for c in orden for f in porcat[c]]
+    total_n = len(plano)
+    por = _cd_por(por)
+    paginas = max(1, (total_n + por - 1) // por)
+    pag = max(1, min(int(pag or 1), paginas))
+    ini_i = (pag - 1) * por
+    trozo = plano[ini_i:ini_i + por]
+    return {"pendiente": False, "reporte": rep_, "q": q, "filas": filas, "orden": orden,
+            "porcat": porcat, "total_n": total_n, "por": por, "paginas": paginas,
+            "pag": pag, "ini_i": ini_i, "trozo": trozo,
+            "alertas": sum(f["alertas"] for f in filas),
+            "graves": sum(len(porcat[c]) for c in ("botnet", "escaneo", "fuerza")),
+            "firmas_ruidosas": firmas_ruidosas(filas)[:8],
+            "actividad": sorted(filas, key=lambda f: -f["alertas"])[:10],
+            "enpag": {c: [f for f in trozo if f["_cat"] == c] for c in orden}}
+
+
 def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
     """Informe por categoria de abuso: primero lo que hay que cortar, al final el ruido."""
     esc = html.escape
-    rep_ = cargar_conducta()
-    if not rep_:
+    datos = datos_conducta(q, pag, por)
+    if datos["pendiente"]:
         # dentro de .inf, como el informe ya generado: ahi viven el relleno de la tarjeta
         # y el estilo del boton (fuera, .card del CSS base no lleva padding y el texto
         # quedaba pegado al borde)
@@ -19446,31 +19505,14 @@ def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
                      "<button class='b pri'>Generar ahora</button></form>" if es_operador else ""))
         return _cd_doc(cuerpo)
 
-    filas = rep_.get("filas", [])
-    q = (q or "").strip()
-    if q:
-        filas = [f for f in filas if q in f["ip"]
-                 or any(q.lower() in a.lower() for a, _ in (f.get("firmas") or []))]
-    for f in filas:
-        f["_cat"] = conducta_categoria(f)
-    orden = [c for c, _n, _cs, _l in CAT_CPE] + [CAT_OTROS[0]]
-    porcat = {c: [f for f in filas if f["_cat"] == c] for c in orden}
-    # el informe ya va de lo mas grave a lo mas leve: se aplana en ese orden y se
-    # corta, asi la primera pagina es SIEMPRE lo que hay que mirar primero
-    plano = [f for c in orden for f in porcat[c]]
-    total_n = len(plano)
-    por = _cd_por(por)
-    paginas = max(1, (total_n + por - 1) // por)
-    pag = max(1, min(int(pag or 1), paginas))
-    ini_i = (pag - 1) * por
-    trozo = plano[ini_i:ini_i + por]
-    enpag = {c: [f for f in trozo if f["_cat"] == c] for c in orden}
+    rep_, q, filas, orden = (datos[k] for k in ("reporte", "q", "filas", "orden"))
+    porcat, total_n, por, paginas = (datos[k] for k in ("porcat", "total_n", "por", "paginas"))
+    pag, ini_i, trozo, enpag = (datos[k] for k in ("pag", "ini_i", "trozo", "enpag"))
 
     dias = rep_.get("dias", CONDUCTA_DIAS)
     desde = time.strftime("%d/%m/%Y", time.localtime(time.time() - dias * 86400))
     hasta = time.strftime("%d/%m/%Y", time.localtime())
-    alertas = sum(f["alertas"] for f in filas)
-    graves = sum(len(porcat[c]) for c in ("botnet", "escaneo", "fuerza"))
+    alertas, graves = datos["alertas"], datos["graves"]
     edad = int((time.time() - rep_.get("generado", 0)) // 60)
 
     _opts = "".join("<option value=%d%s>%d</option>"
@@ -19595,8 +19637,7 @@ def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
     return _cd_doc("<div class=inf id=informe>" + cab + barras + ruidosas_html(filas, esc)
                    + "".join(secciones) + pgr + "</div>")
 
-def historico_page(dias_n=7):
-    esc = html.escape
+def datos_historico(dias_n=7):
     dias = cargar_metricas()
     acc = cargar_acciones()
     serie = _serie(dias, dias_n)
@@ -19632,9 +19673,6 @@ def historico_page(dias_n=7):
     _con_datos = [(f, d) for f, d in serie if d]
     n_grises = sum(1 for _f, d in serie if (d or {}).get("hueco"))
 
-    def _ddmm(f):
-        return f[8:10] + "/" + f[5:7] if len(f) >= 10 else f
-
     total = sum(int((d or {}).get("sal", 0)) for _f, d in serie)
     ruido = sum(int((d or {}).get("ruido", 0)) for _f, d in serie)
     cpes_pico = max([int((d or {}).get("cpes_n", 0)) for _f, d in serie] or [0])
@@ -19642,6 +19680,25 @@ def historico_page(dias_n=7):
                    for a in ("ENVIADO", "POLITICA-ENVIADO", "POLITICA-RAPIDA"))
     liberados = sum(int((acc.get(f) or {}).get(a, 0)) for f, _d in serie
                     for a in ("QUITADO", "AUTO-LIBERADO", "POLITICA-LIBERADO", "LIBERADO-FALSO-POSITIVO"))
+    return {"dias": dias_n, "serie": serie, "acciones": acc, "hay": hay, "hoy": hoy_f,
+            "_tendencia_html": var_val, "tendencia_detalle": var_hint, "con_datos": _con_datos,
+            "media_actual": _media(_act), "media_anterior": _media(_ant),
+            "dias_completos_actual": len(_act), "dias_completos_anterior": len(_ant),
+            "incompletos": n_grises, "total": total, "ruido": ruido, "cpes_pico": cpes_pico,
+            "enviados": enviados, "liberados": liberados, "atacantes": blocklist_borde()}
+
+
+def historico_page(dias_n=7):
+    esc = html.escape
+    datos = datos_historico(dias_n)
+    serie, hay, hoy_f = (datos[k] for k in ("serie", "hay", "hoy"))
+    var_val, var_hint = datos["_tendencia_html"], datos["tendencia_detalle"]
+    _con_datos, n_grises = datos["con_datos"], datos["incompletos"]
+    total, ruido, cpes_pico = (datos[k] for k in ("total", "ruido", "cpes_pico"))
+    enviados, liberados = datos["enviados"], datos["liberados"]
+
+    def _ddmm(f):
+        return f[8:10] + "/" + f[5:7] if len(f) >= 10 else f
 
     def _kpi(v, t, h=""):
         return (f"<div class=kpi><div class=kv>{v}</div><div class=kt>{esc(t)}</div>"
@@ -19683,7 +19740,7 @@ def historico_page(dias_n=7):
 
     # sin «Reglas de salida» (2026-10-13) ni el diagnostico del router (2026-10-20)
     # --- cortar a los que nos atacan desde internet ---------------------------------
-    bl = blocklist_borde()
+    bl = datos["atacantes"]
     bl_html = ""
     hay_pend = False
     atac_js = ""
@@ -22075,12 +22132,7 @@ class H(BaseHTTPRequestHandler):
             # mismo nodo, el de la sesion): el panel no consulta IPs arbitrarias para nadie
             _qd = urllib.parse.parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
             _pedidas = _qd.get("ip", [])
-            _pend = set(re.findall(r"data-dueno='([0-9.]+)'", partes_top()[1]))
-            if any(ip not in _pend for ip in _pedidas):
-                _pend |= {x["ip"] for x in blocklist_borde(tope=BL_VISTAS)}
-            _r = duenos.resolver([ip for ip in _pedidas if ip in _pend], espera=DUENOS_ESPERA)
-            return self._json({ip: {"org": e.get("org", "-"), "legit": bool(e.get("legit")),
-                                    "via": e.get("via", "")} for ip, e in _r.items()})
+            return self._json(datos_duenos(_pedidas))
         if path == "/top":
             return self._html(top_page())
         if path == "/detalle":
@@ -22393,15 +22445,7 @@ class H(BaseHTTPRequestHandler):
                 m = 1440
             # «antes» = la ventana que estaba ELEGIDA; con la del resumen generado salia siempre
             # la misma mientras se generaba («30 -> 60», «30 -> 30»...)
-            _antes = ventana_actual()
-            set_ventana(m)
-            # queda anotado: una ventana de 30 min deja casi ciego al detector y hasta
-            # ahora se cambiaba sin dejar rastro de quien ni cuando
-            bitacora("CONFIG-VENTANA", "%s -> %d min%s" % (
-                _antes, m, " (OJO: 30 min deja casi ciego al detector)" if m <= 30 else ""))
-            global FORCE_REGEN
-            FORCE_REGEN = True   # y la ventana pendiente se atiende sin esperar el minuto de REGEN_MIN_SECS
-            _DESPERTAR.set()     # al momento, no en la siguiente vuelta de 10 s
+            accion_ventana(m)
             # Se espera aqui al resumen nuevo (en local tarda menos de 1 s): si se volvia a "/"
             # enseguida, la pagina salia con el viejo y «generando…» hasta la siguiente recarga.
             # Con trafico real puede tardar mas: pasado VENTANA_ESPERA se vuelve igual y la
@@ -23187,7 +23231,7 @@ class H(BaseHTTPRequestHandler):
                 return self._prohibido()
             # No se genera dentro de la peticion: recorrer 3 dias de logs puede tardar
             # minutos y el navegador cortaria por timeout. Lo hace el hilo de fondo.
-            globals()["FORCE_CONDUCTA"] = True
+            accion_conducta_regenerar()
             return self._redirect(rep_aviso_url(
                 "Generando en segundo plano; recarga en un rato.", pagina="/conducta"))
         if ruta == "/cuarentena/enviar":

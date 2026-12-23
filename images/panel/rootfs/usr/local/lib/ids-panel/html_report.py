@@ -1349,11 +1349,18 @@ def ipnum(s):
 
 top_flujos = sorted(flujos.items(), key=lambda kv: kv[1][0], reverse=True)[:500]
 filas = []
+detalle_datos = []
 for (src, sport, dst, dport, proto, sig), (cnt, first, last) in top_flujos:
     hp = datetime.fromtimestamp(first, TZ_EC).strftime("%d/%m %H:%M") if first else "-"
     hu = datetime.fromtimestamp(last, TZ_EC).strftime("%H:%M") if last else "-"
     dursec = int((last - first)) if (first and last) else 0
     sig_es = traducir(sig)
+    detalle_datos.append({"origen": ip_de(src), "punto": rid_de(src), "nombre_punto": nombre_router(rid_de(src)),
+                          "puerto_origen": sport, "destino": dst, "puerto_destino": dport,
+                          "protocolo": proto, "firma": sig, "firma_es": sig_es, "alertas": cnt,
+                          "primera": datetime.fromtimestamp(first, TZ_EC).isoformat() if first else None,
+                          "ultima": datetime.fromtimestamp(last, TZ_EC).isoformat() if last else None,
+                          "duracion_s": dursec})
     filas.append(
         f"<tr><td class='mono' data-s='{ipnum(ip_de(src))}'>{esc(ip_de(src))}</td>"
         # el nodo en su columna (en «Todos»): pegado a la IP como etiqueta descuadraba la tabla
@@ -1490,6 +1497,15 @@ def _org_celda(dst):
            else "Dominio del dueño según DNS inverso; no es un servicio grande conocido")
     marca = "&#127760; " if via == "rdap" else ""   # globo: viene del operador de red, no de PTR
     return (f"<td class='org'><span class='obadge unk' title='{ttl}'>{marca}{esc(org)}</span>{aidb}</td>")
+
+
+def datos_dueno(ip):
+    dato = duenio(ip)
+    fuente = es_malo(ip)
+    return {"org": dato[0] if dato else None, "legit": bool(dato[1]) if dato else False,
+            "via": (_ipinfo.get(ip, {}) or {}).get("via", "") if dato else "",
+            "pendiente": not fuente and dato is None and duenos.consultable(ip),
+            "fuente": fuente, "abuseipdb": _AIDB.get(ip)}
 
 
 # --- Reputacion: feeds de IPs/CIDR malos (suricata-feeds-update), con caducidad ---
@@ -1657,6 +1673,8 @@ def riesgo(src):
     return score, banda, color, desg
 
 
+top_origenes_datos = []
+
 def top_origenes_section(n_src=5, n_sub=8):
     """Top de IPs origen que mas peticionan, con el desglose de cada una:
     desde que puerto origen, hacia que IP destino y hacia que puerto destino.
@@ -1683,6 +1701,14 @@ def top_origenes_section(n_src=5, n_sub=8):
             f"<td class='mono'>{esc((pr or '-').upper())}</td>"
             f"<td class='num'>{c:,}</td></tr>" for (sp, dst, dp, pr), c in sub)
         rsc, rband, rcol, rdes = riesgo(src)
+        top_origenes_datos.append({"identidad": src, "ip": ip_de(src), "punto": rid_de(src),
+                                  "alertas": tot, "riesgo": rsc, "banda": rband,
+                                  "cuarentena": src in _MK_ENVIADOS,
+                                  "destinos": len(dsts), "puertos": len(dports),
+                                  "filas": [{"puerto_origen": sp, "destino": dst,
+                                             "puerto_destino": dp, "protocolo": pr, "alertas": c,
+                                             "dueno": datos_dueno(dst)}
+                                            for (sp, dst, dp, pr), c in sub]})
         if src in _MK_ENVIADOS:
             cuar = ("<span class='qsent' title='Este CPE ya está en la lista de cuarentena del MikroTik'>"
                     "&#10003; En cuarentena</span>")
@@ -1791,7 +1817,7 @@ def _mapa_origen():
     except Exception:
         return [-78.1, -1.8]
 
-def mapa_ataques_section():
+def datos_mapa():
     """Mapa mundial (coropleta por pais) de los DESTINOS de las alertas + arcos animados desde
     tu red hacia cada pais (de donde -> a donde). Con zoom por pais y detalle de que IPs,
     que puertos y que CPEs peticionan. Se dibuja en el navegador con el TopoJSON."""
@@ -1807,6 +1833,11 @@ def mapa_ataques_section():
             "srcs": [[_etq_cpe(s), n] for s, n in pais_srcs[cc].most_common(4)],
             "nip": len(pais_ips[cc]), "npt": len(pais_ports[cc]), "nsr": len(pais_srcs[cc]),
         }
+    return datos, total, det
+
+
+def mapa_ataques_section():
+    datos, total, det = datos_mapa()
     intro = ("Los países <b>destino</b> de las alertas (a donde va el tráfico sospechoso de tus "
              "CPEs). El color sube con el nº de alertas; los <b>arcos animados</b> muestran el flujo "
              "desde tu red hacia cada país. <b>Pasa el mouse</b> por un país para ver a qué IPs y "
@@ -2065,6 +2096,10 @@ def _dst_badge(dst):
     cls = "ok" if legit else "unk"
     return f"<span class='obadge {cls}'>{esc(org)}</span>"
 
+top_destinos_datos = []
+dominios_datos = []
+entrantes_datos = []
+
 def top_destinos_section(n_dst=5, n_sub=8):
     """Espejo del anterior: IPs DESTINO mas atacadas (las mas golpeadas) y QUE CPEs las
     atacan. Sirve para ver blancos comunes (un mismo C2/servidor tocado por varios CPEs)."""
@@ -2082,6 +2117,12 @@ def top_destinos_section(n_dst=5, n_sub=8):
             agg[(s, sp, dp, pr)] = agg.get((s, sp, dp, pr), 0) + v[0]
             srcs.add(s)
         sub = sorted(agg.items(), key=lambda kv: kv[1], reverse=True)[:n_sub]
+        top_destinos_datos.append({"ip": dst, "alertas": tot, "origenes": len(srcs),
+                                   "dueno": datos_dueno(dst),
+                                   "filas": [{"origen": ip_de(s), "punto": rid_de(s),
+                                              "puerto_origen": sp, "puerto_destino": dp,
+                                              "protocolo": pr, "alertas": c}
+                                             for (s, sp, dp, pr), c in sub]})
         rows = "".join(
             f"<tr><td class='mono' style='color:#184f95'>{esc(ip_de(s) or '-')}{_chip_nodo(s)}</td>"
             f"<td class='mono'>{esc(sp or '-')}</td>"
@@ -2143,6 +2184,9 @@ def dominios_section(n=15, n_ips=4):
             ej += " +%d más" % (len(quien) - n_ips)
         res = ", ".join(esc(r) for r, _c in dom_res.get(d, Counter()).most_common(3)) or "&mdash;"
         por = dom_por.get(d, "")
+        dominios_datos.append({"dominio": d, "por": por, "consultas": nq, "cpes": len(quien),
+                               "origenes": [[ip_de(k), c] for k, c in quien.most_common(n_ips)],
+                               "resolutores": [r for r, _ in dom_res.get(d, Counter()).most_common(3)]})
         filas += ("<tr><td class='mono' style='word-break:break-all'>%s</td><td>%s</td>"
                   "<td class='num'>%s</td><td class='num'>%s</td>"
                   "<td class='mono' style='color:#184f95'>%s</td><td class='mono'>%s</td></tr>"
@@ -2219,6 +2263,12 @@ def entrantes_section(n_src=8, n_sub=6, max_src=5000, max_det=60):
         _pa = pais(ip_de(src))
         _chip = f"<span class='obadge unk'>{esc(_pa)}</span>" if _pa else ""
         _ipa = ip_de(src)
+        entrantes_datos.append({"ip": _ipa, "punto": rid_de(src), "pais": _pa,
+                                "dueno": datos_dueno(_ipa),
+                                "alertas": e["n"], "destinos": len(e["dst"]),
+                                "filas": [{"destino": d, "puerto_destino": dp, "protocolo": pr,
+                                           "firma": sig, "alertas": c}
+                                          for (d, dp, pr, sig), c in sub]})
         # que se le denuncia a ESTE atacante (si el panel ya lo consulto en AbuseIPDB)
         _aidb = _aidb_chip(_ipa)
         # denunciarlo de vuelta: solo si el admin lo habilito en Ajustes
@@ -2713,6 +2763,36 @@ td.num{{text-align:right;font-variant-numeric:tabular-nums}}
 {_ASK}</main></body></html>"""
 
 out = os.path.join(OUTDIR, "report-" + datetime.now(TZ_EC).strftime("%Y%m%d-%H%M") + ".html")
+# Los mismos datos en JSON para la API (fase 2). Nunca puede tumbar el HTML: si falla, se avisa
+# y el reporte HTML se escribe igual.
+_json_out = out[:-5] + ".json"
+try:
+    _mapa, _mapa_total, _mapa_detalle = datos_mapa()
+    _reporte = {
+        "generado": datetime.now(TZ_EC).isoformat(), "ventana_min": VENTANA_MIN, "punto": NODO,
+        "nombre": host, "cobertura": COB,
+        "resumen": {"alertas": total, "origenes": len(by_src), "destinos": len(by_dst),
+                    "ips_vistas": len(ips_vistas), "ips_vistas_limite": len(ips_vistas) >= MAX_IPS,
+                    "puertos": len(by_dport), "intervalos": sorted(by_hour.items()),
+                    "intervalo_s": BUCKET, "atacantes_puerto": src_dport_top,
+                    "origenes_top": top(by_src, fmt=lambda k: _cols_cpe(k, "")),
+                    "destinos_top": dst_top, "firmas_top": firmas_top,
+                    "mapa": {"paises": _mapa, "total": _mapa_total, "detalle": _mapa_detalle,
+                             "origen": _mapa_origen()}},
+        "top": top_origenes_datos, "top_destinos": top_destinos_datos,
+        "dominios": dominios_datos, "entrantes": entrantes_datos,
+        "resolutores": [{"ip": d, "consultas": n, "cpes": len(via_dns_src.get(d, ()))}
+                         for d, n in via_dns.most_common(5)],
+        "detalle": detalle_datos,
+    }
+    with open(_json_out + ".tmp", "w", encoding="utf-8") as _fo:
+        json.dump(_reporte, _fo, ensure_ascii=False)
+    os.replace(_json_out + ".tmp", _json_out)
+except Exception as _e:
+    try: os.remove(_json_out + ".tmp")
+    except OSError: pass
+    sys.stderr.write("report: no se pudo escribir el JSON (%s)\n" % _e)
+
 # Escritura atomica (.tmp + replace), como el resto del script. Si no, el archivo existe
 # con mtime nuevo desde el primer byte: el panel lo elige por mtime, no encuentra el
 # <main> y sirve "En vivo" en blanco mientras se escribe; y si el generador muere a
@@ -2730,6 +2810,10 @@ try:
     nuevo = max(hs, key=os.path.getmtime) if hs else None
     for f in hs:
         if f != nuevo:
+            try: os.remove(f)
+            except OSError: pass
+    for f in glob.glob(os.path.join(OUTDIR, "report-*.json")):
+        if not nuevo or f != nuevo[:-5] + ".json":
             try: os.remove(f)
             except OSError: pass
 except OSError:
