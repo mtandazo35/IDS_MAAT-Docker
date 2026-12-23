@@ -10,11 +10,8 @@ import { Proximamente } from '../pantallas/Proximamente'
 import { Reputacion } from '../pantallas/Reputacion'
 import { Conducta } from '../pantallas/Conducta'
 import { Detalle } from '../pantallas/Detalle'
-import { EnVivo } from '../pantallas/EnVivo'
 import { Eventos } from '../pantallas/Eventos'
 import { Historico } from '../pantallas/Historico'
-import { Login } from '../pantallas/Login'
-import { Proximamente } from '../pantallas/Proximamente'
 import { TopOrigenes } from '../pantallas/TopOrigenes'
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
