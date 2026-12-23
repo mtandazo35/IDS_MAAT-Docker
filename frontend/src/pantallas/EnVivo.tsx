@@ -132,6 +132,7 @@ function LineaTiempoSvg({
             {valores.map((v, i) => {
               const x = pad + i * bw
               const bh = ((H - 2 * pad) * v) / mx
+              const barH = v > 0 ? Math.max(2, bh) : 0
               const t0 = formatearHora((inicioBucket + i) * bucket)
               const t1 = formatearHora((inicioBucket + i + 1) * bucket)
               const texto = `${t0}–${t1} · ${v.toLocaleString('es-EC')} alertas`
@@ -142,9 +143,9 @@ function LineaTiempoSvg({
                   <rect
                     className="tl-bar cursor-pointer transition-[filter] hover:brightness-110"
                     x={x}
-                    y={H - pad - bh}
+                    y={H - pad - barH}
                     width={Math.max(1.5, bw - 1.5)}
-                    height={Math.max(v > 0 ? 2 : 0, bh)}
+                    height={barH}
                     rx={1.5}
                     fill={colorIntensidad(v / mx)}
                     style={{ animationDelay: `${Math.min(i, 40) * 10}ms` }}
@@ -191,7 +192,7 @@ function formatearEtiquetaBarra(etq: EtiquetaBarra): { principal: string; secund
   return { principal: partesIzq, secundaria: sec }
 }
 
-function BarrasHorizontalesSvg({
+function BarrasHorizontales({
   titulo,
   datos,
   vacioTexto = 'Sin datos en esta ventana.',
@@ -202,12 +203,6 @@ function BarrasHorizontalesSvg({
 }) {
   const filas = datos.slice(0, 10)
   const maxVal = filas.reduce((m, [, v]) => (v > m ? v : m), 0) || 1
-  const W = 620
-  const rowH = 28
-  const gap = 7
-  const lblW = 240
-  const barMaxW = 300
-  const H = Math.max(40, filas.length * (rowH + gap) + 8)
 
   return (
     <Tarjeta className="flex flex-col">
@@ -218,44 +213,34 @@ function BarrasHorizontalesSvg({
         {filas.length === 0 ? (
           <p className="py-6 text-center text-sm text-ink-2">{vacioTexto}</p>
         ) : (
-          <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={titulo}>
+          <ul className="space-y-2.5" aria-label={titulo}>
             {filas.map(([etq, valor], i) => {
-              const y = i * (rowH + gap) + 4
-              const w = Math.max(4, Math.round((valor / maxVal) * barMaxW))
+              const anchoPct = Math.max(3, Math.round((valor / maxVal) * 100))
               const { principal, secundaria } = formatearEtiquetaBarra(etq)
               const textoCompleto = secundaria ? `${principal} ${secundaria}` : principal
-              const textoCorto =
-                textoCompleto.length > 34 ? `${textoCompleto.slice(0, 33)}…` : textoCompleto
+              const color = colorIntensidad(valor / maxVal)
               return (
-                <g key={`${textoCompleto}-${i}`}>
-                  <title>{`${textoCompleto}: ${valor.toLocaleString('es-EC')} alertas`}</title>
-                  <text
-                    x={lblW - 10}
-                    y={y + rowH * 0.66}
-                    textAnchor="end"
-                    className="fill-ink text-[12px] font-medium"
-                  >
-                    {textoCorto}
-                  </text>
-                  <rect
-                    x={lblW}
-                    y={y + 3}
-                    width={w}
-                    height={rowH - 6}
-                    rx={4}
-                    fill={colorIntensidad(valor / maxVal)}
-                  />
-                  <text
-                    x={lblW + w + 8}
-                    y={y + rowH * 0.66}
-                    className="fill-ink font-mono text-[12px] font-bold"
-                  >
+                <li
+                  key={`${textoCompleto}-${i}`}
+                  title={`${textoCompleto}: ${valor.toLocaleString('es-EC')} alertas`}
+                  className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(140px,220px)_1fr_52px]"
+                >
+                  <span className="truncate text-[12.5px] font-medium text-ink sm:text-right">
+                    {textoCompleto}
+                  </span>
+                  <span className="text-right font-mono text-[12.5px] font-bold text-ink sm:order-3">
                     {valor.toLocaleString('es-EC')}
-                  </text>
-                </g>
+                  </span>
+                  <div className="col-span-2 h-4 overflow-hidden rounded-[4px] bg-surface-2 sm:col-span-1 sm:order-2 sm:h-5">
+                    <div
+                      className="h-full rounded-[4px] transition-[width] duration-300"
+                      style={{ width: `${anchoPct}%`, backgroundColor: color }}
+                    />
+                  </div>
+                </li>
               )
             })}
-          </svg>
+          </ul>
         )}
       </TarjetaCuerpo>
     </Tarjeta>
@@ -498,19 +483,19 @@ export function EnVivo() {
           <MapaDestinos mapa={resumenData.resumen.mapa} />
 
           <section aria-label="Gráficas de distribución" className="grid gap-4 lg:grid-cols-2">
-            <BarrasHorizontalesSvg
+            <BarrasHorizontales
               titulo="Atacantes por puerto"
               datos={resumenData.resumen.atacantes_puerto}
             />
-            <BarrasHorizontalesSvg
+            <BarrasHorizontales
               titulo="IPs origen (atacantes)"
               datos={resumenData.resumen.origenes_top}
             />
-            <BarrasHorizontalesSvg
+            <BarrasHorizontales
               titulo="IPs destino (objetivos)"
               datos={resumenData.resumen.destinos_top}
             />
-            <BarrasHorizontalesSvg
+            <BarrasHorizontales
               titulo="Firmas más frecuentes"
               datos={resumenData.resumen.firmas_top}
             />

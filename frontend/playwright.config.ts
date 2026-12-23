@@ -8,6 +8,7 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173/app/',
     trace: 'off',
+    reducedMotion: 'reduce',
   },
   webServer: {
     command: 'npm run preview',
