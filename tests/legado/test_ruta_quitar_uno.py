@@ -32,7 +32,7 @@ def correr(sel, operador=True, fallan=(), estado=None, logs=None, hablado=None):
         hechas = [i for i in ips if estado[path].pop(i, None) is not None]
         return hechas
     ns = {"self": Self(), "q": {"sel": [sel]}, "ipaddress": ipaddress,
-          "MK_SENT": "cuar", "MK_SENT_DNS": "dns",
+          "MK_SENT": "cuar", "MK_SENT_DNS": "dns", "MK_SENT_GRAD": "grad",
           "cargar_mk": lambda: {"LIST_DNS": "lista-dns"},
           "cargar_enviados": lambda path="cuar": estado[path],
           "quitar_enviados": quitar,
@@ -45,7 +45,7 @@ def correr(sel, operador=True, fallan=(), estado=None, logs=None, hablado=None):
           "_suf_nodo": lambda k: (" nodo=" + k.split("|", 1)[0]) if "|" in k else "",
           "mk_log": (lambda *a: logs.append(a)) if logs is not None else (lambda *a: None),
           "CTX": type("C", (), {"user": "ana"})()}
-    _comun.piezas(ns, ("_router_de_pid", "_destino_ok"))
+    _comun.piezas(ns, ("_router_de_pid", "_destino_ok", "accion_cuarentena_quitar_uno"))
     exec(compile("def _f():\n" + textwrap.indent(CODIGO, "    "), "<r>", "exec"), ns)
     return ns["_f"](), resp, estado
 

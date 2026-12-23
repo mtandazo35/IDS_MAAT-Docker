@@ -9,9 +9,11 @@ test_imagen_web
 test_n_web
 test_ajustes_confianza
 legado.test_abuso_saliente
+legado.test_abuseipdb
 legado.test_conducta_3dias
 legado.test_cuarentena_identidad
 legado.test_detectar_publicas
 legado.test_publicas_limpiar
 legado.test_ruta_quitar_uno
 legado.test_usuario_fijo
+legado.test_form_mikrotik

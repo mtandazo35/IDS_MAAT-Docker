@@ -9202,6 +9202,68 @@ def publicas_revisando():
     with _REVISANDO_LOCK:
         return sorted(_REVISANDO["dnsbl"] | _REVISANDO["aidb"])
 
+
+def accion_publicas_agregar(rid, entrada):
+    if not _router_de_pid(rid):
+        return None
+    actuales = cargar_publicas().get(rid, [])
+    ok_l, mal, tap = guardar_publicas_de(rid, "\n".join(actuales + [entrada]), origen_nuevas="manual")
+    bitacora("CONFIG-PUBLICAS", f"nodo={rid} +1 ({len(ok_l)} en total)"
+             + (f"; {len(tap)} ya cubiertas" if tap else "")
+             + (f"; rechazada: {mal[0]}" if mal else ""))
+    nuevas = [e for e in ok_l if e not in actuales]
+    if not mal and nuevas:
+        threading.Thread(target=vigilar_dnsbl, kwargs={"solo": nuevas}, daemon=True).start()
+        threading.Thread(target=vigilar_publicas, kwargs={"solo": nuevas}, daemon=True).start()
+    return nuevas, mal
+
+
+def accion_publicas_quitar(rid, fuera):
+    if not _router_de_pid(rid):
+        return False
+    quedan = [e for e in cargar_publicas().get(rid, []) if e != fuera]
+    guardar_publicas_de(rid, "\n".join(quedan))
+    bitacora("CONFIG-PUBLICAS", f"nodo={rid} -{fuera}")
+    return True
+
+
+def accion_publicas_revisar():
+    threading.Thread(target=vigilar_dnsbl, daemon=True).start()
+    threading.Thread(target=vigilar_publicas, daemon=True).start()
+
+
+def accion_publicas_detectar(rid):
+    r = _router_de_pid(rid)
+    if not r:
+        return None
+    try:
+        halladas, aviso_wan = mk_publicas_detectadas(r)
+    except (OSError, ValueError, RuntimeError) as ex:
+        return {"mensaje": f"No se pudo preguntar al MikroTik: {error_es(ex)}", "error": True}
+    actuales = cargar_publicas().get(rid, [])
+    viejas = ([] if aviso_wan or not halladas else
+              publicas_ya_no_detectadas(actuales, origen_publicas().get(rid, {}), halladas))
+    nota = ((f" {len(viejas)} declarada(s) antes desde el MikroTik ya no son de la WAN: "
+             + ", ".join(viejas[:10]) + (" ..." if len(viejas) > 10 else "")
+             + ". Te las dejé marcadas: quítalas con 'Quitar marcadas'.") if viejas else "")
+    marcar = {rid: viejas} if viejas else None
+    if not halladas:
+        mensaje = (aviso_wan or "El MikroTik no devolvió ninguna dirección pública. "
+                   "Si el enlace lo termina otro equipo, agrégalas a mano.") + nota
+        return {"mensaje": mensaje, "marcar": marcar, "halladas": halladas, "nuevas": []}
+    nuevas = [x for x in halladas if x not in actuales]
+    _ok, _mal, tap = guardar_publicas_de(rid, "\n".join(actuales + nuevas), origen_nuevas="mikrotik")
+    bitacora("CONFIG-PUBLICAS", f"nodo={rid} detectadas={len(halladas)} nuevas={len(nuevas)} "
+             f"cubiertas={len(tap)} ya_no_detectadas={len(viejas)}")
+    if nuevas:
+        accion_publicas_revisar()
+    mensaje = ((aviso_wan + " " if aviso_wan else "") +
+               ((f"{len(nuevas)} pública(s) nueva(s) del MikroTik" +
+                 (f"; {len(tap)} descartada(s) por estar dentro de un rango ya declarado "
+                  "(una consulta de red las cubre todas)" if tap else "")) if nuevas else
+                "El MikroTik no tiene ninguna pública que no estuviera ya") + "." + nota)
+    return {"mensaje": mensaje, "marcar": marcar, "halladas": halladas, "nuevas": nuevas}
+
 def _pares_publicas(decl, solo):
     return [(rid, ent) for rid, ents in decl.items() for ent in ents if solo is None or ent in solo]
 
@@ -17398,6 +17460,14 @@ def ficha_ip_html(d, ip="", esc=None, scb=None):
     + ejem + "</div>")
 
 
+def datos_reputacion():
+    visibles = set(nodos.nodos_de())
+    return {"declaraciones": cargar_publicas(), "historial": _pub_hist(), "dnsbl": _dnsbl_hist(),
+            "limpio": dias_sin_abuso(cargar_metricas()),
+            "routers": [r for r in cargar_routers() if r.get("id") in visibles],
+            "cache": _aidb_cache() or {}}
+
+
 def reputacion_page(res=None, texto="", msg="", ok=False, es_admin=False, volver="", modal=False,
                     es_operador=True,
                     marcar=None):
@@ -17499,13 +17569,13 @@ def reputacion_page(res=None, texto="", msg="", ok=False, es_admin=False, volver
         tarjetas.append(ficha_ip_html(d, ip, esc, _scb))
 
     # --- Tus IPs publicas: el puente entre "me banean" y "quien lo causa" -----------
-    decl = cargar_publicas()
-    hist = _pub_hist()
-    dnsbl = _dnsbl_hist()
+    datos_rep = datos_reputacion()
+    decl = datos_rep["declaraciones"]
+    hist = datos_rep["historial"]
+    dnsbl = datos_rep["dnsbl"]
     # los dias sin abuso son de la RED, no de cada entrada: se calcula una sola vez
-    _limpio = dias_sin_abuso(cargar_metricas())
-    _vis = nodos.nodos_de()
-    rs = [r for r in cargar_routers() if r.get("id") in _vis]
+    _limpio = datos_rep["limpio"]
+    rs = datos_rep["routers"]
     multi = nodos.es_todos() or len(rs) > 1
     bloques = []
     for r in rs:
@@ -17513,7 +17583,7 @@ def reputacion_page(res=None, texto="", msg="", ok=False, es_admin=False, volver
         entradas = decl.get(rid) or []
         nom = r.get("nombre") or r.get("HOST") or rid
         filas = []
-        _cache_aidb = _aidb_cache() or {}      # una vez, no por fila
+        _cache_aidb = datos_rep["cache"]
         for ent in entradas:
             h = hist.get(ent) or {}
             sc = int(h.get("ultimo_score", 0))
@@ -20126,51 +20196,63 @@ def _ficha_elegir_nodo(ip, claves, embed=False):
             "<style>" + BASE_CSS + "</style></head><body>" + ("" if embed else nav("/cuarentena"))
             + "<main><h1>Ficha de evidencia</h1>" + cuerpo + "</main></body></html>")
 
-def ficha_page(ip, embed=False):
-    """Ficha de EVIDENCIA por CPE: por que tiene ese riesgo (alertas, coincidencias de
-    reputacion con su fuente/CIDR/vigencia, corroboracion independiente y decision)."""
-    esc = html.escape
+def datos_ficha_cuarentena(ip):
     ip = (ip or "").strip()
-    # ip es la identidad del CPE (nodo|IP): la evidencia se lee del nodo de ESE CPE, no del que
-    # se mira en el selector. Con la IP sola (un enlace viejo) vale el punto que se mira; en
-    # «Todos», el unico punto que tiene esa IP, y si la tienen varios se pregunta cual
-    # (auditoria A-18: una IP privada se repite entre puntos y son abonados distintos).
     if ip and "|" not in ip:
         if nodos.hay_nodo() and not nodos.es_todos():
             ip = clave_cpe(ip, nodos.nodo_actual())
         else:
-            _cl = claves_de_ip(ip)
-            if len(_cl) == 1:
-                ip = _cl[0]
-            elif _cl:
-                return _ficha_elegir_nodo(ip, _cl, embed)
-    _pid = rid_de(ip)
-    if nodos.limitado() and (_pid or "|" in ip):
-        # un usuario limitado solo ve las fichas de SUS puntos (2026-10-22): un pid ajeno o mal
-        # escrito es 404/400 como un punto que no existe, antes de leer nada (ni el registro global
-        # de enviados ni el abonado, que no van por punto). Con la IP sola en su acumulado (bloque C)
-        # y en ninguno de sus puntos, no hay pid: sale «sin evidencia», sin leer nada de nadie
-        nodos.exigir_pid(_pid)
+            claves = claves_de_ip(ip)
+            if len(claves) == 1:
+                ip = claves[0]
+            elif claves:
+                return {"ip": ip, "alternativas": claves}
+    pid = rid_de(ip)
+    if nodos.limitado() and (pid or "|" in ip):
+        nodos.exigir_pid(pid)
     try:
-        _dir = nodos.dir_salida(nodos.exigir_pid(_pid) if _pid else None)
+        directorio = nodos.dir_salida(nodos.exigir_pid(pid) if pid else None)
     except (nodos.NodoInvalido, nodos.NodoInexistente):
-        _dir = None
+        directorio = None
     try:
-        data = json.load(open(os.path.join(_dir, "cuarentena.json"), encoding="utf-8")) if _dir else {}
-    except Exception:
+        with open(os.path.join(directorio, "cuarentena.json"), encoding="utf-8") as archivo:
+            data = json.load(archivo)
+    except (OSError, ValueError, TypeError):
         data = {}
-    c = None; categoria = ""
-    for key, lbl in (("candidatos", "Infección CnC"), ("dns_candidatos", "DNS sospechoso")):
-        for x in data.get(key, []):
-            if (clave_cpe(x.get("ip", ""), x.get("router", "")) == ip) if _pid else (x.get("ip") == ip):
-                c = x; categoria = lbl; break
-        if c:
+    candidato = None
+    categoria = ""
+    for key, etiqueta in (("candidatos", "Infección CnC"), ("dns_candidatos", "DNS sospechoso")):
+        for actual in data.get(key, []):
+            if (clave_cpe(actual.get("ip", ""), actual.get("router", "")) == ip) if pid else (actual.get("ip") == ip):
+                candidato = actual
+                categoria = etiqueta
+                break
+        if candidato:
             break
-    if nodos.limitado() and not _pid:
-        env = envd = {}        # sin punto: nada del registro global, que no va por punto (auditoria C)
+    if nodos.limitado() and not pid:
+        enviados = enviados_dns = {}
     else:
-        env = cargar_enviados(MK_SENT); envd = cargar_enviados(MK_SENT_DNS)
-    ent = env.get(ip) or envd.get(ip)
+        enviados = cargar_enviados(MK_SENT)
+        enviados_dns = cargar_enviados(MK_SENT_DNS)
+    return {"ip": ip, "pid": pid, "datos": data, "candidato": candidato, "categoria": categoria,
+            "enviado": enviados.get(ip) or enviados_dns.get(ip)}
+
+
+def ficha_page(ip, embed=False):
+    """Ficha de EVIDENCIA por CPE: por que tiene ese riesgo (alertas, coincidencias de
+    reputacion con su fuente/CIDR/vigencia, corroboracion independiente y decision)."""
+    esc = html.escape
+    datos = datos_ficha_cuarentena(ip)
+    ip = datos["ip"]
+    if datos.get("alternativas"):
+        return _ficha_elegir_nodo(ip, datos["alternativas"], embed)
+    # ip es la identidad del CPE (nodo|IP): la evidencia se lee del nodo de ESE CPE, no del que
+    # se mira en el selector. Con la IP sola (un enlace viejo) vale el punto que se mira; en
+    # «Todos», el unico punto que tiene esa IP, y si la tienen varios se pregunta cual
+    # (auditoria A-18: una IP privada se repite entre puntos y son abonados distintos).
+    c = datos["candidato"]; categoria = datos["categoria"]
+    ent = datos["enviado"]
+    _pid = datos["pid"]; data = datos["datos"]
     en_lista = bool(ent)
     def _fecha(t):
         return time.strftime("%d/%m/%Y %H:%M", time.localtime(t)) if t else "&mdash;"
@@ -20504,6 +20586,20 @@ def _kpis_cuarentena(n_inf, n_dns, n_lista, activo):
             + "</div>")
 
 
+def datos_cuarentena():
+    data = _cargar_cuarentena()
+    visibles = set(nodos.nodos_de())
+    routers = [r for r in cargar_routers() if r.get("id") in visibles]
+    listos = {r.get("id") for r in routers if mk_listo(cargar_mk_de(r))}
+    enviados = {k: v for k, v in cargar_enviados(MK_SENT).items() if rid_de(k) in visibles}
+    enviados_dns = {k: v for k, v in cargar_enviados(MK_SENT_DNS).items() if rid_de(k) in visibles}
+    enviados_grad = {k: v for k, v in cargar_enviados(MK_SENT_GRAD).items() if rid_de(k) in visibles}
+    return {"datos": data, "routers": routers, "listos": sorted(listos),
+            "enviados": enviados, "enviados_dns": enviados_dns, "enviados_graduada": enviados_grad,
+            "destinos": destinos_malos(),
+            "destinos_confianza": sorted(_dest_ok_set()) if puede_ctx("cuarentena.confianza") else []}
+
+
 def cuarentena_page(msg="", es_admin=False):
     """Cuarentena: CPEs INFECTADOS CONFIRMADOS. Si el MikroTik esta configurado y HABILITADO
     y quien mira es admin, aparece el boton Enviar (a la address-list) / Quitar. Si no, dry-run.
@@ -20512,27 +20608,22 @@ def cuarentena_page(msg="", es_admin=False):
     def _pp(pref):
         return puede_ctx("cuarentena.dns" if pref.endswith("/dns") else "cuarentena.enviar")
     esc = html.escape
-    data, gen, vmin, cand = {}, 0, 0, []
-    try:
-        # la del nodo que se mira; en «Todos», la acumulada (cada candidato con su router = pid)
-        data = json.load(open(nodos.salida("cuarentena.json"), encoding="utf-8"))
-        gen = data.get("generado", 0); vmin = data.get("ventana_min", 0)
-        cand = data.get("candidatos", [])
-    except Exception:
-        pass
+    datos = datos_cuarentena()
+    data = datos["datos"]
+    gen = data.get("generado", 0); vmin = data.get("ventana_min", 0)
+    cand = data.get("candidatos", [])
     dns_cand = data.get("dns_candidatos", []); umbral_dns = data.get("umbral_dns", 3)
     edad = f"{int((time.time()-gen)//60)} min" if gen else "-"
     m = cargar_mk()
     # que nodos se miran y cuales de sus routers pueden recibir envios (cada uno el suyo)
     _vis = set(nodos.nodos_de())
-    _rs_vis = [r for r in cargar_routers() if r.get("id") in _vis]
-    _listos = {r.get("id") for r in _rs_vis if mk_listo(cargar_mk_de(r))}
+    _rs_vis = datos["routers"]
+    _listos = set(datos["listos"])
     en = any(r.get("ENABLED") == "1" for r in _rs_vis)
     activo = bool(_listos)
     conf_ok = activo or any(r.get("USER") and r.get("PASS") for r in _rs_vis)
-    _en_vista = lambda k: rid_de(k) in _vis
-    enviados = {k: v for k, v in cargar_enviados(MK_SENT).items() if _en_vista(k)}
-    enviados_dns = {k: v for k, v in cargar_enviados(MK_SENT_DNS).items() if _en_vista(k)}
+    enviados = datos["enviados"]
+    enviados_dns = datos["enviados_dns"]
     def _col(b):
         return {"ALTO": "#e34948", "MEDIO": "#e58a00"}.get(b, "#3a9d5d")
 
@@ -20762,7 +20853,7 @@ def cuarentena_page(msg="", es_admin=False):
     # --- Destinos de mala reputacion: cortar A DONDE van, no a quien va ---------------
     # Solo IPs PUBLICAS: una privada aqui seria de tu propia red y bloquearla como destino
     # dejaria a tus abonados sin verse entre si.
-    _dst = destinos_malos()
+    _dst = datos["destinos"]
     # donde se bloquea: en todos los nodos o, para un usuario limitado, solo en los suyos
     _dst_donde = "en el MikroTik de tus puntos" if nodos.limitado() else "en TODOS los nodos"
     if _dst:
@@ -20906,7 +20997,7 @@ def cuarentena_page(msg="", es_admin=False):
     # es_admin aqui = operador o admin (pueden operar la cuarentena). La lista de destinos de
     # confianza es de toda la instalacion: un usuario limitado ni la ve ni la toca (2026-10-22)
     if puede_ctx("cuarentena.confianza"):
-        dests_ok = sorted(_dest_ok_set())
+        dests_ok = datos["destinos_confianza"]
         chips = ("".join(
             f"<span class=destchip><span class=mono>{esc(dp)}</span>"
             f"<form method=post action='/cuarentena/quitar-destino' style='display:inline;margin:0' "
@@ -21201,6 +21292,214 @@ def _avisar_masivo_puntos(por_punto, titulo):
                                   % (titulo, _hostname(), nodos.nombre(pid), len(ips), lista))
         except Exception:
             pass
+
+def accion_atacantes_enviar():
+    """Envía los atacantes de los puntos visibles que tienen el corte activo."""
+    nodo = nodos.nodo_actual() if nodos.hay_nodo() else nodos.TODOS
+    pids = list(nodos.pids()) if nodos.es_todos(nodo) else [nodo]
+    pids = [p for p in pids if nodos.puede_ver(p) and atacantes_modo(p)]
+    if not pids:
+        return 409, {"ok": False, "mensaje": "Ningún punto de los que miras tiene activado «Cortar "
+                     "atacantes de internet» (se activa en la ficha de cada punto)."}
+    quien = getattr(CTX, "user", "?") or "?"
+    if nodos.es_todos(nodo):
+        atacantes_enviar_varios(pids, quien)
+        return 200, {"ok": True, "fondo": True, "puntos": [{"pid": p} for p in pids],
+                     "mensaje": "Enviando en segundo plano al MikroTik de %d punto(s): %s. El "
+                     "resultado de cada uno queda en el Registro y en la columna «En el router» "
+                     "(recarga la página en un minuto)." % (len(pids), ", ".join(nodos.nombre(p) for p in pids))}
+    resultados = [atacantes_enviar(p, quien=quien) for p in pids]
+    ok = all(x["ok"] for x in resultados)
+    return (200 if ok else 502), {"ok": ok,
+        "mensaje": "\n".join("%s: %s" % (nodos.nombre(x["pid"]), x["mensaje"]) for x in resultados),
+        "puntos": [{"pid": x["pid"], "ok": x["ok"], "enviadas": x["enviadas"],
+                    "renovadas": x["renovadas"], "fallos": x["fallos"]} for x in resultados]}
+
+
+def accion_cuarentena_quitar_uno(tipo, clave):
+    clave = clave.strip()
+    ip = ip_de(clave)
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return {"ok": False, "ip": ip, "err": "IP inválida"}
+    if not _destino_ok(clave):
+        return {"ok": False, "ip": ip, "err": "destino no válido"}
+    es_dns = tipo == "dns"
+    reg = MK_SENT_DNS if es_dns else MK_SENT_GRAD if tipo == "graduada" else MK_SENT
+    rt = _router_de_pid(rid_de(clave))
+    registros = cargar_enviados(reg)
+    if clave not in registros:
+        return {"ok": False, "ip": ip, "err": "no está en esa lista del panel"}
+    guardada = (registros.get(clave) or {}).get("lista", "")
+    config = cargar_mk_de(rt)
+    lista = guardada or (config.get("LIST_DNS", "suricata-dns-sospechoso") if es_dns else
+                         config.get("LIST_GRAD", "suricata-graduada") if tipo == "graduada" else "")
+    try:
+        ok, err = mk_remove(ip, lista=lista, router=rt) if lista else mk_remove(ip, router=rt)
+    except (OSError, RuntimeError, ValueError) as ex:
+        ok, err = False, error_es(ex)
+    if ok:
+        quitar_enviados([clave], reg)
+    evento = ("GRADUADA-QUITADA" if tipo == "graduada" else "QUITADO") if ok else "ERROR-QUITAR"
+    detalle = (f"lista={lista} {err}" if tipo == "graduada" else
+               (f"lista={lista} " if es_dns else "") + f"masivo {err}")
+    mk_log(evento, ip, getattr(CTX, "user", "?"), detalle + _suf_nodo(clave))
+    return {"ok": bool(ok), "ip": ip, "err": "" if ok else (err or "fallo")}
+
+
+def accion_cuarentena_enviar(tipo, q):
+    clave = (q.get("ip", [""])[0] or "").strip()
+    ip = ip_de(clave)
+    score = (q.get("score", [""])[0] or "").strip()[:8]
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        return False, "IP inválida", ""
+    if not _destino_ok(clave):
+        return False, "destino no válido: hace falta el nodo de la IP (nodo|IP) y que ese punto exista", ""
+    if not es_mi_cpe(ip) or (tipo != "dns" and publica_ajena(ip)):
+        if tipo == "normal":
+            msg = f"{ip} no es de tus redes: es un atacante externo, se corta en el firewall de borde, no en la cuarentena de CPEs"
+        elif tipo == "dns":
+            msg = f"{ip} no es de tus redes: se corta en el borde, no en la cuarentena de CPEs"
+        else:
+            msg = f"{ip} no es de tus redes"
+        return False, msg, ""
+    if nunca_bloquear(clave):
+        return False, f"{ip} está en la lista 'Nunca bloquear'" + (" (no se envía)" if tipo == "normal" else ""), ""
+    publica = es_publica_declarada(ip) if tipo != "dns" else ""
+    if publica:
+        msg = (f"{ip} es una de TUS públicas ({publica}): mandarla a la cuarentena dejaría sin internet a todos los abonados que salen por ahí"
+               if tipo == "normal" else f"{ip} es una de TUS públicas ({publica}): cortarla dejaría sin servicio a todos los abonados de ese NAT")
+        return False, msg, ""
+    r = _router_de_pid(rid_de(clave))
+    m = cargar_mk_de(r)
+    if not mk_listo(m):
+        msg = (f"Configura y HABILITA el MikroTik {m.get('ROUTER_NOMBRE') or ''} en Ajustes primero".replace("  ", " ")
+               if tipo == "normal" else "Ese MikroTik no está habilitado para enviar" if tipo == "dns"
+               else "Configura y HABILITA el MikroTik en Ajustes primero")
+        return False, msg, ""
+    vieja = evidencia_sin_confirmar(clave, q)
+    if vieja:
+        return False, f"{ip}: {vieja}. No se envió: confírmalo desde la pestaña Cuarentena", vieja
+    categoria = categoria_cpe(clave) if tipo == "normal" else ""
+    lista = (lista_de_categoria(categoria) if tipo == "normal" else
+             m.get("LIST_DNS", "suricata-dns-sospechoso") if tipo == "dns" else
+             m.get("LIST_GRAD", "suricata-graduada"))
+    ttl = _ttl_efectivo(m, "TTL" if tipo == "normal" else "TTL_DNS" if tipo == "dns" else "TTL_GRAD")
+    etiqueta = categoria if tipo == "normal" else "DNS-sospechoso" if tipo == "dns" else "graduada"
+    try:
+        ok, err = mk_add(ip, comment=f"suricata {etiqueta} riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}",
+                         lista=lista, ttl=ttl, router=r)
+    except (OSError, RuntimeError, ValueError) as ex:
+        ok, err = False, error_es(ex)
+    if not ok:
+        evento = "ERROR-GRADUADA" if tipo == "graduada" else "ERROR-ENVIO"
+        detalle = f"lista={lista} {err}" if tipo == "dns" else str(err)
+        mk_log(evento, ip, getattr(CTX, "user", "?"), detalle + _suf_nodo(clave))
+        return False, f"No se pudo enviar {ip}: {err}", ""
+    registro = MK_SENT if tipo == "normal" else MK_SENT_DNS if tipo == "dns" else MK_SENT_GRAD
+    dato = {"cuando": int(time.time()), "score": score, "por": getattr(CTX, "user", "?"),
+            "router": r.get("id", ""), "lista": lista, "motivo": _motivo_bloqueo(clave)}
+    if tipo == "normal":
+        candidatos = _cargar_cuarentena(rid_de(clave)).get("candidatos", [])
+        cand_ips = {clave_cpe(c.get("ip", ""), c.get("router", "")) for c in candidatos}
+        dato.update(categoria=categoria, manual=clave not in cand_ips)
+    elif tipo == "graduada":
+        dato["grad"] = True
+    _registrar_enviados(registro, {clave: dato}, [], pisar=True)
+    if tipo == "normal":
+        mk_log("ENVIADO", ip, getattr(CTX, "user", "?"), f"lista={lista} sin caducidad"
+               + (" (manual)" if dato["manual"] else "") + _suf_nodo(clave))
+        notificar_cuarentena(clave, "Infección CnC", lista, quien=getattr(CTX, "user", "?"))
+        globals()["FORCE_REGEN"] = True
+        return True, f"{ip} en {lista} ({nombre_categoria(categoria)})" + (" (ya estaba en la lista)" if err else ""), ""
+    if tipo == "dns":
+        mk_log("ENVIADO", ip, getattr(CTX, "user", "?"), f"lista={lista} (dns)" + _suf_nodo(clave))
+        notificar_cuarentena(clave, "DNS sospechoso", lista, quien=getattr(CTX, "user", "?"))
+        return True, f"{ip} enviado a la lista {lista}", ""
+    mk_log("GRADUADA", ip, getattr(CTX, "user", "?"), f"lista={lista}" + _suf_nodo(clave))
+    aviso = ""
+    try:
+        if not mk_lista_en_uso(lista, router=r):
+            aviso = (f" ATENCIÓN: ninguna regla del firewall usa '{lista}', así que "
+                     "ahora mismo no corta nada. Pégalas desde Ajustes -> MikroTik.")
+    except (OSError, RuntimeError, ValueError) as ex:
+        mk_log("ERROR-GRADUADA", ip, getattr(CTX, "user", "?"),
+               "no se pudo comprobar la lista: " + error_es(ex) + _suf_nodo(clave))
+    return True, f"{ip} con corte parcial en {lista}{aviso}", ""
+
+
+def accion_cuarentena_enviar_confirmados(nodo_form, tipo):
+    por_punto = {}
+    n, resumen = _enviar_confirmados(nodo_form, tipo, por_punto)
+    if n:
+        etiqueta = "DNS sospechoso masivo" if tipo == "dns" else "Cuarentena masiva"
+        enviar_telegram(f"\U0001f6a8 {etiqueta} [{_hostname()}]: {n} CPE confirmados (2+ pruebas) "
+                        f"por {getattr(CTX, 'user', '?')}. {resumen}")
+        _avisar_masivo_puntos_fondo(por_punto, etiqueta)
+    return n, resumen
+
+
+def accion_cuarentena_destino_confianza(destino, quitar=False):
+    if not quitar:
+        return excluir_destino(destino)
+    modificar_dest_ok(quitar=destino)
+    globals()["FORCE_REGEN"] = True
+    bitacora("QUITAR-DESTINO-CONFIABLE", destino)
+    return 1, f"'{destino}' ya no es destino confiable"
+
+
+def accion_cuarentena_destino(ip, quitar=False):
+    ok_d, porque = destino_bloqueable(ip, propias=[] if quitar else None)
+    if not ok_d:
+        return False, f"{ip}: {porque}"
+    hechos, errores = [], []
+    for r in cargar_routers():
+        if not nodos.puede_ver(r.get("id", "")):
+            continue
+        d = cargar_mk_de(r)
+        if not mk_listo(d):
+            continue
+        lista = d.get("LIST_DST", "suricata-destinos-malos")
+        try:
+            with cerrojo_operacion(r.get("id", ""), "destino:" + ip):
+                if quitar:
+                    ok, err = mk_remove(ip, lista=lista, router=r)
+                else:
+                    ok, err = mk_add(ip, comment=f"suricata destino malo {time.strftime('%Y-%m-%d %H:%M')}",
+                                     lista=lista, ttl=_ttl_efectivo(d, "TTL_DST"), router=r)
+        except (OSError, RuntimeError, ValueError) as ex:
+            ok, err = False, error_es(ex)
+        if ok:
+            hechos.append(r.get("id", ""))
+        else:
+            errores.append(f"{r.get('nombre') or r.get('id')}: {err}")
+            mk_log("ERROR-DESTINO", ip, getattr(CTX, "user", "?"), f"{err} nodo={r.get('id', '')}")
+    if hechos:
+        dd = (cargar_destinos_malos().get(ip) or {}) if not quitar else {}
+        with _ENV_LOCK:
+            env = cargar_enviados(MK_SENT_DST)
+            prev = env.get(ip) or {}
+            en = [x for x in (prev.get("puntos") or []) if nodos.pid_valido(str(x))]
+            en = [x for x in en if x not in hechos] if quitar else sorted(set(en) | set(hechos))
+            if en:
+                rec = dict(prev) if quitar else {"cuando": int(time.time()), "por": getattr(CTX, "user", "?"),
+                                                 "fuente": dd.get("fuente", ""), "categoria": dd.get("categoria", "")}
+                rec["puntos"] = en
+                rec["nodos"] = len(en)
+                env[ip] = rec
+            else:
+                env.pop(ip, None)
+            guardar_enviados(env, MK_SENT_DST)
+        for pid in hechos:
+            mk_log("DESTINO-QUITADO" if quitar else "DESTINO-BLOQUEADO", ip,
+                   getattr(CTX, "user", "?"), f"nodo={pid}")
+    msg = "; ".join(["%s: %s" % (nodos.nombre(x), "desbloqueado" if quitar else "bloqueado") for x in hechos]
+                    + ["%s: NO (%s)" % (e.split(":", 1)[0], e.split(":", 1)[1].strip()[:80]) for e in errores])
+    return bool(hechos) and not errores, (f"{ip}: " + msg) if msg else "No se pudo: ningún MikroTik habilitado"
+
 
 def _enviar_confirmados(nodo_form, tipo, por_punto=None):
     """Envio masivo de los CONFIRMADOS (2+ pruebas) de la lista que se vio (un nodo o «Todos»),
@@ -22779,28 +23078,8 @@ class H(BaseHTTPRequestHandler):
             # modal de la pagina.
             if not self._puede("puntos.atacantes"):
                 return self._json({"ok": False, "mensaje": "Tu usuario no tiene el permiso «Cortar atacantes»."}, 403)
-            _nodo = nodos.nodo_actual() if nodos.hay_nodo() else nodos.TODOS
-            _pids = list(nodos.pids()) if nodos.es_todos(_nodo) else [_nodo]
-            _pids = [p for p in _pids if nodos.puede_ver(p) and atacantes_modo(p)]
-            if not _pids:
-                return self._json({"ok": False, "mensaje": "Ningún punto de los que miras tiene activado «Cortar "
-                                   "atacantes de internet» (se activa en la ficha de cada punto)."}, 409)
-            _quien = getattr(CTX, "user", "?") or "?"
-            if nodos.es_todos(_nodo):
-                # varios puntos: en segundo plano (B2); cada resultado, al Registro y a la columna
-                atacantes_enviar_varios(_pids, _quien)
-                return self._json({"ok": True, "fondo": True, "puntos": [{"pid": p} for p in _pids],
-                                   "mensaje": "Enviando en segundo plano al MikroTik de %d punto(s): %s. El "
-                                   "resultado de cada uno queda en el Registro y en la columna «En el router» "
-                                   "(recarga la página en un minuto)." % (
-                                       len(_pids), ", ".join(nodos.nombre(p) for p in _pids))})
-            _res = [atacantes_enviar(p, quien=_quien) for p in _pids]
-            _ok = all(x["ok"] for x in _res)
-            return self._json({"ok": _ok,
-                               "mensaje": "\n".join("%s: %s" % (nodos.nombre(x["pid"]), x["mensaje"]) for x in _res),
-                               "puntos": [{"pid": x["pid"], "ok": x["ok"], "enviadas": x["enviadas"],
-                                           "renovadas": x["renovadas"], "fallos": x["fallos"]} for x in _res]},
-                              200 if _ok else 502)
+            _estado, _resultado = accion_atacantes_enviar()
+            return self._json(_resultado, _estado)
         if ruta == "/reputacion/denunciar":
             # permiso global: a un limitado no le vale nunca (sale el ERR de abajo, que lee el boton)
             if not self._puede("reputacion.denunciar") and self._sin_limite():
@@ -22857,21 +23136,10 @@ class H(BaseHTTPRequestHandler):
             if not self._puede("ajustes.publicas"):
                 return self._prohibido()
             rid = (q.get("rid", [""])[0]).strip()
-            if not _router_de_pid(rid):
+            resultado = accion_publicas_agregar(rid, q.get("entrada", [""])[0])
+            if resultado is None:
                 return self._redirect("/reputacion")
-            actuales = cargar_publicas().get(rid, [])
-            ok_l, mal, tap = guardar_publicas_de(
-                rid, "\n".join(actuales + [q.get("entrada", [""])[0]]),
-                origen_nuevas="manual")
-            bitacora("CONFIG-PUBLICAS", f"nodo={rid} +1 ({len(ok_l)} en total)"
-                                        + (f"; {len(tap)} ya cubiertas" if tap else "")
-                                        + (f"; rechazada: {mal[0]}" if mal else ""))
-            nuevas = [e for e in ok_l if e not in actuales]
-            if not mal and nuevas:
-                # solo la nueva (antes, las listas negras de TODAS y sin AbuseIPDB de la nueva) y
-                # con la guarda de «revisando»: dos clics no lanzan dos revisiones que se pisan
-                threading.Thread(target=vigilar_dnsbl, kwargs={"solo": nuevas}, daemon=True).start()
-                threading.Thread(target=vigilar_publicas, kwargs={"solo": nuevas}, daemon=True).start()
+            nuevas, mal = resultado
             if q.get("ajax"):
                 # desde el boton, sin recargar: la pantalla repinta el nodo y sigue «revisando…»
                 if mal:
@@ -22889,12 +23157,9 @@ class H(BaseHTTPRequestHandler):
             # 'solo' lo manda la x de un chip. Va aparte de 'entrada' a proposito: los
             # chips son casillas con ese nombre, y al pulsar la x el navegador envia
             # TODAS las marcadas. Sin distinguirlo, quitar una se llevaria las marcadas.
-            if not _router_de_pid(rid):
-                return self._redirect("/reputacion")
             fuera = (q.get("solo", [""])[0] or q.get("entrada", [""])[0]).strip()
-            quedan_e = [e for e in cargar_publicas().get(rid, []) if e != fuera]
-            guardar_publicas_de(rid, "\n".join(quedan_e))
-            bitacora("CONFIG-PUBLICAS", f"nodo={rid} -{fuera}")
+            if not accion_publicas_quitar(rid, fuera):
+                return self._redirect("/reputacion")
             return self._redirect("/reputacion")
         if ruta == "/publicas/quitar-varias":
             # Vaciar la lista entera de un boton resulto una trampa: una deteccion mala
@@ -22917,61 +23182,16 @@ class H(BaseHTTPRequestHandler):
             if not self._puede("ajustes.publicas"):
                 return self._prohibido()
             rid = (q.get("rid", [""])[0]).strip()
-            r = _router_de_pid(rid)
-            if not r:
+            resultado = accion_publicas_detectar(rid)
+            if resultado is None:
                 return self._redirect("/reputacion")
-            try:
-                halladas, aviso_wan = mk_publicas_detectadas(r)
-            except Exception as ex:
-                return self._redirect(rep_aviso_url(f"No se pudo preguntar al MikroTik: {error_es(ex)}"))
-            actuales = cargar_publicas().get(rid, [])
-            # Detectar solo anade. Lo que una deteccion anterior declaro mal (una LAN, el
-            # DNS de otro) se quedaria para siempre: se dice cuales son y se dejan
-            # MARCADAS, pero no se borra nada solo. Con aviso el resultado es parcial (sin
-            # WAN solo hay pools; o una lectura del router fallo) y todas las de la WAN
-            # parecerian "ya no detectadas": ahi no se mira. Y si no vino NADA tampoco:
-            # un vacio es mas facil que sea un fallo que una WAN sin ninguna publica.
-            viejas = ([] if (aviso_wan or not halladas) else
-                      publicas_ya_no_detectadas(actuales, origen_publicas().get(rid, {}),
-                                                halladas))
-            nota_viejas = (
-                (f" {len(viejas)} declarada(s) antes desde el MikroTik ya no son de la WAN: "
-                 + ", ".join(viejas[:10]) + (" ..." if len(viejas) > 10 else "")
-                 + ". Te las dejé marcadas: quítalas con 'Quitar marcadas'.")
-                if viejas else "")
-            marcar = {rid: viejas} if viejas else None
-            if not halladas:
-                return self._redirect(rep_aviso_url(
-                    (aviso_wan or
-                     "El MikroTik no devolvió ninguna dirección pública. "
-                     "Si el enlace lo termina otro equipo, agrégalas a mano.") + nota_viejas,
-                    marcar))
-            nuevas = [x for x in halladas if x not in actuales]
-            _ok, _mal, tap = guardar_publicas_de(rid, "\n".join(actuales + nuevas),
-                                                 origen_nuevas="mikrotik")
-            bitacora("CONFIG-PUBLICAS", f"nodo={rid} detectadas={len(halladas)} "
-                                        f"nuevas={len(nuevas)} cubiertas={len(tap)} "
-                                        f"ya_no_detectadas={len(viejas)}")
-            if nuevas:
-                threading.Thread(target=vigilar_dnsbl, daemon=True).start()
-                threading.Thread(target=vigilar_publicas, daemon=True).start()
-            # sin interfaces WAN el resultado es parcial (solo pools): se dice delante, que
-            # "2 publicas nuevas" a secas haria creer que ya esta todo
-            return self._redirect(rep_aviso_url(
-                (aviso_wan + " " if aviso_wan else "") +
-                ((f"{len(nuevas)} pública(s) nueva(s) del MikroTik"
-                  + (f"; {len(tap)} descartada(s) por estar dentro de un rango ya declarado "
-                     "(una consulta de red las cubre todas)" if tap else ""))
-                 if nuevas
-                 else "El MikroTik no tiene ninguna pública que no estuviera ya") + "."
-                + nota_viejas, marcar))
+            return self._redirect(rep_aviso_url(resultado["mensaje"], resultado.get("marcar")))
         if ruta == "/publicas/revisar":
             if not self._puede("ajustes.publicas"):           # revisar publicas (DNSBL) es de admin (§10.2, B-18)
                 return self._prohibido()
             # en segundo plano: revisar un /24 en 6 listas son ~1.500 consultas DNS y la
             # peticion se quedaria colgada
-            threading.Thread(target=vigilar_dnsbl, daemon=True).start()
-            threading.Thread(target=vigilar_publicas, daemon=True).start()
+            accion_publicas_revisar()
             return self._redirect("/reputacion")
         if ruta == "/feeds/aidb":
             if not self._puede("ajustes.feeds"):
@@ -23247,136 +23467,16 @@ class H(BaseHTTPRequestHandler):
                     self.end_headers(); self.wfile.write(b)
                     return
                 return self._redirect(cuar_aviso_url(texto))
-            # Llega la IDENTIDAD del CPE ("IP" con un solo nodo, "router|IP" con varios).
-            # Guardarla pelada era el fallo: el registro y los candidatos van por identidad,
-            # asi que el Top y la pestana seguian mostrando "sin enviar" algo ya bloqueado,
-            # y el bloqueo salia siempre hacia el router por defecto.
-            clave = (q.get("ip", [""])[0]).strip()
-            ip = ip_de(clave)
-            score = (q.get("score", [""])[0]).strip()[:8]
-            try:
-                ipaddress.ip_address(ip)
-            except Exception:
-                return _fin(False, "IP inválida")
-            if not _destino_ok(clave):
-                return _fin(False, "destino no válido: hace falta el nodo de la IP (nodo|IP) y que ese punto exista")
-            # la publica de otro cliente, igual que una IP de fuera (auditoria del bloque A): ni el
-            # texto ni el orden de las comprobaciones dicen de quien es
-            if not es_mi_cpe(ip) or publica_ajena(ip):
-                # una IP de internet no es un abonado: la cuarentena de CPEs no la frena
-                return _fin(False, f"{ip} no es de tus redes: es un atacante externo, "
-                                   f"se corta en el firewall de borde, no en la cuarentena de CPEs")
-            if nunca_bloquear(clave):
-                return _fin(False, f"{ip} está en la lista 'Nunca bloquear' (no se envía)")
-            _pub = es_publica_declarada(ip)
-            if _pub:
-                return _fin(False, f"{ip} es una de TUS públicas ({_pub}): mandarla a la "
-                                   f"cuarentena dejaría sin internet a todos los abonados "
-                                   f"que salen por ahí")
-            r = _router_de_pid(rid_de(clave)); m = cargar_mk_de(r)
-            if not mk_listo(m):
-                return _fin(False, f"Configura y HABILITA el MikroTik "
-                                   f"{m.get('ROUTER_NOMBRE') or ''} en Ajustes primero".replace("  ", " "))
-            _vieja = evidencia_sin_confirmar(clave, q)
-            if _vieja:
-                if ajax:
-                    return _fin(False, f"{ip}: {_vieja}. No se envió: confírmalo desde la pestaña Cuarentena")
-                return self._confirmar_evidencia_vieja(ruta, q, ip, _vieja)
-            try:   # si la IP no es candidato actual, es un envio MANUAL (no lo libera el auto)
-                cand_ips = {clave_cpe(c.get("ip", ""), c.get("router", ""))
-                            for c in json.load(open(nodos.salida("cuarentena.json", rid_de(clave)),
-                                                    encoding="utf-8")).get("candidatos", [])}
-            except Exception:
-                cand_ips = set()
-            # a la lista de SU categoria: no es lo mismo una botnet que P2P, y cada
-            # lista se trata distinto en el firewall
-            _cat = categoria_cpe(clave)
-            _lst = lista_de_categoria(_cat)
-            try:
-                ok, err = mk_add(ip, comment=f"suricata {_cat} riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}",
-                                 lista=_lst, ttl=_ttl_efectivo(m, "TTL"), router=r)
-            except Exception as ex:
-                ok, err = False, error_es(ex)
-            if ok:
-                # se guarda la LISTA usada: si manana cambia la categoria del CPE o el
-                # nombre de la lista, hay que poder sacarlo de donde esta de verdad. Se anota
-                # releyendo el registro dentro del cerrojo (auditoria A-03)
-                _registrar_enviados(MK_SENT, {clave: {
-                    "cuando": int(time.time()), "score": score, "por": getattr(CTX, "user", "?"),
-                    "router": r.get("id", ""), "categoria": _cat, "lista": _lst,
-                    "manual": clave not in cand_ips, "motivo": _motivo_bloqueo(clave)}}, [], pisar=True)
-                mk_log("ENVIADO", ip, getattr(CTX, "user", "?"), f"lista={_lst} sin caducidad"
-                       + (" (manual)" if clave not in cand_ips else "") + _suf_nodo(clave))
-                # la lista a la que FUE de verdad (la de su categoria), no la heredada
-                notificar_cuarentena(clave, "Infección CnC", _lst, quien=getattr(CTX, "user", "?"))
-                globals()["FORCE_REGEN"] = True   # regenerar pronto para que el Top muestre 'En cuarentena'
-                nota = " (ya estaba en la lista)" if err else ""
-                return _fin(True, f"{ip} en {_lst} ({nombre_categoria(_cat)}){nota}")
-            mk_log("ERROR-ENVIO", ip, getattr(CTX, "user", "?"), f"{err}" + _suf_nodo(clave))
-            return _fin(False, f"No se pudo enviar {ip}: {err}")
+            ok, mensaje, vieja = accion_cuarentena_enviar("normal", q)
+            if vieja and not ajax:
+                return self._confirmar_evidencia_vieja(ruta, q, ip_de((q.get("ip", [""])[0]).strip()), vieja)
+            return _fin(ok, mensaje)
         if ruta in ("/cuarentena/destino/bloquear", "/cuarentena/destino/quitar"):
             if not self._puede('cuarentena.destinos'):
                 return self._prohibido()
             ip = (q.get("ip", [""])[0]).strip()
             quitar = ruta.endswith("/quitar")
-            # quitar siempre tiene que poder: sin el freno de tus publicas declaradas (la IP pudo
-            # bloquearse antes de declararla)
-            ok_d, porque = destino_bloqueable(ip, propias=[] if quitar else None)
-            if not ok_d:
-                return self._redirect(cuar_aviso_url(f"{ip}: {porque}"))
-            # Operacion MULTIPUNTO declarada: el destino es malo para todos los abonados, asi
-            # que va a cada punto, con resultado POR PUNTO y registro por punto (auditoria
-            # A-07): la marca de un punto solo se quita si SU router lo confirma, y un punto
-            # que falla no se da por hecho. Un usuario limitado (2026-10-22): solo en los routers
-            # de SUS puntos (cargar_routers ya sale con su alcance; aqui se dice expresamente).
-            hechos, errores = [], []
-            for r in cargar_routers():
-                if not nodos.puede_ver(r.get("id", "")):
-                    continue
-                d = cargar_mk_de(r)
-                if not mk_listo(d):
-                    continue
-                lst = d.get("LIST_DST", "suricata-destinos-malos")
-                try:
-                    with cerrojo_operacion(r.get("id", ""), "destino:" + ip):
-                        if quitar:
-                            ok, err = mk_remove(ip, lista=lst, router=r)
-                        else:
-                            ok, err = mk_add(ip, comment=f"suricata destino malo {time.strftime('%Y-%m-%d %H:%M')}",
-                                             lista=lst, ttl=_ttl_efectivo(d, "TTL_DST"), router=r)
-                except Exception as ex:
-                    ok, err = False, error_es(ex)
-                if ok:
-                    hechos.append(r.get("id", ""))
-                else:
-                    errores.append(f"{r.get('nombre') or r.get('id')}: {err}")
-                    mk_log("ERROR-DESTINO", ip, getattr(CTX, "user", "?"), f"{err} nodo={r.get('id', '')}")
-            if hechos:
-                dd = (cargar_destinos_malos().get(ip) or {}) if not quitar else {}
-                with _ENV_LOCK:                 # releido dentro del cerrojo (auditoria A-03)
-                    env = cargar_enviados(MK_SENT_DST)
-                    prev = env.get(ip) or {}
-                    en = [x for x in (prev.get("puntos") or []) if nodos.pid_valido(str(x))]
-                    if quitar:
-                        en = [x for x in en if x not in hechos]
-                    else:
-                        en = sorted(set(en) | set(hechos))
-                    if en:
-                        rec = dict(prev) if quitar else {
-                            "cuando": int(time.time()), "por": getattr(CTX, "user", "?"),
-                            "fuente": dd.get("fuente", ""), "categoria": dd.get("categoria", "")}
-                        rec["puntos"] = en
-                        rec["nodos"] = len(en)
-                        env[ip] = rec
-                    else:
-                        env.pop(ip, None)
-                    guardar_enviados(env, MK_SENT_DST)
-                for pid in hechos:
-                    mk_log("DESTINO-QUITADO" if quitar else "DESTINO-BLOQUEADO", ip,
-                           getattr(CTX, "user", "?"), f"nodo={pid}")
-            msg = "; ".join(["%s: %s" % (nodos.nombre(x), "desbloqueado" if quitar else "bloqueado") for x in hechos]
-                            + ["%s: NO (%s)" % (e.split(":", 1)[0], e.split(":", 1)[1].strip()[:80]) for e in errores])
-            msg = (f"{ip}: " + msg) if msg else "No se pudo: ningún MikroTik habilitado"
+            _ok, msg = accion_cuarentena_destino(ip, quitar)
             return self._redirect(cuar_aviso_url(msg))
         if ruta == "/cuarentena/graduada":
             # Corte PARCIAL: se le cortan los puertos de abuso y se le deja el resto. El
@@ -23393,55 +23493,10 @@ class H(BaseHTTPRequestHandler):
                     self.end_headers(); self.wfile.write(b)
                     return
                 return self._redirect(cuar_aviso_url(texto))
-            clave = (q.get("ip", [""])[0]).strip()
-            ip = ip_de(clave)
-            score = (q.get("score", [""])[0]).strip()[:8]
-            try:
-                ipaddress.ip_address(ip)
-            except Exception:
-                return _fin_g(False, "IP inválida")
-            if not _destino_ok(clave):
-                return _fin_g(False, "destino no válido: hace falta el nodo de la IP (nodo|IP) y que ese punto exista")
-            # la publica de otro cliente, igual que una IP de fuera (auditoria del bloque A): ni el
-            # texto ni el orden de las comprobaciones dicen de quien es
-            if not es_mi_cpe(ip) or publica_ajena(ip):
-                return _fin_g(False, f"{ip} no es de tus redes")
-            _pub = es_publica_declarada(ip)
-            if nunca_bloquear(clave):
-                return _fin_g(False, f"{ip} está en la lista 'Nunca bloquear'")
-            if _pub:
-                return _fin_g(False, f"{ip} es una de TUS públicas ({_pub}): cortarla "
-                                     f"dejaría sin servicio a todos los abonados de ese NAT")
-            r = _router_de_pid(rid_de(clave)); m = cargar_mk_de(r)
-            if not mk_listo(m):
-                return _fin_g(False, "Configura y HABILITA el MikroTik en Ajustes primero")
-            _vieja = evidencia_sin_confirmar(clave, q)
-            if _vieja:
-                if ajax_g:
-                    return _fin_g(False, f"{ip}: {_vieja}. No se envió: confírmalo desde la pestaña Cuarentena")
-                return self._confirmar_evidencia_vieja(ruta, q, ip, _vieja)
-            lst = m.get("LIST_GRAD", "suricata-graduada")
-            try:
-                ok, err = mk_add(ip, comment=f"suricata graduada riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}",
-                                 lista=lst, ttl=_ttl_efectivo(m, "TTL_GRAD"), router=r)
-            except Exception as ex:
-                ok, err = False, error_es(ex)
-            if not ok:
-                mk_log("ERROR-GRADUADA", ip, getattr(CTX, "user", "?"), f"{err}" + _suf_nodo(clave))
-                return _fin_g(False, f"No se pudo enviar {ip}: {err}")
-            _registrar_enviados(MK_SENT_GRAD, {clave: {
-                "cuando": int(time.time()), "score": score, "por": getattr(CTX, "user", "?"),
-                "router": r.get("id", ""), "grad": True, "lista": lst,
-                "motivo": _motivo_bloqueo(clave)}}, [], pisar=True)
-            mk_log("GRADUADA", ip, getattr(CTX, "user", "?"), f"lista={lst}" + _suf_nodo(clave))
-            aviso = ""
-            try:
-                if not mk_lista_en_uso(lst, router=r):
-                    aviso = (f" ATENCIÓN: ninguna regla del firewall usa '{lst}', así que "
-                             f"ahora mismo no corta nada. Pégalas desde Ajustes -> MikroTik.")
-            except Exception:
-                pass
-            return _fin_g(True, f"{ip} con corte parcial en {lst}{aviso}")
+            ok, mensaje, vieja = accion_cuarentena_enviar("graduada", q)
+            if vieja and not ajax_g:
+                return self._confirmar_evidencia_vieja(ruta, q, ip_de((q.get("ip", [""])[0]).strip()), vieja)
+            return _fin_g(ok, mensaje)
         if ruta == "/cuarentena/graduada/quitar":
             if not self._puede('cuarentena.graduada'):
                 return self._prohibido()
@@ -23472,12 +23527,7 @@ class H(BaseHTTPRequestHandler):
             if not (q.get("nodo", [""])[0] or "").strip():
                 return self._html(_pagina_error("Falta el nodo", "El formulario no dice de que nodo es la "
                                                 "lista: no se envió nada. Recarga la página."), 400)
-            _pp = {}
-            ok_n, resumen = _enviar_confirmados(q.get("nodo", [""])[0], "cuar", _pp)
-            if ok_n:
-                enviar_telegram(f"\U0001f6a8 Cuarentena masiva [{_hostname()}]: {ok_n} CPE confirmados (2+ pruebas) "
-                                f"por {getattr(CTX, 'user', '?')}. {resumen}")
-                _avisar_masivo_puntos_fondo(_pp, "Cuarentena masiva")   # a cada punto, solo sus CPE
+            _, resumen = accion_cuarentena_enviar_confirmados(q.get("nodo", [""])[0], "cuar")
             return self._redirect(cuar_aviso_url(resumen))
         if ruta == "/cuarentena/quitar":
             if not self._puede('cuarentena.enviar'):
@@ -23515,38 +23565,8 @@ class H(BaseHTTPRequestHandler):
             # la seleccion llega como "cuar|IP" o, con varios nodos, "cuar|router|IP":
             # primero se separa el tipo de lista, y lo que queda ES la identidad del CPE
             tipo, _, clave = (q.get("sel", [""])[0] or "").partition("|")
-            clave = clave.strip()
-            ip = ip_de(clave)
-            try:
-                ipaddress.ip_address(ip)
-            except Exception:
-                return self._json({"ok": False, "ip": ip, "err": "IP inválida"})
-            if not _destino_ok(clave):
-                return self._json({"ok": False, "ip": ip, "err": "destino no válido"}, 400)
-            es_dns = (tipo == "dns")
-            reg = MK_SENT_DNS if es_dns else MK_SENT
-            rt = _router_de_pid(rid_de(clave))
-            # La IP debe estar en ESE registro. Si no, mk_remove consultaria la otra
-            # address-list, no encontraria nada y devolveria "0 entradas quitadas" como
-            # exito: saldria un visto bueno sin haber quitado nada del router.
-            _reg = cargar_enviados(reg)
-            if clave not in _reg:
-                return self._json({"ok": False, "ip": ip,
-                                   "err": "no está en esa lista del panel"})
-            # de la lista donde esta DE VERDAD (la que se guardo al mandarla: la de su
-            # categoria), no la vieja unica: si no, quedaba bloqueado y fuera del panel (A-05)
-            _guardada = (_reg.get(clave) or {}).get("lista", "")
-            lst = _guardada or (cargar_mk_de(rt).get("LIST_DNS", "suricata-dns-sospechoso") if es_dns else "")
-            try:
-                ok, err = (mk_remove(ip, lista=lst, router=rt) if lst
-                           else mk_remove(ip, router=rt))
-            except Exception as ex:
-                ok, err = False, error_es(ex)
-            if ok:
-                quitar_enviados([clave], reg)
-            mk_log("QUITADO" if ok else "ERROR-QUITAR", ip, getattr(CTX, "user", "?"),
-                   (f"lista={lst} " if es_dns else "") + f"masivo {err}" + _suf_nodo(clave))
-            return self._json({"ok": bool(ok), "ip": ip, "err": "" if ok else (err or "fallo")})
+            resultado = accion_cuarentena_quitar_uno(tipo, clave)
+            return self._json(resultado, 400 if resultado["err"] == "destino no válido" else 200)
         if ruta == "/cuarentena/quitar-varios":
             # quitado masivo desde la tabla "Enviados manualmente". Cada seleccion llega como
             # "cuar|IP" o "dns|IP" porque cada una vive en una address-list distinta.
@@ -23616,21 +23636,19 @@ class H(BaseHTTPRequestHandler):
             # los puntos): un usuario limitado no la toca (2026-10-22)
             if not self._puede("cuarentena.confianza"):      # global: un limitado nunca
                 return self._prohibido()
-            n, msg = excluir_destino((q.get("destino", [""])[0]).strip())
+            _, msg = accion_cuarentena_destino_confianza((q.get("destino", [""])[0]).strip())
             return self._redirect(cuar_aviso_url(msg))
         if ruta == "/cuarentena/quitar-destino":
             if not self._puede("cuarentena.confianza"):
                 return self._prohibido()
             d = (q.get("destino", [""])[0]).strip()
-            modificar_dest_ok(quitar=d)
-            globals()["FORCE_REGEN"] = True
-            bitacora("QUITAR-DESTINO-CONFIABLE", d)
-            return self._redirect(cuar_aviso_url(f"'{d}' ya no es destino confiable"))
+            _, msg = accion_cuarentena_destino_confianza(d, quitar=True)
+            return self._redirect(cuar_aviso_url(msg))
         if ruta in ("/cuarentena/dns/enviar", "/cuarentena/dns/quitar", "/cuarentena/dns/enviar-todos"):
             if not self._puede("cuarentena.dns") or (ruta.endswith("enviar-todos")
                                                      and not self._puede("cuarentena.masivo")):
                 return self._prohibido()
-            m = cargar_mk(); lst = m.get("LIST_DNS", "suricata-dns-sospechoso"); ttl = _ttl_efectivo(m, "TTL_DNS")
+            m = cargar_mk(); lst = m.get("LIST_DNS", "suricata-dns-sospechoso")
             if ruta == "/cuarentena/dns/quitar":
                 clave = (q.get("ip", [""])[0]).strip()
                 ip = ip_de(clave); rt = _router_de_pid(rid_de(clave))
@@ -23647,46 +23665,15 @@ class H(BaseHTTPRequestHandler):
                 mk_log("QUITADO" if ok else "ERROR-QUITAR", ip, getattr(CTX, "user", "?"), f"lista={lst} {err}" + _suf_nodo(clave))
                 return self._redirect(cuar_aviso_url(f"{ip}: {err}" if ok else f"No se pudo quitar {ip}: {err}"))
             if ruta == "/cuarentena/dns/enviar":
-                clave = (q.get("ip", [""])[0]).strip()
-                ip = ip_de(clave); score = (q.get("score", [""])[0]).strip()[:8]
-                try: ipaddress.ip_address(ip)
-                except Exception: return self._redirect(cuar_aviso_url("IP inválida"))
-                # el destino primero, como en las demas: un punto ajeno no llega a mirar nada mas
-                if not _destino_ok(clave):
-                    return self._redirect(cuar_aviso_url("destino no válido: hace falta el nodo de la IP (nodo|IP) y que ese punto exista"))
-                if not es_mi_cpe(ip):
-                    return self._redirect(cuar_aviso_url(
-                        f"{ip} no es de tus redes: se corta en el borde, no en la cuarentena de CPEs"))
-                if nunca_bloquear(clave):
-                    return self._redirect(cuar_aviso_url(f"{ip} está en la lista 'Nunca bloquear'"))
-                rt = _router_de_pid(rid_de(clave)); dr = cargar_mk_de(rt)
-                if not mk_listo(dr):
-                    return self._redirect(cuar_aviso_url("Ese MikroTik no está habilitado para enviar"))
-                lst = dr.get("LIST_DNS", lst); ttl = _ttl_efectivo(dr, "TTL_DNS")
-                _vieja = evidencia_sin_confirmar(clave, q)
-                if _vieja:
-                    return self._confirmar_evidencia_vieja(ruta, q, ip, _vieja)
-                try: ok, err = mk_add(ip, comment=f"suricata DNS-sospechoso riesgo {score} {time.strftime('%Y-%m-%d %H:%M')}", lista=lst, ttl=ttl, router=rt)
-                except Exception as ex: ok, err = False, error_es(ex)
-                if ok:
-                    _registrar_enviados(MK_SENT_DNS, {clave: {
-                        "cuando": int(time.time()), "score": score, "por": getattr(CTX, "user", "?"),
-                        "router": rt.get("id", ""), "lista": lst, "motivo": _motivo_bloqueo(clave)}}, [], pisar=True)
-                    mk_log("ENVIADO", ip, getattr(CTX, "user", "?"), f"lista={lst} (dns)" + _suf_nodo(clave))
-                    notificar_cuarentena(clave, "DNS sospechoso", lst, quien=getattr(CTX, "user", "?"))
-                    return self._redirect(cuar_aviso_url(f"{ip} enviado a la lista {lst}"))
-                mk_log("ERROR-ENVIO", ip, getattr(CTX, "user", "?"), f"lista={lst} {err}" + _suf_nodo(clave))
-                return self._redirect(cuar_aviso_url(f"No se pudo enviar {ip}: {err}"))
+                _, mensaje, vieja = accion_cuarentena_enviar("dns", q)
+                if vieja:
+                    return self._confirmar_evidencia_vieja(ruta, q, ip_de((q.get("ip", [""])[0]).strip()), vieja)
+                return self._redirect(cuar_aviso_url(mensaje))
             # enviar-todos DNS: repartido por nodo, con resultado por nodo
             if not (q.get("nodo", [""])[0] or "").strip():
                 return self._html(_pagina_error("Falta el nodo", "El formulario no dice de que nodo es la "
                                                 "lista: no se envió nada. Recarga la página."), 400)
-            _pp = {}
-            ok_n, resumen = _enviar_confirmados(q.get("nodo", [""])[0], "dns", _pp)
-            if ok_n:
-                enviar_telegram(f"\U0001f6a8 DNS sospechoso masivo [{_hostname()}]: {ok_n} CPE confirmados (2+ pruebas) "
-                                f"por {getattr(CTX, 'user', '?')}. {resumen}")
-                _avisar_masivo_puntos_fondo(_pp, "DNS sospechoso masivo")   # a cada punto, solo sus CPE
+            _, resumen = accion_cuarentena_enviar_confirmados(q.get("nodo", [""])[0], "dns")
             return self._redirect(cuar_aviso_url(resumen))
         return self._html("<h1>No encontrado</h1>", 404)
 
@@ -24035,11 +24022,13 @@ class H(BaseHTTPRequestHandler):
             return self._html(perfil_page(f"Usuario '{objetivo}' {estado}.", ok=True))
         return self._html(perfil_page("Acción no reconocida.", ok=False))
 
-    def _post_exclusiones(self, q):
+    def _post_exclusiones(self, q, respuesta=None):
         import ipaddress
         accion = q.get("accion", [""])[0]
 
         def _fin(texto, ok, edit=""):
+            if respuesta is not None:
+                return respuesta(texto, ok, edit)
             # QA U-02 (2026-11-14): Post/Redirect/Get. Devolver la pagina en la respuesta del POST
             # dejaba la URL del envio: F5 repetia «Eliminar» (y borraba la regla que hubiera quedado
             # en esa posicion) o la edicion. El texto viaja como codigo de un solo uso.

@@ -117,11 +117,19 @@ def main():
     # Telegram decia que el CPE fue a LIST cuando fue a la de su categoria
     env = DASH[DASH.index("if ruta == \"/cuarentena/enviar\":"):]
     env = env[:env.index("\n        if ruta == ", 10)]
+    helper = next(n for n in ARBOL.body if isinstance(n, ast.FunctionDef)
+                  and n.name == "accion_cuarentena_enviar")
+    accion = ast.get_source_segment(DASH, helper)
+    api_path = os.path.join(RAIZ, "images", "panel", "rootfs", "usr", "local", "lib", "ids-panel", "api_proteccion.py")
+    with open(api_path, encoding="utf-8") as archivo:
+        api = archivo.read()
     # (adaptada, CONTRATO-F2 §3) el aviso se deduplica por `pid|ip`: notificar_cuarentena
     # recibe la clave del CPE, no la IP pelada; lo que se protege (la lista) es lo mismo
     check("el aviso de Telegram nombra la lista a la que FUE, no la heredada",
-          'notificar_cuarentena(clave, "Infección CnC", _lst' in env
-          and '"Infeccion CnC", m.get("LIST"' not in env, "")
+          'notificar_cuarentena(clave, "Infección CnC", lista' in accion
+          and '"Infeccion CnC", m.get("LIST"' not in accion
+          and 'accion_cuarentena_enviar("normal", q)' in env
+          and 'pet.d.accion_cuarentena_enviar(lista, q)' in api, "")
 
     # --- un nombre con comillas no rompe el HTML -----------------------------------------
     h4 = ns["_card_listas"]({"LISTA_BOTNET": 'mi "lista" <rara>'})
