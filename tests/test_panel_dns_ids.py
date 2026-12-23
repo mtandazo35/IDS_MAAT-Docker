@@ -10,6 +10,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -29,6 +30,8 @@ class DnsIds(unittest.TestCase):
         self.luis = self.p.entrar("luis")      # lectura
         self.d = self.p.d
         self.ids = self.d.dns_ids
+        if hasattr(self.d._dns_ids_estado_real, "cache"):
+            del self.d._dns_ids_estado_real.cache
         self.d.LOGIN_FAILS.clear()
         self.addCleanup(self.d.LOGIN_FAILS.clear)
 
@@ -127,10 +130,63 @@ class DnsIds(unittest.TestCase):
     def test_sin_permiso(self):
         """Lectura no tiene el permiso: los POST son 403 y no cambian nada; la tarjeta no sale."""
         for ruta, form in (("/dns-ids/activar", {"activo": "1"}), ("/dns-ids/token", {}),
+                           ("/dns-ids/propio", {"activo": "1"}),
                            ("/dns-ids/decidir", {"dominio": "c2.example", "accion": "aprobar"})):
             self.assertEqual(self.p.pedir("POST", ruta, form, cookie=self.luis).status, 403)
         self.assertFalse(self.ids.activo())
         self.assertNotIn("m-dnsids", self.p.pedir("GET", "/ajustes", cookie=self.luis).texto)
+
+    def test_dns_propio_y_recarga(self):
+        cliente = mock.Mock()
+        estado = {"activo": False}
+        def pedir(orden, params, **kwargs):
+            if orden == "sistema.estado":
+                return {"ok": True, "datos": {"dns": estado.copy()}}
+            return {"ok": True, "codigo": "ACEPTADA", "datos": {}}
+        cliente.pedir.side_effect = pedir
+        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente), \
+                mock.patch.object(self.ids, "escribir_zona", return_value=True) as escribir:
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "1"}, cookie=self.ana)
+            self.assertTrue(self.ids.cargar()["dns_propio"])
+            self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": True}))
+            tarjeta = self.d._card_dns_ids()
+            self.assertIn("Estado: <b>apagado</b>", tarjeta)
+            self.assertIn("Cambio en curso", tarjeta)
+            cliente.pedir.assert_any_call("sistema.estado", {})
+            self.assertFalse(self.d._dns_ids_recargar())
+            estado["activo"] = True
+            del self.d._dns_ids_estado_real.cache
+            self.json_punto("p001", [("c2.example.net", "firma", "2030001")])
+            self.ids.actualizar(["p001"])
+            escribir.reset_mock()
+            self.p.pedir("POST", "/dns-ids/decidir", {"dominio": "c2.example.net", "accion": "aprobar"}, cookie=self.ana)
+            escribir.assert_called_once_with()
+            cliente.pedir.assert_called_with("dns.recargar", {})
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "0"}, cookie=self.ana)
+            self.assertFalse(self.ids.cargar()["dns_propio"])
+            self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": False}))
+
+    def test_estado_real_cache_y_orquestador_caido(self):
+        cliente = mock.Mock()
+        cliente.pedir.return_value = {"ok": True, "datos": {"dns": {"activo": True}}}
+        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente):
+            self.assertTrue(self.d._dns_ids_estado_real())
+            self.assertTrue(self.d._dns_ids_estado_real())
+            cliente.pedir.assert_called_once_with("sistema.estado", {})
+            del self.d._dns_ids_estado_real.cache
+            cliente.pedir.return_value = {"ok": False, "codigo": "SIN_SERVICIO", "datos": {}}
+            tarjeta = self.d._card_dns_ids()
+            self.assertIn("Estado: <b>desconocido</b>", tarjeta)
+            self.assertFalse(self.d._dns_ids_recargar())
+
+    def test_tabla_solo_tuneles(self):
+        puntos = [{"pid": "p001", "nombre": "Punto uno", "sensor": "100.64.1.1"},
+                  {"pid": "p002", "nombre": "Punto dos", "modo": "directo", "sensor": "100.64.2.1"}]
+        with mock.patch.object(self.d.nodos, "puntos", return_value=puntos):
+            tarjeta = self.d._card_dns_ids()
+        self.assertIn("100.64.1.1", tarjeta)
+        self.assertNotIn("100.64.2.1", tarjeta)
+        self.assertNotIn("confirm(", tarjeta)
 
     def test_tarjeta_en_ajustes(self):
         """El administrador ve la tarjeta: estado, token oculto, la línea para el sources.conf y los

@@ -63,6 +63,42 @@ class Base(unittest.TestCase):
         return self.d.cargar()["dominios"].get(d, {}).get("estado")
 
 
+class ZonaPropia(Base):
+    def test_estado_y_formato(self):
+        self.assertFalse(self.d.cargar()["dns_propio"])
+        self.d.poner_propio(True)
+        self.assertTrue(self.d.cargar()["dns_propio"])
+        st = self.d.cargar()
+        st["dominios"] = {"z.example.net": {"estado": "aprobado"}, "a.example.net": {"estado": "aprobado"},
+                          "propuesto.example.net": {"estado": "propuesto"},
+                          "malo\n.example.net": {"estado": "aprobado"}}
+        self.d.guardar(st)
+        cabecera = ("$ORIGIN rpz-ids.local.\n$TTL 60\n"
+                    "@ SOA localhost. root.localhost. ( 123 3600 1200 604800 60 )\n@ NS localhost.\n")
+        self.assertEqual(self.d.zona_texto(123), cabecera + "a.example.net CNAME .\n*.a.example.net CNAME .\n"
+                         "z.example.net CNAME .\n*.z.example.net CNAME .\n")
+        st["dominios"] = {}
+        self.d.guardar(st)
+        self.assertEqual(self.d.zona_texto(123), cabecera)
+
+    def test_escritura_atomica(self):
+        destino = os.path.join(self.tmp, "ids.zone")
+        with mock.patch.object(self.d.os, "replace", wraps=self.d.os.replace) as reemplazar:
+            self.assertTrue(self.d.escribir_zona(destino))
+        origen, final = reemplazar.call_args.args
+        self.assertEqual(final, destino)
+        self.assertEqual(os.path.dirname(origen), self.tmp)
+        self.assertFalse(os.path.exists(origen))
+        self.assertEqual(os.stat(destino).st_mode & 0o777, 0o644)
+        with open(destino, encoding="utf-8") as f:
+            anterior = f.read()
+        with mock.patch.object(self.d.os, "replace", side_effect=OSError("fallo")):
+            self.assertFalse(self.d.escribir_zona(destino))
+        with open(destino, encoding="utf-8") as f:
+            self.assertEqual(f.read(), anterior)
+        self.assertFalse(self.d.escribir_zona(os.path.join(self.tmp, "ausente", "ids.zone")))
+
+
 class Filtros(Base):
     def test_solo_firma_de_suricata(self):
         """Decisión 2: lo de los feeds (Camino B y la regla SID 9000050) no se propone nunca."""
