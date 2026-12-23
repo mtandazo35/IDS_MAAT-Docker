@@ -192,8 +192,9 @@ def main():
     ruta = DASH[DASH.index('if ruta == "/dns":'):]
     ruta = ruta[:ruta.index('if ruta == "/feeds/groq":')]
     check("la ruta exige admin", 'self._puede("ajustes.dns")' in ruta, "")
-    check("guarda con validacion y deja bitacora", "guardar_resolutores(q.get(\"resolutores\"" in ruta
-          and 'bitacora("CONFIG-DNS"' in ruta, "")
+    accion = DASH[DASH.index("def accion_resolutores("):DASH.index("def accion_actualizar_reglas(")]
+    check("guarda con validacion y deja bitacora", 'accion_resolutores(q.get("resolutores"' in ruta
+          and "guardar_resolutores(texto)" in accion and 'bitacora("CONFIG-DNS"' in accion, "")
     check("explica que el CPE sigue contando",
           "cuentan contra el CPE, no como ataque al DNS" in ruta, "")
 

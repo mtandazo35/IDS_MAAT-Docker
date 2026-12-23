@@ -217,7 +217,7 @@ def main():
     check("ya no hay selects por banda", "pol_bajo" not in h and "pol_alto'" not in h and "Riesgo BAJO" not in h, "")
     # (adaptada, CONTRATO-F2 §4) /routers/guardar desaparece: la ruta acaba en la siguiente
     ruta = DASH[DASH.index('if ruta == "/mikrotik":'):]
-    ruta = ruta[:ruta.index('\n        if ruta == ', 10)]
+    ruta = ruta[:ruta.index('if ruta == "/mikrotik/reglas/verificar"')]
     check("la ruta guarda POL_<CLASE> validando contra la lista",
           '_v in POL_CLASE_VALORES' in ruta and 'm["POL_" + _cat.upper()] = _v' in ruta
           and 'm["POL_ALTO"] =' not in ruta, "")

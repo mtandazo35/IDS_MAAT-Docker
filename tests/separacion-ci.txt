@@ -17,3 +17,7 @@ legado.test_publicas_limpiar
 legado.test_ruta_quitar_uno
 legado.test_usuario_fijo
 legado.test_form_mikrotik
+legado.test_acciones_ui
+legado.test_groq_ajustes
+legado.test_politicas_clase
+legado.test_resolutores_dns

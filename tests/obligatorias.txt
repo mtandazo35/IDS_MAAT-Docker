@@ -77,3 +77,4 @@ test_api_cobertura.*                    linux   # inventario de rutas antiguas
 test_api_puntos.*                       linux   # API de Puntos
 test_api_lectura.*                      linux   # API de lectura
 test_api_proteccion.*                   linux   # consultas de protección de la API
+test_api_ajustes.*                      linux   # API de Ajustes

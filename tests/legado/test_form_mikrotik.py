@@ -107,7 +107,7 @@ def main():
     # tiene que conservar el valor existente (es lo que libera entradas antiguas).
     # (adaptada, CONTRATO-F2 §4) /routers/guardar desaparece: la ruta acaba en la siguiente
     ruta_mk = DASH[DASH.index('if ruta == "/mikrotik":'):]
-    ruta_mk = ruta_mk[:ruta_mk.index('\n        if ruta == ', 10)]
+    ruta_mk = ruta_mk[:ruta_mk.index('if ruta == "/mikrotik/reglas/verificar"')]
     # (adaptada, 2026-10-14) antes la ruta la ponia al defecto y la copiaba al router elegido;
     # ahora no la toca: ni la escribe en m ni en ningun router
     check("al guardar, LIST se conserva aunque el formulario ya no la traiga",
@@ -139,7 +139,7 @@ def main():
 
     # --- el guardado --------------------------------------------------------------------
     ruta = DASH[DASH.index('if ruta == "/mikrotik":'):]
-    ruta = ruta[:ruta.index('\n        if ruta == ', 10)]
+    ruta = ruta[:ruta.index('if ruta == "/mikrotik/reglas/verificar"')]
     check("la ruta guarda las listas por categoria",
           'for _cat, _nom, _cs, _def in CAT_CPE:' in ruta
           and '"LISTA_" + _cat.upper()' in ruta, "")

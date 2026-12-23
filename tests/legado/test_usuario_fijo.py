@@ -85,7 +85,9 @@ def main():
     exec(compile(open(_pr, encoding="utf-8").read(), _pr, "exec"), _ns_perm)
     ns["permisos"] = types.SimpleNamespace(**{k: v for k, v in _ns_perm.items() if not k.startswith("__")})
     _comun.piezas(ns, ("SESSION_TTL", "_SES_LOCK", "_hash_token", "marca_usuario",
-                       "sesion_abrir", "sesion_de", "sesion_renovar", "puntos_de_usuario", "admin_total"))
+                       "sesion_abrir", "sesion_de", "sesion_renovar", "puntos_de_usuario", "admin_total",
+                       "accion_mi_clave", "accion_mi_foto", "_resultado_perfil",
+                       "_resultado_perfil_prohibido", "_resultado_perfil_redirect", "accion_perfil"))
     exec(fuente("_post_perfil").replace("\n    ", "\n").lstrip(), ns)
     post = ns["_post_perfil"]
 
