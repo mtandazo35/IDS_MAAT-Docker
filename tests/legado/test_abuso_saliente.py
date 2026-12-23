@@ -114,7 +114,7 @@ def main():
     nod.asegurar_dirs()                            # lo que hace el panel al arrancar
     d = piezas(DASH, ("ACCIONES_FILE", "ACCIONES_DIAS", "_ACC_LOCK", "_leer_acciones", "cargar_acciones",
                       "contar_accion", "METRICAS_FILE", "cargar_metricas", "_serie",
-                      "_media", "tendencia_txt", "_DIAS_SEM", "_grafico", "datos_historico", "historico_page",
+                      "_media", "tendencia_txt", "_DIAS_SEM", "_grafico", "datos_historico", "atacantes_router_contexto", "historico_page",
                       "_CPES_CACHE", "_cpes_de_reporte",
                       "DIAG_FILE", "diagnostico_de",
                       "ENTRANTES_FILE", "BL_LISTA", "BL_MIN_ALERTAS", "BL_MIN_DESTINOS",

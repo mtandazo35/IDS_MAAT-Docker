@@ -46,7 +46,7 @@ const confianza = {
 
 type Manejador = (url: string, init?: RequestInit) => Response | undefined
 
-function montar(ruta: string, datosSesion: ReturnType<typeof sesion>, manejar: Manejador = () => undefined) {
+function montar(ruta: string, datosSesion: ReturnType<typeof sesion> & { ip?: string }, manejar: Manejador = () => undefined) {
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = typeof input === 'string' ? input : input.toString()
     if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(datosSesion))
