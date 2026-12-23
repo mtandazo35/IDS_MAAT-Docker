@@ -18,7 +18,10 @@ ARG VERSION=dev
 
 LABEL org.opencontainers.image.source="https://github.com/mtandazo35/IDS_MAAT-Docker" \
       org.opencontainers.image.version="${VERSION}" \
-      ids-maat.componente="panel"
+      ids-maat.componente="panel" \
+      ids-maat.api="1" \
+      ids-maat.api-min="1" \
+      ids-maat.datos="1"
 
 ENV LANG=C.UTF-8 \
     PYTHONUTF8=1 \

@@ -46,7 +46,7 @@ GID_PANEL = 10500
 REGISTRO = "ghcr.io/mtandazo35"
 # `\Z` y `[0-9]`, no `$` ni `\d` (auditoría A-23): `$` deja pasar un «\n» final (un nombre con
 # salto de línea rompía el bloque RouterOS) y `\d` acepta dígitos Unicode.
-RE_IMAGEN_PROD = re.compile(r"^ghcr\.io/mtandazo35/ids-maat-(vpn|suricata|panel|dns)@sha256:[0-9a-f]{64}\Z")
+RE_IMAGEN_PROD = re.compile(r"^ghcr\.io/mtandazo35/ids-maat-(vpn|suricata|panel|dns|web)@sha256:[0-9a-f]{64}\Z")
 RE_IMAGEN_DEV = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}\Z")
 RE_PID = re.compile(r"^p[0-9]{3}\Z")
 RE_NOMBRE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}\Z")
@@ -117,6 +117,9 @@ MIN_PREFIJO_REDES = 8                # redes de abonados: como mucho /8 (A-28)
 CORE_PROYECTO = "ids-core"
 CORE_COMPOSE = "/srv/ids/core/compose.yml"
 PANEL_CONTENEDOR = "ids-core-panel"
+WEB_CONTENEDOR = "ids-core-web"       # Nginx: interfaz estática y proxy hacia el panel
+UID_WEB = 10510
+WEB_IP = "10.210.255.3"
 PANEL_RED = "10.210.255.0/24"
 PANEL_PUERTA = "10.210.255.1"
 PANEL_IP = "10.210.255.2"
@@ -454,7 +457,7 @@ def imagenes():
     dev = bool(d.get("dev", False))
     imgs = d.get("imagenes") or {}
     # el panel es opcional aquí (un imagenes.json de F1a no lo trae); `panel aplicar` lo exige
-    for parte in ("vpn", "suricata") + tuple(x for x in ("panel", "dns") if x in imgs):
+    for parte in ("vpn", "suricata") + tuple(x for x in ("panel", "dns", "web") if x in imgs):
         ref = imgs.get(parte, "")
         if dev:
             if not RE_IMAGEN_DEV.match(ref or ""):
@@ -467,7 +470,8 @@ def imagenes():
     # commit: el de main que puso ids-actualizar (o lab-actualizar); una release no lo trae
     commit = d.get("commit") if isinstance(d.get("commit"), str) and RE_COMMIT.match(d["commit"]) else ""
     return {"dev": dev, "version": d.get("version", ""), "vpn": imgs["vpn"],
-            "suricata": imgs["suricata"], "panel": imgs.get("panel"), "dns": imgs.get("dns"), "commit": commit}
+            "suricata": imgs["suricata"], "panel": imgs.get("panel"), "dns": imgs.get("dns"),
+            "web": imgs.get("web"), "commit": commit}
 
 
 def leer_token():
@@ -884,16 +888,48 @@ def entorno_panel(cfg):
     }
 
 
-def render_core(cfg, imagen_panel, version, raiz_host="/"):
+def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
     """compose.yml del núcleo (proyecto ids-core): el panel en 10.210.255.2."""
     prefijo = "" if raiz_host in ("/", "") else raiz_host.replace("\\", "/").rstrip("/")
-    entorno = "\n".join('      %s: "%s"' % kv for kv in entorno_panel(cfg).items())
+    variables = entorno_panel(cfg)
+    if imagen_web:
+        variables["IDS_PROXY"] = ",".join(filter(None, (variables["IDS_PROXY"], WEB_IP)))
+    entorno = "\n".join('      %s: "%s"' % kv for kv in variables.items())
     valores = {"IMAGEN_PANEL": imagen_panel, "VERSION": version, "RAIZ": prefijo,
                "PUERTO_PANEL": cfg.puerto_panel, "PUERTO_CONTENEDOR": PANEL_PUERTO,
                "UID": UID_PANEL, "GID": GID_PANEL, "MEM_PANEL": "%dm" % RESERVA_PANEL_MB,
                "PANEL_IP": PANEL_IP, "PANEL_RED": PANEL_RED, "PANEL_PUERTA": PANEL_PUERTA,
                "CONTENEDOR": PANEL_CONTENEDOR, "PROYECTO": CORE_PROYECTO}
-    return renderizar(leer_plantilla("core.yml.tmpl"), valores, {"LINEAS_ENTORNO": entorno})
+    texto = renderizar(leer_plantilla("core.yml.tmpl"), valores, {"LINEAS_ENTORNO": entorno})
+    if imagen_web:
+        texto = texto.replace('    ports: ["%s:%s/tcp"]\n' % (cfg.puerto_panel, PANEL_PUERTO), "")
+        web = '''  web:
+    image: %s
+    container_name: ids-core-web
+    restart: unless-stopped
+    user: "10510:10510"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/tmp:size=64m", "/run/ids-web:size=8m,uid=10510,gid=10510"]
+    ports: ["%s:8080/tcp"]
+    networks:
+      core: { ipv4_address: 10.210.255.3 }
+    environment:
+      IDS_WEB_UPSTREAM: "http://%s:%s"
+    volumes:
+      - %s/srv/ids/tls:/tls:ro
+    logging: { driver: journald, options: { tag: ids-web } }
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/salud-web"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+''' % (imagen_web, cfg.puerto_panel, PANEL_IP, PANEL_PUERTO, prefijo)
+        texto = texto.replace("networks:\n  core:\n", web + "networks:\n  core:\n")
+    return texto
 
 
 def valores_suricata(sensor, home_net, rule_path, n, hilos, perfil, hs):
@@ -5200,6 +5236,10 @@ def construir_parser():
     pns = pn.add_subparsers(dest="sub", required=True)
     pa = pns.add_parser("aplicar", help="renderiza /srv/ids/core/compose.yml, lo levanta y espera a sano")
     pa.add_argument("--sin-esperar", action="store_true")
+    wb = sub.add_parser("web", help="núcleo: la interfaz web (local, como root)")
+    wbs = wb.add_subparsers(dest="sub", required=True)
+    wa = wbs.add_parser("aplicar", help="recrea la web y espera a que esté sana")
+    wa.add_argument("--sin-esperar", action="store_true")
     pc = pns.add_parser("crear-admin", help="crea el primer usuario e imprime CLAVE=<clave> (3 si ya existe)")
     pc.add_argument("--usuario", default="admin")
     pr = pns.add_parser("restablecer", help="clave nueva para un usuario; imprime CLAVE=<clave>")
@@ -5457,11 +5497,39 @@ def panel_aplicar(esperar=True):
     for d in ("/srv/ids/datos", "/srv/ids/run", "/run/ids-orq"):
         asegurar_dir(ruta(d), 0o750, 0, GID_PANEL)
     asegurar_master_key()
-    texto = render_core(cfg, imgs["panel"], cfg.version, raiz_host=raiz())
+    if imgs.get("web"):
+        asegurar_dir(ruta("/srv/ids/tls"), 0o750, 0, UID_WEB)
+    texto = render_core(cfg, imgs["panel"], cfg.version, raiz_host=raiz(), imagen_web=imgs.get("web"))
     escribir_atomico(ruta(CORE_COMPOSE), texto, modo=0o600)
-    ejecutar_ok(core_compose_args("up", "-d", "--pull", "never", "--remove-orphans"), timeout=300)
+    if imgs.get("web"):
+        # solo el panel; la web se levanta aquí únicamente si aún no corre (primera vez: el panel suelta el
+        # puerto publicado y la web lo toma, en ese orden)
+        ejecutar_ok(core_compose_args("up", "-d", "--pull", "never", "--no-deps", "panel"), timeout=300)
+        if (docker_inspect([WEB_CONTENEDOR]).get(WEB_CONTENEDOR) or {}).get("estado") != "running":
+            ejecutar_ok(core_compose_args("up", "-d", "--pull", "never", "--no-deps", "web"), timeout=300)
+    else:
+        # sin web: como siempre; --remove-orphans quita una web anterior que tendría el puerto del panel
+        ejecutar_ok(core_compose_args("up", "-d", "--pull", "never", "--remove-orphans"), timeout=300)
     if esperar:
-        esperar_salud([PANEL_CONTENEDOR], ESPERA_PANEL_S)
+        esperar_salud([PANEL_CONTENEDOR] + ([WEB_CONTENEDOR] if imgs.get("web") else []), ESPERA_PANEL_S)
+    return texto
+
+
+def web_aplicar(esperar=True):
+    cfg = config()
+    imgs = imagenes_con_panel()
+    if not imgs.get("web"):
+        raise ErrorOrden("FALLO", "imagenes.json no trae la imagen web")
+    dirs_panel()
+    asegurar_dir(ruta("/srv/ids/tls"), 0o750, 0, UID_WEB)
+    texto = render_core(cfg, imgs["panel"], cfg.version, raiz_host=raiz(), imagen_web=imgs["web"])
+    escribir_atomico(ruta(CORE_COMPOSE), texto, modo=0o600)
+    # el panel solo se recrea si su definición cambió (la primera vez: deja de publicar el puerto antes de
+    # que la web lo tome); con el compose igual, docker compose no lo toca
+    ejecutar_ok(core_compose_args("up", "-d", "--pull", "never", "--no-deps", "panel"), timeout=300)
+    ejecutar_ok(core_compose_args("up", "-d", "--pull", "never", "--no-deps", "web"), timeout=300)
+    if esperar:
+        esperar_salud([WEB_CONTENEDOR], ESPERA_PANEL_S)
     return texto
 
 
@@ -5573,6 +5641,14 @@ def main(argv=None, cliente=None):
             return 1
     if a.cmd == "panel":
         return cli_panel(a)
+    if a.cmd == "web":
+        try:
+            web_aplicar(esperar=not a.sin_esperar)
+            print("OK web ids-core-web")
+            return 0
+        except ErrorOrden as e:
+            print("%s %s" % (e.codigo, e.mensaje), file=sys.stderr)
+            return CODIGOS_SALIDA.get(e.codigo, 1)
     cli = cliente or Cliente()
     try:
         return cli.ejecutar(a)

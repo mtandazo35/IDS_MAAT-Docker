@@ -68,3 +68,5 @@ test_dns_ids.*                          linux   # DNS desde el IDS: solo firma, 
 test_panel_dns_ids.*                    linux   # DNS desde el IDS: ruta con token sin IPs de confianza, bloqueo y Ajustes
 test_imagen_dns.*                       linux   # imagen DNS, configuración y validación de entrada
 test_orq_dns.*                          linux   # DNS por punto y órdenes del orquestador
+test_orq_web.*                          linux   # compose y órdenes de la web
+test_api_v1.*                           linux   # API pública de la fase 1

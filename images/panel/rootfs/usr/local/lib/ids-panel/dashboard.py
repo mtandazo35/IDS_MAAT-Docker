@@ -21821,6 +21821,18 @@ class H(BaseHTTPRequestHandler):
 
     def _get(self):
         path = self.path.split("?", 1)[0]
+        if path.startswith("/api/"):
+            import api_v1
+            from idspanel import VERSION
+            estado, respuesta = api_v1.resolver(path, VERSION)
+            data = json.dumps(respuesta, ensure_ascii=False).encode("utf-8")
+            self.send_response(estado)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == DNS_IDS_RUTA:
             return self._dns_ids_lista()
         if path in ("/logo.png", "/favicon.ico"):
