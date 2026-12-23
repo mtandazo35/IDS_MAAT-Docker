@@ -2183,7 +2183,7 @@ def _json_privado(h, obj, code=200):
     h.wfile.write(b)
 
 
-def json_op(h, op_id):
+def json_op(h, op_id, datos=False):
     """GET /operaciones/<op_id>?json=1: el avance de una operacion (del orquestador o del panel)
     para pintarlo sin recargar. Al terminar trae el cuerpo del resultado (`html`, el mismo de la
     pagina) y se apunta como vista (la ficha ya no lo vuelve a ensenar)."""
@@ -2192,7 +2192,8 @@ def json_op(h, op_id):
         barrer_bajas(d)
     vm = vista_op(d, op_id, _usuario(d))
     if vm is None:
-        return _json_privado(h, {"error": "Esa operación no existe o no la pediste tú."}, 404)
+        respuesta = {"error": "Esa operación no existe o no la pediste tú."}
+        return (404, respuesta) if datos else _json_privado(h, respuesta, 404)
     orden = vm.get("orden")
     j = {"orden": orden, "titulo": ORDENES.get(orden, orden or "Operación"), "pid": vm.get("pid"),
          "terminada": bool(vm.get("terminada"))}
@@ -2202,12 +2203,12 @@ def json_op(h, op_id):
                  porcentaje=_porcentaje(av) if RE_AVANCE_TOTAL.match(str(av or "")) else None,
                  delante=vm.get("delante") or 0, pasos=_pasos_limpios(vm.get("pasos")),
                  aviso=vm.get("error_canal") or "")
-        return _json_privado(h, j)
+        return (200, j) if datos else _json_privado(h, j)
     j.update(ok=bool(vm.get("ok")), mensaje=vm.get("mensaje") or "", pasos=_pasos_limpios(vm.get("pasos")),
              html=_cuerpo_fin(d, vm), titulo_fin=vm.get("titulo_fin") or "",
              siguiente=vm.get("siguiente") or "")
     _anotar_op(op_id, vista=True)
-    return _json_privado(h, j)
+    return (200, j) if datos else _json_privado(h, j)
 
 
 def encolar_orden(d, pid, orden, params, usuario, ip, nombre=None, token=""):

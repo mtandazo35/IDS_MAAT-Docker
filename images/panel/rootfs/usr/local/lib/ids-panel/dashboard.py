@@ -21481,6 +21481,35 @@ class H(BaseHTTPRequestHandler):
         if proto == "https":
             return "; Secure"
         return ""
+    def _cookie_sesion(self, token):
+        return f"sid={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}{self._cookie_secure()}"
+    def _login_compartido(self, usuario, clave):
+        usuario = usuario.strip()
+        if usuario != usuario.lower() and not any(r.get("user") == usuario for r in cargar_usuarios()):
+            usuario = usuario.lower()
+        ip = self._client_ip()
+        # el intento se aparta ANTES de comprobar la clave: si no, las peticiones en paralelo
+        # pasaban todas mientras hubiera menos de LOGIN_MAX fallos
+        espera = login_reservar(ip)
+        if espera > 0:
+            login_registrar(ip, usuario, "BLOQUEADO")
+            time.sleep(1)
+            return None, None, espera
+        try:
+            rol = verificar_login(usuario, clave)
+        except BaseException:
+            login_soltar(ip, False)
+            raise
+        login_soltar(ip, not rol, usuario)
+        if not rol:
+            login_registrar(ip, usuario, "FAIL")
+            time.sleep(1)
+            return None, None, 0
+        login_ok(ip, usuario)
+        login_registrar(ip, usuario, "OK")
+        bitacora("LOGIN", f"rol={rol}", quien=usuario, ip=ip)
+        token = sesion_abrir(usuario, rol)
+        return token, self._cookie_sesion(token), 0
     def _client_ip(self):
         # Detras de un proxy inverso la IP real viene en X-Forwarded-For, pero esa
         # cabecera la pone quien quiera: solo se mira si la conexion viene de un proxy de
@@ -21531,6 +21560,22 @@ class H(BaseHTTPRequestHandler):
         return self._sesion_ok() and not nodos.limitado()
     def _set_ctx(self):
         s = self._sesion()
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
+        self._ctx_desde_sesion(s, q.get("nodo", [None])[0], guardar=True)
+        if getattr(CTX, "sin_puntos", False):
+            _ruta = urllib.parse.urlsplit(self.path).path
+            if _ruta in RUTAS_SIN_PUNTOS:
+                return True
+            if _ruta in ("/", "/index.html") and self.command == "GET":
+                self._redirect("/ajustes")
+                return False
+            self._html(_pagina_error("Sin puntos asignados", "Tu usuario todavía no tiene ningún punto "
+                                     "asignado. Pídele a un administrador que te asigne los tuyos. "
+                                     "Mientras, puedes cambiar tu clave y tu foto en Ajustes › Perfil "
+                                     "(/ajustes)."), 403)
+            return False
+
+    def _ctx_desde_sesion(self, s, nodo_pedido=None, guardar=False):
         CTX.user = s.get("user"); CTX.role = s.get("role"); CTX.ip = self._client_ip()
         CTX.peer = self._peer_ip()
         CTX.exp = s.get("exp")   # el menu del usuario dice cuanto le queda a la sesion
@@ -21550,17 +21595,7 @@ class H(BaseHTTPRequestHandler):
             # que el servidor rechaza todo lo demas (H._puede) y el menu no ensena ninguna pestaña.
             CTX.sin_puntos = True
             CTX.permisos = frozenset()
-            _ruta = urllib.parse.urlsplit(self.path).path
-            if _ruta in RUTAS_SIN_PUNTOS:
-                return True
-            if _ruta in ("/", "/index.html") and self.command == "GET":
-                self._redirect("/ajustes")   # al entrar, a su cuenta en vez de chocar con el 403
-                return False
-            self._html(_pagina_error("Sin puntos asignados", "Tu usuario todavía no tiene ningún punto "
-                                     "asignado. Pídele a un administrador que te asigne los tuyos. "
-                                     "Mientras, puedes cambiar tu clave y tu foto en Ajustes › Perfil "
-                                     "(/ajustes)."), 403)
-            return False
+            return None
         # El nodo que se MIRA (CONTRATO-F2 §10.1): ?nodo= de la URL (y se recuerda en la
         # sesion); sin parametro, el de la sesion; si no, la vista «Todos» (para un usuario
         # limitado con 2 o mas puntos, «Todos mis puntos», el acumulado de los suyos; con uno solo
@@ -21568,10 +21603,9 @@ class H(BaseHTTPRequestHandler):
         # uno que no existe (o es de otro) 404 (NodoInvalido/NodoInexistente, que _seguro
         # convierte): NUNCA se amplia a «Todos». El destino de una ACCION no sale de aqui.
         defecto = nodos.pids()[0] if not nodos.todos_visible() else nodos.TODOS
-        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query, keep_blank_values=True)
-        if "nodo" in q:
-            nodo = nodos.poner_nodo(q["nodo"][0])
-            if s and s.get("nodo") != nodo:
+        if nodo_pedido is not None:
+            nodo = nodos.poner_nodo(nodo_pedido)
+            if guardar and s and s.get("nodo") != nodo:
                 with _SES_LOCK:
                     e = SESSIONS.get(_hash_token(self._sid()))
                     if e is not None:
@@ -21583,6 +21617,7 @@ class H(BaseHTTPRequestHandler):
             except (nodos.NodoInvalido, nodos.NodoInexistente):
                 nodos.poner_nodo(defecto)          # el punto de la sesion se dio de baja (o ya no es suyo)
         CTX.nodo = nodos.nodo_actual()
+        return CTX.nodo
     def _auth_ok(self):
         # Solo sesion (cookie del formulario). Sin usuarios NO se entra: no hay modo sin
         # autenticacion (el primer admin lo crea `ids-panel crear-admin`). Tampoco auth
@@ -21717,10 +21752,41 @@ class H(BaseHTTPRequestHandler):
     def do_POST(self):
         self._seguro(self._post_mismo_origen)
 
+    def do_PUT(self):
+        self._seguro(self._api_otro_metodo)
+
+    def do_PATCH(self):
+        self._seguro(self._api_otro_metodo)
+
+    def do_DELETE(self):
+        self._seguro(self._api_otro_metodo)
+
+    def _api_otro_metodo(self):
+        if self.path.split("?", 1)[0].startswith("/api/"):
+            import api_v1
+            return api_v1.atender(self, self.command)
+        self.send_error(405)
+
     def _post_mismo_origen(self):
         # CSRF: TODO POST pasa por aqui (tambien el login). X-Forwarded-Host y Forwarded
         # solo cuentan si los pone un proxy de confianza: de cualquier otro los escribe el
         # cliente, y valdrian para hacer pasar un Origin ajeno por el del panel.
+        if self.path.split("?", 1)[0].startswith("/api/"):
+            import api_v1
+            return api_v1.atender(self, "POST")
+        motivo = self._motivo_origen_ajeno()
+        if motivo:
+            try:
+                sys.stderr.write("POST rechazado %s: %s\n" % (self.path.split("?", 1)[0], motivo))
+                sys.stderr.flush()
+            except Exception:
+                pass
+            self.close_connection = True
+            return self._html("<!doctype html><meta charset=utf-8><h1>Petición rechazada</h1>"
+                              "<p>El formulario no viene de este panel (Origin/Referer de otro sitio).</p>", 403)
+        return self._post()
+
+    def _motivo_origen_ajeno(self):
         cabeceras = self.headers
         confiable = self._proxy_confiable()
         if not confiable:
@@ -21731,16 +21797,7 @@ class H(BaseHTTPRequestHandler):
             motivo = origen_ajeno(cabeceras, conf_dash_get("PANEL_URL", ""), proxy_confiable=confiable)
         else:
             motivo = origen_ajeno(cabeceras, conf_dash_get("PANEL_URL", ""))
-        if motivo:
-            try:
-                sys.stderr.write("POST rechazado %s: %s\n" % (self.path.split("?", 1)[0], motivo))
-                sys.stderr.flush()
-            except Exception:
-                pass
-            self.close_connection = True       # el cuerpo no se lee: la conexion no se reutiliza
-            return self._html("<!doctype html><meta charset=utf-8><h1>Petición rechazada</h1>"
-                              "<p>El formulario no viene de este panel (Origin/Referer de otro sitio).</p>", 403)
-        return self._post()
+        return motivo
 
     def _ctx_nodo(self):
         """Pone el contexto (usuario, rol y nodo) con _set_ctx del nucleo. Un nodo mal escrito
@@ -21823,16 +21880,7 @@ class H(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/"):
             import api_v1
-            from idspanel import VERSION
-            estado, respuesta = api_v1.resolver(path, VERSION)
-            data = json.dumps(respuesta, ensure_ascii=False).encode("utf-8")
-            self.send_response(estado)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-            return
+            return api_v1.atender(self, "GET")
         if path == DNS_IDS_RUTA:
             return self._dns_ids_lista()
         if path in ("/logo.png", "/favicon.ico"):
@@ -22251,6 +22299,9 @@ class H(BaseHTTPRequestHandler):
         return self._html("<h1>No encontrado</h1>", 404)
     def _post(self):
         ruta = self.path.split("?", 1)[0]
+        if ruta.startswith("/api/"):
+            import api_v1
+            return api_v1.atender(self, "POST")
         # Antes de leer el cuerpo: IP de confianza, sesion (salvo el login) y tope de tamano.
         # Se leia entero, sin tope, antes de comprobar nada (auditoria B-15). El cuerpo no
         # leido deja la conexion inservible: se cierra.
@@ -22278,35 +22329,11 @@ class H(BaseHTTPRequestHandler):
         # necesitan lo que vio el usuario (la huella del plan del espejo)
         CTX.form = {k: v[0] for k, v in q.items()}
         if ruta == "/login":
-            ip = self._client_ip()
-            u = q.get("usuario", [""])[0].strip(); p = q.get("clave", [""])[0]
-            # los usuarios se guardan en minusculas: «Vicente» entra como «vicente» (si no hay uno
-            # guardado tal cual, de antes)
-            if u != u.lower() and not any(r.get("user") == u for r in cargar_usuarios()):
-                u = u.lower()
-            # el bloqueo por fuerza bruta vale SIEMPRE: antes se apagaba con lista de confianza y,
-            # si la lista tenia un rango, cualquier equipo de ese rango probaba claves sin limite.
-            # El intento se aparta ANTES de comprobar la clave (no al fallar): si no, las
-            # peticiones en paralelo pasaban todas mientras hubiera menos de LOGIN_MAX fallos
-            espera = login_reservar(ip)
-            if espera > 0:
-                login_registrar(ip, u, "BLOQUEADO")
-                time.sleep(1)
+            token, cookie, espera = self._login_compartido(q.get("usuario", [""])[0], q.get("clave", [""])[0])
+            if token:
+                return self._redirect("/", cookie=cookie)
+            if espera > 0:   # la pagina vieja conserva sus avisos (fase 2: lo viejo no cambia)
                 return self._html(login_page(f"Demasiados intentos fallidos. Espera {espera//60 + 1} min e intenta de nuevo."))
-            try:
-                role = verificar_login(u, p)
-            except BaseException:
-                login_soltar(ip, False)     # sin veredicto: solo devuelve el intento apartado
-                raise
-            login_soltar(ip, not role, u)   # devuelve el intento y, si fallo, lo anota a la vez
-            if role:
-                login_ok(ip, u)   # login correcto: limpia sus fallos, no los de otras cuentas
-                login_registrar(ip, u, "OK")
-                bitacora("LOGIN", f"rol={role}", quien=u, ip=ip)
-                token = sesion_abrir(u, role)   # se guarda sha256(token) con la marca de la clave
-                return self._redirect("/", cookie=f"sid={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={SESSION_TTL}{self._cookie_secure()}")
-            login_registrar(ip, u, "FAIL")
-            time.sleep(1)   # ralentiza la fuerza bruta
             return self._html(login_page("Usuario o clave incorrectos."))
         if not self._auth_ok():
             return self._deny()
