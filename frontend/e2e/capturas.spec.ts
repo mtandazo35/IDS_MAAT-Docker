@@ -110,8 +110,12 @@ async function ponerTema(page: Page, tema: 'light' | 'dark') {
 }
 
 async function plegarMenu(page: Page) {
-  await page.mouse.move(720, 450)
-  await expect(page.locator('aside')).toHaveCSS('width', '64px')
+  // fuera del menú (también del desplegado, 240 px) y esperar a que se pliegue a la franja
+  await page.mouse.move(1000, 500)
+  await page.mouse.move(1010, 510)
+  await expect
+    .poll(async () => (await page.locator('aside').boundingBox())?.width ?? 999, { timeout: 10000 })
+    .toBeLessThanOrEqual(64)
 }
 
 test('capturas de login (claro, oscuro y con error)', async ({ page }) => {
