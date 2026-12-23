@@ -94,7 +94,7 @@ export function AjusteEmpresa() {
     } catch (err) {
       setAviso({
         titulo: 'Logo no válido',
-        mensaje: err instanceof Error ? err.mensaje : 'No se pudo procesar la imagen.',
+        mensaje: err instanceof Error ? err.message : 'No se pudo procesar la imagen.',
         tono: 'bad',
       })
     }

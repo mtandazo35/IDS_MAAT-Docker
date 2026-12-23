@@ -312,7 +312,7 @@ export function AjusteUsuarios() {
     } catch (err) {
       setAviso({
         titulo: 'Foto no válida',
-        mensaje: err instanceof Error ? err.mensaje : 'No se pudo leer la imagen.',
+        mensaje: err instanceof Error ? err.message : 'No se pudo leer la imagen.',
         tono: 'bad',
       })
     }
