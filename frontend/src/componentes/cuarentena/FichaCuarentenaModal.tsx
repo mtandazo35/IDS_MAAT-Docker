@@ -8,6 +8,7 @@ import { Chip } from '../ui/Chip'
 import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
 import { useSesion } from '../../contexto/SesionContexto'
+import { formatearFechaHora, formatearHora } from '../../lib/fechas'
 
 function ipDe(clave: string): string {
   const idx = clave.indexOf('|')
@@ -17,29 +18,6 @@ function ipDe(clave: string): string {
 function ridDe(clave: string): string {
   const idx = clave.indexOf('|')
   return idx >= 0 ? clave.slice(0, idx) : ''
-}
-
-function formatearFechaHora(epochS?: number): string {
-  if (!epochS) return '—'
-  return new Date(epochS * 1000).toLocaleString('es-EC', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
-}
-
-function formatearHora(epochS?: number): string {
-  if (!epochS) return '—'
-  return new Date(epochS * 1000).toLocaleTimeString('es-EC', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
 }
 
 function haceTexto(epochS?: number): string {

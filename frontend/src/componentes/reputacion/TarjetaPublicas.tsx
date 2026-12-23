@@ -18,6 +18,7 @@ import { Copiar } from '../ui/Copiar'
 import { Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo } from '../ui/Tarjeta'
 import { formatearFechaEc, varianteScore } from './FichaIpModal'
+import { formatearFechaHoraCorta } from '../../lib/fechas'
 
 export function TarjetaPublicas({
   inicio,
@@ -325,16 +326,7 @@ export function TarjetaPublicas({
                   {entradas.map((ent) => {
                     const h = inicio.historial[ent]
                     const sc = Number(h?.ultimo_score ?? 0)
-                    const visto = h?.ultimo_ts
-                      ? new Date(h.ultimo_ts * 1000).toLocaleString('es-EC', {
-                          day: '2-digit',
-                          month: '2-digit',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          hour12: false,
-                          timeZone: 'America/Guayaquil',
-                        })
-                      : 'nunca'
+                    const visto = formatearFechaHoraCorta(h?.ultimo_ts, { vacio: 'nunca' })
                     const bl = inicio.dnsbl[ent]
                     const dat = inicio.cache[ent]
                     const esRed = dat && dat.tipo === 'red'

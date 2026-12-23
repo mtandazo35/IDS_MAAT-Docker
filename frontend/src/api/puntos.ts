@@ -1,4 +1,5 @@
 import { consultarApi, enviarApi } from './cliente'
+import { formatearFecha } from '../lib/fechas'
 
 export interface EtapaSalud {
   id: string
@@ -328,12 +329,7 @@ export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Da
     return { texto: 'Sin eventos todavía', dias: null, avisoAnticipado: false, bajoObjetivo: false }
   }
   const dias = Math.max(0, Math.floor((ahoraMs - t) / 86_400_000))
-  const fecha = new Date(t).toLocaleDateString('es-EC', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    timeZone: 'America/Guayaquil',
-  })
+  const fecha = formatearFecha(t, { unidad: 'ms' })
   return {
     texto: `Desde ${fecha} (${dias} día${dias === 1 ? '' : 's'})`,
     dias,

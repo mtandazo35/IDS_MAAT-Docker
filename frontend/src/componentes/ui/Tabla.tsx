@@ -7,6 +7,18 @@ import { Boton } from './Boton'
 const PREFIJO_TABLA = 'ids-tabla:'
 const PREFIJO_OCULTAS = 'ids-columnas-ocultas:'
 const ANCHO_MINIMO = 40
+/** Mínimo de una columna de texto que encoge, en caracteres (sin contar relleno ni icono de orden). */
+export const MINIMO_TEXTO_CH = 8
+
+/**
+ * Ancho mínimo (CSS) de la cabecera de una columna de texto que encoge: nunca por debajo de su propio
+ * texto (en mayúsculas y con espaciado, ~1,15 ch por letra) ni de MINIMO_TEXTO_CH; suma el relleno
+ * lateral (2 × 16 px) y el icono de orden (16 px).
+ */
+export function anchoMinimoCabecera(texto: string): string {
+  const ch = Math.max(MINIMO_TEXTO_CH, Math.ceil(texto.trim().length * 1.15))
+  return `calc(${ch}ch + 48px)`
+}
 
 function leerPreferencia<T>(clave: string): T | null {
   try {
@@ -182,6 +194,7 @@ interface PropsCeldaInterna {
   title?: string
   colSpan?: number
   ancho?: number
+  encoge?: boolean
 }
 
 type Elemento = React.ReactElement<PropsCeldaInterna>
@@ -301,6 +314,27 @@ export function Tabla({
     const enPantalla = vista.filter((o) => !ocultasEfectivas.includes(o))
     const pintadas = enPantalla.length > 0 ? enPantalla : vista
 
+    // Columnas de texto que encogen (Th o alguna Td con `encoge`): se llevan el ancho sobrante a partes
+    // iguales; las demás (números, chips, acciones) se quedan en su ancho justo.
+    const celdasCabeza = filaCabeza ? React.Children.toArray(filaCabeza.props.children) : []
+    const deTexto = new Set<number>()
+    celdasCabeza.forEach((c, k) => {
+      if (esElemento(c) && c.props.encoge) deTexto.add(k)
+    })
+    for (const parte of partes) {
+      if (!esElemento(parte) || parte.type !== 'tbody') continue
+      for (const fila of React.Children.toArray(parte.props.children)) {
+        if (!esFila(fila)) continue
+        const celdas = React.Children.toArray(fila.props.children)
+        if (celdas.length !== n) continue
+        celdas.forEach((c, k) => {
+          if (esElemento(c) && c.props.encoge) deTexto.add(k)
+        })
+      }
+    }
+    const textoLibres = pintadas.filter((o) => deTexto.has(o) && anchos[o] === undefined)
+    const parteSobrante = textoLibres.length > 0 ? 100 / textoLibres.length : undefined
+
     const mover = (de: number, a: number) => {
       if (de === a || a < 0 || a >= pintadas.length) return
       const desde = vista.indexOf(pintadas[de])
@@ -330,6 +364,9 @@ export function Tabla({
       const extra: Record<string, unknown> = {
         draggable: redimensionando === null,
         ancho: anchos[original],
+        ...(celda.type === Th && deTexto.has(original) && anchos[original] === undefined
+          ? { encoge: true, parte: parteSobrante }
+          : {}),
         onDragStart: (e: React.DragEvent) => {
           if (redimensionando !== null) {
             e.preventDefault()
@@ -370,13 +407,17 @@ export function Tabla({
       }
 
       const ajustarA = (w: number) =>
-        setAnchos((a) => ({ ...a, [original]: Math.max(ANCHO_MINIMO, Math.round(w)) }))
+        setAnchos((a) => ({
+          ...a,
+          [original]: Math.max(ANCHO_MINIMO, Number.isFinite(w) ? Math.round(w) : 0),
+        }))
 
       const anchoActual = (el: HTMLElement) => {
         const th = el.closest('th')
         if (!th) return ANCHO_MINIMO
         const cs = getComputedStyle(th)
-        return th.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight)
+        const relleno = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+        return th.getBoundingClientRect().width - relleno
       }
 
       const asa = (
@@ -602,9 +643,28 @@ export interface PropsTh extends React.ThHTMLAttributes<HTMLTableCellElement> {
   sinOrden?: boolean
   ancho?: number
   encoge?: boolean
+  /** Parte (en %) del ancho de la tabla para esta columna de texto; la pone `Tabla`. */
+  parte?: number
 }
 
-export function Th({ className, sinOrden, ancho, encoge = false, children, style, ...props }: PropsTh) {
+function estiloTh(
+  style: React.CSSProperties | undefined,
+  ancho: number | undefined,
+  encoge: boolean,
+  parte: number | undefined,
+  texto: string,
+): React.CSSProperties | undefined {
+  // el ancho elegido por el usuario (tirador o recordado) manda sobre el automático
+  if (ancho !== undefined) return { ...style, width: ancho, boxSizing: 'content-box' }
+  if (!encoge) return style
+  return {
+    minWidth: anchoMinimoCabecera(texto),
+    ...(parte !== undefined ? { width: `${parte}%` } : {}),
+    ...style,
+  }
+}
+
+export function Th({ className, sinOrden, ancho, encoge = false, parte, children, style, ...props }: PropsTh) {
   void sinOrden
   return (
     <th
@@ -613,7 +673,7 @@ export function Th({ className, sinOrden, ancho, encoge = false, children, style
         encoge && ancho === undefined && encogible,
         className,
       )}
-      style={ancho === undefined ? style : { ...style, width: ancho, boxSizing: 'content-box' }}
+      style={estiloTh(style, ancho, encoge, parte, textoDe(children) || String(props.title ?? ''))}
       {...props}
     >
       <ConAncho ancho={ancho}>{children}</ConAncho>

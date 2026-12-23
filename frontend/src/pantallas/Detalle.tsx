@@ -9,6 +9,7 @@ import { Copiar } from '../componentes/ui/Copiar'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
 
 function ipANumero(ip: string): number {
   const partes = ip.split('.')
@@ -23,25 +24,7 @@ function ipANumero(ip: string): number {
 }
 
 function formatearHoraCorta(iso: string | null, conFecha: boolean): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  if (conFecha) {
-    return d.toLocaleString('es-EC', {
-      day: '2-digit',
-      month: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: 'America/Guayaquil',
-    })
-  }
-  return d.toLocaleTimeString('es-EC', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
+  return conFecha ? formatearFechaHoraCorta(iso) : formatearHora(iso)
 }
 
 function formatearDuracion(s: number): string {

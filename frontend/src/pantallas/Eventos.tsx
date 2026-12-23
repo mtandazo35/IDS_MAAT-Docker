@@ -18,6 +18,7 @@ import { Modal } from '../componentes/ui/Modal'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { formatearFechaHora } from '../lib/fechas'
 
 const TIPOS_EVENTO = [
   { valor: 'alert', etiqueta: 'Alertas' },
@@ -60,18 +61,8 @@ const CAMPOS_URL: (keyof FiltrosEventos)[] = [
 ]
 
 function formatearFechaEc(iso: string | number): string {
-  const d = typeof iso === 'number' ? new Date(iso / 1000) : new Date(iso)
-  if (Number.isNaN(d.getTime())) return String(iso)
-  return d.toLocaleString('es-EC', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
+  // los números de los eventos vienen en microsegundos
+  return formatearFechaHora(iso, { unidad: 'us', segundos: true, vacio: String(iso) })
 }
 
 function ipPuerto(ip: unknown, port: unknown): string {

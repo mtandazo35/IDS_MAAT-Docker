@@ -30,6 +30,7 @@ import { Copiar } from '../ui/Copiar'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
+import { formatearFechaHora } from '../../lib/fechas'
 
 /** Sub-ruta `/app/ajustes/reglas`: actualización inmediata de reglas de Suricata. */
 export function AjusteReglas() {
@@ -136,14 +137,7 @@ export function AjusteReglas() {
 }
 
 function formatearEpoch(epochS: number | undefined): string {
-  if (!epochS) return ''
-  const d = new Date(epochS * 1000)
-  if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleString('es-EC', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    timeZone: 'America/Guayaquil',
-  })
+  return formatearFechaHora(epochS, { vacio: '' })
 }
 
 /** Sub-ruta `/app/ajustes/actualizar`: versión instalada, búsqueda en GitHub, solicitud y avance con sondeo. */

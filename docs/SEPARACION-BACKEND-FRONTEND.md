@@ -376,6 +376,9 @@ del IDS (`docs/separacion/aspecto-ids.md`). Los clientes ven un panel renovado c
   ordenar, ancho con tirador y doble clic, ocultar columnas, paginación 5/10/20/50/100/Todos, todo en
   `localStorage`, «Restablecer»), `Modal` (sm/md/lg/xl, Radix Dialog), `Confirmar`, `Aviso`, `AccionesFila`,
   `Punto`, `Chip`, `Kpi`, `Tarjeta`, `Boton`, `Copiar`. Sin banners: todo aviso en modal.
+- **Fechas:** todas las pantallas formatean con `src/lib/fechas.ts` (`es-EC`, hora de `America/Guayaquil`,
+  24 h, «23/12/2026 14:05»); nada de `toLocaleString` propio. Las capturas corren con `locale: 'es-EC'` y
+  `timezoneId: 'America/Guayaquil'` para que los `<input type=date|datetime-local>` salgan en español.
 - **Tema** claro/oscuro con tokens explícitos (sin `invert`), preferencia en `localStorage['ids-theme']`.
 - **Fuentes** empaquetadas (`@fontsource-variable/inter`, `@fontsource-variable/jetbrains-mono`). Iconos
   `lucide-react`. Nada desde CDN.

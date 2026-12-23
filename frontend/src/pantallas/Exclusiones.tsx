@@ -18,19 +18,13 @@ import { Copiar } from '../componentes/ui/Copiar'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { formatearFechaHoraCorta } from '../lib/fechas'
 
 function textoVigencia(r: ExclusionRegla): { texto: string; tono: 'muted' | 'warn' | 'bad' } {
   const h = r.hasta || 0
   if (!h) return { texto: 'permanente', tono: 'muted' }
   const ahora = Date.now() / 1000
-  const fecha = new Date(h * 1000).toLocaleString('es-EC', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
+  const fecha = formatearFechaHoraCorta(h)
   if (r.vencida || ahora > h) return { texto: `vencida ${fecha}`, tono: 'bad' }
   const rest = Math.floor(h - ahora)
   const q =

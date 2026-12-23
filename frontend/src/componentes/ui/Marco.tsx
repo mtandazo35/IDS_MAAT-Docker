@@ -93,8 +93,17 @@ export const SECCIONES_NAV: SeccionNav[] = [
   { ruta: '/documentacion', texto: 'Documentación', icono: BookOpen, sinSelectorPunto: true },
 ]
 
+// Textos que solo se ven con el menú desplegado. Plegado quedan `invisible` (ocultos de verdad, no solo
+// transparentes o recortados por la franja); `visibility` entra en la transición para que al plegar se
+// oculten al terminar el fundido y al desplegar se muestren desde el principio.
 const soloDesplegada =
-  'md:-translate-x-1 md:opacity-0 md:transition-[opacity,transform] md:duration-200 md:ease-out md:group-hover/barra:translate-x-0 md:group-hover/barra:opacity-100 md:group-hover/barra:delay-150 md:group-has-[:focus-visible]/barra:translate-x-0 md:group-has-[:focus-visible]/barra:opacity-100 motion-reduce:transition-none'
+  'md:invisible md:-translate-x-1 md:opacity-0 md:transition-[opacity,transform,visibility] md:duration-200 md:ease-out md:group-hover/barra:visible md:group-hover/barra:translate-x-0 md:group-hover/barra:opacity-100 md:group-hover/barra:delay-150 md:group-has-[:focus-visible]/barra:visible md:group-has-[:focus-visible]/barra:translate-x-0 md:group-has-[:focus-visible]/barra:opacity-100 motion-reduce:transition-none'
+
+// Logo: en la franja plegada, el favicon (cuadrado); con el menú desplegado y en el teléfono, el logo completo
+// (300×218, ancho), que en 28 px de franja quedaba diminuto.
+const soloFranja =
+  'hidden md:block md:group-hover/barra:hidden md:group-has-[:focus-visible]/barra:hidden'
+const sinFranja = 'md:hidden md:group-hover/barra:block md:group-has-[:focus-visible]/barra:block'
 
 function formatearCuentaAtras(segundos: number): string {
   const h = Math.floor(segundos / 3600)
@@ -296,9 +305,16 @@ export function Marco({ children }: PropsMarco) {
       >
         <div className="flex items-center gap-3 px-4 max-md:py-3 md:h-[56px] md:shrink-0 md:border-b md:border-white/10 md:px-[18px]">
           <img
+            src={`${import.meta.env.BASE_URL}favicon.png`}
+            alt="IDS MAAT"
+            data-logo="franja"
+            className={cn('size-7 shrink-0 object-contain', soloFranja)}
+          />
+          <img
             src={`${import.meta.env.BASE_URL}logo.png`}
             alt="IDS MAAT"
-            className="h-7 w-7 shrink-0 rounded object-contain"
+            data-logo="completo"
+            className={cn('h-9 w-auto max-w-none shrink-0 object-contain', sinFranja)}
           />
           <div className={cn('whitespace-nowrap leading-tight', soloDesplegada)}>
             <p className="text-sm font-bold tracking-tight text-white">IDS MAAT</p>
@@ -312,6 +328,8 @@ export function Marco({ children }: PropsMarco) {
               key={ruta}
               to={ruta}
               end={ruta === '/'}
+              aria-label={texto}
+              title={texto}
               className={({ isActive }) =>
                 cn(
                   'group relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-semibold transition-all duration-200 ease-out',

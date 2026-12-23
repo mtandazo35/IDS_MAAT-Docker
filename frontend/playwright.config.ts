@@ -9,6 +9,9 @@ export default defineConfig({
     baseURL: 'http://localhost:4173/app/',
     trace: 'off',
     reducedMotion: 'reduce',
+    // fechas y selectores de fecha como los ve un usuario en Ecuador (el Chromium del CI arranca en inglés)
+    locale: 'es-EC',
+    timezoneId: 'America/Guayaquil',
   },
   webServer: {
     command: 'npm run preview',

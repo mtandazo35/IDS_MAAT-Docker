@@ -16,6 +16,7 @@ import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { cn } from '../lib/utils'
+import { formatearFechaHora } from '../lib/fechas'
 
 const ORIGENES_REGISTRO: { valor: OrigenRegistro; etiqueta: string; descripcion: string }[] = [
   { valor: 'log', etiqueta: 'Todo junto', descripcion: 'Accesos y auditoría mezclados por fecha' },
@@ -52,26 +53,7 @@ const VARIANTE_CATEGORIA: Record<string, VarianteChip> = {
 }
 
 function formatearFechaEcuador(fila: FilaRegistro): string {
-  if (fila.fecha) {
-    const d = new Date(fila.fecha)
-    if (!Number.isNaN(d.getTime())) {
-      const fecha = d.toLocaleDateString('es-EC', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        timeZone: 'America/Guayaquil',
-      })
-      const hora = d.toLocaleTimeString('es-EC', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-        timeZone: 'America/Guayaquil',
-      })
-      return `${fecha} ${hora}`
-    }
-  }
-  return fila.ts || '—'
+  return formatearFechaHora(fila.fecha, { segundos: true, vacio: fila.ts || '—' })
 }
 
 function leerOrigenInicial(paramTipo: string | null): OrigenRegistro {

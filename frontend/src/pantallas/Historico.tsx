@@ -20,6 +20,7 @@ import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { cn } from '../lib/utils'
+import { formatearDiaMes } from '../lib/fechas'
 
 const PERIODOS: (7 | 30 | 90 | 365)[] = [7, 30, 90, 365]
 
@@ -30,7 +31,7 @@ function parsearPeriodo(valor: string | null): 7 | 30 | 90 | 365 {
 }
 
 function ddmm(fecha: string): string {
-  return fecha.length >= 10 ? `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}` : fecha
+  return formatearDiaMes(fecha)
 }
 
 function formatearHace(epochS?: number): string {

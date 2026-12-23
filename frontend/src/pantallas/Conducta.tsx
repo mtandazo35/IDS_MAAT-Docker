@@ -28,6 +28,7 @@ import { Modal } from '../componentes/ui/Modal'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { formatearFechaHoraCorta } from '../lib/fechas'
 
 const OPCIONES_POR_PAGINA = [10, 25, 50, 100]
 const DIAS_INFORME = [1, 3, 7, 30]
@@ -87,15 +88,7 @@ const CATEGORIAS_INFO: Record<
 }
 
 function formatearFechaHora(epochS: number): string {
-  if (!epochS) return '—'
-  return new Date(epochS * 1000).toLocaleString('es-EC', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
+  return formatearFechaHoraCorta(epochS)
 }
 
 function MiniBarras({

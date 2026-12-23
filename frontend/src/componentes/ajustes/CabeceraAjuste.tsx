@@ -3,6 +3,7 @@ import { ArrowLeft, ShieldAlert, type LucideIcon } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { EstadoVacio } from '../ui/Tabla'
 import { Tarjeta, TarjetaCuerpo } from '../ui/Tarjeta'
+import { formatearFechaHora } from '../../lib/fechas'
 
 export interface PropsCabeceraAjuste {
   titulo: string
@@ -136,12 +137,5 @@ export function inicialesUsuario(nombre: string, usuario: string): string {
 }
 
 export function formatearFechaAjuste(iso: string | null | undefined): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('es-EC', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    timeZone: 'America/Guayaquil',
-  })
+  return formatearFechaHora(iso, { vacio: iso ? iso : '—' })
 }

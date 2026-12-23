@@ -129,19 +129,60 @@ export async function ponerTema(page: Page, tema: 'light' | 'dark') {
   }, tema)
 }
 
-export async function plegarMenu(page: Page) {
-  // fuera del menú (también del desplegado, 240 px) y esperar a que se pliegue a la franja
-  await page.mouse.move(1000, 500)
-  await page.mouse.move(1010, 510)
-  await expect
-    .poll(async () => (await page.locator('aside').boundingBox())?.width ?? 999, { timeout: 10000 })
-    .toBeLessThanOrEqual(64)
+/** Espera a que terminen las transiciones y animaciones finitas (las infinitas, como un spinner, no cuentan). */
+export async function esperarAnimaciones(page: Page) {
+  await page.evaluate(async () => {
+    const fotograma = () => new Promise((r) => requestAnimationFrame(() => r(undefined)))
+    for (let vuelta = 0; vuelta < 20; vuelta++) {
+      // dos fotogramas: que el navegador recalcule estilos (p. ej. el fin de un :hover) y cree las transiciones
+      await fotograma()
+      await fotograma()
+      const vivas = document
+        .getAnimations()
+        .filter(
+          (a) =>
+            (a.playState === 'running' || a.playState === 'pending') &&
+            a.effect?.getComputedTiming().endTime !== Infinity,
+        )
+      if (vivas.length === 0) return
+      await Promise.all(vivas.map((a) => a.finished.catch(() => undefined)))
+    }
+  })
 }
 
+export async function plegarMenu(page: Page) {
+  // fuera del menú (también del desplegado, 240 px), sin foco dentro de él, y esperar a que se pliegue
+  await page.mouse.move(1000, 500)
+  await page.mouse.move(1010, 510)
+  await page.evaluate(() => {
+    const activo = document.activeElement
+    if (activo instanceof HTMLElement && activo.closest('aside')) activo.blur()
+  })
+  // si el ratón pasó por la franja al cargar, el despliegue pudo empezar (con retardo): esperar a que se deshaga
+  await esperarAnimaciones(page)
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(() => {
+          const barra = document.querySelector('aside')
+          if (!barra) return false
+          const plegada = barra.getBoundingClientRect().width <= 64
+          // los textos del menú plegado, ocultos de verdad (no a medio fundido ni recortados)
+          const textos = [...barra.querySelectorAll('nav a span')]
+          const ocultos = textos.every((t) => {
+            const cs = getComputedStyle(t)
+            return cs.visibility === 'hidden' || Number(cs.opacity) === 0
+          })
+          return plegada && ocultos
+        }),
+      { timeout: 10000 },
+    )
+    .toBe(true)
+}
 
 /** Captura sin el menú abierto y con las animaciones terminadas. */
 export async function capturar(page: Page, nombre: string, completa = true) {
   if ((page.viewportSize()?.width ?? 0) > 820) await plegarMenu(page)
-  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))))
+  await esperarAnimaciones(page)
   await page.screenshot({ path: `capturas/${nombre}.png`, fullPage: completa })
 }

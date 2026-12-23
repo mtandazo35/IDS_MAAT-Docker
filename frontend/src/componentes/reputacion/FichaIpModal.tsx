@@ -10,6 +10,7 @@ import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
 import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
+import { formatearFechaHora, formatearFechaHoraCorta } from '../../lib/fechas'
 
 export const AIDB_CATS: Record<number, string> = {
   1: 'DNS comprometido',
@@ -59,14 +60,7 @@ export function varianteScore(score: number): 'ok' | 'warn' | 'bad' {
 }
 
 export function formatearFechaEc(iso?: string): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('es-EC', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    timeZone: 'America/Guayaquil',
-  })
+  return formatearFechaHora(iso, { vacio: iso ? iso : '—' })
 }
 
 export function FichaIpContenido({
@@ -94,16 +88,7 @@ export function FichaIpContenido({
     .filter(Boolean)
     .join(' · ')
 
-  const cuando = datos.ts
-    ? new Date(datos.ts * 1000).toLocaleString('es-EC', {
-        day: '2-digit',
-        month: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-        timeZone: 'America/Guayaquil',
-      })
-    : '—'
+  const cuando = formatearFechaHoraCorta(datos.ts)
 
   return (
     <div className="space-y-3">

@@ -23,6 +23,7 @@ import { Kpi } from '../componentes/ui/Kpi'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { formatearFechaHoraCorta } from '../lib/fechas'
 
 function ipDe(clave: string): string {
   const idx = clave.indexOf('|')
@@ -39,15 +40,7 @@ function claveCpe(c: CandidatoCuarentena): string {
 }
 
 function formatearFechaHora(epochS?: number): string {
-  if (!epochS) return '—'
-  return new Date(epochS * 1000).toLocaleString('es-EC', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
+  return formatearFechaHoraCorta(epochS)
 }
 
 type EstadoConfirmacion =

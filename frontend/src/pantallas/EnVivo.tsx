@@ -20,6 +20,7 @@ import { Punto } from '../componentes/ui/Punto'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { formatearFechaHora, formatearHora } from '../lib/fechas'
 
 const VENTANAS_OPCIONES = [
   { min: 30, etiqueta: '30 min' },
@@ -36,26 +37,6 @@ function colorIntensidad(f: number): string {
   if (t < 0.65) return '#eda100'
   if (t < 0.85) return '#eb6834'
   return '#e34948'
-}
-
-function formatearHora(epochS: number): string {
-  const d = new Date(epochS * 1000)
-  return d.toLocaleTimeString('es-EC', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'America/Guayaquil',
-  })
-}
-
-function formatearFechaHora(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  return d.toLocaleString('es-EC', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    timeZone: 'America/Guayaquil',
-  })
 }
 
 function etiquetaVentana(min: number): string {
@@ -77,6 +58,21 @@ function LineaTiempoSvg({
 }) {
   const [tip, setTip] = React.useState<{ texto: string; x: number; y: number } | null>(null)
   const wrapRef = React.useRef<HTMLDivElement>(null)
+  const W = 1120
+  // ancho real en pantalla: decide cuántas horas caben en el eje (texto HTML de 11 px, no escalado con el SVG)
+  const [anchoPx, setAnchoPx] = React.useState(W)
+  React.useEffect(() => {
+    const el = wrapRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const medir = () => {
+      const w = el.getBoundingClientRect().width
+      if (w > 0) setAnchoPx(w)
+    }
+    medir()
+    const ro = new ResizeObserver(medir)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const bucket = intervaloS > 0 ? intervaloS : 1800
   const nBarras = Math.max(1, Math.floor((ventanaMin * 60) / bucket))
@@ -95,13 +91,19 @@ function LineaTiempoSvg({
 
   const maxReal = Math.max(0, ...valores)
   const mx = maxReal || 1
-  const W = 1120
-  const H = 190
+  const H = 164
   const pad = 30
+  const padAbajo = 4
   const bw = (W - 2 * pad) / nBarras
-  const tickCada = Math.max(1, Math.floor(nBarras / 8))
+  const escala = anchoPx / W
+  // una hora del eje ocupa ~40 px a 11 px: como mucho una marca cada 64 px, y nunca más de 8
+  const maxMarcas = Math.max(2, Math.min(8, Math.floor(anchoPx / 64)))
+  const tickCada = Math.max(1, Math.ceil(nBarras / maxMarcas))
   const primeraAnclada = (nBarras - 1) % tickCada
-  const tapaBorde = primeraAnclada > 0 && primeraAnclada * bw < 48
+  const tapaBorde = primeraAnclada > 0 && primeraAnclada * bw * escala < 48
+  const marcas = valores
+    .map((_, i) => i)
+    .filter((i) => i === 0 || ((nBarras - 1 - i) % tickCada === 0 && !(tapaBorde && i === primeraAnclada)))
 
   const idxPico = valores.indexOf(maxReal)
   const horaPico = maxReal > 0 ? formatearHora((inicioBucket + idxPico) * bucket) : '—'
@@ -128,22 +130,21 @@ function LineaTiempoSvg({
             aria-label="Alertas por intervalo de tiempo"
             onMouseLeave={() => setTip(null)}
           >
-            <line x1={pad} y1={H - pad} x2={W - pad} y2={H - pad} stroke="var(--ids-line)" />
+            <line x1={pad} y1={H - padAbajo} x2={W - pad} y2={H - padAbajo} stroke="var(--ids-line)" />
             {valores.map((v, i) => {
               const x = pad + i * bw
-              const bh = ((H - 2 * pad) * v) / mx
+              const bh = ((H - pad - padAbajo) * v) / mx
               const barH = v > 0 ? Math.max(2, bh) : 0
               const t0 = formatearHora((inicioBucket + i) * bucket)
               const t1 = formatearHora((inicioBucket + i + 1) * bucket)
               const texto = `${t0}–${t1} · ${v.toLocaleString('es-EC')} alertas`
-              const anclada = (nBarras - 1 - i) % tickCada === 0 && !(tapaBorde && i === primeraAnclada)
 
               return (
                 <g key={i}>
                   <rect
                     className="tl-bar cursor-pointer transition-[filter] hover:brightness-110"
                     x={x}
-                    y={H - pad - barH}
+                    y={H - padAbajo - barH}
                     width={Math.max(1.5, bw - 1.5)}
                     height={barH}
                     rx={1.5}
@@ -157,20 +158,26 @@ function LineaTiempoSvg({
                   >
                     <title>{texto}</title>
                   </rect>
-                  {(i === 0 || anclada) && (
-                    <text
-                      x={x + bw / 2}
-                      y={H - pad + 15}
-                      textAnchor="middle"
-                      className="fill-ink-2 text-[11px]"
-                    >
-                      {t0}
-                    </text>
-                  )}
                 </g>
               )
             })}
           </svg>
+          <div className="relative mt-1 h-4 text-[11px] leading-4 text-ink-2" aria-hidden="true" data-eje-horas>
+            {marcas.map((i) => {
+              const centro = ((pad + i * bw + bw / 2) / W) * anchoPx
+              const ajuste =
+                centro < 20 ? '' : centro > anchoPx - 20 ? '-translate-x-full' : '-translate-x-1/2'
+              return (
+                <span
+                  key={i}
+                  style={{ left: centro < 20 ? 0 : centro }}
+                  className={`absolute top-0 whitespace-nowrap tabular-nums ${ajuste}`}
+                >
+                  {formatearHora((inicioBucket + i) * bucket)}
+                </span>
+              )
+            })}
+          </div>
         </div>
         <p className="mt-2 text-xs text-ink-2">
           1 barra cada {Math.round(bucket / 60)} min · pasa el ratón por una barra para ver el detalle · pico:{' '}
