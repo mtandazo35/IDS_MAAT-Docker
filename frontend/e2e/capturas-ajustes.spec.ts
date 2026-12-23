@@ -154,7 +154,7 @@ test('capturas de Documentación en escritorio, móvil y guía completa', async 
   await preparar(page)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/app/documentacion')
-  await expect(page.getByRole('heading', { level: 2, name: 'Las pestañas del menú' })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 2, name: 'Cómo moverse por el panel' })).toBeVisible()
   await capturar(page, 'ajustes-documentacion-escritorio-claro', false)
 
   await page.goto('/app/documentacion?p=reglas')
