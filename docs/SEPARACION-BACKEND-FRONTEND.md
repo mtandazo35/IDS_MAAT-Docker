@@ -352,6 +352,56 @@ está, su pantalla pasa a la fase 3 (la API de la siguiente se construye mientra
 
 Inventario de rutas, parámetros, permisos y líneas (2026-12-23) en `docs/separacion/inventario-rutas.md`.
 
+## 11. Contrato de la fase 3 (pantallas en `frontend/`)
+
+**Aspecto (decisión del dueño, 2026-12-23):** el estilo aprobado de menú lateral, tablas y modales
+(`docs/separacion/ref-radiuscontrol/`, se porta, no se importa) con los colores, el logo, la tipografía y el login
+del IDS (`docs/separacion/aspecto-ids.md`). Los clientes ven un panel renovado con las mismas funciones.
+
+### 11.1 Base común (bloque 1, antes de cualquier pantalla)
+
+- **Rutas** (React Router 7, `base` `/app/`): `/app/login`, `/app/` (En vivo), `/app/top`, `/app/detalle`,
+  `/app/eventos`, `/app/puntos`, `/app/puntos/:pid`, `/app/cuarentena`, `/app/reputacion`, `/app/historico`,
+  `/app/conducta`, `/app/exclusiones`, `/app/registro`, `/app/ajustes/*`, `/app/documentacion`. Nginx ya sirve
+  `/app/*` con vuelta a `index.html`.
+- **Sesión:** al arrancar, `GET /api/v1/sesion`; un 401 en cualquier consulta lleva a `/app/login?volver=…`.
+  Login con `POST /api/v1/sesion`, salida con `DELETE`. Cuenta atrás de la sesión en el menú de usuario.
+- **Punto activo:** en la URL (`?nodo=`), con el último elegido en `localStorage` (`ids-nodo`); se pasa a cada
+  consulta. Selector como el de hoy (sección «Barra» de `aspecto-ids.md`).
+- **Permisos:** el menú y los botones se muestran según `permisos` de la sesión (el servidor sigue mandando).
+- **Datos:** TanStack Query; un archivo por grupo en `src/api/` con los tipos de las respuestas de `api_*.py` y
+  sus hooks. Los errores de la API (`{codigo, mensaje}`) se muestran en modal; caída de la API → el modal de F1.
+- **Componentes** (`src/componentes/ui/`): `Marco` (menú lateral: franja ~64 px, se despliega a 240 px encima del
+  contenido con velo y desenfoque; en el teléfono, fila de secciones arriba), `Tabla` (mover con ⋮⋮ y Alt+flechas,
+  ordenar, ancho con tirador y doble clic, ocultar columnas, paginación 5/10/20/50/100/Todos, todo en
+  `localStorage`, «Restablecer»), `Modal` (sm/md/lg/xl, Radix Dialog), `Confirmar`, `Aviso`, `AccionesFila`,
+  `Punto`, `Chip`, `Kpi`, `Tarjeta`, `Boton`, `Copiar`. Sin banners: todo aviso en modal.
+- **Tema** claro/oscuro con tokens explícitos (sin `invert`), preferencia en `localStorage['ids-theme']`.
+- **Fuentes** empaquetadas (`@fontsource-variable/inter`, `@fontsource-variable/jetbrains-mono`). Iconos
+  `lucide-react`. Nada desde CDN.
+- **Logo, favicon y mapa** en `frontend/public/` (copiados de la imagen del panel; no se piden al backend).
+- **Pruebas:** Vitest + Testing Library por componente y pantalla (fetch simulado). **Capturas:** Playwright con
+  la API simulada por `page.route()` y datos de `frontend/e2e/datos/` (inventados, 192.0.2.x), escritorio
+  1440×900 y teléfono 390×844, claro y oscuro, a `frontend/capturas/`. El CI las publica como artefacto y el
+  coordinador las revisa antes de dar una pantalla por buena.
+- Versiones exactas en `package.json`; `package-lock.json` lo genera el CI la primera vez.
+
+### 11.2 Pantallas
+
+Cada pantalla: mismas funciones que la vieja (lista de igualdad en el informe del constructor), mismos permisos,
+textos en español, avisos en modal, capturas en el CI. Orden y bloques:
+
+| Bloque | Pantallas |
+|---|---|
+| 1 | base común + login + barra/selector + En vivo |
+| 2 | Top, Detalle, Eventos, Histórico, Conducta |
+| 3 | Puntos (lista, alta, ficha y acciones) |
+| 4 | Cuarentena, Reputación (con redes públicas), Exclusiones |
+| 5 | Registro, Ajustes (todas las tarjetas), Documentación |
+
+Mientras dure la fase 3 el panel viejo sigue en `/` y el nuevo en `/app/`; el cambio de `/` al nuevo es la
+fase 4 (sección 10, reglas 5 y 6).
+
 ## 10. Migración de los clientes instalados (decisión del dueño, 2026-12-23)
 
 El plan es **llegar a lo nuevo conservando lo que cada cliente ya tiene**. Reglas para todas las fases:
