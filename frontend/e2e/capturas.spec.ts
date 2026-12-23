@@ -89,12 +89,12 @@ test('capturas de En vivo en escritorio y teléfono (claro y oscuro)', async ({ 
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/app/')
-    await expect(page.getByText('342')).toBeVisible()
+    await expect(page.getByText('342').first()).toBeVisible()
     await page.screenshot({ path: `capturas/envivo-escritorio-${sufijo}.png`, fullPage: true })
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/app/')
-    await expect(page.getByText('342')).toBeVisible()
+    await expect(page.getByText('342').first()).toBeVisible()
     await page.screenshot({ path: `capturas/envivo-movil-${sufijo}.png`, fullPage: true })
   }
 })
@@ -104,7 +104,7 @@ test('capturas de menú desplegado, modal de confirmación y tabla con columnas'
   await ponerTema(page, 'light')
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/app/')
-  await expect(page.getByText('342')).toBeVisible()
+  await expect(page.getByText('342').first()).toBeVisible()
 
   await page.locator('aside').hover()
   await page.waitForTimeout(400)
