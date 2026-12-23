@@ -210,6 +210,21 @@ def exclusiones_exportar(pet):
     return Binario(200, datos, "application/json; charset=utf-8", "exclusiones.json")
 
 
+def exclusiones_nunca(pet):
+    """«Nunca bloquear» (allowlist de IP/CIDR, una por línea, `pid|ip` para un solo punto): el texto tal cual."""
+    if pet.metodo == "GET":
+        return 200, {"ok": True, "texto": pet.d.cargar_nunca()}
+    texto = pet.cuerpo.get("texto")
+    if not isinstance(texto, str):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Falta el texto de «Nunca bloquear».", {"texto": "Debe ser texto."})
+
+    def respuesta(mensaje, ok, _edit):
+        # con líneas descartadas lo guardado vale igual: se avisa sin tratarlo como error
+        return 200, {"ok": True, "mensaje": mensaje, "advertencia": not ok, "texto": pet.d.cargar_nunca()}
+
+    return pet.h._post_exclusiones({"accion": ["nunca"], "nunca": [texto]}, respuesta=respuesta)
+
+
 def exclusiones_accion(pet):
     q = {}
     for clave, valor in pet.cuerpo.items():
@@ -258,6 +273,9 @@ RUTAS = [
     Ruta("POST", "/api/v1/atacantes/enviar", "puntos.atacantes", atacantes_enviar),
     Ruta("GET", "/api/v1/exclusiones", "ajustes.exclusiones", exclusiones),
     Ruta("GET", "/api/v1/exclusiones/exportar", "ajustes.exclusiones", exclusiones_exportar),
+    # antes que /api/v1/exclusiones/{id}: el primer patrón que casa con el método gana
+    Ruta("GET", "/api/v1/exclusiones/nunca", "ajustes.exclusiones", exclusiones_nunca),
+    Ruta("PUT", "/api/v1/exclusiones/nunca", "ajustes.exclusiones", exclusiones_nunca),
     Ruta("POST", "/api/v1/exclusiones/importar", "ajustes.exclusiones", exclusiones_accion),
     Ruta("POST", "/api/v1/exclusiones", "ajustes.exclusiones", exclusiones_accion),
     Ruta("PUT", "/api/v1/exclusiones/{id}", "ajustes.exclusiones", exclusiones_accion),

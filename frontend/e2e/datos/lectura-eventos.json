@@ -1,0 +1,59 @@
+{
+  "ok": true,
+  "filas": [
+    {
+      "pid": "p001",
+      "fecha": "2026-12-23T14:30:00-05:00",
+      "fecha_us": 1766518200000000,
+      "ref": "p=p001&f=eve.json&o=0&h=abc&s=def",
+      "evento": {
+        "event_type": "alert",
+        "src_ip": "192.0.2.15",
+        "src_port": 51422,
+        "dest_ip": "198.51.100.10",
+        "dest_port": 23,
+        "proto": "TCP",
+        "alert": {
+          "signature": "ET SCAN Telnet",
+          "signature_id": 2001219,
+          "severity": 1,
+          "category": "Attempted Information Leak"
+        }
+      }
+    },
+    {
+      "pid": "p002",
+      "fecha": "2026-12-23T14:25:00-05:00",
+      "fecha_us": 1766517900000000,
+      "ref": "p=p002&f=eve.json&o=512&h=ghi&s=jkl",
+      "evento": {
+        "event_type": "alert",
+        "src_ip": "192.0.2.25",
+        "src_port": 44120,
+        "dest_ip": "203.0.113.20",
+        "dest_port": 443,
+        "proto": "TCP",
+        "alert": {
+          "signature": "ET MALWARE CnC",
+          "signature_id": 2029001,
+          "severity": 2,
+          "category": "Malware Command and Control"
+        }
+      }
+    }
+  ],
+  "siguiente": "1766517900000000-p002-ghi",
+  "parcial": false,
+  "motivo": null,
+  "hasta_us": null,
+  "fichero_corte": null,
+  "bytes": 1572864,
+  "incompletas": 0,
+  "sin_fecha": 0,
+  "rechazados": [],
+  "omitidos": [],
+  "ficheros": 2,
+  "desde_us": 1766514600000000,
+  "techo_us": 1766518200000000,
+  "sin_garantia": false
+}

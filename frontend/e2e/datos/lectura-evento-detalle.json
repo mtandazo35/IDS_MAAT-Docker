@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "pid": "p001",
+  "fichero": "eve.json",
+  "offset": 0,
+  "evento": {
+    "timestamp": "2026-12-23T14:30:00.000000-0500",
+    "event_type": "alert",
+    "src_ip": "192.0.2.15",
+    "src_port": 51422,
+    "dest_ip": "198.51.100.10",
+    "dest_port": 23,
+    "proto": "TCP",
+    "alert": {
+      "signature": "ET SCAN Telnet",
+      "signature_id": 2001219,
+      "severity": 1,
+      "category": "Attempted Information Leak"
+    }
+  }
+}

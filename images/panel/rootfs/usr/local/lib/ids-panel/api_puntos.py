@@ -257,7 +257,31 @@ def prefijos(pet):
     return _encolar(pet, "punto.ajustar", {"pid": pid, "redes_abonados": redes})
 
 
+def comandos(pet):
+    """Lo que la ficha vieja enseña en «VPN»: los comandos para el MikroTik con la clave puesta (la clave
+    siempre a la vista, como en la ficha; en disco sigue cifrada) o, si es directo, los datos del espejo."""
+    pid = _punto(pet)
+    p = puntos_web.nodos.punto(pid) or {}
+    # como la ficha: los datos del espejo de un directo los ve quien ve la ficha; los comandos y la
+    # clave de la VPN, solo con «Ver los comandos y la clave de la VPN»
+    if not puntos_web.es_directo(p) and not puntos_web._puede(pet.h, "puntos.vpn_ver"):
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para ver los comandos ni la clave de la VPN.")
+    r, cmds, cmds_txt, puesta = puntos_web.datos_comandos(pet.d, pid)
+    if not cmds:
+        raise ErrorApi(503, "NO_DISPONIBLE", "No se pudieron obtener los comandos: %s"
+                       % puntos_web._orq.traducir(r.get("codigo"), r.get("mensaje")))
+    directo = puntos_web.es_directo(p)
+    usuario = None
+    if puesta:
+        m = puntos_web.re.search(r"(?:^|\s)user=(\S+)", cmds_txt or "")
+        usuario = m.group(1) if m else None
+    return 200, {"ok": True, "directo": directo, "comandos": cmds if directo else cmds_txt,
+                 "clave_puesta": bool(puesta), "usuario": usuario, "clave": puesta or None,
+                 "ros_version": p.get("ros_version")}
+
+
 RUTAS = [
+    Ruta("GET", "/api/v1/puntos/{pid}/comandos", "puntos.ver", comandos),
     Ruta("GET", "/api/v1/puntos", "puntos.ver", lista),
     Ruta("POST", "/api/v1/puntos", "puntos.crear", crear),
     Ruta("GET", "/api/v1/puntos/{pid}", "puntos.ver", ficha),

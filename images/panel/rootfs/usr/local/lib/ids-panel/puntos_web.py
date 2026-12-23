@@ -2706,6 +2706,22 @@ def datos_ficha(h, pid):
             "espejo": espejo_pps(pid), "vpn": situacion_vpn(p), "directo": es_directo(p)}
 
 
+def datos_comandos(d, pid):
+    """(respuesta del orquestador, comandos tal cual, comandos con la clave puesta, clave puesta o None)
+    de la VPN del punto: lo que la ficha enseña en «VPN» y la API da en /api/v1/puntos/<pid>/comandos.
+    Desde 2026-10-16 el orquestador guarda la clave cifrada y da los comandos ya con ella (y la
+    clave aparte). Si no la tiene (orquestador viejo, sin clave maestra), la pone el panel con la
+    suya: la huella de la clave vigente decide (un orquestador viejo no la da y solo se mira el
+    usuario; si no es la de la clave guardada, regenerada por la CLI, no se pone)."""
+    r = cliente().pedir("punto.comandos", {"pid": pid}, quien="panel:%s" % _usuario(d), ip=_ip(d))
+    cmds = (r.get("datos") or {}).get("comandos") if r.get("codigo") == "OK" else None
+    dd = r.get("datos") or {}
+    if cmds and isinstance(dd.get("clave"), str) and dd["clave"] and PLACEHOLDER_VPN not in cmds:
+        return r, cmds, cmds, dd["clave"]
+    cmds_txt, puesta = con_clave_vpn(cmds, pid, dd.get("clave_id"))
+    return r, cmds, cmds_txt, puesta
+
+
 def ficha(h, pid, mensaje="", codigo=200, ok=False, extra_espejo=""):
     d = _dash(h)
     # la ficha la ve quien tiene «Ver la lista y la ficha» (de sus puntos: get/post ya lo comprobaron);
@@ -2775,17 +2791,7 @@ def ficha(h, pid, mensaje="", codigo=200, ok=False, extra_espejo=""):
         ))
     # VPN: el orquestador da los comandos con <CLAVE-VPN>; el panel pone la clave que guarda cifrada
     # (la del alta o la ultima regenerada). Sin ella, se dice y se ofrece regenerarla.
-    r = cliente().pedir("punto.comandos", {"pid": pid}, quien="panel:%s" % _usuario(d), ip=_ip(d))
-    cmds = (r.get("datos") or {}).get("comandos") if r.get("codigo") == "OK" else None
-    # Desde 2026-10-16 el orquestador guarda la clave cifrada y da los comandos ya con ella (y la
-    # clave aparte). Si no la tiene (orquestador viejo, sin clave maestra), la pone el panel con la
-    # suya: la huella de la clave vigente decide (un orquestador viejo no la da y solo se mira el
-    # usuario; si no es la de la clave guardada, regenerada por la CLI, no se pone)
-    dd = r.get("datos") or {}
-    if cmds and isinstance(dd.get("clave"), str) and dd["clave"] and PLACEHOLDER_VPN not in cmds:
-        cmds_txt, puesta = cmds, dd["clave"]
-    else:
-        cmds_txt, puesta = con_clave_vpn(cmds, pid, dd.get("clave_id"))
+    r, cmds, cmds_txt, puesta = datos_comandos(d, pid)
     if directo:
         # sin VPN no hay nada que pegar para conectar: los datos del espejo y de la API
         vpn_html = (("<p class=hint>Este punto no lleva VPN: el MikroTik manda el espejo por la red local y el "
