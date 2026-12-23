@@ -328,7 +328,7 @@ export function ModalOperacion({
       tamano="lg"
       pie={
         <Boton variante="contorno" onClick={onCerrar}>
-          {terminada ? 'Cerrar' : 'Seguir en segundo plano'}
+          {terminada ? 'Entendido' : 'Seguir en segundo plano'}
         </Boton>
       }
     >

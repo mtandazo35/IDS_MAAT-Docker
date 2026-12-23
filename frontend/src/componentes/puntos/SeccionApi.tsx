@@ -443,7 +443,7 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
         tamano="lg"
         pie={
           <Boton variante="primario" onClick={() => setModalPrueba(null)}>
-            Cerrar
+            Entendido
           </Boton>
         }
       >

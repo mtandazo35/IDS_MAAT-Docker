@@ -211,7 +211,7 @@ describe('PuntoFicha', () => {
       expect(screen.getByText('Conexión verificada correctamente')).toBeInTheDocument()
     })
     expect(screen.getByText(/MK-Norte/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
 
     // Enviar atacantes ahora
     fireEvent.click(screen.getByRole('button', { name: 'Enviar ahora' }))

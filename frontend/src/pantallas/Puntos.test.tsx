@@ -147,7 +147,7 @@ describe('Puntos (lista)', () => {
       expect(screen.getByText('Punto creado correctamente.')).toBeInTheDocument()
     })
     expect(screen.getByRole('button', { name: 'Ver comandos en la ficha' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
 
     // Baja de punto (requiere escribir el nombre exacto)
     fireEvent.click(screen.getByRole('button', { name: 'Eliminar: norte' }))

@@ -1,10 +1,9 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Loader2, RefreshCw } from 'lucide-react'
+import { Check, Copy, Loader2, RefreshCw } from 'lucide-react'
 import { ErrorApi } from '../../api/cliente'
 import { obtenerLogsPunto } from '../../api/puntos'
 import { Boton } from '../ui/Boton'
-import { Copiar } from '../ui/Copiar'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 
 export interface PropsSeccionLogs {
@@ -15,6 +14,7 @@ export interface PropsSeccionLogs {
 /** Sección de logs en vivo del punto (VPN / receptor y Suricata). */
 export function SeccionLogs({ pid, directo }: PropsSeccionLogs) {
   const [parte, setParte] = React.useState<'vpn' | 'suricata'>('vpn')
+  const [copiado, setCopiado] = React.useState(false)
 
   const consulta = useQuery({
     queryKey: ['punto-logs', pid, parte],
@@ -22,6 +22,17 @@ export function SeccionLogs({ pid, directo }: PropsSeccionLogs) {
   })
 
   const textoLogs = consulta.data?.lineas ? consulta.data.lineas.join('\n') : ''
+
+  const alCopiar = async () => {
+    if (!textoLogs) return
+    try {
+      await navigator.clipboard.writeText(textoLogs)
+      setCopiado(true)
+      window.setTimeout(() => setCopiado(false), 1500)
+    } catch {
+      // Sin acceso al portapapeles; el bloque sigue siendo seleccionable.
+    }
+  }
 
   return (
     <Tarjeta id="logs">
@@ -83,7 +94,14 @@ export function SeccionLogs({ pid, directo }: PropsSeccionLogs) {
           <>
             <div className="flex items-center justify-between text-xs text-ink-2">
               <span>Últimas {consulta.data.lineas.length} líneas ({parte})</span>
-              <Copiar texto={textoLogs} className="text-xs text-brand-ink" />
+              <Boton tamano="sm" variante="contorno" onClick={() => void alCopiar()}>
+                {copiado ? (
+                  <Check className="size-3.5 text-ok" aria-hidden="true" />
+                ) : (
+                  <Copy className="size-3.5" aria-hidden="true" />
+                )}
+                {copiado ? 'Copiado' : 'Copiar logs'}
+              </Boton>
             </div>
             <pre className="max-h-[420px] overflow-auto rounded-[10px] bg-[#0f1720] p-3 font-mono text-xs leading-relaxed text-[#e6edf3]">
               {textoLogs}
