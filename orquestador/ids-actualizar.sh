@@ -206,6 +206,13 @@ print((json.load(open(sys.argv[1], encoding="utf-8")).get("imagenes") or {}).get
 PY
 }
 
+web_instalado() {
+  python3 - "$ETC/imagenes.json" <<'PY' 2>/dev/null || true
+import json, sys
+print((json.load(open(sys.argv[1], encoding="utf-8")).get("imagenes") or {}).get("web", ""))
+PY
+}
+
 respaldar() {
   local f="$BACKUPS/ids-maat-actualizar-${TS}.tar.gz" rutas=() r
   install -d -m 0700 "$BACKUPS" || return 1
@@ -245,15 +252,16 @@ instalar_fichero() {   # $1 = origen, $2 = destino, $3 = modo; con rename: el sc
 }
 
 poner_imagenes() {
-  python3 - "$ETC/imagenes.json" "$SHA7" "$COMMIT" "$IMG" "$IMG_DNS" <<'PY'
+  python3 - "$ETC/imagenes.json" "$SHA7" "$COMMIT" "$IMG" "$IMG_DNS" "$IMG_WEB" <<'PY'
 import json, os, sys
-p, sha7, commit, panel, dns = sys.argv[1:6]
+p, sha7, commit, panel, dns, web = sys.argv[1:7]
 d = json.load(open(p, encoding="utf-8"))
 d["dev"] = True                  # imagen del panel construida aquí, sin firma
 d["version"] = "main-" + sha7
 d["commit"] = commit
 d.setdefault("imagenes", {})["panel"] = panel
 d["imagenes"]["dns"] = dns
+d["imagenes"]["web"] = web
 t = p + ".tmp"
 with open(t, "w", encoding="utf-8") as f:
     json.dump(d, f, indent=1)
@@ -293,7 +301,8 @@ reiniciar_orq() {
 }
 
 aplicar_panel() {
-  "$IDS_ORQ" panel aplicar >>"$LOG" 2>&1
+  "$IDS_ORQ" panel aplicar >>"$LOG" 2>&1 || return 1
+  [ -z "$(web_instalado)" ] || "$IDS_ORQ" web aplicar >>"$LOG" 2>&1
 }
 
 restaurar_anterior() {
@@ -333,8 +342,12 @@ host_pendiente() {
 
 podar_imagenes() {   # quedan la imagen nueva y la anterior (para volver atrás a mano)
   local img parte nueva anterior
-  for parte in panel dns; do
-    if [ "$parte" = panel ]; then nueva="$IMG"; anterior="$IMG_ANTES"; else nueva="$IMG_DNS"; anterior="$DNS_ANTES"; fi
+  for parte in panel dns web; do
+    case "$parte" in
+      panel) nueva="$IMG"; anterior="$IMG_ANTES" ;;
+      dns) nueva="$IMG_DNS"; anterior="$DNS_ANTES" ;;
+      web) nueva="$IMG_WEB"; anterior="$WEB_ANTES" ;;
+    esac
     docker image ls "ids-maat-$parte" --format '{{.Repository}}:{{.Tag}}' 2>/dev/null | grep ':main-' \
     | while read -r img; do
         [ "$img" = "$nueva" ] || [ "$img" = "$anterior" ] && continue
@@ -362,6 +375,7 @@ flock -n 9 || { echo "ya hay una actualización en curso" >&2; exit 1; }
 DESDE=$(lo_instalado)
 IMG_ANTES=$(panel_instalado)
 DNS_ANTES=$(dns_instalado)
+WEB_ANTES=$(web_instalado)
 log "actualización $ID pedida por $QUIEN: ${DESDE:-?} -> $COMMIT"
 escribir_avance en_curso "Empezando…"
 
@@ -394,12 +408,13 @@ COMMIT="$COMPLETO"
 SHA7="${COMMIT:0:7}"
 IMG="ids-maat-panel:main-$SHA7"
 IMG_DNS="ids-maat-dns:main-$SHA7"
+IMG_WEB="ids-maat-web:main-$SHA7"
 log "commit $SHA7: $(git -C "$SRC" log -1 --format=%s | cut -c1-100)"
 hecho
 
 # 2. validar --------------------------------------------------------------------------------
 empezar 1
-for f in orquestador/ids_orq.py orquestador/ids-actualizar.sh images/build.sh images/panel/Dockerfile images/dns/Dockerfile \
+for f in orquestador/ids_orq.py orquestador/ids-actualizar.sh images/build.sh images/panel/Dockerfile images/dns/Dockerfile images/web/Dockerfile \
          host/logrotate/ids-maat.conf host/systemd/ids-orq.service host/systemd/ids-actualizar.service; do
   [ -f "$SRC/$f" ] || abortar "al commit le falta $f"
 done
@@ -416,6 +431,9 @@ VERSION="main-$SHA7" bash "$SRC/images/build.sh" panel "main-$SHA7" >>"$LOG" 2>&
 log "construyendo $IMG_DNS (unos minutos)"
 VERSION="main-$SHA7" bash "$SRC/images/build.sh" dns "main-$SHA7" >>"$LOG" 2>&1 \
   || abortar "falló la construcción de la imagen DNS (detalle en $LOG)"
+log "construyendo $IMG_WEB (unos minutos)"
+VERSION="main-$SHA7" bash "$SRC/images/build.sh" web "main-$SHA7" >>"$LOG" 2>&1 \
+  || abortar "falló la construcción de la imagen web (detalle en $LOG)"
 hecho
 
 # 4. respaldo -------------------------------------------------------------------------------

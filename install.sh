@@ -19,7 +19,7 @@
 #
 # Laboratorio (canario antes de la primera release; NO verifica firmas):
 #   bash install.sh --desde-repo /root/IDS_MAAT-Docker \
-#        --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>,dns=<ref> [--nombre …] [--gestion …] [--panel …]
+#        --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>,dns=<ref>,web=<ref> [--nombre …] [--gestion …] [--panel …]
 #
 # Opciones (todas opcionales; en una reinstalación, la que falta conserva lo que ya había):
 #   --version          release vX.Y.Z; por defecto la de este instalador. Con --version se queda en
@@ -72,7 +72,7 @@ GESTION_ABIERTA=0 PROXY_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
 VERSION="" NOMBRE="" GESTION="" PROXY="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
 DESDE_REPO="" IMAGENES="" SOLO_VALIDAR=0 CONFIRMAR=0 SIN_REVERSION=0 FORZAR_ACCESO=0
 SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA=""
-HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" DEV=false TS="" T0_REVERSION="" ZONA=""
+HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" IMG_WEB="" DEV=false TS="" T0_REVERSION="" ZONA=""
 USUARIO_PANEL=admin PANEL_ESTADO="" CLAVE_PANEL="" LOG_INSTALL=""
 PANEL_IP=10.210.255.2      # IP fija del panel en la red ids-core (túnel SSH de emergencia)
 
@@ -328,7 +328,8 @@ validar_args() {
         suricata=*) IMG_SUR="${c#suricata=}" ;;
         panel=*) IMG_PANEL="${c#panel=}" ;;
         dns=*) IMG_DNS="${c#dns=}"; [ -n "$IMG_DNS" ] || fallar "--imagenes: referencia dns vacía" ;;
-        *) fallar "--imagenes: '$c' no es vpn=<ref>, suricata=<ref>, panel=<ref> ni dns=<ref>" ;;
+        web=*) IMG_WEB="${c#web=}"; [ -n "$IMG_WEB" ] || fallar "--imagenes: referencia web vacía" ;;
+        *) fallar "--imagenes: '$c' no es vpn, suricata, panel, dns ni web" ;;
       esac
     done
     [ -n "$IMG_PANEL" ] || fallar "--imagenes: falta panel=<ref> (el instalador levanta el panel y crea su admin)"
@@ -336,6 +337,7 @@ validar_args() {
       [[ "$c" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]] || fallar "--imagenes: referencia inválida '$c'"
     done
     [ -z "$IMG_DNS" ] || [[ "$IMG_DNS" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]] || fallar "--imagenes: referencia inválida '$IMG_DNS'"
+    [ -z "$IMG_WEB" ] || [[ "$IMG_WEB" =~ ^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}$ ]] || fallar "--imagenes: referencia inválida '$IMG_WEB'"
     if [ -z "$VERSION" ]; then
       VERSION="v$(sed -n 's/^ORQ_VERSION = "\(.*\)"$/\1/p' "$DESDE_REPO/orquestador/ids_orq.py")"
     fi
@@ -833,19 +835,23 @@ for parte in ("vpn", "suricata", "panel"):
 if "dns" in d["imagenes"]:
     ref = d["imagenes"]["dns"]
     assert re.fullmatch(r"ghcr\.io/mtandazo35/ids-maat-dns@sha256:[0-9a-f]{64}", ref), ref
+if "web" in d["imagenes"]:
+    ref = d["imagenes"]["web"]
+    assert re.fullmatch(r"ghcr\.io/mtandazo35/ids-maat-web@sha256:[0-9a-f]{64}", ref), ref
 t = d["host_tar"]
 assert re.fullmatch(r"ids-maat-host-[0-9.]+\.tar\.gz", t["nombre"]) and re.fullmatch(r"[0-9a-f]{64}", t["sha256"])
-print(d["version"], d["imagenes"]["vpn"], d["imagenes"]["suricata"], d["imagenes"]["panel"], d["imagenes"].get("dns", "-"), t["nombre"],
+print(d["version"], d["imagenes"]["vpn"], d["imagenes"]["suricata"], d["imagenes"]["panel"], d["imagenes"].get("dns", "-"), d["imagenes"].get("web", "-"), t["nombre"],
       t["sha256"])
 PY
 ) || fallar "release.json no tiene el formato esperado"
-  read -r v IMG_VPN IMG_SUR IMG_PANEL IMG_DNS tar_nombre tar_sha <<<"$datos"
+  read -r v IMG_VPN IMG_SUR IMG_PANEL IMG_DNS IMG_WEB tar_nombre tar_sha <<<"$datos"
   [ "$IMG_DNS" != "-" ] || IMG_DNS=""
+  [ "$IMG_WEB" != "-" ] || IMG_WEB=""
   [ "v$v" = "$VERSION" ] || fallar "release.json es de la versión $v, no de $VERSION"
   descargar "$rel/$tar_nombre" "$base/$tar_nombre" \
     || fallar "no se pudo descargar $tar_nombre tras $REINTENTOS intentos"
   echo "$tar_sha  $rel/$tar_nombre" | sha256sum -c --status || fallar "sha256 de $tar_nombre incorrecto"
-  for v in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
+  for v in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS" "$IMG_WEB"; do
     [ -n "$v" ] || continue
     salida=$(con_reintentos "$cosign" verify --certificate-identity-regexp "$id" --certificate-oidc-issuer "$iss" "$v") \
       || fallar "la firma de la imagen $v no se pudo verificar: $(motivo_registro "$v" "$salida")"
@@ -1066,11 +1072,12 @@ imagenes() {
     printf '{"v": 1, "version": "%s", "dev": %s,\n "imagenes": {"vpn": "%s",\n              "suricata": "%s",\n              "panel": "%s"' \
       "${VERSION#v}" "$DEV" "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL"
     [ -z "$IMG_DNS" ] || printf ',\n              "dns": "%s"' "$IMG_DNS"
+    [ -z "$IMG_WEB" ] || printf ',\n              "web": "%s"' "$IMG_WEB"
     printf '}}\n'
   } > "$f.nuevo"
   chmod 0644 "$f.nuevo"
   mv "$f.nuevo" "$f"
-  for img in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS"; do
+  for img in "$IMG_VPN" "$IMG_SUR" "$IMG_PANEL" "$IMG_DNS" "$IMG_WEB"; do
     [ -n "$img" ] || continue
     if [ "$DEV" = true ] && docker image inspect "$img" >/dev/null 2>&1; then
       continue
@@ -1101,6 +1108,9 @@ panel() {
   log "panel: núcleo ids-core ($PANEL_IP, $PUERTO_PANEL/tcp $(texto_acceso "$(panel_desde)"))"
   "${R}/usr/local/bin/ids-orq" panel aplicar >/dev/null \
     || fallar "el panel no quedó sano (docker logs ids-core-panel; ids-orq panel aplicar)"
+  if [ -n "$IMG_WEB" ]; then
+    "${R}/usr/local/bin/ids-orq" web aplicar >/dev/null || fallar "no se pudo aplicar la web"
+  fi
   if [ -e "${R}/srv/ids/panel/conf/usuarios.json" ]; then
     PANEL_ESTADO=existente
     log "panel: ya hay usuarios (/srv/ids/panel/conf/usuarios.json): se conserva la clave existente"

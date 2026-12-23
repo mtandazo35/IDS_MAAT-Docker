@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Comprueba que las imágenes de GHCR se descargan SIN credenciales. Lo usa release.yml.
 
-    ghcr_publico.py [--estricto] <etiqueta> <img> [<img>…]      (img: panel, vpn, suricata, dns)
+    ghcr_publico.py [--estricto] <etiqueta> <img> [<img>…]      (img: panel, vpn, suricata, dns, web)
 
 Los paquetes de GHCR nacen privados aunque el repositorio sea público, y la API REST de GitHub no
 permite cambiar la visibilidad de un paquete de una cuenta de usuario: se hace UNA vez en la web

@@ -94,8 +94,11 @@ esperar 0 "laboratorio: panel= en cualquier orden"         bash install.sh --sol
 esperar 0 "laboratorio sin dns=: sigue"                    bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c
 esperar 1 "laboratorio con dns vacío"                      bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c,dns=
 esperar 1 "laboratorio con dns peligroso"                  bash install.sh --solo-validar "${LAB[@]}" --imagenes 'vpn=a,suricata=b,panel=c,dns=--privileged'
+esperar 0 "laboratorio con web"                            bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c,web=ids-maat-web:ci
+esperar 1 "laboratorio con web vacío"                      bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=a,suricata=b,panel=c,web=
+esperar 1 "laboratorio con web peligroso"                  bash install.sh --solo-validar "${LAB[@]}" --imagenes 'vpn=a,suricata=b,panel=c,web=--privileged'
 esperar 1 "laboratorio sin panel=: no sigue"               bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,dns=ids-maat-dns:ci
-esperar 1 "--imagenes con una parte desconocida"           bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI,web=x"
+esperar 1 "--imagenes con una parte desconocida"           bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI,otra=x"
 esperar 1 "--desde-repo sin --imagenes"                    bash install.sh --solo-validar "${LAB[@]}"
 esperar 1 "--desde-repo que no es el repo"                 bash install.sh --solo-validar --nombre ids.empresa.example --gestion 192.0.2.0/25 --proxy 203.0.113.50 --desde-repo "$T" --imagenes vpn=a,suricata=b,panel=c
 esperar 1 "--imagenes con referencia peligrosa"            bash install.sh --solo-validar "${LAB[@]}" --imagenes 'vpn=-v /:/x,suricata=b,panel=c'
@@ -997,6 +1000,52 @@ PY
   fi
 }
 
+p_release_web() {
+  local modo="$1"
+  VERSION=v0.1.0 DESDE_REPO=""
+  $PY - "$T" "$modo" <<'PY' || return 1
+import hashlib, json, pathlib, sys, tarfile
+p, modo = pathlib.Path(sys.argv[1]), sys.argv[2]
+tar = p / "ids-maat-host-0.1.0.tar.gz"
+with tarfile.open(tar, "w:gz"):
+    pass
+imagenes = {k: "ghcr.io/mtandazo35/ids-maat-%s@sha256:%s" % (k, str(i) * 64)
+            for i, k in enumerate(("vpn", "suricata", "panel"), 1)}
+if modo != "sin":
+    imagenes["web"] = "web:latest" if modo == "invalida" else "ghcr.io/mtandazo35/ids-maat-web@sha256:" + "5" * 64
+d = {"v": 1, "version": "0.1.0", "imagenes": imagenes,
+     "host_tar": {"nombre": tar.name, "sha256": hashlib.sha256(tar.read_bytes()).hexdigest()}}
+(p / "release-fixture.json").write_text(json.dumps(d), encoding="utf-8")
+PY
+  asegurar_cosign() { echo cosign-falso; }
+  descargar() {
+    case "$2" in
+      */release.json) cp "$T/release-fixture.json" "$1" ;;
+      */release.json.bundle) : > "$1" ;;
+      *) cp "$T/ids-maat-host-0.1.0.tar.gz" "$1" ;;
+    esac
+  }
+  con_reintentos() {
+    echo "$*" >> "$LLAMADAS"
+    case "$modo:$*" in firma-mala:*verify*ids-maat-web*) return 1 ;; esac
+    return 0
+  }
+  if [ "$modo" = invalida ] || [ "$modo" = firma-mala ]; then
+    ( obtener_release ) >/dev/null 2>&1 && return 2
+    return 0
+  fi
+  obtener_release >/dev/null || return 3
+  if [ "$modo" = sin ]; then
+    [ -z "$IMG_WEB" ] || return 4
+  else
+    grep -q 'cosign-falso verify .*ids-maat-web@sha256:' "$LLAMADAS" || return 5
+    mkdir -p "$IDS_RAIZ/etc/ids-maat"
+    docker() { return 0; }
+    imagenes >/dev/null || return 6
+    grep -q "\"web\": \"$IMG_WEB\"" "$IDS_RAIZ/etc/ids-maat/imagenes.json" || return 7
+  fi
+}
+
 p_imagen_privada_error_claro() {   # paquete de GHCR privado: el error dice qué hacer y dónde
   DEV=false VERSION=v0.2.0
   IMG_VPN="ghcr.io/mtandazo35/ids-maat-vpn@sha256:$(printf '1%.0s' {1..64})"
@@ -1300,6 +1349,10 @@ if [ -n "$PY" ]; then
   esperar 0 "release con DNS y firma"                     en_instalador p_release_dns con
   esperar 0 "release rechaza DNS inválido"                en_instalador p_release_dns invalida
   esperar 0 "release rechaza firma DNS inválida"           en_instalador p_release_dns firma-mala
+  esperar 0 "release sin web"                             en_instalador p_release_web sin
+  esperar 0 "release con web y firma"                     en_instalador p_release_web con
+  esperar 0 "release rechaza web inválida"                en_instalador p_release_web invalida
+  esperar 0 "release rechaza firma web inválida"          en_instalador p_release_web firma-mala
 else
   echo "  (sin Python: se omiten daemon.json e imagenes.json)"
 fi
