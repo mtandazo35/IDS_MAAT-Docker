@@ -75,3 +75,4 @@ test_api_rutas.*                        linux   # despacho y permisos de la API
 test_api_sesion.*                       linux   # sesión de la API
 test_api_cobertura.*                    linux   # inventario de rutas antiguas
 test_api_puntos.*                       linux   # API de Puntos
+test_api_ajustes.*                      linux   # API de Ajustes

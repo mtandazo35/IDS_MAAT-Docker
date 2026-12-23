@@ -1,0 +1,405 @@
+"""API de ajustes."""
+
+import json
+from datetime import datetime
+
+from api_v1 import Binario, ErrorApi, Ruta
+
+
+def _texto(pet, campo):
+    valor = pet.cuerpo.get(campo, "")
+    if not isinstance(valor, str):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "El campo debe ser texto.", {campo: "Debe ser texto."})
+    return valor
+
+
+def _fecha(valor, zona):
+    if not valor:
+        return None
+    try:
+        return datetime.fromtimestamp(float(valor), zona).isoformat()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
+
+
+def _formulario(cuerpo):
+    form = {}
+    for campo, valor in cuerpo.items():
+        if isinstance(valor, str):
+            form[campo] = [valor]
+        elif isinstance(valor, bool):
+            if valor or campo not in ("reportar", "doble", "pol_auto"):
+                form[campo] = ["1" if valor else "0"]
+        elif isinstance(valor, list) and all(isinstance(x, str) for x in valor):
+            form[campo] = valor
+        else:
+            raise ErrorApi(422, "DATOS_INVALIDOS", "El campo no es válido.", {campo: "Tipo no válido."})
+    return form
+
+
+def _accion_perfil(pet, accion, form):
+    form["accion"] = [accion]
+    with pet.d.usuarios_cerrojo():
+        resultado = pet.d.accion_perfil(pet.h, form)
+    if resultado[0] == "prohibido":
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para esta acción.")
+    if resultado[0] != "pagina":
+        raise ErrorApi(500, "INTERNO", "No se pudo completar la acción.")
+    mensaje, ok = resultado[1:]
+    if not ok:
+        if mensaje == "Ese usuario no existe.":
+            raise ErrorApi(404, "NO_EXISTE", mensaje)
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"accion": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def usuarios(pet):
+    if pet.metodo == "GET":
+        campos = ("user", "nombre", "correo", "role", "activo", "avatar", "puntos", "permisos")
+        yo = pet.sesion.get("user")
+        filas = [{k: u[k] for k in campos if k in u} for u in pet.d.cargar_usuarios()
+                 if u.get("user") == yo or pet.d.usuario_gestionable(u)]
+        return 200, {"ok": True, "usuarios": filas}
+    form = _formulario(pet.cuerpo)
+    for origen, destino in (("usuario", "nuser"), ("clave", "npass"), ("rol", "nrole"),
+                            ("nombre", "nnombre"), ("correo", "ncorreo")):
+        if origen in form:
+            form[destino] = form.pop(origen)
+    estado, datos = _accion_perfil(pet, "add_user", form)
+    return 201 if estado == 200 else estado, datos
+
+
+def usuario(pet):
+    form = _formulario(pet.cuerpo)
+    form["user"] = [pet.params["u"]]
+    accion = "del_user" if pet.metodo == "DELETE" else "edit_user"
+    if "clave" in form:
+        form["npass"] = form.pop("clave")
+    if "rol" in form:
+        form["role"] = form.pop("rol")
+    return _accion_perfil(pet, accion, form)
+
+
+def usuario_rol(pet):
+    form = _formulario(pet.cuerpo)
+    form["user"] = [pet.params["u"]]
+    if "rol" in form:
+        form["role"] = form.pop("rol")
+    return _accion_perfil(pet, "rol_user", form)
+
+
+def usuario_activo(pet):
+    valor = pet.cuerpo.get("activo")
+    if not isinstance(valor, bool):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el estado del usuario.", {"activo": "Debe ser verdadero o falso."})
+    with pet.d.usuarios_cerrojo():
+        obj = pet.d.buscar_usuario(pet.params["u"])
+        if not obj or (not pet.d.es_admin_ctx() and not pet.d.usuario_gestionable(obj)):
+            raise ErrorApi(404, "NO_EXISTE", "Ese usuario no existe.")
+        if bool(obj.get("activo", True)) == valor:
+            return 200, {"ok": True, "activo": valor}
+        resultado = pet.d.accion_perfil(pet.h, {"accion": ["toggle_user"], "user": [pet.params["u"]]})
+    if resultado[0] == "prohibido":
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para esta acción.")
+    if resultado[0] != "pagina" or not resultado[2]:
+        mensaje = resultado[1] if resultado[0] == "pagina" else "No se pudo completar la acción."
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"activo": mensaje})
+    return 200, {"ok": True, "activo": valor, "mensaje": resultado[1]}
+
+
+def rol(pet):
+    rol_actual = pet.params["rol"]
+    if rol_actual not in pet.d.ROLES:
+        raise ErrorApi(404, "NO_EXISTE", "Ese rol no existe.")
+    if pet.metodo == "GET":
+        roles = pet.d.cargar_roles_dict()
+        return 200, {"ok": True, "rol": rol_actual,
+                     "permisos": sorted(roles.get(rol_actual, pet.d.permisos.plantilla(rol_actual)))}
+    if rol_actual not in pet.d.permisos.ROLES_EDITABLES:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Ese rol no se edita.", {"rol": "No se puede editar."})
+    form = _formulario(pet.cuerpo)
+    form["role"] = [rol_actual]
+    if "permisos" in form:
+        form["perm"] = form.pop("permisos")
+    return _accion_perfil(pet, "rol_permisos", form)
+
+
+def confianza(pet):
+    if pet.metodo == "GET":
+        return 200, {"ok": True, "redes": pet.d.cargar_confianza_det(),
+                     "bloqueos": [{"ip": ip, "segundos": segundos, "intentos": intentos}
+                                  for ip, segundos, intentos in pet.d.ips_bloqueadas()]}
+    return _accion_perfil(pet, "add_trust" if pet.metodo == "POST" else "del_trust",
+                          _formulario(pet.cuerpo))
+
+
+def desbloquear(pet):
+    return _accion_perfil(pet, "unlock_ip", _formulario(pet.cuerpo))
+
+
+def _accion_ajustes(pet, ruta, form):
+    resultado = pet.d.accion_post_ajustes(pet.h, ruta, form)
+    tipo = resultado[0]
+    if tipo == "prohibido":
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para esta acción.")
+    if tipo == "json":
+        datos = dict(resultado[1])
+        datos.setdefault("ok", True)
+        return 200, datos
+    if tipo in ("pagina", "aviso"):
+        mensaje, ok = resultado[1:3]
+        if not ok:
+            raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"accion": mensaje})
+        return 200, {"ok": True, "mensaje": mensaje}
+    raise ErrorApi(500, "INTERNO", "No se pudo completar la acción.")
+
+
+def feeds(pet):
+    filas, generado, generado_texto = pet.d.feeds_tabla()
+    estados = pet.d.claves_estado()
+    def estado(nombre):
+        dato = estados.get(nombre) or {}
+        return {"estado": dato.get("estado"), "comprobada": _fecha(dato.get("ts"), pet.d.TZ_EC)}
+    return 200, {"ok": True, "tabla": filas, "generado": _fecha(generado, pet.d.TZ_EC),
+                 "generado_texto": generado_texto,
+                 "corriendo": pet.d.feeds_corriendo(),
+                 "abusech": {"tiene_clave": pet.d.feeds_auth_configurada(), **estado("abusech")},
+                 "aidb": {"tiene_clave": pet.d.aidb_configurada(), "reportar": pet.d.aidb_reportar_activo(),
+                          **estado("aidb")},
+                 "groq": {"tiene_clave": pet.d.groq_configurada(), "modelo": pet.d.groq_modelo(),
+                          **estado("groq")}}
+
+
+def accion_feeds(pet):
+    tipo = pet.ruta.rsplit("/", 1)[-1]
+    rutas = {"authkey": "/feeds", "aidb": "/feeds/aidb", "groq": "/feeds/groq",
+             "reportar": "/feeds/reportar", "probar": "/feeds/probar", "actualizar": "/feeds/actualizar"}
+    form = _formulario(pet.cuerpo)
+    clave_campo = {"authkey": "authkey", "aidb": "aidbkey", "groq": "groqkey"}.get(tipo)
+    if clave_campo and "clave" in form:
+        form[clave_campo] = form.pop("clave")
+    if tipo == "groq" and "modelo" in form:
+        form["groqmodel"] = form.pop("modelo")
+    if tipo == "actualizar":
+        form["ajax"] = ["1"]
+    return _accion_ajustes(pet, rutas[tipo], form)
+
+
+def telegram(pet):
+    if pet.metodo == "GET":
+        return 200, {"ok": True, "tiene_clave": pet.d.telegram_configurado(), "chat": pet.d.telegram_chat()}
+    return _telegram_accion(pet, "/telegram")
+
+
+def _telegram_accion(pet, ruta):
+    form = _formulario(pet.cuerpo)
+    for origen, destino in (("token", "tgtoken"), ("chat", "tgchat")):
+        if origen in form:
+            form[destino] = form.pop(origen)
+    return _accion_ajustes(pet, ruta, form)
+
+
+def telegram_detectar(pet):
+    return _telegram_accion(pet, "/telegram/detectar")
+
+
+def telegram_prueba(pet):
+    return _telegram_accion(pet, "/telegram/prueba")
+
+
+def dns_ids(pet):
+    estado = pet.d.dns_ids.cargar()
+    dominios = pet.d.dns_ids.por_estado(estado)
+    for filas in dominios.values():
+        for _dominio, datos in filas:
+            for campo in ("primera", "ultima", "cuando"):
+                if campo in datos:
+                    datos[campo] = _fecha(datos[campo], pet.d.TZ_EC)
+    return 200, {"ok": True, "activo": estado["activo"], "propio": estado["dns_propio"],
+                 "tiene_token": bool(estado["token_hash"]), "token": pet.d.dns_ids.token_actual(),
+                 "dominios": dominios}
+
+
+def accion_dns_ids(pet):
+    accion = pet.ruta.rsplit("/", 1)[-1]
+    ruta = {"activo": "/dns-ids/activar", "propio": "/dns-ids/propio",
+            "token": "/dns-ids/token", "decidir": "/dns-ids/decidir"}[accion]
+    form = _formulario(pet.cuerpo)
+    if accion in ("activo", "propio"):
+        valor = pet.cuerpo.get("activo")
+        if not isinstance(valor, bool):
+            raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el estado.", {"activo": "Debe ser verdadero o falso."})
+        form["activo"] = ["1" if valor else "0"]
+    estado, datos = _accion_ajustes(pet, ruta, form)
+    if accion == "token":
+        datos["token"] = pet.d.dns_ids.token_actual()
+    return estado, datos
+
+
+def mikrotik(pet):
+    if pet.metodo == "GET":
+        config = pet.d.cargar_mk()
+        config = {k: v for k, v in config.items()
+                  if k.startswith(("LISTA_", "ACCION_", "POL_")) or k == "AUTO_MANTENER"}
+        categorias = []
+        for cat, nombre, _clases, _defecto in pet.d.CAT_CPE:
+            categorias.append({"id": cat, "nombre": nombre, "lista": pet.d.lista_de_categoria(cat),
+                               "politica": pet.d.politica_de_clase(cat),
+                               "reglas": pet.d.cargar_reglas_propias(cat)})
+        return 200, {"ok": True, "configuracion": config, "categorias": categorias,
+                     "doble": pet.d.conf_dash_get("DOBLE_SENAL", "1") == "1"}
+    resultado = pet.d.accion_mikrotik(pet.h, "/mikrotik", _formulario(pet.cuerpo))
+    if resultado[0] == "prohibido":
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para esta acción.")
+    if resultado[0] != "pagina":
+        raise ErrorApi(500, "INTERNO", "No se pudo completar la acción.")
+    if not resultado[2]:
+        raise ErrorApi(422, "DATOS_INVALIDOS", resultado[1], {"configuracion": resultado[1]})
+    return 200, {"ok": True, "mensaje": resultado[1]}
+
+
+def accion_mikrotik(pet):
+    sufijo = pet.ruta.split("/ajustes/mikrotik/", 1)[1]
+    ruta = "/mikrotik/" + sufijo
+    form = _formulario(pet.cuerpo)
+    for campo in ("rid", "cat"):
+        valor = pet.q(campo)
+        if valor is not None:
+            form[campo] = [valor]
+    resultado = pet.d.accion_mikrotik(pet.h, ruta, form)
+    if resultado[0] == "prohibido":
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para esta acción.")
+    if resultado[0] == "estado":
+        datos = resultado[1]
+        return 200, {"ok": "_error" not in datos, "texto": json.dumps(datos, ensure_ascii=False), "estado": datos}
+    if resultado[0] != "texto":
+        raise ErrorApi(500, "INTERNO", "No se pudo completar la acción.")
+    texto = resultado[1]
+    return 200, {"ok": texto.startswith("OK "), "texto": texto}
+
+
+def clave(pet):
+    actual = _texto(pet, "actual")
+    nueva = _texto(pet, "nueva")
+    nueva2 = _texto(pet, "nueva2")
+    with pet.d.usuarios_cerrojo():
+        ok, mensaje = pet.d.accion_mi_clave(pet.sesion.get("user"), actual, nueva, nueva2, pet.h._sid())
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"clave": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def foto(pet):
+    campo = "foto" if "foto" in pet.cuerpo else "avatar"
+    avatar = _texto(pet, campo)
+    with pet.d.usuarios_cerrojo():
+        ok, mensaje = pet.d.accion_mi_foto(pet.sesion.get("user"), avatar)
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"avatar": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def empresa(pet):
+    if pet.metodo == "GET":
+        empresa_actual = pet.d.cargar_empresa()
+        return 200, {"ok": True, "nombre": empresa_actual.get("nombre", ""),
+                     "logo": empresa_actual.get("logo", ""), "tiene_logo": bool(empresa_actual.get("logo"))}
+    nombre, logo = _texto(pet, "nombre"), _texto(pet, "logo")
+    ok, mensaje = pet.d.accion_empresa(nombre, logo)
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"logo": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def resolutores(pet):
+    if pet.metodo == "GET":
+        return 200, {"ok": True, "resolutores": pet.d.cargar_resolutores()}
+    n = pet.d.accion_resolutores(_texto(pet, "resolutores"))
+    return 200, {"ok": True, "cantidad": n}
+
+
+def reglas_suricata(pet):
+    if not pet.d.accion_actualizar_reglas():
+        raise ErrorApi(409, "CONFLICTO", "La actualización de reglas ya está en curso.")
+    return 200, {"ok": True}
+
+
+def descarga_mikrotik(pet):
+    nombre = pet.ruta.rsplit("/", 1)[-1]
+    datos = pet.d.destinos_rsc() if nombre == "destinos.rsc" else pet.d.blocklist_rsc()
+    return Binario(200, datos.encode("utf-8"), "text/plain; charset=utf-8", nombre)
+
+
+def actualizacion(pet):
+    datos = pet.d.act_estado_json(pet.q("op", ""))
+    datos.update({"ok": True, "busqueda": pet.d.act_busqueda()})
+    return 200, datos
+
+
+def buscar_actualizacion(pet):
+    return 200, {"ok": True, "busqueda": pet.d.act_buscar_ahora()}
+
+
+def pedir_actualizacion(pet):
+    commit = _texto(pet, "commit").strip()
+    estado, op, _respuesta = pet.d.accion_pedir_actualizacion(commit)
+    if estado == "invalido":
+        raise ErrorApi(422, "DATOS_INVALIDOS", "La versión pedida no es válida.", {"commit": "Versión no válida."})
+    if estado == "curso":
+        raise ErrorApi(409, "CONFLICTO", "Ya hay una actualización en curso.")
+    if estado == "fallo":
+        raise ErrorApi(503, "NO_DISPONIBLE", "No se pudo pedir la actualización.")
+    return 202, {"ok": True, "op_id": op}
+
+
+RUTAS = [
+    Ruta("PUT", "/api/v1/yo/clave", "sesion", clave),
+    Ruta("PUT", "/api/v1/yo/foto", "sesion", foto),
+    Ruta("GET", "/api/v1/usuarios", "usuarios.editar", usuarios),
+    Ruta("POST", "/api/v1/usuarios", "usuarios.editar", usuarios),
+    Ruta("PUT", "/api/v1/usuarios/{u}", "usuarios.editar", usuario),
+    Ruta("DELETE", "/api/v1/usuarios/{u}", "usuarios.borrar", usuario),
+    Ruta("PUT", "/api/v1/usuarios/{u}/rol", "usuarios.editar", usuario_rol),
+    Ruta("PUT", "/api/v1/usuarios/{u}/activo", "usuarios.borrar", usuario_activo),
+    Ruta("GET", "/api/v1/roles/{rol}", "admin", rol),
+    Ruta("PUT", "/api/v1/roles/{rol}", "admin", rol),
+    Ruta("GET", "/api/v1/ajustes/confianza", "ajustes.confianza", confianza),
+    Ruta("POST", "/api/v1/ajustes/confianza", "ajustes.confianza", confianza),
+    Ruta("DELETE", "/api/v1/ajustes/confianza", "ajustes.confianza", confianza),
+    Ruta("POST", "/api/v1/ajustes/confianza/desbloquear", "ajustes.confianza", desbloquear),
+    Ruta("GET", "/api/v1/ajustes/feeds", "ajustes.feeds", feeds),
+    Ruta("PUT", "/api/v1/ajustes/feeds/authkey", "ajustes.feeds", accion_feeds),
+    Ruta("PUT", "/api/v1/ajustes/feeds/aidb", "ajustes.feeds", accion_feeds),
+    Ruta("PUT", "/api/v1/ajustes/feeds/groq", "ajustes.feeds", accion_feeds),
+    Ruta("PUT", "/api/v1/ajustes/feeds/reportar", "ajustes.feeds", accion_feeds),
+    Ruta("POST", "/api/v1/ajustes/feeds/probar", "ajustes.feeds", accion_feeds),
+    Ruta("POST", "/api/v1/ajustes/feeds/actualizar", "ajustes.feeds", accion_feeds),
+    Ruta("GET", "/api/v1/ajustes/telegram", "ajustes.telegram", telegram),
+    Ruta("PUT", "/api/v1/ajustes/telegram", "ajustes.telegram", telegram),
+    Ruta("POST", "/api/v1/ajustes/telegram/detectar", "ajustes.telegram", telegram_detectar),
+    Ruta("POST", "/api/v1/ajustes/telegram/prueba", "ajustes.telegram", telegram_prueba),
+    Ruta("GET", "/api/v1/ajustes/dns-ids", "ajustes.dnsids", dns_ids),
+    Ruta("PUT", "/api/v1/ajustes/dns-ids/activo", "ajustes.dnsids", accion_dns_ids),
+    Ruta("PUT", "/api/v1/ajustes/dns-ids/propio", "ajustes.dnsids", accion_dns_ids),
+    Ruta("POST", "/api/v1/ajustes/dns-ids/token", "ajustes.dnsids", accion_dns_ids),
+    Ruta("POST", "/api/v1/ajustes/dns-ids/decidir", "ajustes.dnsids", accion_dns_ids),
+    Ruta("GET", "/api/v1/ajustes/mikrotik", "ajustes.mikrotik", mikrotik),
+    Ruta("PUT", "/api/v1/ajustes/mikrotik", "ajustes.mikrotik", mikrotik),
+    Ruta("GET", "/api/v1/ajustes/mikrotik/reglas/estado", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("GET", "/api/v1/ajustes/mikrotik/reglas/ver", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("POST", "/api/v1/ajustes/mikrotik/reglas/verificar", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("POST", "/api/v1/ajustes/mikrotik/reglas/plan", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("POST", "/api/v1/ajustes/mikrotik/reglas/aplicar", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("POST", "/api/v1/ajustes/mikrotik/reglas/quitar", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("POST", "/api/v1/ajustes/mikrotik/listas/recargar", "ajustes.mikrotik", accion_mikrotik),
+    Ruta("GET", "/api/v1/ajustes/empresa", "ajustes.empresa", empresa),
+    Ruta("PUT", "/api/v1/ajustes/empresa", "ajustes.empresa", empresa),
+    Ruta("GET", "/api/v1/ajustes/dns", "ajustes.dns", resolutores),
+    Ruta("PUT", "/api/v1/ajustes/dns", "ajustes.dns", resolutores),
+    Ruta("POST", "/api/v1/ajustes/reglas/actualizar", "ajustes.reglas", reglas_suricata),
+    Ruta("GET", "/api/v1/mikrotik/destinos.rsc", "ajustes.mikrotik", descarga_mikrotik),
+    Ruta("GET", "/api/v1/mikrotik/blocklist.rsc", "ajustes.mikrotik", descarga_mikrotik),
+    Ruta("GET", "/api/v1/actualizacion", "ajustes.actualizar", actualizacion),
+    Ruta("POST", "/api/v1/actualizacion/buscar", "ajustes.actualizar", buscar_actualizacion),
+    Ruta("POST", "/api/v1/actualizacion/pedir", "ajustes.actualizar", pedir_actualizacion),
+]

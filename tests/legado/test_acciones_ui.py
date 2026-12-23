@@ -166,7 +166,6 @@ def main():
           and "_av_reglas.append" in ruta and "El verificador avisa" in ruta, "")
 
     # ---------- plan / aplicar / quitar ----------
-    cuerpo = cuerpo_ruta_in(("/mikrotik/reglas/plan",))
     llamadas = []; logs = []; vistos = []
     def _ver(r, cat, m=None, motivo=""):
         vistos.append(((r or {}).get("id"), cat, motivo))
@@ -190,7 +189,9 @@ def main():
         # router_defecto (CONTRATO-F2 §3, §10.1)
         # F1 (auditoria A-08): una reconciliacion de reglas a la vez por router (cerrojo REAL)
         n2 = piezas(("ACCIONES", "ACCIONES_POR_CAT", "lineas_verificacion", "_router_de_pid",
-                     "_OPS_CERROJOS", "_OPS_CERROJOS_LOCK", "OperacionEnCurso", "cerrojo_operacion"),
+                     "_OPS_CERROJOS", "_OPS_CERROJOS_LOCK", "OperacionEnCurso", "cerrojo_operacion",
+                     "_resultado_perfil_prohibido", "responder_accion_ajustes", "responder_mikrotik",
+                     "accion_mikrotik"),
                     {"nodos": nod, "threading": __import__("threading"),
                      "contextlib": __import__("contextlib")})
         n2.update({"self": Self(), "q": {k: [v] for k, v in campos.items()}, "ruta": ruta_,
@@ -203,8 +204,8 @@ def main():
                    "quitar_reglas": lambda r, cat, quien="?": (llamadas.append(("quitar", r["id"], cat, quien)) or (True, "aplicado: 0 nueva(s), 0 corregida(s), 1 quitada(s)", {})),
                    "ver_reglas": _ver,
                    "bitacora": lambda a, d="": logs.append((a, d))})
-        exec(compile("def _f():\n" + textwrap.indent(cuerpo_ or cuerpo, "    "), "<r>", "exec"), n2)
-        n2["_f"]()
+        resultado = n2["accion_mikrotik"](n2["self"], ruta_, n2["q"])
+        n2["responder_mikrotik"](n2["self"], resultado)
         return visto
     v = ejecutar("/mikrotik/reglas/plan", {"cat": "botnet", "rid": ""}, admin=False)
     check("sin admin: denegado", v.get("deny") is True, v)
@@ -257,11 +258,12 @@ def main():
     check("cada clase tiene su etiqueta de estado junto a los botones",
           "<span class=accest id=accest_%s></span></div>" in DASH, "")
     i = DASH.index('if ruta == "/mikrotik/reglas/estado":')
-    tramo = DASH[i:DASH.index("self.wfile.write(b)", i)]
+    tramo = DASH[i:DASH.index('if ruta == "/mikrotik/reglas/ver":', i)]
+    respuesta = DASH[DASH.index("def responder_mikrotik("):DASH.index("def accion_mikrotik(")]
     check("la ruta de estado es solo de admin y contesta JSON (con _error si el router no responde)",
           # (adaptada 2026-10-28) estado_reglas(r, apagadas=...): la de atacantes con el punto apagado
           'self._puede("ajustes.mikrotik")' in tramo and "estado_reglas(r, apagadas=" in tramo and '"_error"' in tramo
-          and "application/json" in tramo, "")
+          and "application/json" in respuesta, "")
     check("se mira al abrir MikroTik (no al cargar Ajustes), al cambiar de router y tras aplicar/quitar",
           "if(id==='mikrotik'&&typeof accEstado==='function')accEstado();" in DASH
           and "<select id=accrid onchange=accEstado()>" in DASH

@@ -21442,6 +21442,977 @@ def html_con_nodo(texto, nodo=None):
         texto = texto[:i] + _JS_NODO % json.dumps(nodo) + texto[i:]
     return texto
 
+def accion_empresa(nombre, logo):
+    nombre = nombre.strip()[:60]
+    actual = cargar_empresa()
+    if logo == "__BORRAR__":
+        logo = ""
+    elif not logo:
+        logo = actual.get("logo", "")
+    elif not logo.startswith("data:image/") or len(logo) > 400_000:
+        return False, "El logo no es una imagen válida o pesa demasiado."
+    try:
+        guardar_empresa({"nombre": nombre, "logo": logo})
+    except OSError as ex:
+        return False, f"No se pudo guardar: {error_es(ex)}"
+    return True, "Datos de la empresa guardados."
+
+
+def accion_resolutores(texto):
+    n = guardar_resolutores(texto)
+    bitacora("CONFIG-DNS", "%d resolutor(es)" % n)
+    return n
+
+
+def accion_actualizar_reglas():
+    with _UPDATE_LOCK:
+        lanzar = not UPDATE["running"]
+        if lanzar:
+            UPDATE["running"] = True; UPDATE["started"] = time.time(); UPDATE["msg"] = ""
+    if lanzar:
+        threading.Thread(target=_run_rules_update,
+                         args=(getattr(CTX, "user", "?") or "?", getattr(CTX, "ip", "") or ""),
+                         daemon=True).start()
+    return lanzar
+
+
+def accion_pedir_actualizacion(commit):
+    if not actualizaciones.RE_SHA.match(commit):
+        return "invalido", None, None
+    if actualizaciones.en_curso(act_avance()):
+        return "curso", None, None
+    op, respuesta = act_pedir(commit)
+    if respuesta.get("codigo") not in ("ACEPTADA", "OK"):
+        return "fallo", op, respuesta
+    return "ok", op, respuesta
+
+
+def accion_mi_clave(yo, actual, nueva, nueva2, sid):
+    if not yo or not verificar_login(yo, actual):
+        return False, "La clave actual no es correcta."
+    if len(nueva) < CLAVE_MIN:
+        return False, f"La clave nueva debe tener al menos {CLAVE_MIN} caracteres."
+    if nueva != nueva2:
+        return False, "Las dos claves nuevas no coinciden."
+    us = cargar_usuarios()
+    for r in us:
+        if r.get("user") == yo:
+            r["salt"], r["hash"] = _hash_pw(nueva)
+    try:
+        guardar_usuarios(us)
+    except OSError as ex:
+        return False, f"No se pudo guardar: {error_es(ex)}"
+    sesion_renovar(sid)
+    return True, "Tu clave fue actualizada."
+
+
+def accion_mi_foto(yo, foto):
+    if foto and foto != "__BORRAR__" and (not foto.startswith("data:image/") or len(foto) > 300_000):
+        return False, "La foto no es una imagen válida o pesa demasiado."
+    if not foto:
+        return False, "Elige una imagen primero."
+    us = cargar_usuarios()
+    for r in us:
+        if r.get("user") == yo:
+            r["avatar"] = "" if foto == "__BORRAR__" else foto
+    try:
+        guardar_usuarios(us)
+    except OSError as ex:
+        return False, f"No se pudo guardar: {error_es(ex)}"
+    return True, "Tu foto fue actualizada." if foto != "__BORRAR__" else "Foto quitada."
+
+
+def _resultado_perfil(mensaje, ok=False):
+    return ("pagina", mensaje, ok)
+
+
+def _resultado_perfil_prohibido():
+    return ("prohibido",)
+
+
+def _resultado_perfil_redirect(ruta, cookie=None):
+    return ("redirect", ruta, cookie)
+
+
+def accion_perfil(self, q):
+    accion = q.get("accion", ["mi_clave"])[0]
+    if getattr(CTX, "sin_puntos", False) and accion not in ("mi_clave", "mi_foto"):
+        return _resultado_perfil_prohibido()          # sin puntos: solo su clave y su foto (bloque B)
+    yo = CTX.user
+    # --- cambiar MI clave (cualquier usuario) ---
+    if accion == "mi_clave":
+        ok, mensaje = accion_mi_clave(yo, q.get("actual", [""])[0], q.get("nueva", [""])[0],
+                                      q.get("nueva2", [""])[0], self._sid())
+        return _resultado_perfil(mensaje, ok=ok)
+    # --- cambiar MI foto (cualquier usuario) ---
+    if accion == "mi_foto":
+        ok, mensaje = accion_mi_foto(yo, q.get("avatar", [""])[0])
+        return _resultado_perfil(mensaje, ok=ok)
+    # --- gestion de usuarios (fase 5 de permisos): crear, editar y cambiar el rol con «Crear y
+    # editar»; borrar y desactivar con «Borrar y desactivar»; cada uno solo sobre quien puede
+    # gestionar (usuario_gestionable). Lo demas (IPs de confianza, desbloqueos), solo admin.
+    if accion in ("add_user", "edit_user", "rol_user"):
+        if not self._puede("usuarios.editar"):
+            return _resultado_perfil_prohibido()
+    elif accion in ("del_user", "toggle_user"):
+        if not self._puede("usuarios.borrar"):
+            return _resultado_perfil_prohibido()
+    elif not self._puede("ajustes.confianza"):
+        return _resultado_perfil_prohibido()
+    _todo = es_admin_ctx()
+    if accion in ("edit_user", "rol_user", "del_user", "toggle_user") and not _todo:
+        _obj = buscar_usuario(q.get("user", [""])[0])
+        if not usuario_gestionable(_obj) or (_obj or {}).get("user") == yo:
+            # el mismo mensaje que si no existiera: no se sabe quien hay por encima
+            return _resultado_perfil("Ese usuario no existe.", ok=False)
+    if accion in ("add_user", "edit_user", "rol_user") and not _todo:
+        _nr = q.get("nrole" if accion == "add_user" else "role", ["lectura"])[0]
+        if RANGO_ROL.get(_nr, 9) > RANGO_ROL.get(getattr(CTX, "role", None), -1):
+            return _resultado_perfil_prohibido()
+        _pmo = (q.get("puntos_modo", [""])[0] or "").strip()
+        if nodos.limitado() and (_pmo == "todos" or (accion == "add_user" and _pmo != "solo")):
+            return _resultado_perfil_prohibido()      # un limitado no da «todos los puntos»
+    if accion == "rol_permisos":
+        # Ajustes › Roles: solo un administrador con todo (cambia a los usuarios de todos los clientes)
+        if not es_admin_ctx():
+            return _resultado_perfil_prohibido()
+        rol = q.get("role", [""])[0]
+        if rol not in permisos.ROLES_EDITABLES:
+            return _resultado_perfil("Ese rol no se edita: el administrador tiene siempre todo.", ok=False)
+        pm = permisos.del_formulario(list(permisos.EDITABLES), q.get("perm", []), rol)
+        d = cargar_roles_dict()
+        if frozenset(pm) == permisos.PLANTILLAS[rol]:
+            d.pop(rol, None)             # los de fabrica: no hace falta guardarlos
+        else:
+            d[rol] = pm
+        try:
+            guardar_roles(d)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        cargar_roles()
+        bitacora("ROL-PERMISOS", f"{rol}: {len(pm)} permisos" + ("" if rol in d else " (de fábrica)"))
+        return _resultado_perfil(f"Rol {_ROL_TXT[rol]} guardado: sus usuarios lo notan en su siguiente clic.",
+                                      ok=True)
+    if accion == "unlock_ip":
+        ip = q.get("ip", [""])[0].strip()
+        existia = LOGIN_FAILS.pop(ip, None)
+        login_registrar(self._client_ip(), CTX.user or "?", f"DESBLOQUEO {ip}")
+        return _resultado_perfil(f"IP {ip} desbloqueada." if existia else f"La IP {ip} no estaba bloqueada.", ok=bool(existia))
+    if accion == "add_trust":
+        try:
+            val = normalizar_red(q.get("ip", [""])[0])
+        except ValueError as ex:
+            return _resultado_perfil(error_es(ex), ok=False)
+        nota = " ".join(q.get("nota", [""])[0].split())[:CONF_NOTA_MAX]
+        det = cargar_confianza_det()
+        ya = red_cubierta_por(val, [e["red"] for e in det])
+        if ya:
+            return _resultado_perfil(
+                f"{val} ya está en la lista." if ya == val else f"{val} ya entra: la cubre {ya}.", ok=False)
+        nueva = det + [{"red": val, "nota": nota}]
+        # proteccion: no habilitar/ampliar la lista si tu IP actual queda fuera
+        if not ip_en_lista(self._client_ip(), [e["red"] for e in nueva]):
+            return _resultado_perfil(
+                f"Agrega primero tu IP actual ({self._client_ip()}) o quedarías fuera del panel.", ok=False)
+        try:
+            guardar_confianza(nueva)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        bitacora("CONFIANZA-AGREGADA", val + (f" ({nota})" if nota else ""))
+        return _resultado_perfil(
+            f"Agregada {val}." + (" Desde ahora solo las IPs de la lista pueden entrar al panel." if not det else ""),
+            ok=True)
+    if accion == "del_trust":
+        val = q.get("ip", [""])[0]
+        det = cargar_confianza_det()
+        nueva = [e for e in det if e["red"] != val]
+        if len(nueva) == len(det):
+            return _resultado_perfil("Esa IP ya no estaba en la lista.", ok=False)
+        if nueva and not ip_en_lista(self._client_ip(), [e["red"] for e in nueva]):
+            return _resultado_perfil("No puedes quitar tu propia IP mientras la lista siga activa.", ok=False)
+        try:
+            guardar_confianza(nueva)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        bitacora("CONFIANZA-QUITADA", val)
+        extra = " La lista quedó vacía: acceso abierto con bloqueo por fallos." if not nueva else ""
+        return _resultado_perfil(f"IP {val} quitada de confianza.{extra}", ok=True)
+    if accion == "add_user":
+        # el usuario se guarda en minusculas: «Vicente» es «vicente» (y en el login se admite
+        # escribirlo con mayusculas), en vez de rechazarlo
+        nu = (q.get("nuser", [""])[0]).strip().lower()
+        npw = q.get("npass", [""])[0]
+        nrole = q.get("nrole", ["lectura"])[0]
+        nombre = (q.get("nnombre", [""])[0]).strip()[:60]
+        correo = (q.get("ncorreo", [""])[0]).strip()[:80]
+        foto = q.get("avatar", [""])[0]
+        if nrole not in ROLES:
+            nrole = "lectura"
+        if not RE_USUARIO.match(nu):
+            # el mismo patron que `ids-panel crear-admin`: un nombre con comillas acababa
+            # dentro del JS de los modales (auditoria B-17)
+            return _resultado_perfil("Usuario inválido: letras sin tildes ni eñe, números, punto, guion "
+                                          "y guion bajo, sin espacios (max 32, empieza por letra o número).",
+                                          ok=False)
+        if len(npw) < CLAVE_MIN:
+            return _resultado_perfil(f"La clave del usuario debe tener al menos {CLAVE_MIN} caracteres.", ok=False)
+        if foto and (not foto.startswith("data:image/") or len(foto) > 300_000):
+            return _resultado_perfil("La foto no es una imagen válida o pesa demasiado.", ok=False)
+        # «Puntos que ve» (2026-10-22): `todos` (o rol admin) = sin clave `puntos`; `solo` = los
+        # marcados que existen (ninguno = no ve ninguno). Sin el campo (formulario de antes): todos
+        pmodo = (q.get("puntos_modo", [""])[0] or "").strip()
+        if pmodo not in ("", "todos", "solo"):
+            return _resultado_perfil("Puntos que ve: opción no válida.", ok=False)
+        us = cargar_usuarios()
+        if any(r.get("user") == nu for r in us):
+            return _resultado_perfil(f"Ya existe un usuario llamado {nu}.", ok=False)
+        salt, h = _hash_pw(npw)
+        nuevo = {"user": nu, "salt": salt, "hash": h, "role": nrole,
+                 "nombre": nombre, "correo": correo, "activo": True, "avatar": foto}
+        if pmodo == "solo":
+            nuevo["puntos"] = puntos_marcados(q.get("puntos", []))
+        # permisos del acordeon (fase 2): solo se guarda la lista si no es la de su plantilla
+        _pm = permisos.del_formulario((q.get("perm_grupos", [""])[0] or "").split(","),
+                                      q.get("perm", []), nrole)
+        if not es_admin_ctx():
+            _pm = permisos_concedibles(_pm, nrole)     # nunca mas de lo que tiene quien lo crea
+        if _pm is not None and frozenset(_pm) != permisos.plantilla(nrole):
+            nuevo["permisos"] = _pm
+        us.append(nuevo)
+        try:
+            guardar_usuarios(us)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        bitacora("USUARIO-CREADO", f"{nu} rol={nrole}"
+                 + (" puntos=%s" % (",".join(nuevo["puntos"]) or "ninguno") if "puntos" in nuevo else ""))
+        return _resultado_perfil(f"Usuario '{nu}' creado como {nrole}."
+                                      + (" No ve ningún punto hasta que le asignes uno."
+                                         if nuevo.get("puntos") == [] else ""), ok=True)
+    if accion == "del_user":
+        objetivo = q.get("user", [""])[0]
+        us = cargar_usuarios()
+        admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        obj = next((r for r in us if r.get("user") == objetivo), None)
+        if not obj:
+            return _resultado_perfil("Ese usuario no existe.", ok=False)
+        if admin_total(obj) and obj.get("activo", True) and len(admins) <= 1:
+            return _resultado_perfil("No puedes borrar el único administrador con todos los puntos.", ok=False)
+        if objetivo == yo:
+            return _resultado_perfil("No puedes eliminar tu propia cuenta: pide a otro administrador "
+                                          "que lo haga.", ok=False)
+        us = [r for r in us if r.get("user") != objetivo]
+        try:
+            guardar_usuarios(us)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        bitacora("USUARIO-ELIMINADO", objetivo)
+        # si borra su propia cuenta, cerrar su sesion
+        sesiones_cerrar_usuario(objetivo)   # sus sesiones dejan de valer ya
+        if objetivo == yo:
+            return _resultado_perfil_redirect("/login", cookie="sid=; Path=/; Max-Age=0")
+        return _resultado_perfil(f"Usuario '{objetivo}' eliminado.", ok=True)
+    if accion == "rol_user":
+        objetivo = q.get("user", [""])[0]
+        nrole = q.get("role", ["lectura"])[0]
+        if nrole not in ROLES:
+            return _resultado_perfil("Rol inválido.", ok=False)
+        us = cargar_usuarios()
+        admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        obj = next((r for r in us if r.get("user") == objetivo), None)
+        if not obj:
+            return _resultado_perfil("Ese usuario no existe.", ok=False)
+        if admin_total(obj) and obj.get("activo", True) and nrole != "admin" and len(admins) <= 1:
+            return _resultado_perfil("No puedes quitar el rol al único administrador con todos "
+                                          "los puntos.", ok=False)
+        obj["role"] = nrole
+        obj.pop("permisos", None)        # con el rol nuevo, los permisos de su plantilla
+        if not es_admin_ctx():
+            # delegado: nunca mas de lo suyo (verificador final, H2)
+            _pc = permisos_concedibles(None, nrole)
+            if frozenset(_pc) != permisos.plantilla(nrole):
+                obj["permisos"] = _pc
+        try:
+            guardar_usuarios(us)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        bitacora("USUARIO-ROL", f"{objetivo} -> {nrole}")
+        return _resultado_perfil(f"'{objetivo}' ahora es {nrole}.", ok=True)
+    if accion == "edit_user":
+        objetivo = q.get("user", [""])[0]
+        # El usuario de entrar no se cambia nunca: solo su clave, su nombre a mostrar, su
+        # correo, su rol y su foto (o se elimina). Un formulario que intente renombrarlo
+        # se rechaza entero, para que no quede la clave cambiada a medias.
+        _otro = next((q.get(k, [""])[0].strip() for k in ("nuser", "usuario", "new_user")
+                      if q.get(k, [""])[0].strip()), "")
+        if _otro and _otro != objetivo:
+            return _resultado_perfil(
+                "El usuario no se puede cambiar (solo su clave, nombre, correo, rol y foto). "
+                "Si hace falta otro usuario, créalo y elimina este.", ok=False)
+        nombre = (q.get("nombre", [""])[0]).strip()[:60]
+        correo = (q.get("correo", [""])[0]).strip()[:80]
+        nrole = q.get("role", ["lectura"])[0]
+        npw = q.get("npass", [""])[0]
+        if nrole not in ROLES:
+            return _resultado_perfil("Rol inválido.", ok=False)
+        pmodo = (q.get("puntos_modo", [""])[0] or "").strip()    # «Puntos que ve», como en add_user
+        if pmodo not in ("", "todos", "solo"):
+            return _resultado_perfil("Puntos que ve: opción no válida.", ok=False)
+        us = cargar_usuarios()
+        admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        obj = next((r for r in us if r.get("user") == objetivo), None)
+        if not obj:
+            return _resultado_perfil("Ese usuario no existe.", ok=False)
+        # salvaguarda: siempre queda un administrador activo con todos los puntos
+        if (admin_total(obj) and obj.get("activo", True) and len(admins) <= 1
+                and (nrole != "admin" or pmodo == "solo")):
+            return _resultado_perfil("No puedes quitar el rol ni limitar los puntos del único "
+                                          "administrador con todos los puntos.", ok=False)
+        foto = q.get("avatar", [""])[0]
+        if npw:
+            if len(npw) < CLAVE_MIN:
+                return _resultado_perfil(f"La clave nueva debe tener al menos {CLAVE_MIN} caracteres.", ok=False)
+            obj["salt"], obj["hash"] = _hash_pw(npw)
+        if foto == "__BORRAR__":
+            obj["avatar"] = ""
+        elif foto:
+            if not foto.startswith("data:image/") or len(foto) > 300_000:
+                return _resultado_perfil("La foto no es una imagen válida o pesa demasiado.", ok=False)
+            obj["avatar"] = foto
+        if nrole != obj.get("role"):
+            obj.pop("permisos", None)    # con otro rol, los de su rol (auditoría H1, como rol_user)
+        obj["nombre"] = nombre; obj["correo"] = correo; obj["role"] = nrole
+        # `todos`: se borra la lista (ve todos); `solo`: los marcados que existen
+        # (ninguno = no ve ninguno). Sin el campo (formulario de antes) no se toca lo que tenia.
+        # Vale en su siguiente peticion: sesion_de relee el usuario, no hace falta echarle
+        if pmodo == "todos":
+            obj.pop("puntos", None)
+        elif pmodo == "solo":
+            obj["puntos"] = puntos_marcados(q.get("puntos", []))
+        if q.get("usar_rol", [""])[0] == "1":
+            obj.pop("permisos", None)    # vuelve a los de su rol (Ajustes › Roles)
+        # permisos del acordeon (fase 2): los de su plantilla no se guardan (se borra la lista);
+        # un formulario sin perm_grupos (de antes) no los toca
+        _pm = permisos.del_formulario((q.get("perm_grupos", [""])[0] or "").split(","),
+                                      q.get("perm", []), nrole)
+        if not es_admin_ctx():
+            _pm = permisos_concedibles(_pm if _pm is not None else permisos.crudos(obj), nrole)
+        if _pm is not None:
+            if frozenset(_pm) == permisos.plantilla(nrole):
+                obj.pop("permisos", None)
+            else:
+                obj["permisos"] = _pm
+        # salvaguarda (fase 6): tras el cambio sigue habiendo un administrador activo con todos los
+        # puntos y todos los permisos; si no, nadie podria volver a tocar los ajustes ni los usuarios
+        if not any(admin_total(x) and x.get("activo", True) for x in us):
+            return _resultado_perfil("No se guardó: tiene que quedar al menos un administrador "
+                                          "activo con todos los puntos y todos los permisos.", ok=False)
+        try:
+            guardar_usuarios(us)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        _pl = obj.get("puntos")         # una lista mal formada no ve ninguno (puntos_de_usuario)
+        _ptxt = ("todos" if _pl is None else
+                 (",".join(str(x) for x in _pl) or "ninguno") if isinstance(_pl, list) else "ninguno")
+        bitacora("USUARIO-EDITADO", f"{objetivo} rol={nrole}" + (" clave=cambiada" if npw else "")
+                 + " puntos=" + _ptxt)
+        if npw and objetivo == yo:
+            sesion_renovar(self._sid())   # el admin que cambia su propia clave sigue dentro
+        _sin_pts = " No ve ningún punto hasta que le asignes uno." if _ptxt == "ninguno" else ""
+        if npw:
+            return _resultado_perfil(
+                f"Usuario '{objetivo}' actualizado. La clave nueva ya vale: se entra con el "
+                f"usuario '{objetivo}' (el nombre a mostrar no sirve para entrar).{_sin_pts}", ok=True)
+        return _resultado_perfil(f"Usuario '{objetivo}' actualizado.{_sin_pts}", ok=True)
+    if accion == "toggle_user":
+        objetivo = q.get("user", [""])[0]
+        us = cargar_usuarios()
+        obj = next((r for r in us if r.get("user") == objetivo), None)
+        if not obj:
+            return _resultado_perfil("Ese usuario no existe.", ok=False)
+        if objetivo == yo:
+            return _resultado_perfil("No puedes desactivar tu propia cuenta: pide a otro administrador "
+                                          "que lo haga.", ok=False)
+        act_admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        va_desactivar = obj.get("activo", True)
+        if va_desactivar and admin_total(obj) and len(act_admins) <= 1:
+            return _resultado_perfil("No puedes desactivar el único administrador activo con todos "
+                                          "los puntos.", ok=False)
+        obj["activo"] = not va_desactivar
+        try:
+            guardar_usuarios(us)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        if not obj["activo"]:
+            sesiones_cerrar_usuario(objetivo)
+            if objetivo == yo:
+                return _resultado_perfil_redirect("/login", cookie="sid=; Path=/; Max-Age=0")
+        estado = "activado" if obj["activo"] else "desactivado"
+        return _resultado_perfil(f"Usuario '{objetivo}' {estado}.", ok=True)
+    return _resultado_perfil("Acción no reconocida.", ok=False)
+
+
+def _resultado_ajuste_json(datos):
+    return ("json", datos)
+
+
+def _resultado_ajuste_aviso(mensaje, ok, seccion=""):
+    return ("aviso", mensaje, ok, seccion)
+
+
+def responder_accion_ajustes(h, resultado):
+    tipo = resultado[0]
+    if tipo == "prohibido":
+        return h._prohibido()
+    if tipo == "pagina":
+        return h._html(perfil_page(resultado[1], ok=resultado[2]))
+    if tipo == "json":
+        return h._json(resultado[1])
+    if tipo == "aviso":
+        return h._redirect(ajustes_aviso_url(resultado[1], resultado[2], resultado[3]))
+    if tipo == "redirect":
+        return h._redirect(resultado[1], cookie=resultado[2])
+    raise ValueError("Respuesta de ajustes desconocida")
+
+
+def accion_post_ajustes(self, ruta, q):
+    if ruta == "/feeds":
+        if not self._puede("ajustes.feeds"):
+            return _resultado_perfil_prohibido()
+        ak = q.get("authkey", [""])[0]
+        if ak.strip() == "BORRAR":
+            feeds_auth_set(""); claves_estado_set("abusech", None); bitacora("CONFIG-FEEDS-AUTHKEY", "borrada")
+            return _resultado_perfil("Auth-Key borrada. URLhaus/ThreatFox quedarán 'sin-clave'.", ok=True)
+        if not ak.strip():
+            return _resultado_perfil("Sin cambios en la Auth-Key.", ok=True)
+        _otro = clave_de_otro(ak, "abusech")
+        if _otro:
+            return _resultado_perfil("No se guardó: eso parece la clave de %s, no la Auth-Key de "
+                                          "abuse.ch (se crea en auth.abuse.ch)." % _otro, ok=False)
+        estado, det = feeds_auth_probar(ak)      # validar ANTES de guardar (rechaza basura)
+        if estado is False:
+            bitacora("CONFIG-FEEDS-AUTHKEY", f"rechazada ({det})")
+            return _resultado_perfil(f"No se guardó: la Auth-Key no es válida — {det}.", ok=False)
+        if feeds_auth_set(ak) is False:      # sin clave maestra no se guarda (B-04)
+            bitacora("CONFIG-FEEDS-AUTHKEY", "no guardada (sin clave maestra)")
+            return _resultado_perfil("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False)
+        claves_estado_set("abusech", _estado_de(estado), det)
+        actualizar_feeds_async()
+        if estado is True:
+            bitacora("CONFIG-FEEDS-AUTHKEY", "validada y guardada")
+            return _resultado_perfil("Auth-Key VÁLIDA y guardada (solo en este servidor). Actualizando feeds.", ok=True)
+        bitacora("CONFIG-FEEDS-AUTHKEY", f"guardada sin validar ({det})")
+        return _resultado_perfil(f"Auth-Key guardada, pero {det}. Se reintentará en la próxima actualización.", ok=True)
+    if ruta == "/feeds/reportar":
+        if not self._puede("ajustes.feeds"):
+            return _resultado_perfil_prohibido()
+        on = bool(q.get("reportar"))
+        aidb_set_reportar(on)
+        bitacora("CONFIG-ABUSEIPDB-REPORTAR", "activadas" if on else "desactivadas")
+        return _resultado_perfil(
+            "Denuncias a AbuseIPDB ACTIVADAS: aparecerá un botón en cada atacante entrante."
+            if on else "Denuncias a AbuseIPDB desactivadas.", ok=True)
+    if ruta == "/feeds/aidb":
+        if not self._puede("ajustes.feeds"):
+            return _resultado_perfil_prohibido()
+        k = q.get("aidbkey", [""])[0]
+        if k.strip() == "BORRAR":
+            aidb_set(""); claves_estado_set("aidb", None); bitacora("CONFIG-ABUSEIPDB", "borrada")
+            return _resultado_perfil("Clave de AbuseIPDB borrada.", ok=True)
+        if not k.strip():
+            return _resultado_perfil("Sin cambios en la clave de AbuseIPDB.", ok=True)
+        _otro = clave_de_otro(k, "aidb")
+        if _otro:
+            return _resultado_perfil("No se guardó: eso parece la clave de %s, no la de AbuseIPDB "
+                                          "(se crea en abuseipdb.com/account/api/keys)." % _otro,
+                                          ok=False)
+        estado, det = aidb_probar(k)          # validar ANTES de guardar (rechaza basura)
+        if estado is False:
+            bitacora("CONFIG-ABUSEIPDB", f"rechazada ({det})")
+            return _resultado_perfil(f"No se guardó: la clave no es válida — {det}.", ok=False)
+        if aidb_set(k) is False:             # sin clave maestra no se guarda (B-04)
+            bitacora("CONFIG-ABUSEIPDB", "no guardada (sin clave maestra)")
+            return _resultado_perfil("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False)
+        claves_estado_set("aidb", _estado_de(estado), det)
+        actualizar_feeds_async()
+        if estado is True:
+            bitacora("CONFIG-ABUSEIPDB", "validada y guardada")
+            return _resultado_perfil("Clave de AbuseIPDB VÁLIDA y guardada (solo en este servidor).", ok=True)
+        bitacora("CONFIG-ABUSEIPDB", f"guardada sin validar ({det})")
+        return _resultado_perfil(f"Clave guardada, pero {det}.", ok=True)
+    if ruta in ("/dns-ids/activar", "/dns-ids/token", "/dns-ids/decidir", "/dns-ids/propio"):
+        if not self._puede("ajustes.dnsids"):
+            return _resultado_perfil_prohibido()
+        try:
+            if ruta == "/dns-ids/propio":
+                valor = q.get("activo", [""])[0]
+                if valor not in ("0", "1"):
+                    return _resultado_ajuste_aviso("Estado del DNS del IDS no válido.", False, "dnsids")
+                on = valor == "1"
+                if on and not dns_ids.escribir_zona():
+                    bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona")
+                    return _resultado_ajuste_aviso("No se pudo escribir la zona del DNS del IDS.", False, "dnsids")
+                r = puntos_web.cliente().pedir("sistema.dns", {"activo": on},
+                                               quien="panel:%s" % (getattr(CTX, "user", "?") or "?"),
+                                               ip=getattr(CTX, "ip", "") or "")
+                if not r.get("ok"):
+                    bitacora("DNS-IDS-FALLO", "No se pudo cambiar el DNS: " + str(r.get("codigo") or "error"))
+                    return _resultado_ajuste_aviso("No se pudo pedir el cambio del DNS del IDS.", False, "dnsids")
+                dns_ids.poner_propio(on)
+                bitacora("CONFIG-DNS-IDS", "Cambio solicitado del DNS del IDS: " + ("encender" if on else "apagar"))
+                return _resultado_ajuste_aviso("Cambio del DNS del IDS solicitado.", True, "dnsids")
+            if ruta == "/dns-ids/activar":
+                on = q.get("activo", [""])[0] == "1"
+                if on and not dns_ids.cargar().get("token_hash"):
+                    dns_ids.token_nuevo()        # encender sin token dejaria la lista sin poder bajarse
+                dns_ids.poner_activo(on)
+                if on:
+                    dns_ids.actualizar(pids_activos())
+                bitacora("CONFIG-DNS-IDS", "encendido" if on else "apagado")
+                return _resultado_perfil(
+                    "Dominios para tu DNS: encendido. Los propuestos salen con cada resumen (cada 5 minutos); "
+                    "solo lo que apruebes llega a tu DNS." if on else
+                    "Dominios para tu DNS: apagado. La lista deja de servirse (el DNS se queda con la última "
+                    "que bajó).", ok=True)
+            if ruta == "/dns-ids/token":
+                dns_ids.token_nuevo()
+                bitacora("CONFIG-DNS-IDS", "token nuevo")
+                return _resultado_perfil("Token nuevo generado: el anterior ya no vale. Ponlo en el "
+                                              "sources.conf del DNS.", ok=True)
+            dom = q.get("dominio", [""])[0][:300]
+            acc = q.get("accion", [""])[0]
+            motivo = dns_ids.decidir(dom, acc, CTX.user or "?")
+            if motivo:
+                return _resultado_perfil("No se pudo: " + motivo + ".", ok=False)
+            bitacora("DNS-IDS-" + acc.upper(), dom)
+            if _dns_ids_estado_real() is True:
+                _dns_ids_recargar()
+            return _resultado_perfil(
+                ("Aprobado: %s sale en la lista del DNS en su próxima descarga." if acc == "aprobar" else
+                 "Rechazado: %s no se publica ni vuelve a proponerse.") % dom, ok=True)
+        except secretos.SecretoNoDisponible:
+            return _resultado_perfil("No se pudo: falta la clave maestra del panel para guardar el token "
+                                          "cifrado.", ok=False)
+        except OSError as ex:
+            return _resultado_perfil("No se pudo guardar: " + error_es(ex) + ".", ok=False)
+    if ruta == "/feeds/groq":
+        if not self._puede("ajustes.feeds"):
+            return _resultado_perfil_prohibido()
+        k = q.get("groqkey", [""])[0]
+        mod = (q.get("groqmodel", [""])[0] or "").strip()
+        if k.strip() == "BORRAR":
+            groq_set(""); groq_set_modelo("")
+            claves_estado_set("groq", None)
+            bitacora("CONFIG-GROQ", "borrada")
+            return _resultado_perfil("Clave de Groq borrada.", ok=True)
+        if not mod.isprintable():
+            # feeds.conf va una clave por linea: un salto (o cualquier caracter de control) en
+            # el nombre colaria lineas suyas, p. ej. la URL de una fuente, que se llevaria las
+            # claves de los feeds. Se mira ANTES de guardar nada, en los dos caminos
+            bitacora("CONFIG-GROQ", "modelo no guardado (nombre no válido)")
+            return _resultado_perfil(
+                "No se guardó: el nombre del modelo de Groq tiene que ir en una sola línea "
+                "y sin caracteres de control.", ok=False)
+        if not k.strip():
+            # sin clave nueva, pero puede venir solo un cambio de modelo
+            if mod and groq_configurada():
+                groq_set_modelo(mod)
+                bitacora("CONFIG-GROQ", "modelo " + mod)
+                return _resultado_perfil("Modelo de Groq guardado: " + mod, ok=True)
+            return _resultado_perfil("Sin cambios en la clave de Groq.", ok=True)
+        if not k.strip().startswith("gsk_"):
+            _otro = clave_de_otro(k, "groq")
+            return _resultado_perfil(
+                "No se guardó: " + ("eso parece la clave de %s; " % _otro if _otro else "")
+                + "las claves de Groq empiezan por gsk_ (se crean en console.groq.com/keys).", ok=False)
+        estado, det, modelos = groq_probar(k)     # validar ANTES de guardar
+        if estado is False:
+            bitacora("CONFIG-GROQ", "rechazada (%s)" % det)
+            return _resultado_perfil(
+                "No se guardó: la clave no es válida — %s." % det, ok=False)
+        if groq_set(k) is False:             # sin clave maestra no se guarda (B-04)
+            bitacora("CONFIG-GROQ", "no guardada (sin clave maestra)")
+            return _resultado_perfil("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False)
+        # si el modelo elegido ya no existe, no se deja puesto: fallaria en la primera
+        # consulta y el error saldria lejos de aqui
+        if mod and (not modelos or mod in modelos):
+            groq_set_modelo(mod)
+        elif groq_modelo() and modelos and groq_modelo() not in modelos:
+            groq_set_modelo("")
+        claves_estado_set("groq", _estado_de(estado), det)
+        if estado is True:
+            bitacora("CONFIG-GROQ", "validada y guardada")
+            return _resultado_perfil(
+                "Clave de Groq VÁLIDA y guardada (solo en este servidor). %s"
+                % ("Elige el modelo abajo." if not groq_modelo() else
+                   "Modelo: " + groq_modelo()), ok=True)
+        bitacora("CONFIG-GROQ", "guardada sin validar (%s)" % det)
+        return _resultado_perfil("Clave guardada, pero %s." % det, ok=True)
+    if ruta == "/telegram":
+        # token y chat del bot: el token se cifra AL GUARDAR (antes habia que escribirlo a
+        # mano en report.conf y quedaba en claro hasta el siguiente arranque: B-20)
+        if not self._puede("ajustes.telegram"):
+            return _resultado_perfil_prohibido()
+        tok = (q.get("tgtoken", [""])[0] or "").strip()
+        chat = (q.get("tgchat", [""])[0] or "").strip()[:40]
+        if chat and not RE_TG_CHAT.match(chat):
+            return _resultado_perfil("El chat ID no es válido (un número, o @canal).", ok=False)
+        if tok == "BORRAR":
+            telegram_set(token="", chat=chat)
+            claves_estado_set("telegram", None)
+            bitacora("CONFIG-TELEGRAM", "token borrado")
+            return _resultado_perfil("Token de Telegram borrado.", ok=True)
+        if tok and not RE_TG_TOKEN.match(tok):
+            return _resultado_perfil("No se guardó: eso no parece un token de bot de Telegram "
+                                          "(número:clave, el que da @BotFather).", ok=False)
+        # Se pregunta a Telegram ANTES de guardar (antes solo se miraba la forma: un token
+        # revocado o un chat donde el bot no esta se guardaban y los avisos no llegaban nunca)
+        _avisos_tg = []
+        _bot = ""
+        if tok:
+            _e, _det, _bot = telegram_probar(tok)
+            if _e is False:
+                bitacora("CONFIG-TELEGRAM", "token rechazado (%s)" % _det)
+                return _resultado_perfil("No se guardó: %s." % _det, ok=False)
+            if _e is None:
+                _avisos_tg.append("el token no se pudo comprobar (%s)" % _det)
+        _tok_chat = tok or telegram_token()
+        if chat and _tok_chat:
+            _e, _det = telegram_chat_probar(_tok_chat, chat)
+            if _e is False:
+                bitacora("CONFIG-TELEGRAM", "chat rechazado (%s)" % _det)
+                return _resultado_perfil("No se guardó: %s." % _det, ok=False)
+            _avisos_tg.append(_det if _e else "el chat no se pudo comprobar (%s)" % _det)
+        try:
+            telegram_set(token=tok or None, chat=chat)
+        except secretos.SecretoNoDisponible:
+            bitacora("CONFIG-TELEGRAM", "no guardado (sin clave maestra)")
+            return _resultado_perfil("No se guardó: falta la clave maestra del panel "
+                                          "(/run/secrets/master_key), y el token nunca se guarda en claro.",
+                                          ok=False)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        if tok or chat:
+            claves_estado_set("telegram", "sin_comprobar" if any("no se pudo" in a for a in _avisos_tg)
+                              else "valida", "; ".join(_avisos_tg) or "token válido")
+        bitacora("CONFIG-TELEGRAM", ("token cifrado y guardado; " if tok else "") + "chat=%s" % (chat or "-"))
+        return _resultado_perfil(
+            "Telegram guardado" + (" (token cifrado" + (", bot %s" % _bot if _bot else "") + ")" if tok else "")
+            + (": " + "; ".join(_avisos_tg) if _avisos_tg else "") + ".", ok=True)
+    if ruta == "/feeds/probar":
+        # «Comprobar»: la clave pegada (o la guardada si el campo va vacio) contra su servicio,
+        # SIN guardarla. Si era la guardada, el resultado queda en la etiqueta del bloque.
+        if not self._puede("ajustes.feeds"):
+            return _resultado_perfil_prohibido()
+        _sv = (q.get("servicio", [""])[0] or "").strip()
+        if _sv not in SERVICIOS_CLAVE:
+            return _resultado_ajuste_json({"estado": "invalida", "msg": "servicio desconocido"})
+        _cl = (q.get("clave", [""])[0] or "").strip()
+        if _cl == "BORRAR":
+            _cl = ""
+        _est, _msg, _guardada = probar_clave(_sv, _cl, (q.get("chat", [""])[0] or "").strip()[:40])
+        if _guardada and _est != "sin_clave":
+            claves_estado_set(_sv, _est, _msg)
+        bitacora("PROBAR-CLAVE", "%s %s: %s" % (_sv, "guardada" if _guardada else "pegada", _est))
+        return _resultado_ajuste_json({"estado": _est, "msg": _msg, "guardada": _guardada})
+    if ruta == "/telegram/detectar":
+        # «Detectar Chat ID»: los chats que escribieron al bot, sin abrir la URL con el token ni
+        # leer JSON. Con el token del formulario (aun sin guardar) o con el guardado. JSON.
+        if not self._puede("ajustes.telegram"):
+            return _resultado_perfil_prohibido()
+        _tk = (q.get("tgtoken", [""])[0] or "").strip()
+        if _tk and _tk != "BORRAR" and not RE_TG_TOKEN.match(_tk):
+            return _resultado_ajuste_json({"ok": False, "msg": "eso no parece un token de bot (número:clave)"})
+        _tk = _tk if _tk and _tk != "BORRAR" else telegram_token()
+        if not _tk:
+            return _resultado_ajuste_json({"ok": False, "msg": "pega primero el token del bot (o guárdalo)"})
+        # el bot primero: si el token no vale, no tiene sentido buscar chats; si vale, se da su
+        # enlace (t.me/<bot>) para abrirlo y escribirle
+        _e, _det, _bot = telegram_probar(_tk)
+        if _e is False:
+            return _resultado_ajuste_json({"ok": False, "msg": _det})
+        _chats, _msg = telegram_detectar_chats(_tk)
+        return _resultado_ajuste_json({"ok": bool(_chats), "chats": _chats, "msg": _msg, "bot": _bot.lstrip("@")})
+    if ruta == "/telegram/prueba":
+        # «Enviar mensaje de prueba»: el sendMessage que el user hacia con curl. Con lo del
+        # formulario (aun sin guardar) o con lo guardado. No guarda nada.
+        if not self._puede("ajustes.telegram"):
+            return _resultado_perfil_prohibido()
+        _tk = (q.get("tgtoken", [""])[0] or "").strip()
+        _ch = (q.get("tgchat", [""])[0] or "").strip()[:40] or telegram_chat()
+        if _tk and _tk != "BORRAR" and not RE_TG_TOKEN.match(_tk):
+            return _resultado_ajuste_json({"ok": False, "msg": "eso no parece un token de bot (número:clave)"})
+        _tk = _tk if _tk and _tk != "BORRAR" else telegram_token()
+        if not _tk or not _ch:
+            return _resultado_ajuste_json({"ok": False, "msg": "faltan el token o el Chat ID"})
+        _e, _msg = telegram_enviar_prueba(_tk, _ch)
+        bitacora("TELEGRAM-PRUEBA", "chat=%s: %s" % (_ch, "ok" if _e else "fallo"))
+        return _resultado_ajuste_json({"ok": _e is True, "msg": _msg})
+    if ruta == "/feeds/actualizar":
+        if not self._puede("ajustes.feeds"):
+            return _resultado_perfil_prohibido()
+        actualizar_feeds_async(); bitacora("ACTUALIZAR-FEEDS", "manual")
+        if q.get("ajax"):                  # desde el boton: sin recargar la pagina
+            return _resultado_ajuste_json({"ok": True, "corriendo": feeds_corriendo()})
+        return _resultado_perfil("Actualizando feeds en segundo plano; recarga en un momento para ver el estado.", ok=True)
+    raise ValueError("Ruta de ajustes desconocida")
+
+
+def responder_mikrotik(h, resultado):
+    if resultado[0] in ("pagina", "prohibido"):
+        return responder_accion_ajustes(h, resultado)
+    if resultado[0] == "estado":
+        b = json.dumps(resultado[1]).encode("utf-8")
+        tipo = "application/json; charset=utf-8"
+    else:
+        b = resultado[1].encode("utf-8")
+        tipo = "text/plain; charset=utf-8"
+    h.send_response(200)
+    h.send_header("Content-Type", tipo)
+    if resultado[0] == "estado":
+        h.send_header("Cache-Control", "no-store")
+    h.send_header("Content-Length", str(len(b)))
+    h.end_headers()
+    h.wfile.write(b)
+
+
+def accion_mikrotik(self, ruta, q):
+    if ruta == "/mikrotik":
+        if not self._puede("ajustes.mikrotik"):
+            return _resultado_perfil_prohibido()
+        m = cargar_mk()
+        # Solo lo comun a todos los nodos. La conexion de cada router (usuario, clave, enviar)
+        # es de la ficha de su punto (POST /puntos/<pid>/api): aqui ya no llega ni se toca,
+        # aunque un formulario viejo mande nodo/user/pass/enabled. Tampoco el nombre LIST /
+        # LIST_DNS de cada router, que este formulario nunca enseño y antes pisaba con el
+        # defecto (2026-10-14).
+        for _k in _MK_CONEXION:
+            m.pop(_k, None)        # la conexion no va en la configuracion global
+        # Las listas por categoria. Vacio = se borra la clave y vuelve el nombre por
+        # defecto; asi se puede deshacer un cambio sin tener que recordar cual era.
+        _err_reglas = []; _av_reglas = []
+        # sin «Otros»: ya no viene en el formulario y su LISTA_ no se toca (2026-10-20)
+        for _cat, _nom, _cs, _def in CAT_CPE:
+            _k = "LISTA_" + _cat.upper()
+            _v = (q.get("lista_" + _cat, [""])[0]).strip()[:64]
+            if _v and _v != _def:          # el defecto viene cargado: no es un cambio
+                m[_k] = _v
+            else:
+                m.pop(_k, None)
+            # la accion de la clase, sus parametros y sus reglas propias
+            _a = (q.get("accion_" + _cat, [""])[0] or "").strip()
+            if _a in ACCIONES_POR_CAT.get(_cat, ()):
+                m["ACCION_" + _cat.upper()] = _a
+            if _cat in ("minado", "p2p"):
+                # un solo valor (max-limit de queue tree); «2M/2M» se queda en «2M»
+                _lim = (q.get("limite_" + _cat, [""])[0] or "").strip()[:24].split("/", 1)[0]
+                if re.match(r"^\d+[kKmMgG]?$", _lim):
+                    m["ACCION_LIMITE_" + _cat.upper()] = _lim
+                else:
+                    m.pop("ACCION_LIMITE_" + _cat.upper(), None)
+            if ("reglas_" + _cat) in q:
+                try:
+                    _txr = q.get("reglas_" + _cat, [""])[0]
+                    if guardar_reglas_propias(_cat, _txr):
+                        _lr = lista_de_categoria(_cat)
+                        for _v in verificar_reglas(reglas_desde_rsc(_txr, _lr), _lr):
+                            if _v["nivel"] == "aviso":
+                                _av_reglas.append("%s, %s: %s" % (_nom, _v["donde"], _v["msg"]))
+                except ValueError as ex:
+                    _err_reglas.append("%s: %s" % (_nom, ex))
+        # «Atacantes de internet» (2026-10-28): cortar sus conexiones nuevas o solo la lista
+        _aa = (q.get("accion_atacantes", [""])[0] or "").strip()
+        if _aa in ATAC_ACCIONES:
+            m["ACCION_ATACANTES"] = _aa
+        if "accion_wan_list" in q:   # un formulario viejo sin el campo no la borra
+            _wl = (q.get("accion_wan_list", [""])[0] or "").strip()[:64]
+            # vacio se guarda como "ninguna": un valor vacio no se escribe y volveria "WAN"
+            m["ACCION_WAN_LIST"] = _wl if re.match(r"^[A-Za-z0-9._ -]+$", _wl) else "ninguna"
+        _dip = (q.get("accion_dns_ip", [""])[0] or "").strip()
+        try:
+            m["ACCION_DNS_IP"] = str(ipaddress.ip_address(_dip)) if _dip else ""
+        except ValueError:
+            m.pop("ACCION_DNS_IP", None)
+        m["AUTO_MANTENER"] = "1"   # fijo: la cuarentena sale cuando el CPE deja de atacar (2026-10-14)
+        # politica por clase; un valor que no es de la lista se ignora (queda la anterior)
+        for _cat, _nom, _cs, _def in CAT_CPE:
+            _v = (q.get("pol_" + _cat, [""])[0] or "").strip()
+            if _v in POL_CLASE_VALORES:
+                m["POL_" + _cat.upper()] = _v
+        m["POL_AUTO"] = "1" if q.get("pol_auto") else "0"
+        try:
+            guardar_mk(m)
+        except OSError as ex:
+            return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
+        conf_dash_set("DOBLE_SENAL", "1" if q.get("doble") else "0")   # doble senal (lo lee el generador)
+        # «Nunca bloquear» se edita en Exclusiones: esta tarjeta ya no trae el campo, y guardarla
+        # sin el lo borraria entero. Solo si llega (un formulario viejo abierto en otra pestaña)
+        if "nunca" in q:
+            guardar_nunca(q.get("nunca", [""])[0])
+        bitacora("CONFIG-MIKROTIK", "doble_senal=%s" % ("si" if q.get("doble") else "no"))
+        if _err_reglas:
+            return _resultado_perfil(
+                "Ajustes guardados, pero estas reglas propias NO se guardaron (el "
+                "verificador las rechaza): " + " | ".join(_err_reglas), ok=False)
+        if _av_reglas:
+            return _resultado_perfil(
+                "Guardado. El verificador avisa en tus reglas (se guardaron igual; revísalas "
+                "antes de aplicar): " + " | ".join(_av_reglas[:6]), ok=True)
+        return _resultado_perfil("Ajustes de MikroTik guardados.", ok=True)
+    if ruta == "/mikrotik/reglas/verificar":
+        # Verificar un bloque de reglas propias SIN guardarlo ni aplicarlo: estatico y,
+        # si hay router configurado, contra el router. Texto para el modal.
+        if not self._puede("ajustes.mikrotik"):
+            return _resultado_perfil_prohibido()
+        def _txtv(texto):
+            return ("texto", "OK " + texto)
+        cat = (q.get("cat", [""])[0]).strip()
+        if cat not in ACCIONES_POR_CAT:
+            return _txtv("clase desconocida")
+        lista = lista_de_categoria(cat)
+        try:
+            reglas = reglas_desde_rsc(q.get("texto", [""])[0], lista)
+        except ValueError as ex:
+            return _txtv("no parsea\n!E sintaxis: %s" % ex)
+        if not reglas:
+            return _txtv("el bloque está vacío")
+        ver = verificar_reglas(reglas, lista)
+        rid = (q.get("rid", [""])[0]).strip()
+        r = _router_de_pid(rid) if rid else None     # sin nodo: solo la revision estatica
+        if r and r.get("USER") and r.get("PASS"):
+            try:
+                s_ = mk_conectar(cargar_mk_de(r))
+                try:
+                    ver += verificar_en_router(s_, reglas, lista)
+                finally:
+                    try: s_.close()
+                    except Exception: pass
+            except Exception as ex:
+                ver.append({"nivel": "info", "donde": "router", "msg": "no se pudo consultar el router: %s" % ex})
+        else:
+            ver.append({"nivel": "info", "donde": "router", "msg": "sin router configurado: solo la revisión estática"})
+        ne = sum(1 for v in ver if v["nivel"] == "error"); na = sum(1 for v in ver if v["nivel"] == "aviso")
+        cab = "%d regla(s) \u00b7 %d error(es) \u00b7 %d aviso(s)" % (len(reglas), ne, na)
+        return _txtv(cab + "\n" + "\n".join(lineas_verificacion(ver)))
+    if ruta == "/mikrotik/listas/recargar":
+        # Vuelve a cargar en el router las IPs en cuarentena que faltan en su lista.
+        if not self._puede("ajustes.mikrotik"):
+            return _resultado_perfil_prohibido()
+        rid = (q.get("rid", [""])[0]).strip()
+        r = _router_de_pid(rid)     # el nodo de la operacion, validado; nunca uno por defecto
+        if not r or not (r.get("USER") and r.get("PASS")):
+            okr, msg = False, "ese router no tiene la conexión configurada: guarda primero el usuario y la clave de su API"
+        else:
+            try:
+                okr, msg = recargar_listas(r, quien=getattr(CTX, "user", "?"))
+            except Exception as ex:
+                okr, msg = False, "no se pudo hablar con el router: %s" % ex
+        b = (("OK " if okr else "ERR: ") + msg).encode("utf-8")
+        return ("texto", b.decode("utf-8"))
+    if ruta == "/mikrotik/reglas/estado":
+        # La etiqueta de cada clase en Ajustes ("Reglas aplicadas" en verde, o lo que
+        # falta). JSON; con el router caido, {"_error": motivo} y la pagina no se rompe.
+        if not self._puede("ajustes.mikrotik"):
+            return _resultado_perfil_prohibido()
+        rid = (q.get("rid", [""])[0]).strip()
+        r = _router_de_pid(rid)     # el nodo de la operacion, validado; nunca uno por defecto
+        if not r:
+            res = {"_error": "no hay router elegido"}
+        elif not (r.get("USER") and r.get("PASS")):
+            # el motivo sale en la etiqueta: «no se pudo comprobar» a secas no decia por que
+            res = {"_error": "el router no tiene usuario y clave de la API (Puntos > ficha del punto > API)"}
+        else:
+            try:
+                # «Atacantes de internet» con el punto apagado (auditoria M2): no se le piden
+                # reglas; sale «apagado» (gris) si no tiene, o «pendientes» si le sobran
+                _apag = () if atacantes_modo(r.get("id", "")) else (ATAC_CAT,)
+                res = estado_reglas(r, apagadas=_apag)
+                if _apag and (res.get(ATAC_CAT) or {}).get("estado") == "ninguna":
+                    res[ATAC_CAT] = {"estado": "apagado", "cambios": 0}
+            except Exception as ex:
+                res = {"_error": "no se pudo hablar con el router: %s" % ex}
+        return ("estado", res)
+    if ruta == "/mikrotik/reglas/ver":
+        # «Ver reglas»: todas las reglas de la clase y como esta cada una en el router. Solo
+        # lee; sin la API del router ensena la plantilla igual, sin comparar.
+        # "OK cabecera\n!E/!W/!I verificacion\n@estado<TAB>descripcion<TAB>linea" o "ERR: motivo"
+        if not self._puede("ajustes.mikrotik"):
+            return _resultado_perfil_prohibido()
+        cat = (q.get("cat", [""])[0]).strip()
+        rid = (q.get("rid", [""])[0]).strip()
+        if cat not in ACCIONES_POR_CAT and cat != "atacantes":
+            b = b"ERR: clase desconocida"
+        else:
+            r = _router_de_pid(rid)
+            motivo = ""
+            if not r:
+                motivo = "no hay router elegido"
+            elif not (r.get("USER") and r.get("PASS")):
+                motivo = "el router no tiene usuario y clave de la API (Puntos > ficha del punto > API)"
+            v = ver_reglas(r if not motivo else None, cat, motivo=motivo)
+            cab = "%d regla(s) · acción: %s · lista: %s" % (
+                sum(1 for e, _d, _l in v["reglas"] if e != "sobra"), ACCIONES.get(v["accion"], v["accion"]), v["lista"])
+            if r and not motivo:
+                cab += " · router: %s" % (r.get("nombre") or r.get("HOST", ""))
+            if v["leido"]:
+                cab += " · sin comparar con el router: " + v["leido"]
+            if v["aviso"]:
+                cab += " · " + v["aviso"]
+            _lin = lineas_verificacion(v["verificacion"]) + ["@%s\t%s\t%s" % x for x in v["reglas"]]
+            b = ("OK " + cab + (("\n" + "\n".join(_lin)) if _lin else "")).encode("utf-8")
+        return ("texto", b.decode("utf-8"))
+    if ruta in ("/mikrotik/reglas/plan", "/mikrotik/reglas/aplicar", "/mikrotik/reglas/quitar"):
+        # Las reglas de una clase en UN router: vista previa (sin tocar), aplicar o quitar.
+        # Responde texto plano para el modal: "OK <cabecera>\n<rsc...>" o "ERR: motivo".
+        if not self._puede("ajustes.mikrotik"):
+            return _resultado_perfil_prohibido()
+        def _txt(okr, texto):
+            return ("texto", ("OK " if okr else "ERR: ") + texto)
+        cat = (q.get("cat", [""])[0]).strip()
+        rid = (q.get("rid", [""])[0]).strip()
+        if cat not in ACCIONES_POR_CAT and cat != "atacantes":
+            return _txt(False, "clase desconocida")
+        r = _router_de_pid(rid)     # el nodo de la operacion, validado; nunca uno por defecto
+        if not r or not (r.get("USER") and r.get("PASS")):
+            return _txt(False, "ese router no tiene la conexión configurada: guarda primero el usuario y la clave de su API "
+                               "(Puntos > ficha del punto > API)")
+        quien = getattr(CTX, "user", "?")
+        try:
+            if ruta.endswith("/plan"):
+                p = plan_reglas(r, cat)
+                # texto plano: el modal lo escapa, una entidad salia tal cual ("&middot;")
+                cab = "%d cambio(s) en %s \u00b7 acción: %s \u00b7 lista: %s" % (
+                    p["cambios"], r.get("nombre") or r.get("HOST", ""), ACCIONES.get(p["accion"], p["accion"]), p["lista"])
+                if p["aviso"]:
+                    cab += " \u00b7 " + p["aviso"]
+                if p.get("bloqueado"):
+                    cab += " \u00b7 el verificador encontró errores: no se puede aplicar"
+                _lin = lineas_verificacion(p.get("verificacion", [])) + p["rsc"]
+                return _txt(True, cab + (("\n" + "\n".join(_lin)) if _lin else ""))
+            # una reconciliacion de reglas a la vez por router: con un doble clic las dos
+            # planificaban sobre el router sin cambios y las reglas salian duplicadas
+            # (auditoria A-08). La segunda espera y planifica sobre lo que dejo la primera.
+            if cat == "atacantes" and ruta.endswith("/aplicar") and not atacantes_modo(r.get("id", "")):
+                # (auditoria M2) reglas sin envio: nadie las quitaria al «apagar» el punto
+                return _txt(False, "este punto no tiene activado «Cortar atacantes»: actívalo en "
+                                   "«Atacantes de internet por punto» (más abajo) y el panel pone las "
+                                   "reglas con el primer envío")
+            # la de atacantes, ademas, bajo el cerrojo de sus envios (auditoria M1: el
+            # automatico y este boton planificaban a la vez y duplicaban las reglas). Literal
+            # "atacantes" (= ATAC_CAT): las pruebas heredadas ejecutan esta ruta sin esa constante
+            _cat_lk = (cerrojo_operacion(r.get("id", ""), "atacantes") if cat == "atacantes"
+                       else contextlib.nullcontext())
+            with _cat_lk, cerrojo_operacion(r.get("id", ""), "reglas"):
+                if ruta.endswith("/aplicar"):
+                    okr, msg, _p = aplicar_reglas(r, cat, quien=quien)
+                else:
+                    okr, msg, _p = quitar_reglas(r, cat, quien=quien)
+            bitacora("REGLAS-ROUTER", "%s %s router=%s: %s" % (ruta.rsplit("/", 1)[1], cat, r.get("id", ""), msg[:160]))
+            return _txt(okr, msg)
+        except Exception as ex:
+            return _txt(False, "no se pudo hablar con el router: %s" % ex)
+    raise ValueError("Ruta de MikroTik desconocida")
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "ids-panel"
     # HTTP/1.1 con keep-alive: reutiliza la conexion en vez de reabrirla en cada
@@ -22347,15 +23318,7 @@ class H(BaseHTTPRequestHandler):
         if ruta == "/update-reglas":
             if not self._puede("ajustes.reglas"):
                 return self._prohibido()   # accion de admin
-            with _UPDATE_LOCK:
-                _lanzar = not UPDATE["running"]
-                if _lanzar:
-                    UPDATE["running"] = True; UPDATE["started"] = time.time(); UPDATE["msg"] = ""
-            if _lanzar:
-                # orden reglas.actualizar del orquestador (las reglas son de todos los puntos)
-                threading.Thread(target=_run_rules_update,
-                                 args=(getattr(CTX, "user", "?") or "?", getattr(CTX, "ip", "") or ""),
-                                 daemon=True).start()
+            accion_actualizar_reglas()
             return self._redirect("/documentacion?p=reglas")
         if ruta == "/buscar-actualizacion":
             if not self._puede("ajustes.actualizar"):
@@ -22373,12 +23336,12 @@ class H(BaseHTTPRequestHandler):
             if not self._puede("ajustes.actualizar"):
                 return self._prohibido()
             _c = (q.get("commit", [""])[0] or "").strip()
-            if not actualizaciones.RE_SHA.match(_c):
+            _estado, _op, _r = accion_pedir_actualizacion(_c)
+            if _estado == "invalido":
                 return self._redirect(ajustes_aviso_url("La versión pedida no es válida.", False))
-            if actualizaciones.en_curso(act_avance()):
+            if _estado == "curso":
                 return self._redirect("/actualizando")
-            _op, _r = act_pedir(_c)
-            if _r.get("codigo") not in ("ACEPTADA", "OK"):
+            if _estado == "fallo":
                 return self._redirect(ajustes_aviso_url("No se pudo pedir la actualización. " + orq_textos.traducir(
                     _r.get("codigo"), _r.get("mensaje"), _r.get("datos")), False))
             return self._redirect("/actualizando?op=" + _op)
@@ -22423,303 +23386,22 @@ class H(BaseHTTPRequestHandler):
         if ruta == "/empresa":
             if not self._puede("ajustes.empresa"):
                 return self._prohibido()
-            nombre = (q.get("nombre", [""])[0]).strip()[:60]
-            logo = q.get("logo", [""])[0]
-            actual = cargar_empresa()
-            if logo == "__BORRAR__":
-                logo = ""
-            elif not logo:
-                logo = actual.get("logo", "")          # sin logo nuevo: conservar el actual
-            elif not logo.startswith("data:image/") or len(logo) > 400_000:
-                return self._html(perfil_page("El logo no es una imagen válida o pesa demasiado.", ok=False))
-            try:
-                guardar_empresa({"nombre": nombre, "logo": logo})
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            return self._html(perfil_page("Datos de la empresa guardados.", ok=True))
+            ok, mensaje = accion_empresa(q.get("nombre", [""])[0], q.get("logo", [""])[0])
+            return self._html(perfil_page(mensaje, ok=ok))
         if ruta == "/mikrotik":
-            if not self._puede("ajustes.mikrotik"):
-                return self._prohibido()
-            m = cargar_mk()
-            # Solo lo comun a todos los nodos. La conexion de cada router (usuario, clave, enviar)
-            # es de la ficha de su punto (POST /puntos/<pid>/api): aqui ya no llega ni se toca,
-            # aunque un formulario viejo mande nodo/user/pass/enabled. Tampoco el nombre LIST /
-            # LIST_DNS de cada router, que este formulario nunca enseño y antes pisaba con el
-            # defecto (2026-10-14).
-            for _k in _MK_CONEXION:
-                m.pop(_k, None)        # la conexion no va en la configuracion global
-            # Las listas por categoria. Vacio = se borra la clave y vuelve el nombre por
-            # defecto; asi se puede deshacer un cambio sin tener que recordar cual era.
-            _err_reglas = []; _av_reglas = []
-            # sin «Otros»: ya no viene en el formulario y su LISTA_ no se toca (2026-10-20)
-            for _cat, _nom, _cs, _def in CAT_CPE:
-                _k = "LISTA_" + _cat.upper()
-                _v = (q.get("lista_" + _cat, [""])[0]).strip()[:64]
-                if _v and _v != _def:          # el defecto viene cargado: no es un cambio
-                    m[_k] = _v
-                else:
-                    m.pop(_k, None)
-                # la accion de la clase, sus parametros y sus reglas propias
-                _a = (q.get("accion_" + _cat, [""])[0] or "").strip()
-                if _a in ACCIONES_POR_CAT.get(_cat, ()):
-                    m["ACCION_" + _cat.upper()] = _a
-                if _cat in ("minado", "p2p"):
-                    # un solo valor (max-limit de queue tree); «2M/2M» se queda en «2M»
-                    _lim = (q.get("limite_" + _cat, [""])[0] or "").strip()[:24].split("/", 1)[0]
-                    if re.match(r"^\d+[kKmMgG]?$", _lim):
-                        m["ACCION_LIMITE_" + _cat.upper()] = _lim
-                    else:
-                        m.pop("ACCION_LIMITE_" + _cat.upper(), None)
-                if ("reglas_" + _cat) in q:
-                    try:
-                        _txr = q.get("reglas_" + _cat, [""])[0]
-                        if guardar_reglas_propias(_cat, _txr):
-                            _lr = lista_de_categoria(_cat)
-                            for _v in verificar_reglas(reglas_desde_rsc(_txr, _lr), _lr):
-                                if _v["nivel"] == "aviso":
-                                    _av_reglas.append("%s, %s: %s" % (_nom, _v["donde"], _v["msg"]))
-                    except ValueError as ex:
-                        _err_reglas.append("%s: %s" % (_nom, ex))
-            # «Atacantes de internet» (2026-10-28): cortar sus conexiones nuevas o solo la lista
-            _aa = (q.get("accion_atacantes", [""])[0] or "").strip()
-            if _aa in ATAC_ACCIONES:
-                m["ACCION_ATACANTES"] = _aa
-            if "accion_wan_list" in q:   # un formulario viejo sin el campo no la borra
-                _wl = (q.get("accion_wan_list", [""])[0] or "").strip()[:64]
-                # vacio se guarda como "ninguna": un valor vacio no se escribe y volveria "WAN"
-                m["ACCION_WAN_LIST"] = _wl if re.match(r"^[A-Za-z0-9._ -]+$", _wl) else "ninguna"
-            _dip = (q.get("accion_dns_ip", [""])[0] or "").strip()
-            try:
-                m["ACCION_DNS_IP"] = str(ipaddress.ip_address(_dip)) if _dip else ""
-            except ValueError:
-                m.pop("ACCION_DNS_IP", None)
-            m["AUTO_MANTENER"] = "1"   # fijo: la cuarentena sale cuando el CPE deja de atacar (2026-10-14)
-            # politica por clase; un valor que no es de la lista se ignora (queda la anterior)
-            for _cat, _nom, _cs, _def in CAT_CPE:
-                _v = (q.get("pol_" + _cat, [""])[0] or "").strip()
-                if _v in POL_CLASE_VALORES:
-                    m["POL_" + _cat.upper()] = _v
-            m["POL_AUTO"] = "1" if q.get("pol_auto") else "0"
-            try:
-                guardar_mk(m)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            conf_dash_set("DOBLE_SENAL", "1" if q.get("doble") else "0")   # doble senal (lo lee el generador)
-            # «Nunca bloquear» se edita en Exclusiones: esta tarjeta ya no trae el campo, y guardarla
-            # sin el lo borraria entero. Solo si llega (un formulario viejo abierto en otra pestaña)
-            if "nunca" in q:
-                guardar_nunca(q.get("nunca", [""])[0])
-            bitacora("CONFIG-MIKROTIK", "doble_senal=%s" % ("si" if q.get("doble") else "no"))
-            if _err_reglas:
-                return self._html(perfil_page(
-                    "Ajustes guardados, pero estas reglas propias NO se guardaron (el "
-                    "verificador las rechaza): " + " | ".join(_err_reglas), ok=False))
-            if _av_reglas:
-                return self._html(perfil_page(
-                    "Guardado. El verificador avisa en tus reglas (se guardaron igual; revísalas "
-                    "antes de aplicar): " + " | ".join(_av_reglas[:6]), ok=True))
-            return self._html(perfil_page("Ajustes de MikroTik guardados.", ok=True))
+            return responder_mikrotik(self, accion_mikrotik(self, ruta, q))
         if ruta == "/mikrotik/reglas/verificar":
-            # Verificar un bloque de reglas propias SIN guardarlo ni aplicarlo: estatico y,
-            # si hay router configurado, contra el router. Texto para el modal.
-            if not self._puede("ajustes.mikrotik"):
-                return self._prohibido()
-            def _txtv(texto):
-                b = ("OK " + texto).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(b)))
-                self.end_headers(); self.wfile.write(b)
-            cat = (q.get("cat", [""])[0]).strip()
-            if cat not in ACCIONES_POR_CAT:
-                return _txtv("clase desconocida")
-            lista = lista_de_categoria(cat)
-            try:
-                reglas = reglas_desde_rsc(q.get("texto", [""])[0], lista)
-            except ValueError as ex:
-                return _txtv("no parsea\n!E sintaxis: %s" % ex)
-            if not reglas:
-                return _txtv("el bloque está vacío")
-            ver = verificar_reglas(reglas, lista)
-            rid = (q.get("rid", [""])[0]).strip()
-            r = _router_de_pid(rid) if rid else None     # sin nodo: solo la revision estatica
-            if r and r.get("USER") and r.get("PASS"):
-                try:
-                    s_ = mk_conectar(cargar_mk_de(r))
-                    try:
-                        ver += verificar_en_router(s_, reglas, lista)
-                    finally:
-                        try: s_.close()
-                        except Exception: pass
-                except Exception as ex:
-                    ver.append({"nivel": "info", "donde": "router", "msg": "no se pudo consultar el router: %s" % ex})
-            else:
-                ver.append({"nivel": "info", "donde": "router", "msg": "sin router configurado: solo la revisión estática"})
-            ne = sum(1 for v in ver if v["nivel"] == "error"); na = sum(1 for v in ver if v["nivel"] == "aviso")
-            cab = "%d regla(s) \u00b7 %d error(es) \u00b7 %d aviso(s)" % (len(reglas), ne, na)
-            return _txtv(cab + "\n" + "\n".join(lineas_verificacion(ver)))
+            return responder_mikrotik(self, accion_mikrotik(self, ruta, q))
         if ruta == "/mikrotik/listas/recargar":
-            # Vuelve a cargar en el router las IPs en cuarentena que faltan en su lista.
-            if not self._puede("ajustes.mikrotik"):
-                return self._prohibido()
-            rid = (q.get("rid", [""])[0]).strip()
-            r = _router_de_pid(rid)     # el nodo de la operacion, validado; nunca uno por defecto
-            if not r or not (r.get("USER") and r.get("PASS")):
-                okr, msg = False, "ese router no tiene la conexión configurada: guarda primero el usuario y la clave de su API"
-            else:
-                try:
-                    okr, msg = recargar_listas(r, quien=getattr(CTX, "user", "?"))
-                except Exception as ex:
-                    okr, msg = False, "no se pudo hablar con el router: %s" % ex
-            b = (("OK " if okr else "ERR: ") + msg).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers(); self.wfile.write(b)
-            return
+            return responder_mikrotik(self, accion_mikrotik(self, ruta, q))
         if ruta == "/mikrotik/reglas/estado":
-            # La etiqueta de cada clase en Ajustes ("Reglas aplicadas" en verde, o lo que
-            # falta). JSON; con el router caido, {"_error": motivo} y la pagina no se rompe.
-            if not self._puede("ajustes.mikrotik"):
-                return self._prohibido()
-            rid = (q.get("rid", [""])[0]).strip()
-            r = _router_de_pid(rid)     # el nodo de la operacion, validado; nunca uno por defecto
-            if not r:
-                res = {"_error": "no hay router elegido"}
-            elif not (r.get("USER") and r.get("PASS")):
-                # el motivo sale en la etiqueta: «no se pudo comprobar» a secas no decia por que
-                res = {"_error": "el router no tiene usuario y clave de la API (Puntos > ficha del punto > API)"}
-            else:
-                try:
-                    # «Atacantes de internet» con el punto apagado (auditoria M2): no se le piden
-                    # reglas; sale «apagado» (gris) si no tiene, o «pendientes» si le sobran
-                    _apag = () if atacantes_modo(r.get("id", "")) else (ATAC_CAT,)
-                    res = estado_reglas(r, apagadas=_apag)
-                    if _apag and (res.get(ATAC_CAT) or {}).get("estado") == "ninguna":
-                        res[ATAC_CAT] = {"estado": "apagado", "cambios": 0}
-                except Exception as ex:
-                    res = {"_error": "no se pudo hablar con el router: %s" % ex}
-            b = json.dumps(res).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json; charset=utf-8")
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers(); self.wfile.write(b)
-            return
+            return responder_mikrotik(self, accion_mikrotik(self, ruta, q))
         if ruta == "/mikrotik/reglas/ver":
-            # «Ver reglas»: todas las reglas de la clase y como esta cada una en el router. Solo
-            # lee; sin la API del router ensena la plantilla igual, sin comparar.
-            # "OK cabecera\n!E/!W/!I verificacion\n@estado<TAB>descripcion<TAB>linea" o "ERR: motivo"
-            if not self._puede("ajustes.mikrotik"):
-                return self._prohibido()
-            cat = (q.get("cat", [""])[0]).strip()
-            rid = (q.get("rid", [""])[0]).strip()
-            if cat not in ACCIONES_POR_CAT and cat != "atacantes":
-                b = b"ERR: clase desconocida"
-            else:
-                r = _router_de_pid(rid)
-                motivo = ""
-                if not r:
-                    motivo = "no hay router elegido"
-                elif not (r.get("USER") and r.get("PASS")):
-                    motivo = "el router no tiene usuario y clave de la API (Puntos > ficha del punto > API)"
-                v = ver_reglas(r if not motivo else None, cat, motivo=motivo)
-                cab = "%d regla(s) · acción: %s · lista: %s" % (
-                    sum(1 for e, _d, _l in v["reglas"] if e != "sobra"), ACCIONES.get(v["accion"], v["accion"]), v["lista"])
-                if r and not motivo:
-                    cab += " · router: %s" % (r.get("nombre") or r.get("HOST", ""))
-                if v["leido"]:
-                    cab += " · sin comparar con el router: " + v["leido"]
-                if v["aviso"]:
-                    cab += " · " + v["aviso"]
-                _lin = lineas_verificacion(v["verificacion"]) + ["@%s\t%s\t%s" % x for x in v["reglas"]]
-                b = ("OK " + cab + (("\n" + "\n".join(_lin)) if _lin else "")).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers(); self.wfile.write(b)
-            return
+            return responder_mikrotik(self, accion_mikrotik(self, ruta, q))
         if ruta in ("/mikrotik/reglas/plan", "/mikrotik/reglas/aplicar", "/mikrotik/reglas/quitar"):
-            # Las reglas de una clase en UN router: vista previa (sin tocar), aplicar o quitar.
-            # Responde texto plano para el modal: "OK <cabecera>\n<rsc...>" o "ERR: motivo".
-            if not self._puede("ajustes.mikrotik"):
-                return self._prohibido()
-            def _txt(okr, texto):
-                b = (("OK " if okr else "ERR: ") + texto).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Content-Length", str(len(b)))
-                self.end_headers(); self.wfile.write(b)
-            cat = (q.get("cat", [""])[0]).strip()
-            rid = (q.get("rid", [""])[0]).strip()
-            if cat not in ACCIONES_POR_CAT and cat != "atacantes":
-                return _txt(False, "clase desconocida")
-            r = _router_de_pid(rid)     # el nodo de la operacion, validado; nunca uno por defecto
-            if not r or not (r.get("USER") and r.get("PASS")):
-                return _txt(False, "ese router no tiene la conexión configurada: guarda primero el usuario y la clave de su API "
-                                   "(Puntos > ficha del punto > API)")
-            quien = getattr(CTX, "user", "?")
-            try:
-                if ruta.endswith("/plan"):
-                    p = plan_reglas(r, cat)
-                    # texto plano: el modal lo escapa, una entidad salia tal cual ("&middot;")
-                    cab = "%d cambio(s) en %s \u00b7 acción: %s \u00b7 lista: %s" % (
-                        p["cambios"], r.get("nombre") or r.get("HOST", ""), ACCIONES.get(p["accion"], p["accion"]), p["lista"])
-                    if p["aviso"]:
-                        cab += " \u00b7 " + p["aviso"]
-                    if p.get("bloqueado"):
-                        cab += " \u00b7 el verificador encontró errores: no se puede aplicar"
-                    _lin = lineas_verificacion(p.get("verificacion", [])) + p["rsc"]
-                    return _txt(True, cab + (("\n" + "\n".join(_lin)) if _lin else ""))
-                # una reconciliacion de reglas a la vez por router: con un doble clic las dos
-                # planificaban sobre el router sin cambios y las reglas salian duplicadas
-                # (auditoria A-08). La segunda espera y planifica sobre lo que dejo la primera.
-                if cat == "atacantes" and ruta.endswith("/aplicar") and not atacantes_modo(r.get("id", "")):
-                    # (auditoria M2) reglas sin envio: nadie las quitaria al «apagar» el punto
-                    return _txt(False, "este punto no tiene activado «Cortar atacantes»: actívalo en "
-                                       "«Atacantes de internet por punto» (más abajo) y el panel pone las "
-                                       "reglas con el primer envío")
-                # la de atacantes, ademas, bajo el cerrojo de sus envios (auditoria M1: el
-                # automatico y este boton planificaban a la vez y duplicaban las reglas). Literal
-                # "atacantes" (= ATAC_CAT): las pruebas heredadas ejecutan esta ruta sin esa constante
-                _cat_lk = (cerrojo_operacion(r.get("id", ""), "atacantes") if cat == "atacantes"
-                           else contextlib.nullcontext())
-                with _cat_lk, cerrojo_operacion(r.get("id", ""), "reglas"):
-                    if ruta.endswith("/aplicar"):
-                        okr, msg, _p = aplicar_reglas(r, cat, quien=quien)
-                    else:
-                        okr, msg, _p = quitar_reglas(r, cat, quien=quien)
-                bitacora("REGLAS-ROUTER", "%s %s router=%s: %s" % (ruta.rsplit("/", 1)[1], cat, r.get("id", ""), msg[:160]))
-                return _txt(okr, msg)
-            except Exception as ex:
-                return _txt(False, "no se pudo hablar con el router: %s" % ex)
+            return responder_mikrotik(self, accion_mikrotik(self, ruta, q))
         if ruta == "/feeds":
-            if not self._puede("ajustes.feeds"):
-                return self._prohibido()
-            ak = q.get("authkey", [""])[0]
-            if ak.strip() == "BORRAR":
-                feeds_auth_set(""); claves_estado_set("abusech", None); bitacora("CONFIG-FEEDS-AUTHKEY", "borrada")
-                return self._html(perfil_page("Auth-Key borrada. URLhaus/ThreatFox quedarán 'sin-clave'.", ok=True))
-            if not ak.strip():
-                return self._html(perfil_page("Sin cambios en la Auth-Key.", ok=True))
-            _otro = clave_de_otro(ak, "abusech")
-            if _otro:
-                return self._html(perfil_page("No se guardó: eso parece la clave de %s, no la Auth-Key de "
-                                              "abuse.ch (se crea en auth.abuse.ch)." % _otro, ok=False))
-            estado, det = feeds_auth_probar(ak)      # validar ANTES de guardar (rechaza basura)
-            if estado is False:
-                bitacora("CONFIG-FEEDS-AUTHKEY", f"rechazada ({det})")
-                return self._html(perfil_page(f"No se guardó: la Auth-Key no es válida — {det}.", ok=False))
-            if feeds_auth_set(ak) is False:      # sin clave maestra no se guarda (B-04)
-                bitacora("CONFIG-FEEDS-AUTHKEY", "no guardada (sin clave maestra)")
-                return self._html(perfil_page("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False))
-            claves_estado_set("abusech", _estado_de(estado), det)
-            actualizar_feeds_async()
-            if estado is True:
-                bitacora("CONFIG-FEEDS-AUTHKEY", "validada y guardada")
-                return self._html(perfil_page("Auth-Key VÁLIDA y guardada (solo en este servidor). Actualizando feeds.", ok=True))
-            bitacora("CONFIG-FEEDS-AUTHKEY", f"guardada sin validar ({det})")
-            return self._html(perfil_page(f"Auth-Key guardada, pero {det}. Se reintentará en la próxima actualización.", ok=True))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/reputacion":
             if not self._puede('reputacion.consultar'):
                 return self._prohibido()
@@ -22788,14 +23470,7 @@ class H(BaseHTTPRequestHandler):
             self.end_headers(); self.wfile.write(b)
             return
         if ruta == "/feeds/reportar":
-            if not self._puede("ajustes.feeds"):
-                return self._prohibido()
-            on = bool(q.get("reportar"))
-            aidb_set_reportar(on)
-            bitacora("CONFIG-ABUSEIPDB-REPORTAR", "activadas" if on else "desactivadas")
-            return self._html(perfil_page(
-                "Denuncias a AbuseIPDB ACTIVADAS: aparecerá un botón en cada atacante entrante."
-                if on else "Denuncias a AbuseIPDB desactivadas.", ok=True))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/publicas":
             if not self._puede("ajustes.publicas"):
                 return self._prohibido()
@@ -22930,257 +23605,29 @@ class H(BaseHTTPRequestHandler):
             threading.Thread(target=vigilar_publicas, daemon=True).start()
             return self._redirect("/reputacion")
         if ruta == "/feeds/aidb":
-            if not self._puede("ajustes.feeds"):
-                return self._prohibido()
-            k = q.get("aidbkey", [""])[0]
-            if k.strip() == "BORRAR":
-                aidb_set(""); claves_estado_set("aidb", None); bitacora("CONFIG-ABUSEIPDB", "borrada")
-                return self._html(perfil_page("Clave de AbuseIPDB borrada.", ok=True))
-            if not k.strip():
-                return self._html(perfil_page("Sin cambios en la clave de AbuseIPDB.", ok=True))
-            _otro = clave_de_otro(k, "aidb")
-            if _otro:
-                return self._html(perfil_page("No se guardó: eso parece la clave de %s, no la de AbuseIPDB "
-                                              "(se crea en abuseipdb.com/account/api/keys)." % _otro,
-                                              ok=False))
-            estado, det = aidb_probar(k)          # validar ANTES de guardar (rechaza basura)
-            if estado is False:
-                bitacora("CONFIG-ABUSEIPDB", f"rechazada ({det})")
-                return self._html(perfil_page(f"No se guardó: la clave no es válida — {det}.", ok=False))
-            if aidb_set(k) is False:             # sin clave maestra no se guarda (B-04)
-                bitacora("CONFIG-ABUSEIPDB", "no guardada (sin clave maestra)")
-                return self._html(perfil_page("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False))
-            claves_estado_set("aidb", _estado_de(estado), det)
-            actualizar_feeds_async()
-            if estado is True:
-                bitacora("CONFIG-ABUSEIPDB", "validada y guardada")
-                return self._html(perfil_page("Clave de AbuseIPDB VÁLIDA y guardada (solo en este servidor).", ok=True))
-            bitacora("CONFIG-ABUSEIPDB", f"guardada sin validar ({det})")
-            return self._html(perfil_page(f"Clave guardada, pero {det}.", ok=True))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta in ("/dns-ids/activar", "/dns-ids/token", "/dns-ids/decidir", "/dns-ids/propio"):
-            if not self._puede("ajustes.dnsids"):
-                return self._prohibido()
-            try:
-                if ruta == "/dns-ids/propio":
-                    valor = q.get("activo", [""])[0]
-                    if valor not in ("0", "1"):
-                        return self._redirect(ajustes_aviso_url("Estado del DNS del IDS no válido.", False, "dnsids"))
-                    on = valor == "1"
-                    if on and not dns_ids.escribir_zona():
-                        bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona")
-                        return self._redirect(ajustes_aviso_url("No se pudo escribir la zona del DNS del IDS.", False, "dnsids"))
-                    r = puntos_web.cliente().pedir("sistema.dns", {"activo": on},
-                                                   quien="panel:%s" % (getattr(CTX, "user", "?") or "?"),
-                                                   ip=getattr(CTX, "ip", "") or "")
-                    if not r.get("ok"):
-                        bitacora("DNS-IDS-FALLO", "No se pudo cambiar el DNS: " + str(r.get("codigo") or "error"))
-                        return self._redirect(ajustes_aviso_url("No se pudo pedir el cambio del DNS del IDS.", False, "dnsids"))
-                    dns_ids.poner_propio(on)
-                    bitacora("CONFIG-DNS-IDS", "Cambio solicitado del DNS del IDS: " + ("encender" if on else "apagar"))
-                    return self._redirect(ajustes_aviso_url("Cambio del DNS del IDS solicitado.", True, "dnsids"))
-                if ruta == "/dns-ids/activar":
-                    on = q.get("activo", [""])[0] == "1"
-                    if on and not dns_ids.cargar().get("token_hash"):
-                        dns_ids.token_nuevo()        # encender sin token dejaria la lista sin poder bajarse
-                    dns_ids.poner_activo(on)
-                    if on:
-                        dns_ids.actualizar(pids_activos())
-                    bitacora("CONFIG-DNS-IDS", "encendido" if on else "apagado")
-                    return self._html(perfil_page(
-                        "Dominios para tu DNS: encendido. Los propuestos salen con cada resumen (cada 5 minutos); "
-                        "solo lo que apruebes llega a tu DNS." if on else
-                        "Dominios para tu DNS: apagado. La lista deja de servirse (el DNS se queda con la última "
-                        "que bajó).", ok=True))
-                if ruta == "/dns-ids/token":
-                    dns_ids.token_nuevo()
-                    bitacora("CONFIG-DNS-IDS", "token nuevo")
-                    return self._html(perfil_page("Token nuevo generado: el anterior ya no vale. Ponlo en el "
-                                                  "sources.conf del DNS.", ok=True))
-                dom = q.get("dominio", [""])[0][:300]
-                acc = q.get("accion", [""])[0]
-                motivo = dns_ids.decidir(dom, acc, CTX.user or "?")
-                if motivo:
-                    return self._html(perfil_page("No se pudo: " + motivo + ".", ok=False))
-                bitacora("DNS-IDS-" + acc.upper(), dom)
-                if _dns_ids_estado_real() is True:
-                    _dns_ids_recargar()
-                return self._html(perfil_page(
-                    ("Aprobado: %s sale en la lista del DNS en su próxima descarga." if acc == "aprobar" else
-                     "Rechazado: %s no se publica ni vuelve a proponerse.") % dom, ok=True))
-            except secretos.SecretoNoDisponible:
-                return self._html(perfil_page("No se pudo: falta la clave maestra del panel para guardar el token "
-                                              "cifrado.", ok=False))
-            except OSError as ex:
-                return self._html(perfil_page("No se pudo guardar: " + error_es(ex) + ".", ok=False))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/dns":
             if not self._puede("ajustes.dns"):
                 return self._prohibido()
-            n = guardar_resolutores(q.get("resolutores", [""])[0])
-            bitacora("CONFIG-DNS", "%d resolutor(es)" % n)
+            n = accion_resolutores(q.get("resolutores", [""])[0])
             return self._html(perfil_page(
                 "Resolutores DNS guardados (%d). Las consultas maliciosas a ellos "
                 "cuentan contra el CPE, no como ataque al DNS; se nota en el próximo reporte." % n,
                 ok=True))
         if ruta == "/feeds/groq":
-            if not self._puede("ajustes.feeds"):
-                return self._prohibido()
-            k = q.get("groqkey", [""])[0]
-            mod = (q.get("groqmodel", [""])[0] or "").strip()
-            if k.strip() == "BORRAR":
-                groq_set(""); groq_set_modelo("")
-                claves_estado_set("groq", None)
-                bitacora("CONFIG-GROQ", "borrada")
-                return self._html(perfil_page("Clave de Groq borrada.", ok=True))
-            if not mod.isprintable():
-                # feeds.conf va una clave por linea: un salto (o cualquier caracter de control) en
-                # el nombre colaria lineas suyas, p. ej. la URL de una fuente, que se llevaria las
-                # claves de los feeds. Se mira ANTES de guardar nada, en los dos caminos
-                bitacora("CONFIG-GROQ", "modelo no guardado (nombre no válido)")
-                return self._html(perfil_page(
-                    "No se guardó: el nombre del modelo de Groq tiene que ir en una sola línea "
-                    "y sin caracteres de control.", ok=False))
-            if not k.strip():
-                # sin clave nueva, pero puede venir solo un cambio de modelo
-                if mod and groq_configurada():
-                    groq_set_modelo(mod)
-                    bitacora("CONFIG-GROQ", "modelo " + mod)
-                    return self._html(perfil_page("Modelo de Groq guardado: " + mod, ok=True))
-                return self._html(perfil_page("Sin cambios en la clave de Groq.", ok=True))
-            if not k.strip().startswith("gsk_"):
-                _otro = clave_de_otro(k, "groq")
-                return self._html(perfil_page(
-                    "No se guardó: " + ("eso parece la clave de %s; " % _otro if _otro else "")
-                    + "las claves de Groq empiezan por gsk_ (se crean en console.groq.com/keys).", ok=False))
-            estado, det, modelos = groq_probar(k)     # validar ANTES de guardar
-            if estado is False:
-                bitacora("CONFIG-GROQ", "rechazada (%s)" % det)
-                return self._html(perfil_page(
-                    "No se guardó: la clave no es válida — %s." % det, ok=False))
-            if groq_set(k) is False:             # sin clave maestra no se guarda (B-04)
-                bitacora("CONFIG-GROQ", "no guardada (sin clave maestra)")
-                return self._html(perfil_page("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False))
-            # si el modelo elegido ya no existe, no se deja puesto: fallaria en la primera
-            # consulta y el error saldria lejos de aqui
-            if mod and (not modelos or mod in modelos):
-                groq_set_modelo(mod)
-            elif groq_modelo() and modelos and groq_modelo() not in modelos:
-                groq_set_modelo("")
-            claves_estado_set("groq", _estado_de(estado), det)
-            if estado is True:
-                bitacora("CONFIG-GROQ", "validada y guardada")
-                return self._html(perfil_page(
-                    "Clave de Groq VÁLIDA y guardada (solo en este servidor). %s"
-                    % ("Elige el modelo abajo." if not groq_modelo() else
-                       "Modelo: " + groq_modelo()), ok=True))
-            bitacora("CONFIG-GROQ", "guardada sin validar (%s)" % det)
-            return self._html(perfil_page("Clave guardada, pero %s." % det, ok=True))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/telegram":
-            # token y chat del bot: el token se cifra AL GUARDAR (antes habia que escribirlo a
-            # mano en report.conf y quedaba en claro hasta el siguiente arranque: B-20)
-            if not self._puede("ajustes.telegram"):
-                return self._prohibido()
-            tok = (q.get("tgtoken", [""])[0] or "").strip()
-            chat = (q.get("tgchat", [""])[0] or "").strip()[:40]
-            if chat and not RE_TG_CHAT.match(chat):
-                return self._html(perfil_page("El chat ID no es válido (un número, o @canal).", ok=False))
-            if tok == "BORRAR":
-                telegram_set(token="", chat=chat)
-                claves_estado_set("telegram", None)
-                bitacora("CONFIG-TELEGRAM", "token borrado")
-                return self._html(perfil_page("Token de Telegram borrado.", ok=True))
-            if tok and not RE_TG_TOKEN.match(tok):
-                return self._html(perfil_page("No se guardó: eso no parece un token de bot de Telegram "
-                                              "(número:clave, el que da @BotFather).", ok=False))
-            # Se pregunta a Telegram ANTES de guardar (antes solo se miraba la forma: un token
-            # revocado o un chat donde el bot no esta se guardaban y los avisos no llegaban nunca)
-            _avisos_tg = []
-            _bot = ""
-            if tok:
-                _e, _det, _bot = telegram_probar(tok)
-                if _e is False:
-                    bitacora("CONFIG-TELEGRAM", "token rechazado (%s)" % _det)
-                    return self._html(perfil_page("No se guardó: %s." % _det, ok=False))
-                if _e is None:
-                    _avisos_tg.append("el token no se pudo comprobar (%s)" % _det)
-            _tok_chat = tok or telegram_token()
-            if chat and _tok_chat:
-                _e, _det = telegram_chat_probar(_tok_chat, chat)
-                if _e is False:
-                    bitacora("CONFIG-TELEGRAM", "chat rechazado (%s)" % _det)
-                    return self._html(perfil_page("No se guardó: %s." % _det, ok=False))
-                _avisos_tg.append(_det if _e else "el chat no se pudo comprobar (%s)" % _det)
-            try:
-                telegram_set(token=tok or None, chat=chat)
-            except secretos.SecretoNoDisponible:
-                bitacora("CONFIG-TELEGRAM", "no guardado (sin clave maestra)")
-                return self._html(perfil_page("No se guardó: falta la clave maestra del panel "
-                                              "(/run/secrets/master_key), y el token nunca se guarda en claro.",
-                                              ok=False))
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            if tok or chat:
-                claves_estado_set("telegram", "sin_comprobar" if any("no se pudo" in a for a in _avisos_tg)
-                                  else "valida", "; ".join(_avisos_tg) or "token válido")
-            bitacora("CONFIG-TELEGRAM", ("token cifrado y guardado; " if tok else "") + "chat=%s" % (chat or "-"))
-            return self._html(perfil_page(
-                "Telegram guardado" + (" (token cifrado" + (", bot %s" % _bot if _bot else "") + ")" if tok else "")
-                + (": " + "; ".join(_avisos_tg) if _avisos_tg else "") + ".", ok=True))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/feeds/probar":
-            # «Comprobar»: la clave pegada (o la guardada si el campo va vacio) contra su servicio,
-            # SIN guardarla. Si era la guardada, el resultado queda en la etiqueta del bloque.
-            if not self._puede("ajustes.feeds"):
-                return self._prohibido()
-            _sv = (q.get("servicio", [""])[0] or "").strip()
-            if _sv not in SERVICIOS_CLAVE:
-                return self._json({"estado": "invalida", "msg": "servicio desconocido"})
-            _cl = (q.get("clave", [""])[0] or "").strip()
-            if _cl == "BORRAR":
-                _cl = ""
-            _est, _msg, _guardada = probar_clave(_sv, _cl, (q.get("chat", [""])[0] or "").strip()[:40])
-            if _guardada and _est != "sin_clave":
-                claves_estado_set(_sv, _est, _msg)
-            bitacora("PROBAR-CLAVE", "%s %s: %s" % (_sv, "guardada" if _guardada else "pegada", _est))
-            return self._json({"estado": _est, "msg": _msg, "guardada": _guardada})
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/telegram/detectar":
-            # «Detectar Chat ID»: los chats que escribieron al bot, sin abrir la URL con el token ni
-            # leer JSON. Con el token del formulario (aun sin guardar) o con el guardado. JSON.
-            if not self._puede("ajustes.telegram"):
-                return self._prohibido()
-            _tk = (q.get("tgtoken", [""])[0] or "").strip()
-            if _tk and _tk != "BORRAR" and not RE_TG_TOKEN.match(_tk):
-                return self._json({"ok": False, "msg": "eso no parece un token de bot (número:clave)"})
-            _tk = _tk if _tk and _tk != "BORRAR" else telegram_token()
-            if not _tk:
-                return self._json({"ok": False, "msg": "pega primero el token del bot (o guárdalo)"})
-            # el bot primero: si el token no vale, no tiene sentido buscar chats; si vale, se da su
-            # enlace (t.me/<bot>) para abrirlo y escribirle
-            _e, _det, _bot = telegram_probar(_tk)
-            if _e is False:
-                return self._json({"ok": False, "msg": _det})
-            _chats, _msg = telegram_detectar_chats(_tk)
-            return self._json({"ok": bool(_chats), "chats": _chats, "msg": _msg, "bot": _bot.lstrip("@")})
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/telegram/prueba":
-            # «Enviar mensaje de prueba»: el sendMessage que el user hacia con curl. Con lo del
-            # formulario (aun sin guardar) o con lo guardado. No guarda nada.
-            if not self._puede("ajustes.telegram"):
-                return self._prohibido()
-            _tk = (q.get("tgtoken", [""])[0] or "").strip()
-            _ch = (q.get("tgchat", [""])[0] or "").strip()[:40] or telegram_chat()
-            if _tk and _tk != "BORRAR" and not RE_TG_TOKEN.match(_tk):
-                return self._json({"ok": False, "msg": "eso no parece un token de bot (número:clave)"})
-            _tk = _tk if _tk and _tk != "BORRAR" else telegram_token()
-            if not _tk or not _ch:
-                return self._json({"ok": False, "msg": "faltan el token o el Chat ID"})
-            _e, _msg = telegram_enviar_prueba(_tk, _ch)
-            bitacora("TELEGRAM-PRUEBA", "chat=%s: %s" % (_ch, "ok" if _e else "fallo"))
-            return self._json({"ok": _e is True, "msg": _msg})
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/feeds/actualizar":
-            if not self._puede("ajustes.feeds"):
-                return self._prohibido()
-            actualizar_feeds_async(); bitacora("ACTUALIZAR-FEEDS", "manual")
-            if q.get("ajax"):                  # desde el boton: sin recargar la pagina
-                return self._json({"ok": True, "corriendo": feeds_corriendo()})
-            return self._html(perfil_page("Actualizando feeds en segundo plano; recarga en un momento para ver el estado.", ok=True))
+            return responder_accion_ajustes(self, accion_post_ajustes(self, ruta, q))
         if ruta == "/conducta/refrescar":
             # su propio permiso (antes, ademas, el rol operador): lectura no lo trae en su plantilla
             if not self._puede("resumen.conducta_generar"):
@@ -23647,349 +24094,12 @@ class H(BaseHTTPRequestHandler):
         return self._html("<h1>No encontrado</h1>", 404)
 
     def _post_perfil(self, q):
-        accion = q.get("accion", ["mi_clave"])[0]
-        if getattr(CTX, "sin_puntos", False) and accion not in ("mi_clave", "mi_foto"):
-            return self._prohibido()          # sin puntos: solo su clave y su foto (bloque B)
-        yo = CTX.user
-        # --- cambiar MI clave (cualquier usuario) ---
-        if accion == "mi_clave":
-            actual = q.get("actual", [""])[0]
-            nueva = q.get("nueva", [""])[0]
-            nueva2 = q.get("nueva2", [""])[0]
-            if not yo or not verificar_login(yo, actual):
-                return self._html(perfil_page("La clave actual no es correcta.", ok=False))
-            if len(nueva) < CLAVE_MIN:
-                return self._html(perfil_page(f"La clave nueva debe tener al menos {CLAVE_MIN} caracteres.", ok=False))
-            if nueva != nueva2:
-                return self._html(perfil_page("Las dos claves nuevas no coinciden.", ok=False))
-            us = cargar_usuarios()
-            for r in us:
-                if r.get("user") == yo:
-                    r["salt"], r["hash"] = _hash_pw(nueva)
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            # las demas sesiones de este usuario quedan fuera (cambio la marca); la suya sigue
-            sesion_renovar(self._sid())
-            return self._html(perfil_page("Tu clave fue actualizada.", ok=True))
-        # --- cambiar MI foto (cualquier usuario) ---
-        if accion == "mi_foto":
-            foto = q.get("avatar", [""])[0]
-            if foto and foto != "__BORRAR__" and (not foto.startswith("data:image/") or len(foto) > 300_000):
-                return self._html(perfil_page("La foto no es una imagen válida o pesa demasiado.", ok=False))
-            if not foto:
-                return self._html(perfil_page("Elige una imagen primero.", ok=False))
-            us = cargar_usuarios()
-            for r in us:
-                if r.get("user") == yo:
-                    r["avatar"] = "" if foto == "__BORRAR__" else foto
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            return self._html(perfil_page("Tu foto fue actualizada." if foto != "__BORRAR__" else "Foto quitada.", ok=True))
-        # --- gestion de usuarios (fase 5 de permisos): crear, editar y cambiar el rol con «Crear y
-        # editar»; borrar y desactivar con «Borrar y desactivar»; cada uno solo sobre quien puede
-        # gestionar (usuario_gestionable). Lo demas (IPs de confianza, desbloqueos), solo admin.
-        if accion in ("add_user", "edit_user", "rol_user"):
-            if not self._puede("usuarios.editar"):
-                return self._prohibido()
-        elif accion in ("del_user", "toggle_user"):
-            if not self._puede("usuarios.borrar"):
-                return self._prohibido()
-        elif not self._puede("ajustes.confianza"):
+        resultado = accion_perfil(self, q)
+        if resultado[0] == "prohibido":
             return self._prohibido()
-        _todo = es_admin_ctx()
-        if accion in ("edit_user", "rol_user", "del_user", "toggle_user") and not _todo:
-            _obj = buscar_usuario(q.get("user", [""])[0])
-            if not usuario_gestionable(_obj) or (_obj or {}).get("user") == yo:
-                # el mismo mensaje que si no existiera: no se sabe quien hay por encima
-                return self._html(perfil_page("Ese usuario no existe.", ok=False))
-        if accion in ("add_user", "edit_user", "rol_user") and not _todo:
-            _nr = q.get("nrole" if accion == "add_user" else "role", ["lectura"])[0]
-            if RANGO_ROL.get(_nr, 9) > RANGO_ROL.get(getattr(CTX, "role", None), -1):
-                return self._prohibido()
-            _pmo = (q.get("puntos_modo", [""])[0] or "").strip()
-            if nodos.limitado() and (_pmo == "todos" or (accion == "add_user" and _pmo != "solo")):
-                return self._prohibido()      # un limitado no da «todos los puntos»
-        if accion == "rol_permisos":
-            # Ajustes › Roles: solo un administrador con todo (cambia a los usuarios de todos los clientes)
-            if not es_admin_ctx():
-                return self._prohibido()
-            rol = q.get("role", [""])[0]
-            if rol not in permisos.ROLES_EDITABLES:
-                return self._html(perfil_page("Ese rol no se edita: el administrador tiene siempre todo.", ok=False))
-            pm = permisos.del_formulario(list(permisos.EDITABLES), q.get("perm", []), rol)
-            d = cargar_roles_dict()
-            if frozenset(pm) == permisos.PLANTILLAS[rol]:
-                d.pop(rol, None)             # los de fabrica: no hace falta guardarlos
-            else:
-                d[rol] = pm
-            try:
-                guardar_roles(d)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            cargar_roles()
-            bitacora("ROL-PERMISOS", f"{rol}: {len(pm)} permisos" + ("" if rol in d else " (de fábrica)"))
-            return self._html(perfil_page(f"Rol {_ROL_TXT[rol]} guardado: sus usuarios lo notan en su siguiente clic.",
-                                          ok=True))
-        if accion == "unlock_ip":
-            ip = q.get("ip", [""])[0].strip()
-            existia = LOGIN_FAILS.pop(ip, None)
-            login_registrar(self._client_ip(), CTX.user or "?", f"DESBLOQUEO {ip}")
-            return self._html(perfil_page(f"IP {ip} desbloqueada." if existia else f"La IP {ip} no estaba bloqueada.", ok=bool(existia)))
-        if accion == "add_trust":
-            try:
-                val = normalizar_red(q.get("ip", [""])[0])
-            except ValueError as ex:
-                return self._html(perfil_page(error_es(ex), ok=False))
-            nota = " ".join(q.get("nota", [""])[0].split())[:CONF_NOTA_MAX]
-            det = cargar_confianza_det()
-            ya = red_cubierta_por(val, [e["red"] for e in det])
-            if ya:
-                return self._html(perfil_page(
-                    f"{val} ya está en la lista." if ya == val else f"{val} ya entra: la cubre {ya}.", ok=False))
-            nueva = det + [{"red": val, "nota": nota}]
-            # proteccion: no habilitar/ampliar la lista si tu IP actual queda fuera
-            if not ip_en_lista(self._client_ip(), [e["red"] for e in nueva]):
-                return self._html(perfil_page(
-                    f"Agrega primero tu IP actual ({self._client_ip()}) o quedarías fuera del panel.", ok=False))
-            try:
-                guardar_confianza(nueva)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            bitacora("CONFIANZA-AGREGADA", val + (f" ({nota})" if nota else ""))
-            return self._html(perfil_page(
-                f"Agregada {val}." + (" Desde ahora solo las IPs de la lista pueden entrar al panel." if not det else ""),
-                ok=True))
-        if accion == "del_trust":
-            val = q.get("ip", [""])[0]
-            det = cargar_confianza_det()
-            nueva = [e for e in det if e["red"] != val]
-            if len(nueva) == len(det):
-                return self._html(perfil_page("Esa IP ya no estaba en la lista.", ok=False))
-            if nueva and not ip_en_lista(self._client_ip(), [e["red"] for e in nueva]):
-                return self._html(perfil_page("No puedes quitar tu propia IP mientras la lista siga activa.", ok=False))
-            try:
-                guardar_confianza(nueva)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            bitacora("CONFIANZA-QUITADA", val)
-            extra = " La lista quedó vacía: acceso abierto con bloqueo por fallos." if not nueva else ""
-            return self._html(perfil_page(f"IP {val} quitada de confianza.{extra}", ok=True))
-        if accion == "add_user":
-            # el usuario se guarda en minusculas: «Vicente» es «vicente» (y en el login se admite
-            # escribirlo con mayusculas), en vez de rechazarlo
-            nu = (q.get("nuser", [""])[0]).strip().lower()
-            npw = q.get("npass", [""])[0]
-            nrole = q.get("nrole", ["lectura"])[0]
-            nombre = (q.get("nnombre", [""])[0]).strip()[:60]
-            correo = (q.get("ncorreo", [""])[0]).strip()[:80]
-            foto = q.get("avatar", [""])[0]
-            if nrole not in ROLES:
-                nrole = "lectura"
-            if not RE_USUARIO.match(nu):
-                # el mismo patron que `ids-panel crear-admin`: un nombre con comillas acababa
-                # dentro del JS de los modales (auditoria B-17)
-                return self._html(perfil_page("Usuario inválido: letras sin tildes ni eñe, números, punto, guion "
-                                              "y guion bajo, sin espacios (max 32, empieza por letra o número).",
-                                              ok=False))
-            if len(npw) < CLAVE_MIN:
-                return self._html(perfil_page(f"La clave del usuario debe tener al menos {CLAVE_MIN} caracteres.", ok=False))
-            if foto and (not foto.startswith("data:image/") or len(foto) > 300_000):
-                return self._html(perfil_page("La foto no es una imagen válida o pesa demasiado.", ok=False))
-            # «Puntos que ve» (2026-10-22): `todos` (o rol admin) = sin clave `puntos`; `solo` = los
-            # marcados que existen (ninguno = no ve ninguno). Sin el campo (formulario de antes): todos
-            pmodo = (q.get("puntos_modo", [""])[0] or "").strip()
-            if pmodo not in ("", "todos", "solo"):
-                return self._html(perfil_page("Puntos que ve: opción no válida.", ok=False))
-            us = cargar_usuarios()
-            if any(r.get("user") == nu for r in us):
-                return self._html(perfil_page(f"Ya existe un usuario llamado {nu}.", ok=False))
-            salt, h = _hash_pw(npw)
-            nuevo = {"user": nu, "salt": salt, "hash": h, "role": nrole,
-                     "nombre": nombre, "correo": correo, "activo": True, "avatar": foto}
-            if pmodo == "solo":
-                nuevo["puntos"] = puntos_marcados(q.get("puntos", []))
-            # permisos del acordeon (fase 2): solo se guarda la lista si no es la de su plantilla
-            _pm = permisos.del_formulario((q.get("perm_grupos", [""])[0] or "").split(","),
-                                          q.get("perm", []), nrole)
-            if not es_admin_ctx():
-                _pm = permisos_concedibles(_pm, nrole)     # nunca mas de lo que tiene quien lo crea
-            if _pm is not None and frozenset(_pm) != permisos.plantilla(nrole):
-                nuevo["permisos"] = _pm
-            us.append(nuevo)
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            bitacora("USUARIO-CREADO", f"{nu} rol={nrole}"
-                     + (" puntos=%s" % (",".join(nuevo["puntos"]) or "ninguno") if "puntos" in nuevo else ""))
-            return self._html(perfil_page(f"Usuario '{nu}' creado como {nrole}."
-                                          + (" No ve ningún punto hasta que le asignes uno."
-                                             if nuevo.get("puntos") == [] else ""), ok=True))
-        if accion == "del_user":
-            objetivo = q.get("user", [""])[0]
-            us = cargar_usuarios()
-            admins = [r for r in us if admin_total(r) and r.get("activo", True)]
-            obj = next((r for r in us if r.get("user") == objetivo), None)
-            if not obj:
-                return self._html(perfil_page("Ese usuario no existe.", ok=False))
-            if admin_total(obj) and obj.get("activo", True) and len(admins) <= 1:
-                return self._html(perfil_page("No puedes borrar el único administrador con todos los puntos.", ok=False))
-            if objetivo == yo:
-                return self._html(perfil_page("No puedes eliminar tu propia cuenta: pide a otro administrador "
-                                              "que lo haga.", ok=False))
-            us = [r for r in us if r.get("user") != objetivo]
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            bitacora("USUARIO-ELIMINADO", objetivo)
-            # si borra su propia cuenta, cerrar su sesion
-            sesiones_cerrar_usuario(objetivo)   # sus sesiones dejan de valer ya
-            if objetivo == yo:
-                return self._redirect("/login", cookie="sid=; Path=/; Max-Age=0")
-            return self._html(perfil_page(f"Usuario '{objetivo}' eliminado.", ok=True))
-        if accion == "rol_user":
-            objetivo = q.get("user", [""])[0]
-            nrole = q.get("role", ["lectura"])[0]
-            if nrole not in ROLES:
-                return self._html(perfil_page("Rol inválido.", ok=False))
-            us = cargar_usuarios()
-            admins = [r for r in us if admin_total(r) and r.get("activo", True)]
-            obj = next((r for r in us if r.get("user") == objetivo), None)
-            if not obj:
-                return self._html(perfil_page("Ese usuario no existe.", ok=False))
-            if admin_total(obj) and obj.get("activo", True) and nrole != "admin" and len(admins) <= 1:
-                return self._html(perfil_page("No puedes quitar el rol al único administrador con todos "
-                                              "los puntos.", ok=False))
-            obj["role"] = nrole
-            obj.pop("permisos", None)        # con el rol nuevo, los permisos de su plantilla
-            if not es_admin_ctx():
-                # delegado: nunca mas de lo suyo (verificador final, H2)
-                _pc = permisos_concedibles(None, nrole)
-                if frozenset(_pc) != permisos.plantilla(nrole):
-                    obj["permisos"] = _pc
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            bitacora("USUARIO-ROL", f"{objetivo} -> {nrole}")
-            return self._html(perfil_page(f"'{objetivo}' ahora es {nrole}.", ok=True))
-        if accion == "edit_user":
-            objetivo = q.get("user", [""])[0]
-            # El usuario de entrar no se cambia nunca: solo su clave, su nombre a mostrar, su
-            # correo, su rol y su foto (o se elimina). Un formulario que intente renombrarlo
-            # se rechaza entero, para que no quede la clave cambiada a medias.
-            _otro = next((q.get(k, [""])[0].strip() for k in ("nuser", "usuario", "new_user")
-                          if q.get(k, [""])[0].strip()), "")
-            if _otro and _otro != objetivo:
-                return self._html(perfil_page(
-                    "El usuario no se puede cambiar (solo su clave, nombre, correo, rol y foto). "
-                    "Si hace falta otro usuario, créalo y elimina este.", ok=False))
-            nombre = (q.get("nombre", [""])[0]).strip()[:60]
-            correo = (q.get("correo", [""])[0]).strip()[:80]
-            nrole = q.get("role", ["lectura"])[0]
-            npw = q.get("npass", [""])[0]
-            if nrole not in ROLES:
-                return self._html(perfil_page("Rol inválido.", ok=False))
-            pmodo = (q.get("puntos_modo", [""])[0] or "").strip()    # «Puntos que ve», como en add_user
-            if pmodo not in ("", "todos", "solo"):
-                return self._html(perfil_page("Puntos que ve: opción no válida.", ok=False))
-            us = cargar_usuarios()
-            admins = [r for r in us if admin_total(r) and r.get("activo", True)]
-            obj = next((r for r in us if r.get("user") == objetivo), None)
-            if not obj:
-                return self._html(perfil_page("Ese usuario no existe.", ok=False))
-            # salvaguarda: siempre queda un administrador activo con todos los puntos
-            if (admin_total(obj) and obj.get("activo", True) and len(admins) <= 1
-                    and (nrole != "admin" or pmodo == "solo")):
-                return self._html(perfil_page("No puedes quitar el rol ni limitar los puntos del único "
-                                              "administrador con todos los puntos.", ok=False))
-            foto = q.get("avatar", [""])[0]
-            if npw:
-                if len(npw) < CLAVE_MIN:
-                    return self._html(perfil_page(f"La clave nueva debe tener al menos {CLAVE_MIN} caracteres.", ok=False))
-                obj["salt"], obj["hash"] = _hash_pw(npw)
-            if foto == "__BORRAR__":
-                obj["avatar"] = ""
-            elif foto:
-                if not foto.startswith("data:image/") or len(foto) > 300_000:
-                    return self._html(perfil_page("La foto no es una imagen válida o pesa demasiado.", ok=False))
-                obj["avatar"] = foto
-            if nrole != obj.get("role"):
-                obj.pop("permisos", None)    # con otro rol, los de su rol (auditoría H1, como rol_user)
-            obj["nombre"] = nombre; obj["correo"] = correo; obj["role"] = nrole
-            # `todos`: se borra la lista (ve todos); `solo`: los marcados que existen
-            # (ninguno = no ve ninguno). Sin el campo (formulario de antes) no se toca lo que tenia.
-            # Vale en su siguiente peticion: sesion_de relee el usuario, no hace falta echarle
-            if pmodo == "todos":
-                obj.pop("puntos", None)
-            elif pmodo == "solo":
-                obj["puntos"] = puntos_marcados(q.get("puntos", []))
-            if q.get("usar_rol", [""])[0] == "1":
-                obj.pop("permisos", None)    # vuelve a los de su rol (Ajustes › Roles)
-            # permisos del acordeon (fase 2): los de su plantilla no se guardan (se borra la lista);
-            # un formulario sin perm_grupos (de antes) no los toca
-            _pm = permisos.del_formulario((q.get("perm_grupos", [""])[0] or "").split(","),
-                                          q.get("perm", []), nrole)
-            if not es_admin_ctx():
-                _pm = permisos_concedibles(_pm if _pm is not None else permisos.crudos(obj), nrole)
-            if _pm is not None:
-                if frozenset(_pm) == permisos.plantilla(nrole):
-                    obj.pop("permisos", None)
-                else:
-                    obj["permisos"] = _pm
-            # salvaguarda (fase 6): tras el cambio sigue habiendo un administrador activo con todos los
-            # puntos y todos los permisos; si no, nadie podria volver a tocar los ajustes ni los usuarios
-            if not any(admin_total(x) and x.get("activo", True) for x in us):
-                return self._html(perfil_page("No se guardó: tiene que quedar al menos un administrador "
-                                              "activo con todos los puntos y todos los permisos.", ok=False))
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            _pl = obj.get("puntos")         # una lista mal formada no ve ninguno (puntos_de_usuario)
-            _ptxt = ("todos" if _pl is None else
-                     (",".join(str(x) for x in _pl) or "ninguno") if isinstance(_pl, list) else "ninguno")
-            bitacora("USUARIO-EDITADO", f"{objetivo} rol={nrole}" + (" clave=cambiada" if npw else "")
-                     + " puntos=" + _ptxt)
-            if npw and objetivo == yo:
-                sesion_renovar(self._sid())   # el admin que cambia su propia clave sigue dentro
-            _sin_pts = " No ve ningún punto hasta que le asignes uno." if _ptxt == "ninguno" else ""
-            if npw:
-                return self._html(perfil_page(
-                    f"Usuario '{objetivo}' actualizado. La clave nueva ya vale: se entra con el "
-                    f"usuario '{objetivo}' (el nombre a mostrar no sirve para entrar).{_sin_pts}", ok=True))
-            return self._html(perfil_page(f"Usuario '{objetivo}' actualizado.{_sin_pts}", ok=True))
-        if accion == "toggle_user":
-            objetivo = q.get("user", [""])[0]
-            us = cargar_usuarios()
-            obj = next((r for r in us if r.get("user") == objetivo), None)
-            if not obj:
-                return self._html(perfil_page("Ese usuario no existe.", ok=False))
-            if objetivo == yo:
-                return self._html(perfil_page("No puedes desactivar tu propia cuenta: pide a otro administrador "
-                                              "que lo haga.", ok=False))
-            act_admins = [r for r in us if admin_total(r) and r.get("activo", True)]
-            va_desactivar = obj.get("activo", True)
-            if va_desactivar and admin_total(obj) and len(act_admins) <= 1:
-                return self._html(perfil_page("No puedes desactivar el único administrador activo con todos "
-                                              "los puntos.", ok=False))
-            obj["activo"] = not va_desactivar
-            try:
-                guardar_usuarios(us)
-            except OSError as ex:
-                return self._html(perfil_page(f"No se pudo guardar: {error_es(ex)}", ok=False))
-            if not obj["activo"]:
-                sesiones_cerrar_usuario(objetivo)
-                if objetivo == yo:
-                    return self._redirect("/login", cookie="sid=; Path=/; Max-Age=0")
-            estado = "activado" if obj["activo"] else "desactivado"
-            return self._html(perfil_page(f"Usuario '{objetivo}' {estado}.", ok=True))
-        return self._html(perfil_page("Acción no reconocida.", ok=False))
+        if resultado[0] == "redirect":
+            return self._redirect(resultado[1], cookie=resultado[2])
+        return self._html(perfil_page(resultado[1], ok=resultado[2]))
 
     def _post_exclusiones(self, q):
         import ipaddress
