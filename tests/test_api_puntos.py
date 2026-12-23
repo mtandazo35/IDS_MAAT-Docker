@@ -1,0 +1,281 @@
+"""Pruebas de la API de Puntos."""
+
+import importlib
+import json
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from fixtures.panel2._dash_p import PanelP
+
+
+class Logs(unittest.TestCase):
+    def setUp(self):
+        self.panel = PanelP()
+        self.addCleanup(self.panel.cerrar)
+        import api_puntos
+        self.api = importlib.reload(api_puntos)
+        self.pet = SimpleNamespace(h=object(), params={"pid": "p001"},
+                                   q=lambda nombre: "suricata")
+
+    def test_logs_reutiliza_datos_y_bitacora(self):
+        respuesta = {"codigo": "OK", "datos": {"lineas": ["línea"]}}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_dash", return_value=object()), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_ip", return_value="192.0.2.1"), \
+             patch.object(self.api.puntos_web, "cliente") as cliente, \
+             patch.object(self.api.puntos_web, "_bit") as bit:
+            cliente.return_value.pedir.return_value = respuesta
+            estado, datos = self.api.logs(self.pet)
+        self.assertEqual((estado, datos), (200, {"ok": True, "parte": "suricata", "lineas": ["línea"]}))
+        cliente.return_value.pedir.assert_called_once_with(
+            "punto.logs", {"pid": "p001", "parte": "suricata", "lineas": 200},
+            quien="panel:usuario", ip="192.0.2.1")
+        self.assertEqual(bit.call_args.kwargs["resultado"], "OK")
+
+    def test_punto_ajeno_no_existe(self):
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=False):
+            with self.assertRaises(self.api.ErrorApi):
+                self.api.logs(self.pet)
+
+    def test_prefijos_valida_y_encola(self):
+        self.pet.d = object()
+        self.pet.cuerpo = {"redes": "192.0.2.0/24"}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_ip", return_value="192.0.2.1"), \
+             patch.object(self.api.puntos_web, "encolar_orden", return_value=("aceptada", "op1", "")) as encolar:
+            estado, datos = self.api.prefijos(self.pet)
+        self.assertEqual((estado, datos), (202, {"ok": True, "op_id": "op1"}))
+        self.assertEqual(encolar.call_args.args[2:4],
+                         ("punto.ajustar", {"pid": "p001", "redes_abonados": ["192.0.2.0/24"]}))
+
+    def test_prefijos_invalidos_no_encola(self):
+        self.pet.cuerpo = {"redes": "no es una red"}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "encolar_orden") as encolar:
+            with self.assertRaises(self.api.ErrorApi):
+                self.api.prefijos(self.pet)
+        encolar.assert_not_called()
+
+    def test_lista_solo_devuelve_puntos_visibles(self):
+        p = {"pid": "p001", "nombre": "norte", "estado": "activo", "secreto": "valor-privado"}
+        self.pet.d = object()
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web, "datos_lista", return_value=({}, [p])), \
+             patch.object(self.api.puntos_web, "_puede", return_value=False), \
+             patch.object(self.api.puntos_web, "espejo_pps", return_value=(1, None)), \
+             patch.object(self.api.puntos_web, "salud", return_value={}), \
+             patch.object(self.api.puntos_web, "situacion_vpn", return_value={}), \
+             patch.object(self.api.puntos_web, "retencion", return_value={}), \
+             patch.object(self.api.puntos_web, "alertas_24h_html", return_value=("", 2)):
+            estado, datos = self.api.lista(self.pet)
+        self.assertEqual(estado, 200)
+        self.assertEqual([p["id"] for p in datos["puntos"]], ["p001"])
+        self.assertNotIn("valor-privado", json.dumps(datos))
+
+    def test_alta_valida_y_registra_orden_real(self):
+        self.pet.d = object()
+        self.pet.cuerpo = {"nombre": "norte"}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_ip", return_value="192.0.2.1"), \
+             patch.object(self.api.puntos_web, "ops") as ops, \
+             patch.object(self.api.puntos_web, "_reservar_op", return_value=None), \
+             patch.object(self.api.puntos_web, "cliente") as cliente, \
+             patch.object(self.api.puntos_web, "_bit") as bit:
+            ops.return_value.obtener.return_value = None
+            cliente.return_value.pedir.return_value = {"codigo": "ACEPTADA"}
+            estado, datos = self.api.crear(self.pet)
+        self.assertEqual(estado, 202)
+        self.assertTrue(datos["op_id"])
+        self.assertEqual(cliente.return_value.pedir.call_args.args[0], "punto.crear")
+        self.assertEqual(cliente.return_value.pedir.call_args.args[1]["nombre"], "norte")
+        self.assertEqual(bit.call_args.args[1], "PUNTO-CREAR")
+
+    def test_alta_invalida_no_encola(self):
+        self.pet.d = object()
+        self.pet.cuerpo = {"nombre": "!"}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "ops") as ops, \
+             patch.object(self.api.puntos_web, "cliente") as cliente:
+            ops.return_value.obtener.return_value = None
+            with self.assertRaises(self.api.ErrorApi):
+                self.api.crear(self.pet)
+        cliente.assert_not_called()
+
+    def test_ficha_no_publica_secretos(self):
+        self.pet.d = object()
+        p = {"pid": "p001", "nombre": "norte", "clave": "secreto-vpn"}
+        base = {"punto": p, "salud": {}, "espejo": (None, None), "vpn": {}, "directo": False}
+        router = {"USER": "ids-api", "PASS": "secreto-api", "CERT_FP": "huella-privada", "TLS": "1"}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "datos_ficha", return_value=base), \
+             patch.object(self.api.puntos_web, "_router", return_value=router), \
+             patch.object(self.api.puntos_web, "_puede", return_value=False), \
+             patch.object(self.api.puntos_web, "alertas_24h_html", return_value=("", 0)), \
+             patch.object(self.api.puntos_web, "retencion", return_value={}), \
+             patch.object(self.api.puntos_web, "cobertura_prefijos", return_value=None):
+            estado, datos = self.api.ficha(self.pet)
+        self.assertEqual(estado, 200)
+        texto = json.dumps(datos)
+        for secreto in ("secreto-vpn", "secreto-api", "huella-privada"):
+            self.assertNotIn(secreto, texto)
+        self.assertEqual(datos["punto"]["api"]["usuario"], "ids-api")
+
+    def test_huella_comparte_datos(self):
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "datos_huella", return_value=("huella", {}, {}, "", "")):
+            self.assertEqual(self.api.huella(self.pet), (200, {"ok": True, "texto": "huella"}))
+
+    def test_baja_exige_nombre_y_devuelve_trabajo(self):
+        self.pet.d = object()
+        self.pet.cuerpo = {"confirmar": "norte", "limpiar_router": True}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "punto", return_value={"nombre": "norte"}), \
+             patch.object(self.api.puntos_web, "datos_baja_en_trabajo", return_value=(
+                 200, {"trabajo": "op1", "orden": "panel.baja", "nota": ""})) as baja:
+            estado, datos = self.api.borrar(self.pet)
+        self.assertEqual((estado, datos["op_id"]), (202, "op1"))
+        self.assertEqual(baja.call_args.args[1:4], ("p001", "norte", True))
+
+    def test_baja_rechaza_confirmacion_y_registra(self):
+        self.pet.d = object()
+        self.pet.cuerpo = {"confirmar": "otro", "limpiar_router": False}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "punto", return_value={"nombre": "norte"}), \
+             patch.object(self.api.puntos_web, "_bit") as bit, \
+             patch.object(self.api.puntos_web, "datos_baja_en_trabajo") as baja:
+            with self.assertRaises(self.api.ErrorApi):
+                self.api.borrar(self.pet)
+        baja.assert_not_called()
+        self.assertEqual(bit.call_args.kwargs["resultado"], "nombre-no-coincide")
+
+    def test_servicio_y_regeneracion_encolan(self):
+        self.pet.d = object()
+        self.pet.cuerpo = {}
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_ip", return_value="192.0.2.1"), \
+             patch.object(self.api.puntos_web, "encolar_orden", return_value=("aceptada", "op1", "")) as cola:
+            for accion in ("arrancar", "parar", "reiniciar"):
+                self.pet.ruta = "/api/v1/puntos/p001/" + accion
+                self.assertEqual(self.api.servicio(self.pet)[0], 202)
+                self.assertEqual(cola.call_args.args[2], "punto." + accion)
+            self.assertEqual(self.api.regenerar(self.pet)[0], 202)
+            self.assertEqual(cola.call_args.args[2], "punto.vpn.regenerar")
+
+    def test_confirmar_huella_usa_accion_antigua(self):
+        self.pet.cuerpo = {"accion": "confirmar", "huella": "ab" * 32}
+        d = SimpleNamespace(cargar_routers=lambda: [{"id": "p001"}])
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "punto", return_value={}), \
+             patch.object(self.api.puntos_web, "_dash", return_value=d), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "confirmar_huella", return_value=("Confirmada", 200, True, "")) as confirmar:
+            self.assertEqual(self.api.api(self.pet), (200, {"ok": True, "mensaje": "Confirmada"}))
+        confirmar.assert_called_once_with(d, "p001", "ab" * 32)
+
+    def test_desbanear_usa_orden_y_bitacora(self):
+        self.pet.cuerpo = {"ip": "192.0.2.1"}
+        d = object()
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_dash", return_value=d), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_ip", return_value="192.0.2.2"), \
+             patch.object(self.api.puntos_web, "cliente") as cliente, \
+             patch.object(self.api.puntos_web, "_bit") as bit:
+            cliente.return_value.pedir.return_value = {"codigo": "OK", "datos": {"desbaneada": True}}
+            self.assertEqual(self.api.desbanear(self.pet)[0], 200)
+        self.assertEqual(cliente.return_value.pedir.call_args.args[0], "vpn.desbanear")
+        self.assertEqual(bit.call_args.args[1], "PUNTO-VPN-DESBANEAR")
+
+    def test_telegram_y_atacantes_reutilizan_acciones(self):
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "accion_telegram", return_value=("Guardado", 200, True, "")) as tg, \
+             patch.object(self.api.puntos_web, "accion_atacantes", return_value=("Apagado", 200, True, "")) as atac:
+            self.pet.cuerpo = {"accion": "guardar", "chat": "@canal"}
+            self.assertEqual(self.api.telegram(self.pet)[0], 200)
+            self.pet.cuerpo = {"modo": ""}
+            self.assertEqual(self.api.atacantes(self.pet)[0], 200)
+        self.assertTrue(tg.call_args.kwargs["datos"])
+        self.assertTrue(atac.call_args.kwargs["datos"])
+
+    def test_guardar_telegram_registra_la_accion(self):
+        self.pet.cuerpo = {"accion": "guardar", "chat": "@canal"}
+        d = SimpleNamespace(chat_valido=lambda chat: True, guardar_telegram_punto=lambda pid, chat: None)
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_dash", return_value=d), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_bit") as bit:
+            self.assertEqual(self.api.telegram(self.pet)[0], 200)
+        self.assertEqual(bit.call_args.args[1], "PUNTO-TELEGRAM")
+        self.assertEqual(bit.call_args.kwargs["objetivo"], "@canal")
+
+    def test_apagar_atacantes_registra_la_accion(self):
+        self.pet.cuerpo = {"accion": "guardar", "modo": ""}
+        d = SimpleNamespace(atacantes_enviar=lambda *args, **kw: None,
+                            atacantes_modo=lambda pid: "",
+                            guardar_atacantes_modo=lambda pid, modo, usuario: None)
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_dash", return_value=d), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_bit") as bit:
+            self.assertEqual(self.api.atacantes(self.pet)[0], 200)
+        self.assertEqual(bit.call_args.args[1], "PUNTO-ATACANTES")
+        self.assertEqual(bit.call_args.kwargs["resultado"], "apagado")
+
+    def test_rutas_declaran_permisos(self):
+        rutas = {(r.metodo, r.patron): r.permiso for r in self.api.RUTAS}
+        for metodo, sufijo, permiso in (
+            ("GET", "", "puntos.ver"), ("POST", "", "puntos.crear"),
+            ("GET", "/{pid}", "puntos.ver"), ("DELETE", "/{pid}", "puntos.borrar"),
+            ("GET", "/{pid}/logs", "puntos.logs"), ("GET", "/{pid}/huella", "puntos.api"),
+            ("POST", "/{pid}/regenerar", "puntos.vpn_regenerar"),
+            ("POST", "/{pid}/arrancar", "puntos.arrancar"),
+            ("POST", "/{pid}/parar", "puntos.arrancar"),
+            ("POST", "/{pid}/reiniciar", "puntos.arrancar"),
+            ("PUT", "/{pid}/prefijos", "puntos.prefijos"),
+            ("POST", "/{pid}/api", "puntos.api"),
+            ("POST", "/{pid}/desbanear", "puntos.desbanear"),
+            ("PUT", "/{pid}/telegram", "puntos.telegram"),
+            ("PUT", "/{pid}/atacantes", "puntos.atacantes"),
+        ):
+            self.assertEqual(rutas[(metodo, "/api/v1/puntos" + sufijo)], permiso)
+
+    def test_http_sesion_permiso_y_punto_inexistente(self):
+        sin_sesion = self.panel.pedir("GET", "/api/v1/puntos")
+        self.assertEqual(sin_sesion.status, 401)
+        lectura = self.panel.entrar("luis")
+        prohibido = self.panel.pedir("GET", "/api/v1/puntos", cookie=lectura)
+        self.assertEqual(prohibido.status, 403)
+        admin = self.panel.entrar("ana")
+        inexistente = self.panel.pedir("GET", "/api/v1/puntos/p999", cookie=admin)
+        self.assertEqual(inexistente.status, 404)
+        self.assertEqual(json.loads(inexistente.texto)["codigo"], "NO_EXISTE")
+
+    def test_api_admite_acciones_del_contrato(self):
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "accion_api", return_value=("Hecho", 200, True, "")) as accion:
+            for enviada, esperada in (("guardar", "guardar"), ("probar", "probar"),
+                                      ("confirmar", "confirmar_huella"), ("olvidar", "olvidar_huella")):
+                self.pet.cuerpo = {"accion": enviada}
+                self.assertEqual(self.api.api(self.pet)[0], 200)
+                self.assertEqual(accion.call_args.args[2]["accion"], esperada)
