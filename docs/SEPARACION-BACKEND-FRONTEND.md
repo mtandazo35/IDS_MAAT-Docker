@@ -172,3 +172,28 @@ instalando). `ids-actualizar.sh` y `lab-actualizar.sh` construyen `web` del mism
 ## 9. Pendiente
 
 - Contrato de F2 (API por pantalla) y F3 (pantallas) al terminar F1.
+
+## 10. Migración de los clientes instalados (decisión del dueño, 2026-12-23)
+
+El plan es **llegar a lo nuevo conservando lo que cada cliente ya tiene**. Reglas para todas las fases:
+
+1. **Un solo camino: «Actualizar».** Ningún cliente reinstala. Cada fase llega como una actualización normal
+   (`ids-actualizar.sh`: respaldo verificado en `/root/backups`, construir, aplicar y vuelta atrás automática si
+   algo falla). El salto debe funcionar desde la versión más vieja instalada en un cliente, no solo desde la
+   anterior.
+2. **Mismos datos, mismo formato.** Usuarios, sesiones, puntos, eventos, cuarentena, reputación, exclusiones,
+   ajustes y registro de `/srv/ids/` y `/etc/ids-maat/` no se tocan. Si alguna fase necesitara cambiar un
+   formato, lleva migración hacia delante, sube la etiqueta `ids-maat.datos` y el rollback se niega sin
+   `--forzar` (ya implementado en F1).
+3. **Misma dirección y mismo acceso.** Nginx publica el mismo puerto que hoy publica el panel; el proxy externo de
+   cada cliente, sus enlaces y sus marcadores siguen valiendo. Las sesiones abiertas siguen vivas (mismo origen,
+   misma cookie).
+4. **Sin imagen web, todo como antes.** Si la imagen `web` falta o no queda sana, el panel se publica directamente
+   como hoy (F1 ya lo hace, también en la vuelta atrás).
+5. **Conviven pantalla vieja y nueva.** Cada pantalla vieja sigue en el backend hasta que la nueva tiene igualdad de
+   funciones comprobada y ha pasado por «Actualizar» en producción. Ninguna función desaparece en el camino.
+6. **F4 al final y con red.** El HTML viejo solo se quita cuando todas las pantallas están migradas y la versión
+   con las dos interfaces lleva al menos un release en todos los clientes; así siempre queda una versión anterior
+   completa a la que volver.
+7. **Primero el .149.** Cada fase se activa primero en el .149 (D3); el resto de clientes la recibe cuando el
+   dueño lo da por bueno.
