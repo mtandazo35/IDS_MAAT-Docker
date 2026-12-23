@@ -106,7 +106,7 @@ def registro(pet):
     fin = inicio + limite
     siguiente = base64.urlsafe_b64encode(str(fin).encode("ascii")).decode("ascii") if fin < len(filas) else None
     pagina = []
-    for fila in filas[inicio:fin]:
+    for fila in filas[inicio : fin]:
         entrada = dict(fila)
         try:
             entrada["fecha"] = datetime.strptime(entrada.get("ts", ""), "%Y-%m-%d %H:%M:%S").replace(
