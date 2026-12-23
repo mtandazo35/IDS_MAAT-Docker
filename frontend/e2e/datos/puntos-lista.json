@@ -1,0 +1,110 @@
+{
+  "ok": true,
+  "puntos": [
+    {
+      "id": "p001",
+      "nombre": "norte",
+      "estado": "activo",
+      "avisos": [],
+      "salud": {
+        "estado": "operativa",
+        "etapas": [
+          { "id": "vpn", "nombre": "VPN conectada", "estado": "ok", "detalle": "198.51.100.10" },
+          { "id": "tzsp", "nombre": "TZSP recibido", "estado": "ok", "detalle": "245 paq/s" },
+          { "id": "suricata", "nombre": "Tráfico procesado", "estado": "ok", "detalle": "0,0 % descarte" },
+          { "id": "eventos", "nombre": "Eventos actualizados", "estado": "ok", "detalle": "" },
+          { "id": "datos", "nombre": "Datos consultables", "estado": "ok", "detalle": "" }
+        ],
+        "nota": "",
+        "directo": false
+      },
+      "vpn": {
+        "clave": "conectada",
+        "texto": "conectado",
+        "motivo": "MikroTik conectado desde 198.51.100.10"
+      },
+      "espejo_pps": 245.4,
+      "espejo_ultimo": "2026-12-23T15:50:00-05:00",
+      "retencion": {
+        "desde": "2026-11-28T00:00:00-05:00",
+        "anticipado": false,
+        "fuente": "orquestador"
+      },
+      "suricata": "sano",
+      "alertas_24h": 128
+    },
+    {
+      "id": "p002",
+      "nombre": "sur",
+      "estado": "activo",
+      "avisos": ["SIN-ESPEJO"],
+      "salud": {
+        "estado": "esperando",
+        "etapas": [
+          { "id": "vpn", "nombre": "VPN conectada", "estado": "aviso", "detalle": "esperando MikroTik" },
+          { "id": "tzsp", "nombre": "TZSP recibido", "estado": "pendiente", "detalle": "" }
+        ],
+        "nota": "VPN lista: esperando a que el MikroTik conecte",
+        "directo": false
+      },
+      "vpn": {
+        "clave": "esperando",
+        "texto": "esperando MikroTik",
+        "motivo": "VPN lista: esperando a que el MikroTik conecte"
+      },
+      "espejo_pps": null,
+      "espejo_ultimo": null,
+      "retencion": {
+        "desde": "2026-12-18T00:00:00-05:00",
+        "anticipado": false,
+        "fuente": "orquestador"
+      },
+      "suricata": "sano",
+      "alertas_24h": 0
+    },
+    {
+      "id": "p003",
+      "nombre": "este-lan",
+      "estado": "activo",
+      "avisos": [],
+      "salud": {
+        "estado": "operativa",
+        "etapas": [
+          { "id": "vpn", "nombre": "Receptor TZSP", "estado": "ok", "detalle": "directo" },
+          { "id": "tzsp", "nombre": "TZSP recibido", "estado": "ok", "detalle": "182 paq/s" },
+          { "id": "suricata", "nombre": "Tráfico procesado", "estado": "ok", "detalle": "" }
+        ],
+        "nota": "",
+        "directo": true
+      },
+      "vpn": {
+        "clave": "conectada",
+        "texto": "conectado",
+        "motivo": "llega el espejo del MikroTik 192.168.88.1 (directo, sin VPN)"
+      },
+      "espejo_pps": 182.0,
+      "espejo_ultimo": "2026-12-23T15:52:00-05:00",
+      "retencion": {
+        "desde": "2026-12-05T00:00:00-05:00",
+        "anticipado": true,
+        "fuente": "orquestador"
+      },
+      "suricata": "sano",
+      "alertas_24h": 54
+    }
+  ],
+  "cola": {
+    "en_curso": null,
+    "pendientes": 0
+  },
+  "estado_actualizado": "2026-12-23T15:53:00-05:00",
+  "totales": {
+    "puntos": 3,
+    "operativos": 2,
+    "vpn_conectadas": 2,
+    "alertas_24h": 182
+  },
+  "capacidad": {
+    "reducido": 5
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "orden": "punto.crear",
+  "titulo": "Crear punto",
+  "pid": "p004",
+  "terminada": false,
+  "etapa": "Preparar contenedores VPN y Suricata",
+  "avance": "2/4",
+  "porcentaje": 50,
+  "delante": 0,
+  "pasos": [
+    { "nombre": "Validar parámetros y reservar red", "estado": "ok", "dur_s": 0.4 },
+    { "nombre": "Generar certificados y configuración", "estado": "ok", "dur_s": 1.8 }
+  ],
+  "aviso": ""
+}

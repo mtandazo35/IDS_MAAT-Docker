@@ -1,0 +1,9 @@
+{
+  "ok": true,
+  "parte": "suricata",
+  "lineas": [
+    "2026-12-23 15:48:15 <Notice> -- This is Suricata version 7.0.8 RELEASE running in SYSTEM mode",
+    "2026-12-23 15:48:19 <Notice> -- all 2 packet processing threads, 4 management threads initialized",
+    "2026-12-23 15:50:00 <Info> -- Stats: kernel_packets=1842310 kernel_drops=45"
+  ]
+}

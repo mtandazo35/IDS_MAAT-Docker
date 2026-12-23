@@ -1,0 +1,26 @@
+{
+  "ok": true,
+  "mensaje": "Conexión correcta. Router: «MK-Norte» (CCR1009, RouterOS 7.16).",
+  "prueba": {
+    "ok": true,
+    "titulo": "Conexión correcta",
+    "router": "MK-Norte",
+    "modelo": "CCR1009",
+    "version": "7.16",
+    "conexion": "API-SSL (con certificado)",
+    "ssl": true,
+    "puerto": 8729,
+    "via": "el túnel VPN del punto",
+    "certificado": {
+      "huella": "a1b2c3d4e5f60718",
+      "fijada": false,
+      "creado": "",
+      "texto": "a1b2c3d4e5f60718… · sin fijar: puedes fijar su huella abajo"
+    },
+    "usuario": "ids-api",
+    "enviar": true,
+    "que_hacer": "",
+    "ordenes": "",
+    "detalle": ""
+  }
+}

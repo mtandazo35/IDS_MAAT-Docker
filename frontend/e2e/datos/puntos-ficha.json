@@ -1,0 +1,84 @@
+{
+  "ok": true,
+  "punto": {
+    "id": "p001",
+    "nombre": "norte",
+    "resumen": {
+      "estado": "activo",
+      "avisos": [],
+      "salud": {
+        "estado": "operativa",
+        "etapas": [
+          { "id": "vpn", "nombre": "VPN conectada", "estado": "ok", "detalle": "198.51.100.10" },
+          { "id": "tzsp", "nombre": "TZSP recibido", "estado": "ok", "detalle": "245 paq/s" },
+          { "id": "suricata", "nombre": "Tráfico procesado", "estado": "ok", "detalle": "0,0 % descarte" },
+          { "id": "eventos", "nombre": "Eventos actualizados", "estado": "ok", "detalle": "hace 5 s" },
+          { "id": "datos", "nombre": "Datos consultables", "estado": "ok", "detalle": "índice al día" }
+        ],
+        "nota": "",
+        "directo": false
+      },
+      "espejo_pps": 245.4,
+      "espejo_ultimo": "2026-12-23T15:50:00-05:00",
+      "suricata": {
+        "estado": "sano",
+        "paquetes": 1842310,
+        "descartados": 45
+      },
+      "alertas_24h": 128,
+      "retencion": {
+        "desde": "2026-11-28T00:00:00-05:00",
+        "anticipado": false,
+        "fuente": "orquestador"
+      },
+      "perfil": "reducido",
+      "ros_version": 6
+    },
+    "vpn": {
+      "situacion": {
+        "clave": "conectada",
+        "texto": "conectado",
+        "motivo": "MikroTik conectado desde 198.51.100.10"
+      },
+      "directo": false,
+      "contenedor": "sano",
+      "ip_real": "198.51.100.10",
+      "puerto": 11941,
+      "red_tunel": "10.99.1.0/24",
+      "sensor": null,
+      "tzsp_puerto": null,
+      "mk_ip": null
+    },
+    "api": {
+      "usuario": "ids-api",
+      "puerto": 8729,
+      "tls": true,
+      "enviar": true,
+      "clave_guardada": true,
+      "huella_fijada": false
+    },
+    "prefijos": {
+      "redes": ["203.0.113.0/24"],
+      "cobertura": {
+        "muestra": 1200,
+        "dentro": 840,
+        "pct_fuera": 30.0,
+        "fuera": [["192.0.2.0/24", 360]],
+        "sugeridas": ["192.0.2.0/24"]
+      }
+    },
+    "logs": {
+      "disponible": true
+    },
+    "baja": {
+      "disponible": true
+    },
+    "telegram": {
+      "chat": "-1001234567890",
+      "bot_configurado": true
+    },
+    "atacantes": {
+      "modo": "manual"
+    }
+  }
+}

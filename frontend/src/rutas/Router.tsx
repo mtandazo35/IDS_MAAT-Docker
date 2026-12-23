@@ -4,7 +4,10 @@ import { Marco } from '../componentes/ui/Marco'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
 import { EnVivo } from '../pantallas/EnVivo'
 import { Login } from '../pantallas/Login'
+import { OperacionPunto } from '../pantallas/OperacionPunto'
 import { Proximamente } from '../pantallas/Proximamente'
+import { PuntoFicha } from '../pantallas/PuntoFicha'
+import { Puntos } from '../pantallas/Puntos'
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
   const { sesion, cargando } = useSesion()
@@ -105,10 +108,26 @@ export function RutasAplicacion() {
           }
         />
         <Route
-          path="/puntos/*"
+          path="/puntos"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Puntos" rutaVieja="/puntos" />
+              <Puntos />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/puntos/operaciones/:opId"
+          element={
+            <RutaProtegida>
+              <OperacionPunto />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/puntos/:pid"
+          element={
+            <RutaProtegida>
+              <PuntoFicha />
             </RutaProtegida>
           }
         />
