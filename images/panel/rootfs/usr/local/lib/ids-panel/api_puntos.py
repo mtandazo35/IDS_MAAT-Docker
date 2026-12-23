@@ -262,6 +262,10 @@ def comandos(pet):
     siempre a la vista, como en la ficha; en disco sigue cifrada) o, si es directo, los datos del espejo."""
     pid = _punto(pet)
     p = puntos_web.nodos.punto(pid) or {}
+    # como la ficha: los datos del espejo de un directo los ve quien ve la ficha; los comandos y la
+    # clave de la VPN, solo con «Ver los comandos y la clave de la VPN»
+    if not puntos_web.es_directo(p) and not puntos_web._puede(pet.h, "puntos.vpn_ver"):
+        raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para ver los comandos ni la clave de la VPN.")
     r, cmds, cmds_txt, puesta = puntos_web.datos_comandos(pet.d, pid)
     if not cmds:
         raise ErrorApi(503, "NO_DISPONIBLE", "No se pudieron obtener los comandos: %s"
