@@ -162,7 +162,7 @@ describe('Cuarentena', () => {
     await waitFor(() => {
       expect(screen.getByText('Ficha de evidencia')).toBeInTheDocument()
     })
-    expect(screen.getByText(/Investigar \/ poner en cuarentena/i)).toBeInTheDocument()
+    expect(await screen.findByText(/Investigar \/ poner en cuarentena/i)).toBeInTheDocument()
 
     // Cerrar modal de ficha y probar enviar IP
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
