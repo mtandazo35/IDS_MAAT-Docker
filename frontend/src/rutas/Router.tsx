@@ -2,9 +2,14 @@ import * as React from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Marco } from '../componentes/ui/Marco'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
+import { Conducta } from '../pantallas/Conducta'
+import { Detalle } from '../pantallas/Detalle'
 import { EnVivo } from '../pantallas/EnVivo'
+import { Eventos } from '../pantallas/Eventos'
+import { Historico } from '../pantallas/Historico'
 import { Login } from '../pantallas/Login'
 import { Proximamente } from '../pantallas/Proximamente'
+import { TopOrigenes } from '../pantallas/TopOrigenes'
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
   const { sesion, cargando } = useSesion()
@@ -44,7 +49,7 @@ export function RutasAplicacion() {
           path="/top"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Top orígenes" rutaVieja="/top" />
+              <TopOrigenes />
             </RutaProtegida>
           }
         />
@@ -52,7 +57,7 @@ export function RutasAplicacion() {
           path="/detalle"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Detalle" rutaVieja="/detalle" />
+              <Detalle />
             </RutaProtegida>
           }
         />
@@ -76,7 +81,7 @@ export function RutasAplicacion() {
           path="/historico"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Histórico" rutaVieja="/historico" />
+              <Historico />
             </RutaProtegida>
           }
         />
@@ -84,7 +89,7 @@ export function RutasAplicacion() {
           path="/conducta"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Reporte" rutaVieja="/conducta" />
+              <Conducta />
             </RutaProtegida>
           }
         />
@@ -92,7 +97,7 @@ export function RutasAplicacion() {
           path="/eventos"
           element={
             <RutaProtegida>
-              <Proximamente titulo="Eventos" rutaVieja="/eventos" />
+              <Eventos />
             </RutaProtegida>
           }
         />

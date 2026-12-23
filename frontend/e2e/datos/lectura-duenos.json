@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "duenos": {
+    "198.51.100.10": {
+      "org": "Proveedor Ejemplo",
+      "legit": false,
+      "via": "ptr"
+    },
+    "203.0.113.45": {
+      "org": "Hosting Ejemplo",
+      "legit": false,
+      "via": "rdap"
+    }
+  }
+}

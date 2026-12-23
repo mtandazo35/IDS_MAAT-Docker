@@ -1,0 +1,49 @@
+{
+  "ok": true,
+  "dias": 7,
+  "serie": [
+    ["2026-12-17", { "sal": 85, "ruido": 12, "cpes_n": 3, "cats": { "Escaneo": 55, "Fuerza bruta": 30 }, "puertos": { "23": 55, "22": 30 } }],
+    ["2026-12-18", { "sal": 110, "ruido": 8, "cpes_n": 4, "cats": { "Escaneo": 70, "Botnet": 40 }, "puertos": { "23": 70, "443": 40 } }],
+    ["2026-12-19", { "sal": 95, "ruido": 15, "cpes_n": 3, "cats": { "Escaneo": 60 }, "puertos": { "23": 60 } }],
+    ["2026-12-20", { "sal": 140, "ruido": 20, "cpes_n": 5, "cats": { "Botnet": 90, "Escaneo": 50 }, "puertos": { "443": 90, "23": 50 } }],
+    ["2026-12-21", { "sal": 75, "ruido": 10, "cpes_n": 2, "hueco": true, "cats": { "Escaneo": 75 }, "puertos": { "23": 75 } }],
+    ["2026-12-22", { "sal": 120, "ruido": 14, "cpes_n": 4, "cats": { "Escaneo": 80 }, "puertos": { "23": 80 } }],
+    ["2026-12-23", { "sal": 90, "ruido": 6, "cpes_n": 3, "hueco": true, "cats": { "Escaneo": 60 }, "puertos": { "23": 60 } }]
+  ],
+  "acciones": {},
+  "hay": true,
+  "hoy": "2026-12-23",
+  "tendencia_detalle": "Comparación entre periodos completos.",
+  "con_datos": [
+    ["2026-12-17", { "sal": 85 }],
+    ["2026-12-18", { "sal": 110 }],
+    ["2026-12-19", { "sal": 95 }],
+    ["2026-12-20", { "sal": 140 }],
+    ["2026-12-21", { "sal": 75 }],
+    ["2026-12-22", { "sal": 120 }],
+    ["2026-12-23", { "sal": 90 }]
+  ],
+  "media_actual": 110,
+  "media_anterior": 95,
+  "dias_completos_actual": 5,
+  "dias_completos_anterior": 5,
+  "incompletos": 2,
+  "total": 715,
+  "ruido": 85,
+  "cpes_pico": 5,
+  "enviados": 4,
+  "liberados": 2,
+  "atacantes": [
+    {
+      "ip": "203.0.113.45",
+      "pais": "DE",
+      "fuente": "cins",
+      "fuentes": ["cins"],
+      "firma": "Escaneo SSH",
+      "puertos": ["22", "2222"],
+      "alertas": 64,
+      "destinos": 6,
+      "ultima": 1766518000
+    }
+  ]
+}

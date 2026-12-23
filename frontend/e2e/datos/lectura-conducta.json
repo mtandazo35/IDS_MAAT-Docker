@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "pendiente": false,
+  "reporte": { "dias": 7, "generado": 1766518000, "lineas": 12450 },
+  "q": "",
+  "filas": [
+    {
+      "ip": "192.0.2.40",
+      "nodo": "p001",
+      "alertas": 85,
+      "dias": 3,
+      "ultima": 1766518000,
+      "destinos_n": 12,
+      "firmas": [["Botnet CnC", 65], ["Escaneo Telnet", 20]],
+      "puertos": [["23", 45], ["443", 40]],
+      "malos": [["c2.example.com", 10]],
+      "dominios": [["c2.example.com", 10]],
+      "destinos": [["198.51.100.10", 65], ["203.0.113.20", 20]],
+      "_cat": "botnet"
+    }
+  ],
+  "categorias": ["botnet", "escaneo"],
+  "por_categoria": { "botnet": 1, "escaneo": 0 },
+  "alertas": 85,
+  "graves": 1,
+  "firmas_ruidosas": [
+    {
+      "firma": "ET INFO Observed DNS Query",
+      "cpes": 4,
+      "total": 10,
+      "pct": 40,
+      "nivel": "medio"
+    }
+  ],
+  "actividad": [
+    {
+      "ip": "192.0.2.40",
+      "nodo": "p001",
+      "alertas": 85,
+      "dias": 3,
+      "ultima": 1766518000,
+      "destinos_n": 12,
+      "_cat": "botnet"
+    }
+  ],
+  "total": 1,
+  "pagina": 1,
+  "paginas": 1,
+  "por_pagina": 10
+}

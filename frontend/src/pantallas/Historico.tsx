@@ -1,0 +1,571 @@
+import * as React from 'react'
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { Loader2, Send } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
+import { ErrorApi } from '../api/cliente'
+import {
+  enviarAtacantesMikrotik,
+  obtenerDuenos,
+  obtenerHistorico,
+  type AtacanteBorde,
+  type MetricaDia,
+} from '../api/lectura'
+import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
+import { Boton } from '../componentes/ui/Boton'
+import { Chip } from '../componentes/ui/Chip'
+import { Confirmar } from '../componentes/ui/Confirmar'
+import { Copiar } from '../componentes/ui/Copiar'
+import { Kpi } from '../componentes/ui/Kpi'
+import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
+import { useSesion } from '../contexto/SesionContexto'
+import { cn } from '../lib/utils'
+
+const PERIODOS: (7 | 30 | 90 | 365)[] = [7, 30, 90, 365]
+
+function parsearPeriodo(valor: string | null): 7 | 30 | 90 | 365 {
+  const n = Number(valor)
+  if (n === 30 || n === 90 || n === 365) return n
+  return 7
+}
+
+function ddmm(fecha: string): string {
+  return fecha.length >= 10 ? `${fecha.slice(8, 10)}/${fecha.slice(5, 7)}` : fecha
+}
+
+function formatearHace(epochS?: number): string {
+  if (!epochS) return '—'
+  const s = Math.max(0, Math.floor(Date.now() / 1000 - epochS))
+  if (s < 60) return 'hace un momento'
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`
+  const d = Math.floor(s / 86400)
+  return `hace ${d} día${d === 1 ? '' : 's'}`
+}
+
+function agregarCampo(
+  serie: [string, MetricaDia | null][],
+  campo: 'cats' | 'puertos',
+): { nombre: string; alertas: number; pct: number }[] {
+  const acc = new Map<string, number>()
+  for (const [, d] of serie) {
+    const mapa = d?.[campo]
+    if (!mapa) continue
+    for (const [k, v] of Object.entries(mapa)) {
+      acc.set(k, (acc.get(k) ?? 0) + Number(v))
+    }
+  }
+  const total = Array.from(acc.values()).reduce((s, v) => s + v, 0) || 1
+  return Array.from(acc.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 8)
+    .map(([nombre, alertas]) => ({
+      nombre,
+      alertas,
+      pct: Math.round((alertas * 100) / total),
+    }))
+}
+
+function GraficoSerie({ serie }: { serie: [string, MetricaDia | null][] }) {
+  const [activo, setActivo] = React.useState<{
+    fecha: string
+    sal: number
+    hueco: boolean
+  } | null>(null)
+
+  const maxVal = React.useMemo(
+    () => Math.max(1, ...serie.map(([, d]) => Number(d?.sal ?? 0))),
+    [serie],
+  )
+
+  const pasoEtiqueta = Math.max(1, Math.ceil(serie.length / 7))
+
+  return (
+    <div className="space-y-3">
+      <div className="flex min-h-[24px] items-center justify-between text-xs text-ink-2">
+        <span>
+          {activo
+            ? `${ddmm(activo.fecha)}: ${activo.sal.toLocaleString('es-EC')} ataques${activo.hueco ? ' (datos incompletos)' : ''}`
+            : 'Pasa el ratón o toca una barra para ver el detalle del día.'}
+        </span>
+        <span className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-sm bg-brand" aria-hidden="true" />
+            Completo
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-sm bg-ink-3/50" aria-hidden="true" />
+            Incompleto
+          </span>
+        </span>
+      </div>
+
+      <div
+        className="flex h-44 items-end gap-[2px] border-b border-line pb-1"
+        role="img"
+        aria-label="Ataques salientes por día"
+        onMouseLeave={() => setActivo(null)}
+      >
+        {serie.map(([fecha, d]) => {
+          const sal = Number(d?.sal ?? 0)
+          const hueco = Boolean(d?.hueco)
+          const alturaPct = sal > 0 ? Math.max(3, Math.round((sal / maxVal) * 100)) : 0
+          return (
+            <button
+              key={fecha}
+              type="button"
+              onMouseEnter={() => setActivo({ fecha, sal, hueco })}
+              onFocus={() => setActivo({ fecha, sal, hueco })}
+              onClick={() => setActivo({ fecha, sal, hueco })}
+              title={`${ddmm(fecha)}: ${sal.toLocaleString('es-EC')} ataques${hueco ? ' (incompleto)' : ''}`}
+              className="group flex h-full min-w-0 flex-1 cursor-pointer items-end focus:outline-none"
+            >
+              <span
+                style={{ height: `${alturaPct}%` }}
+                className={cn(
+                  'block w-full rounded-t-[2px] transition-opacity group-hover:opacity-80',
+                  hueco ? 'bg-ink-3/50' : 'bg-brand',
+                  sal === 0 && 'min-h-[2px] bg-line',
+                )}
+              />
+            </button>
+          )
+        })}
+      </div>
+
+      <div className="flex justify-between text-xs text-ink-2">
+        {serie.map(([fecha], i) => {
+          const mostrar = i === 0 || i === serie.length - 1 || i % pasoEtiqueta === 0
+          return (
+            <span key={fecha} className={mostrar ? 'font-mono' : 'sr-only'}>
+              {ddmm(fecha)}
+            </span>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+function textoTendencia(
+  mediaActual: number,
+  mediaAnterior: number,
+  diasPrev: number,
+): string {
+  if (diasPrev === 0 || mediaAnterior <= 0) return '—'
+  const pct = Math.round(((mediaActual - mediaAnterior) / mediaAnterior) * 100)
+  if (pct > 0) return `+${pct}%`
+  return `${pct}%`
+}
+
+/** Pantalla «Histórico»: evolución diaria del abuso saliente y atacantes externos. */
+export function Historico() {
+  const { nodoActivo, puede } = useSesion()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const dias = parsearPeriodo(searchParams.get('d'))
+
+  const [paginaAtac, setPaginaAtac] = React.useState(1)
+  const [tamanoAtac, setTamanoAtac] = React.useState(10)
+  const [confirmarEnviar, setConfirmarEnviar] = React.useState(false)
+  const [duenos, setDuenos] = React.useState<
+    Record<string, { org: string; legit: boolean; via: string }>
+  >({})
+  const [aviso, setAviso] = React.useState<{
+    titulo: string
+    mensaje: string
+    tono: TonoAviso
+  } | null>(null)
+
+  const consulta = useQuery({
+    queryKey: ['historico', dias, nodoActivo],
+    queryFn: () => obtenerHistorico(dias, nodoActivo || undefined),
+  })
+
+  const data = consulta.data
+
+  React.useEffect(() => {
+    setPaginaAtac(1)
+  }, [dias, nodoActivo])
+
+  React.useEffect(() => {
+    const lista = data?.atacantes ?? []
+    const faltantes = lista
+      .slice(0, 40)
+      .map((a) => a.ip)
+      .filter((ip) => !duenos[ip])
+    if (faltantes.length === 0) return
+    let cancelado = false
+    void obtenerDuenos(faltantes)
+      .then((res) => {
+        if (!cancelado && res.duenos && Object.keys(res.duenos).length > 0) {
+          setDuenos((prev) => ({ ...prev, ...res.duenos }))
+        }
+      })
+      .catch(() => {
+        // Si no hay dueños disponibles, se mantiene el fallback sin bloquear la tabla.
+      })
+    return () => {
+      cancelado = true
+    }
+  }, [data?.atacantes, duenos])
+
+  const mutEnviar = useMutation({
+    mutationFn: () => enviarAtacantesMikrotik(nodoActivo || undefined),
+    onSuccess: (res) => {
+      setConfirmarEnviar(false)
+      setAviso({
+        titulo: 'Atacantes enviados',
+        mensaje: res.mensaje || 'Lista de atacantes enviada al MikroTik.',
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setConfirmarEnviar(false)
+      setAviso({
+        titulo: 'No se pudo enviar al MikroTik',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al enviar los atacantes.',
+        tono: 'bad',
+      })
+    },
+  })
+
+  const cambiarPeriodo = (nuevo: 7 | 30 | 90 | 365) => {
+    const siguientes = new URLSearchParams(searchParams)
+    siguientes.set('d', String(nuevo))
+    setSearchParams(siguientes, { replace: true })
+  }
+
+  const categorias = React.useMemo(
+    () => (data ? agregarCampo(data.serie, 'cats') : []),
+    [data],
+  )
+  const puertos = React.useMemo(
+    () => (data ? agregarCampo(data.serie, 'puertos') : []),
+    [data],
+  )
+
+  const mediaDiaria = React.useMemo(() => {
+    if (!data || data.con_datos.length === 0) return 0
+    const suma = data.con_datos.reduce((s, [, d]) => s + Number(d?.sal ?? 0), 0)
+    return Math.round(suma / data.con_datos.length)
+  }, [data])
+
+  const atacantes: AtacanteBorde[] = data?.atacantes ?? []
+  const paginasAtac =
+    tamanoAtac > 0 ? Math.max(1, Math.ceil(atacantes.length / tamanoAtac)) : 1
+  const paginaAtacSegura = Math.min(paginaAtac, paginasAtac)
+  const tramoAtac: [number, number] | undefined =
+    tamanoAtac > 0
+      ? [(paginaAtacSegura - 1) * tamanoAtac, paginaAtacSegura * tamanoAtac]
+      : undefined
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-[22px] font-extrabold tracking-tight text-ink">Abuso saliente</h2>
+          <p className="mt-1 text-xs text-ink-2">
+            Cuántos ataques salen de tu red hacia internet día a día. Contadores diarios persistentes.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Periodo del histórico">
+          {PERIODOS.map((p) => (
+            <Boton
+              key={p}
+              tamano="sm"
+              variante={dias === p ? 'primario' : 'contorno'}
+              onClick={() => cambiarPeriodo(p)}
+            >
+              {p} días
+            </Boton>
+          ))}
+        </div>
+      </div>
+
+      {consulta.isLoading ? (
+        <Tarjeta>
+          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
+            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            Cargando histórico…
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : consulta.isError ? (
+        <Tarjeta>
+          <TarjetaCuerpo>
+            <EstadoVacio
+              titulo="No se pudo cargar el histórico"
+              descripcion={
+                consulta.error instanceof ErrorApi
+                  ? consulta.error.mensaje
+                  : 'Error al consultar la API.'
+              }
+            />
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : !data ? null : (
+        <>
+          {!data.hay && (
+            <Tarjeta className="border-[#f2d3ad] bg-warn-soft/50">
+              <TarjetaCuerpo className="text-sm text-warn">
+                Todavía no hay histórico. Los contadores empiezan a acumularse con la primera corrida del
+                generador y la tendencia se vuelve útil a partir de los 14 días.
+              </TarjetaCuerpo>
+            </Tarjeta>
+          )}
+
+          <section
+            aria-label="Indicadores del histórico"
+            className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6"
+          >
+            <Kpi
+              valor={data.total.toLocaleString('es-EC')}
+              etiqueta={`Ataques en ${dias} días`}
+              tono="bad"
+              ayuda={
+                data.serie.length > 0
+                  ? `Del ${ddmm(data.serie[0][0])} al ${ddmm(data.hoy)}${data.incompletos ? ` · ${data.incompletos} día(s) incompleto(s)` : ''}`
+                  : undefined
+              }
+            />
+            <Kpi
+              valor={mediaDiaria.toLocaleString('es-EC')}
+              etiqueta={
+                data.con_datos.length >= dias
+                  ? `Media diaria (${dias} días)`
+                  : `Media diaria (${data.con_datos.length} días)`
+              }
+              tono="brand"
+            />
+            <Kpi
+              valor={textoTendencia(
+                data.media_actual,
+                data.media_anterior,
+                data.dias_completos_anterior,
+              )}
+              etiqueta={`Tendencia (${dias}d vs ${dias}d)`}
+              tono="warn"
+              ayuda={data.tendencia_detalle || undefined}
+            />
+            <Kpi
+              valor={data.cpes_pico.toLocaleString('es-EC')}
+              etiqueta="CPEs distintos atacando"
+              ayuda="Máximo diario en el periodo"
+            />
+            <Kpi
+              valor={data.ruido.toLocaleString('es-EC')}
+              etiqueta="No abusivo"
+              tono="muted"
+              ayuda="P2P y chequeos de conectividad: no banean"
+            />
+            <Kpi
+              valor={data.enviados.toLocaleString('es-EC')}
+              etiqueta="Puestos en cuarentena"
+              tono="ok"
+              ayuda={`Liberados en el periodo: ${data.liberados.toLocaleString('es-EC')}`}
+            />
+          </section>
+
+          <Tarjeta>
+            <TarjetaCabecera>
+              <div>
+                <TarjetaTitulo>Ataques salientes por día</TarjetaTitulo>
+                <p className="mt-0.5 text-xs text-ink-2">
+                  {data.total.toLocaleString('es-EC')} en los últimos {dias} días. Las barras grises son
+                  días con datos incompletos.
+                </p>
+              </div>
+            </TarjetaCabecera>
+            <TarjetaCuerpo>
+              <GraficoSerie serie={data.serie} />
+            </TarjetaCuerpo>
+          </Tarjeta>
+
+          {(categorias.length > 0 || puertos.length > 0) && (
+            <section className="grid gap-4 lg:grid-cols-2">
+              {categorias.length > 0 && (
+                <Tarjeta className="overflow-hidden">
+                  <TarjetaCabecera>
+                    <TarjetaTitulo>Por qué atacan</TarjetaTitulo>
+                  </TarjetaCabecera>
+                  <Tabla id="historico-categorias">
+                    <thead>
+                      <tr>
+                        <Th>Categoría</Th>
+                        <Th className="text-right">Alertas</Th>
+                        <Th className="text-right">%</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {categorias.map((c) => (
+                        <tr key={c.nombre}>
+                          <Td encoge title={c.nombre}>
+                            {c.nombre}
+                          </Td>
+                          <Td className="text-right font-mono" valor={c.alertas}>
+                            {c.alertas.toLocaleString('es-EC')}
+                          </Td>
+                          <Td className="text-right font-mono text-ink-2" valor={c.pct}>
+                            {c.pct} %
+                          </Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Tabla>
+                </Tarjeta>
+              )}
+
+              {puertos.length > 0 && (
+                <Tarjeta className="overflow-hidden">
+                  <TarjetaCabecera>
+                    <TarjetaTitulo>Por qué puerto salen</TarjetaTitulo>
+                  </TarjetaCabecera>
+                  <Tabla id="historico-puertos">
+                    <thead>
+                      <tr>
+                        <Th>Puerto</Th>
+                        <Th className="text-right">Alertas</Th>
+                        <Th className="text-right">%</Th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {puertos.map((p) => (
+                        <tr key={p.nombre}>
+                          <Td className="font-mono">{p.nombre}</Td>
+                          <Td className="text-right font-mono" valor={p.alertas}>
+                            {p.alertas.toLocaleString('es-EC')}
+                          </Td>
+                          <Td className="text-right font-mono text-ink-2" valor={p.pct}>
+                            {p.pct} %
+                          </Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </Tabla>
+                </Tarjeta>
+              )}
+            </section>
+          )}
+
+          {atacantes.length > 0 && (
+            <Tarjeta className="overflow-hidden">
+              <TarjetaCabecera>
+                <div>
+                  <TarjetaTitulo>Cortar a los que te atacan desde internet</TarjetaTitulo>
+                  <p className="mt-0.5 text-xs text-ink-2">
+                    {atacantes.length.toLocaleString('es-EC')} IPs de internet están atacando tu red.
+                    Cortarlas en el borde detiene infecciones nuevas.
+                  </p>
+                </div>
+                {puede('puntos.atacantes') && (
+                  <Boton
+                    variante="primario"
+                    tamano="sm"
+                    onClick={() => setConfirmarEnviar(true)}
+                  >
+                    <Send className="size-3.5" aria-hidden="true" />
+                    Enviar al MikroTik ahora
+                  </Boton>
+                )}
+              </TarjetaCabecera>
+
+              <Tabla id="historico-atacantes" tramo={tramoAtac}>
+                <thead>
+                  <tr>
+                    <Th>IP</Th>
+                    <Th>Dueño</Th>
+                    <Th>País</Th>
+                    <Th>Qué hizo</Th>
+                    <Th className="text-right">Alertas</Th>
+                    <Th className="text-right">Destinos</Th>
+                    <Th>Última vez</Th>
+                    <Th>Feed</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {atacantes.map((x) => {
+                    const dueno = duenos[x.ip]
+                    const fuentes = x.fuentes?.length ? x.fuentes : x.fuente ? [x.fuente] : []
+                    const puertosTxt = x.puertos?.length
+                      ? `${x.puertos.slice(0, 4).join(', ')}${x.puertos.length > 4 ? ` +${x.puertos.length - 4}` : ''}`
+                      : ''
+                    return (
+                      <tr key={x.ip}>
+                        <Td valor={x.ip}>
+                          <Copiar texto={x.ip} />
+                        </Td>
+                        <Td valor={dueno?.org ?? ''}>
+                          {dueno && dueno.org && dueno.org !== '-' ? (
+                            <Chip variante={dueno.legit ? 'ok' : 'warn'}>{dueno.org}</Chip>
+                          ) : (
+                            <span className="text-ink-3">—</span>
+                          )}
+                        </Td>
+                        <Td>{x.pais || '—'}</Td>
+                        <Td encoge title={`${x.firma || ''} ${puertosTxt}`.trim()}>
+                          {x.firma || puertosTxt || '—'}
+                        </Td>
+                        <Td className="text-right font-mono font-semibold" valor={x.alertas}>
+                          {x.alertas.toLocaleString('es-EC')}
+                        </Td>
+                        <Td className="text-right font-mono" valor={x.destinos}>
+                          {x.destinos.toLocaleString('es-EC')}
+                        </Td>
+                        <Td className="text-xs text-ink-2" valor={x.ultima ?? 0}>
+                          {formatearHace(x.ultima)}
+                        </Td>
+                        <Td>
+                          {fuentes.length > 0 ? (
+                            <span className="inline-flex flex-wrap gap-1">
+                              {fuentes.map((f) => (
+                                <Chip key={f} variante="bad">
+                                  {f}
+                                </Chip>
+                              ))}
+                            </span>
+                          ) : (
+                            <Chip variante="muted">ninguno</Chip>
+                          )}
+                        </Td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </Tabla>
+              <Paginacion
+                pagina={paginaAtacSegura}
+                paginas={paginasAtac}
+                total={atacantes.length}
+                tamano={tamanoAtac}
+                onPagina={setPaginaAtac}
+                onTamano={(t) => {
+                  setTamanoAtac(t)
+                  setPaginaAtac(1)
+                }}
+                unidad="atacantes"
+              />
+            </Tarjeta>
+          )}
+        </>
+      )}
+
+      <Confirmar
+        abierto={confirmarEnviar}
+        onCerrar={() => setConfirmarEnviar(false)}
+        onConfirmar={() => mutEnviar.mutate()}
+        titulo="Enviar atacantes al MikroTik"
+        mensaje="¿Enviar ahora la lista actual de atacantes externos a los routers MikroTik configurados?"
+        textoConfirmar="Enviar ahora"
+        ocupado={mutEnviar.isPending}
+      />
+
+      <Aviso
+        abierto={aviso !== null}
+        onCerrar={() => setAviso(null)}
+        titulo={aviso?.titulo ?? ''}
+        mensaje={aviso?.mensaje ?? ''}
+        tono={aviso?.tono ?? 'info'}
+      />
+    </div>
+  )
+}

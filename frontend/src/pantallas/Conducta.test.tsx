@@ -1,0 +1,119 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RutasAplicacion } from '../rutas/Router'
+
+function crearRespuesta(datos: unknown, status = 200) {
+  return new Response(JSON.stringify(datos), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+const sesionEjemplo = {
+  usuario: 'operador',
+  nombre: 'Carlos Operador',
+  rol: 'admin',
+  permisos: ['resumen.conducta', 'resumen.conducta_generar', 'resumen.informe'],
+  puntos: [{ id: 'p001', nombre: 'Punto Norte' }],
+  puede_todos: true,
+  nodo_inicial: 'p001',
+  sin_puntos: false,
+  inicio: '/',
+  empresa: { nombre: 'Empresa Ejemplo', tiene_logo: false },
+  version: '2.0.0',
+}
+
+const conductaEjemplo = {
+  ok: true,
+  pendiente: false,
+  reporte: { dias: 7, generado: 1766518000, lineas: 12000 },
+  q: '',
+  filas: [
+    {
+      ip: '192.0.2.40',
+      nodo: 'p001',
+      alertas: 85,
+      dias: 3,
+      ultima: 1766518000,
+      destinos_n: 12,
+      firmas: [['Botnet CnC', 85]],
+      puertos: [['23', 85]],
+      malos: [['malo.example.com', 10]],
+      dominios: [['malo.example.com', 10]],
+      destinos: [['198.51.100.10', 85]],
+      _cat: 'botnet',
+    },
+  ],
+  categorias: ['botnet'],
+  por_categoria: { botnet: 1 },
+  alertas: 85,
+  graves: 1,
+  firmas_ruidosas: [],
+  actividad: [
+    {
+      ip: '192.0.2.40',
+      nodo: 'p001',
+      alertas: 85,
+      dias: 3,
+      ultima: 1766518000,
+      destinos_n: 12,
+      _cat: 'botnet',
+    },
+  ],
+  total: 1,
+  pagina: 1,
+  paginas: 1,
+  por_pagina: 10,
+}
+
+describe('Conducta', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('muestra categorías, detalle en modal y permite regenerar el reporte', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/conducta/regenerar') && init?.method === 'POST') {
+        return Promise.resolve(crearRespuesta({ ok: true }))
+      }
+      if (url.startsWith('/api/v1/conducta')) return Promise.resolve(crearRespuesta(conductaEjemplo))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/conducta']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    await waitFor(() => {
+      expect(screen.getAllByText('192.0.2.40').length).toBeGreaterThanOrEqual(1)
+    })
+
+    expect(screen.getByText('Descargar CSV')).toBeInTheDocument()
+    expect(screen.getByText('Generar informe PDF')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Ver detalle/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument()
+      expect(screen.getByText('Conducta de 192.0.2.40')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+    fireEvent.click(screen.getByRole('button', { name: /Generar ahora/i }))
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/v1/conducta/regenerar'),
+        expect.objectContaining({ method: 'POST' }),
+      )
+    })
+  })
+})
