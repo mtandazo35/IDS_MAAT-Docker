@@ -332,6 +332,7 @@ def rutas_del_panel():
                 "rep_aviso_guardar", "rep_aviso_tomar", "rep_aviso_url"):
         if nom in ns:
             g[nom] = ns[nom]
+    _comun.piezas(g, ("accion_publicas_detectar", "accion_publicas_revisar"))
     for nombre in ("_post", "_get"):
         exec(compile(ast.Module(body=[_metodo(nombre)], type_ignores=[]), "<h>", "exec"), g)
     post, get = g["_post"], g["_get"]

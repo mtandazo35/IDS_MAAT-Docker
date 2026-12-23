@@ -41,7 +41,7 @@ ARBOL = extraer.arbol("DASH")
 # router_defecto e IFACE_BASE desaparecen en el panel portado (CONTRATO-F2 §3, §4); los
 # routers salen de los puntos y routers.json guarda lo del usuario por pid, con la clave
 # cifrada (CAMPOS_USUARIO, _routers_guardados, guardar_routers, _asoc_router...)
-PIEZAS = ("MK_CONF", "MK_SENT", "MK_SENT_DNS", "MK_LOG", "ROUTERS_CONF", "ROUTERS_MAP",
+PIEZAS = ("MK_CONF", "MK_SENT", "MK_SENT_DNS", "MK_SENT_GRAD", "MK_LOG", "ROUTERS_CONF", "ROUTERS_MAP",
           "CAMPOS_ROUTER", "CAMPOS_USUARIO", "SECRETOS_AVISO", "_ROUTERS_LOCK", "_MK_CONEXION",
           "_ENV_LOCK",
           "_router_vacio", "_mk_globales", "_routers_guardados", "_asoc_router",
@@ -54,7 +54,7 @@ PIEZAS = ("MK_CONF", "MK_SENT", "MK_SENT_DNS", "MK_LOG", "ROUTERS_CONF", "ROUTER
           "_REP_AVISOS", "_REP_AVISOS_TTL", "rep_aviso_guardar", "rep_aviso_tomar",
           "rep_aviso_url", "cuar_aviso_url",
           # F1 (auditoria A-03): las rutas anotan el registro releyendolo bajo el cerrojo
-          "_registrar_enviados", "_marcar_quitada", "_QUITADAS_TS")
+          "_registrar_enviados", "_marcar_quitada", "_QUITADAS_TS", "accion_cuarentena_enviar")
 
 # dos puntos: el «Nodo Sur» y el «Nodo Norte» del multi-nodo viejo (r1, r2)
 PUNTOS2 = {"p001": dict(_comun.PUNTOS["p001"], nombre="Nodo Sur"),
