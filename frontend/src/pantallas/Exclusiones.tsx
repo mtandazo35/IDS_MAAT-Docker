@@ -3,7 +3,9 @@ import { Download, Pencil, Plus, Trash2, Upload } from 'lucide-react'
 import {
   useEliminarExclusion,
   useExclusiones,
+  useGuardarNuncaBloquear,
   useImportarExclusiones,
+  useNuncaBloquear,
   type ExclusionRegla,
 } from '../api/proteccion'
 import { ExclusionModal } from '../componentes/exclusiones/ExclusionModal'
@@ -43,8 +45,18 @@ function textoVigencia(r: ExclusionRegla): { texto: string; tono: 'muted' | 'war
 export function Exclusiones() {
   const { sesion } = useSesion()
   const { data, isLoading, error } = useExclusiones()
+  const nuncaQuery = useNuncaBloquear()
   const eliminarMut = useEliminarExclusion()
   const importarMut = useImportarExclusiones()
+  const guardarNuncaMut = useGuardarNuncaBloquear()
+
+  const [nuncaTexto, setNuncaTexto] = React.useState('')
+
+  React.useEffect(() => {
+    if (nuncaQuery.data) {
+      setNuncaTexto(nuncaQuery.data.texto)
+    }
+  }, [nuncaQuery.data])
 
   const [modalAbierto, setModalAbierto] = React.useState(false)
   const [reglaEdit, setReglaEdit] = React.useState<ExclusionRegla | null>(null)
@@ -261,6 +273,59 @@ export function Exclusiones() {
           </TarjetaCuerpo>
         </Tarjeta>
       )}
+
+      <Tarjeta>
+        <TarjetaCabecera>
+          <div>
+            <TarjetaTitulo>Nunca bloquear</TarjetaTitulo>
+            <p className="mt-0.5 text-xs text-ink-2">
+              No es lo mismo que una exclusión: estas IPs se siguen viendo en el panel y en los
+              reportes con todas sus alertas, pero jamás van a cuarentena en el MikroTik (ni por
+              política ni a mano) ni a la lista para cortar atacantes de internet.
+            </p>
+          </div>
+        </TarjetaCabecera>
+        <TarjetaCuerpo>
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault()
+              try {
+                const res = await guardarNuncaMut.mutateAsync(nuncaTexto)
+                setNuncaTexto(res.texto)
+                setAviso({
+                  titulo: res.advertencia ? 'Guardado con líneas descartadas' : 'Nunca bloquear guardado',
+                  mensaje: res.mensaje,
+                  tono: res.advertencia ? 'info' : 'ok',
+                })
+              } catch (err) {
+                setAviso({
+                  titulo: 'No se pudo guardar',
+                  mensaje: err instanceof Error ? err.message : 'Error inesperado.',
+                  tono: 'bad',
+                })
+              }
+            }}
+            className="space-y-3"
+          >
+            <textarea
+              rows={4}
+              value={nuncaTexto}
+              onChange={(e) => setNuncaTexto(e.target.value)}
+              aria-label="Lista de IPs o redes que nunca se bloquean"
+              placeholder={'192.0.2.10\n198.51.100.0/24\np001|192.0.2.5'}
+              className="w-full rounded-[8px] border border-line bg-surface p-2.5 font-mono text-xs text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+            />
+            <p className="text-xs text-ink-2">
+              Una IP o CIDR por línea (puedes usar <span className="font-mono">#</span> para
+              comentarios). Con el punto delante (<span className="font-mono">p001|192.0.2.5</span>)
+              vale solo en ese punto.
+            </p>
+            <Boton type="submit" disabled={guardarNuncaMut.isPending}>
+              {guardarNuncaMut.isPending ? 'Guardando…' : 'Guardar'}
+            </Boton>
+          </form>
+        </TarjetaCuerpo>
+      </Tarjeta>
 
       <Tarjeta>
         <TarjetaCabecera>

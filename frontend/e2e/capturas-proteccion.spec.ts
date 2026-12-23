@@ -7,6 +7,7 @@ const reputacionData = cargarJson('proteccion-reputacion.json')
 const reputacionBusquedaData = cargarJson('proteccion-reputacion-busqueda.json')
 const reputacionFichaData = cargarJson('proteccion-reputacion-ficha.json')
 const exclusionesData = cargarJson('proteccion-exclusiones.json')
+const nuncaData = cargarJson('proteccion-nunca.json')
 
 const rutasProteccion: RutaSimulada[] = [
   { patron: '/api/v1/cuarentena/ficha', cuerpo: cuarentenaFichaData },
@@ -21,6 +22,17 @@ const rutasProteccion: RutaSimulada[] = [
     metodo: 'DELETE',
     cuerpo: { ok: true, mensaje: 'Exclusión eliminada: 203.0.113.53.' },
   },
+  {
+    patron: '/api/v1/exclusiones/nunca',
+    metodo: 'PUT',
+    cuerpo: {
+      ok: true,
+      mensaje: '«Nunca bloquear» guardado: 3 entrada(s).',
+      advertencia: false,
+      texto: '192.0.2.10 # DNS interno\n198.51.100.0/24\np001|192.0.2.5',
+    },
+  },
+  { patron: '/api/v1/exclusiones/nunca', cuerpo: nuncaData },
   { patron: '/api/v1/exclusiones', cuerpo: exclusionesData },
 ]
 
@@ -104,4 +116,11 @@ test('capturas de Exclusiones y sus modales (formulario, confirmar y aviso)', as
   await page.goto('/app/exclusiones')
   await expect(page.getByText('203.0.113.53').first()).toBeVisible()
   await capturar(page, 'proteccion-exclusiones-movil-claro')
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/app/exclusiones')
+  await expect(page.getByText('Nunca bloquear')).toBeVisible()
+  await page.getByRole('button', { name: 'Guardar' }).click()
+  await expect(page.getByText('Nunca bloquear guardado')).toBeVisible()
+  await capturar(page, 'proteccion-exclusiones-nunca-aviso', false)
 })

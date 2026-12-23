@@ -47,6 +47,19 @@ describe('Exclusiones', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url === '/api/v1/exclusiones/nunca' && init?.method === 'PUT') {
+        return Promise.resolve(
+          crearRespuesta({
+            ok: true,
+            mensaje: '«Nunca bloquear» guardado con 1 entrada(s); 1 línea(s) descartada(s) por no ser una IP o red válida.',
+            advertencia: true,
+            texto: '192.0.2.10',
+          }),
+        )
+      }
+      if (url === '/api/v1/exclusiones/nunca') {
+        return Promise.resolve(crearRespuesta({ ok: true, texto: '192.0.2.10\n# servidor dns' }))
+      }
       if (url.startsWith('/api/v1/exclusiones/exc001') && init?.method === 'DELETE') {
         return Promise.resolve(crearRespuesta({ ok: true, mensaje: 'Exclusión eliminada: 203.0.113.53.' }))
       }
@@ -103,6 +116,27 @@ describe('Exclusiones', () => {
         '/api/v1/exclusiones/exc001',
         expect.objectContaining({ method: 'DELETE' }),
       )
+    })
+
+    // Cerrar aviso y probar «Nunca bloquear»
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Entendido' })).toBeInTheDocument()
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
+
+    const areaNunca = screen.getByLabelText('Lista de IPs o redes que nunca se bloquean')
+    expect(areaNunca).toHaveValue('192.0.2.10\n# servidor dns')
+    fireEvent.change(areaNunca, { target: { value: '192.0.2.10\nno-es-ip' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/exclusiones/nunca',
+        expect.objectContaining({ method: 'PUT' }),
+      )
+    })
+    await waitFor(() => {
+      expect(screen.getByText('Guardado con líneas descartadas')).toBeInTheDocument()
     })
   })
 })

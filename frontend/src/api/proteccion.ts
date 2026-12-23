@@ -506,3 +506,25 @@ export function useImportarExclusiones() {
     },
   })
 }
+
+export function useNuncaBloquear() {
+  return useQuery({
+    queryKey: ['exclusiones-nunca'],
+    queryFn: () => consultarApi<{ ok: boolean; texto: string }>('/api/v1/exclusiones/nunca'),
+  })
+}
+
+export function useGuardarNuncaBloquear() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (texto: string) =>
+      enviarApi<{ ok: boolean; mensaje: string; advertencia: boolean; texto: string }>(
+        'PUT',
+        '/api/v1/exclusiones/nunca',
+        { texto },
+      ),
+    onSuccess: (datos) => {
+      qc.setQueryData(['exclusiones-nunca'], { ok: true, texto: datos.texto })
+    },
+  })
+}
