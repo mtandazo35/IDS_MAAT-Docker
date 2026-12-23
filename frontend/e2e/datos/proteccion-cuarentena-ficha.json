@@ -1,0 +1,41 @@
+{
+  "ok": true,
+  "ip": "p001|192.0.2.15",
+  "pid": "p001",
+  "categoria": "Infección CnC",
+  "candidato": {
+    "ip": "192.0.2.15",
+    "router": "p001",
+    "riesgo": 88,
+    "banda": "ALTO",
+    "confianza": "alta",
+    "n_evidencias": 3,
+    "evidencias": ["2 firmas CnC distintas", "destino fichado en Feodo", "actividad persistente"],
+    "total_alertas": 42,
+    "firmas_cnc": 2,
+    "destinos": 2,
+    "puertos": 1,
+    "ultima": 1734959900,
+    "pruebas": [
+      {
+        "sid": 2027865,
+        "rev": 1,
+        "sig": "ET MALWARE Mirai Botnet CnC Traffic",
+        "ts": 1734959800,
+        "dst": "198.51.100.77",
+        "dport": 4444
+      }
+    ],
+    "reputacion": [
+      {
+        "ip": "198.51.100.77",
+        "fuente": "feodo",
+        "categoria": "Botnet C2",
+        "vigente": true,
+        "fetched_valid": 1734950000,
+        "expira": 1735040000
+      }
+    ]
+  },
+  "enviado": null
+}

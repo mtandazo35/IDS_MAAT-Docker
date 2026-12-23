@@ -1,0 +1,21 @@
+{
+  "ok": true,
+  "ip": "198.51.100.25",
+  "origen": "api",
+  "datos": {
+    "ip": "198.51.100.25",
+    "score": 78,
+    "pais": "EC",
+    "isp": "Empresa Ejemplo S.A.",
+    "dominio": "ejemplo.com",
+    "uso": "Fixed Line ISP",
+    "tor": false,
+    "blanca": false,
+    "reportes": 12,
+    "denunciantes": 5,
+    "ultimo": "2026-12-23T14:15:00+00:00",
+    "cats": [[14, 8], [18, 4]],
+    "ejemplos": ["Port scan detected on port 23"],
+    "ts": 1734960000
+  }
+}

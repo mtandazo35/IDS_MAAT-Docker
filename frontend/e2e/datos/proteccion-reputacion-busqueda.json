@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "aviso": "",
+  "resultados": [
+    {
+      "ip": "203.0.113.44",
+      "origen": "api",
+      "error": "",
+      "datos": {
+        "ip": "203.0.113.44",
+        "score": 85,
+        "pais": "US",
+        "isp": "Ejemplo Transit LLC",
+        "dominio": "ejemplo.com",
+        "uso": "Data Center",
+        "tor": false,
+        "blanca": false,
+        "reportes": 19,
+        "denunciantes": 7,
+        "ultimo": "2026-12-23T14:00:00+00:00",
+        "cats": [[14, 10], [22, 9]],
+        "ejemplos": ["SSH brute force attempt from 203.0.113.44"],
+        "ts": 1734960000
+      }
+    }
+  ]
+}
