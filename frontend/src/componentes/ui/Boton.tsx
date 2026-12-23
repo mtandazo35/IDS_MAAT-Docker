@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { cn } from '../lib/utils'
+import { cn } from '../../lib/utils'
 
 export type VarianteBoton = 'primario' | 'peligro' | 'secundario' | 'contorno' | 'fantasma'
 export type TamanoBoton = 'sm' | 'md' | 'icono'

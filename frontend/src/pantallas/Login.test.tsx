@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
-import { RutasAplicacion } from '../../rutas/Router'
+import { RutasAplicacion } from '../rutas/Router'
 
 function crearRespuesta(datos: unknown, status = 200) {
   return new Response(JSON.stringify(datos), {

@@ -293,7 +293,7 @@ export function Tabla({
 
   if (id) {
     const partes = React.Children.toArray(children)
-    const cabeza = partes.find((x) => esElemento(x) && x.type === 'thead')
+    const cabeza = partes.find((x): x is Elemento => esElemento(x) && x.type === 'thead')
     const filaCabeza = cabeza ? React.Children.toArray(cabeza.props.children).find(esFila) : undefined
     const n = filaCabeza ? React.Children.toArray(filaCabeza.props.children).length : 0
     const vista = esPermutacion(columnas, n) ? columnas : Array.from({ length: n }, (_, k) => k)
