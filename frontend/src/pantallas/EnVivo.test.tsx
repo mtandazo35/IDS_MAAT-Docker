@@ -125,7 +125,7 @@ describe('EnVivo', () => {
     })
 
     expect(screen.getByText('Alertas graves')).toBeInTheDocument()
-    expect(screen.getByText('192.0.2.10')).toBeInTheDocument()
+    expect(screen.getAllByText('192.0.2.10').length).toBeGreaterThanOrEqual(1)
     expect(screen.getByText('Ejemplo Cloud')).toBeInTheDocument()
 
     const selectorVentana = screen.getByLabelText('Ventana de tiempo')

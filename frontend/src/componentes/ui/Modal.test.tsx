@@ -13,8 +13,8 @@ describe('Modales UI', () => {
       </Modal>,
     )
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText('Detalle de punto')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Detalle de punto' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Detalle de punto' })).toBeInTheDocument()
     expect(screen.getByText('Contenido del modal')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
@@ -55,7 +55,8 @@ describe('Modales UI', () => {
       />,
     )
 
-    expect(screen.getByText('Operación completada')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Operación completada' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Operación completada' })).toBeInTheDocument()
     expect(screen.getByText('Se guardaron los cambios.')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))

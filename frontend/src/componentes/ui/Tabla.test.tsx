@@ -69,8 +69,7 @@ describe('Tabla', () => {
     render(<EjemploTabla />)
 
     const btnColumnas = screen.getByRole('button', { name: 'Columnas' })
-    fireEvent.pointerDown(btnColumnas)
-    fireEvent.click(btnColumnas)
+    fireEvent.keyDown(btnColumnas, { key: 'Enter' })
 
     const opcionPais = await screen.findByRole('menuitemcheckbox', { name: 'País' })
     fireEvent.click(opcionPais)

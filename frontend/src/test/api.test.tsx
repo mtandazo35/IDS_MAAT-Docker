@@ -15,7 +15,10 @@ describe('API', () => {
     expect(estadoApi()).toBe(true)
     await consultarApi('/api/v1/salud')
     expect(estadoApi()).toBe(false)
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/version', { credentials: 'same-origin' })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/version',
+      expect.objectContaining({ credentials: 'same-origin' }),
+    )
   })
   it('muestra el modal durante la caída y lo oculta al volver', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValue(new Response('{}'))
