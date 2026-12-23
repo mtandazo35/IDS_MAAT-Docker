@@ -6,24 +6,37 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build && node -e \"const fs=require('node:fs');const p=require('./package.json');fs.writeFileSync('dist/ids-web.json',JSON.stringify({api_requerida:1,version:p.version}))\"",
+    "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc -b --pretty false",
     "lint": "eslint .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "5.2.5",
+    "@fontsource-variable/jetbrains-mono": "5.2.5",
+    "@radix-ui/react-dialog": "1.1.6",
+    "@radix-ui/react-dropdown-menu": "2.1.6",
+    "@radix-ui/react-popover": "1.1.6",
     "@tanstack/react-query": "5.66.0",
     "@tanstack/react-table": "8.21.2",
+    "clsx": "2.1.1",
+    "lucide-react": "0.475.0",
     "react": "19.0.0",
     "react-dom": "19.0.0",
-    "react-router-dom": "7.1.5"
+    "react-router-dom": "7.1.5",
+    "tailwind-merge": "3.0.2",
+    "topojson-client": "3.1.0"
   },
   "devDependencies": {
     "@eslint/js": "9.20.0",
+    "@playwright/test": "1.50.1",
     "@tailwindcss/vite": "4.3.5",
     "@testing-library/jest-dom": "6.6.3",
     "@testing-library/react": "16.2.0",
     "@types/react": "19.0.8",
     "@types/react-dom": "19.0.3",
+    "@types/topojson-client": "3.1.5",
     "@vitejs/plugin-react": "4.3.4",
     "eslint": "9.20.0",
     "eslint-plugin-react-hooks": "5.1.0",

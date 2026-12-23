@@ -1,9 +1,132 @@
+import '@fontsource-variable/inter';
+import '@fontsource-variable/jetbrains-mono';
 @import "tailwindcss";
-body { margin: 0; background: #f4f4f2; color: #33322f; font-family: Arial, sans-serif; }
-main { max-width: 1100px; margin: 3rem auto; padding: 0 1rem; }
-h1 { color: #184f95; font-size: 1.75rem; font-weight: 700; }
-h2 { font-size: 1.1rem; font-weight: 700; }
-.tarjeta, .modal { background: white; border: 1px solid #e7e6e2; border-radius: 12px; padding: 1.5rem; }
-.tarjeta { margin-top: 1rem; }
-.velo { position: fixed; inset: 0; display: grid; place-items: center; background: #0008; }
-.modal { width: min(90vw, 30rem); box-shadow: 0 12px 40px #0003; }
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+@theme {
+  --font-sans: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+
+  --color-bg: var(--ids-bg);
+  --color-surface: var(--ids-surface);
+  --color-surface-2: var(--ids-surface-2);
+  --color-ink: var(--ids-ink);
+  --color-ink-2: var(--ids-ink-2);
+  --color-ink-3: var(--ids-ink-3);
+  --color-line: var(--ids-line);
+  --color-line-2: var(--ids-line-2);
+  --color-brand: var(--ids-brand);
+  --color-brand-ink: var(--ids-brand-ink);
+  --color-brand-soft: var(--ids-brand-soft);
+  --color-ok: var(--ids-ok);
+  --color-ok-soft: var(--ids-ok-soft);
+  --color-warn: var(--ids-warn);
+  --color-warn-soft: var(--ids-warn-soft);
+  --color-bad: var(--ids-bad);
+  --color-bad-soft: var(--ids-bad-soft);
+}
+
+:root {
+  color-scheme: light;
+  --ids-bg: #f6f7f9;
+  --ids-bg-grad: linear-gradient(180deg, #e9eef6 0%, #f6f7f9 360px);
+  --ids-surface: #ffffff;
+  --ids-surface-2: #f8f9fb;
+  --ids-ink: #0f1720;
+  --ids-ink-2: #4b5563;
+  --ids-ink-3: #8a93a0;
+  --ids-line: #e5e8ec;
+  --ids-line-2: #eef0f3;
+  --ids-brand: #2a78d6;
+  --ids-brand-ink: #1c5cab;
+  --ids-brand-soft: #eaf2fd;
+  --ids-ok: #1a7f37;
+  --ids-ok-soft: #e6f4ea;
+  --ids-warn: #b45309;
+  --ids-warn-soft: #fdf0e6;
+  --ids-bad: #c0392b;
+  --ids-bad-soft: #fdecea;
+  --ids-shadow-1: 0 1px 2px rgba(15, 23, 32, 0.06), 0 1px 1px rgba(15, 23, 32, 0.04);
+  --ids-shadow-2: 0 4px 14px rgba(15, 23, 32, 0.08), 0 1px 3px rgba(15, 23, 32, 0.06);
+}
+
+.dark,
+[data-theme="dark"] {
+  color-scheme: dark;
+  --ids-bg: #090d16;
+  --ids-bg-grad: linear-gradient(180deg, #0d1526 0%, #090d16 360px);
+  --ids-surface: #111827;
+  --ids-surface-2: #1a2234;
+  --ids-ink: #f1f5f9;
+  --ids-ink-2: #94a3b8;
+  --ids-ink-3: #64748b;
+  --ids-line: #1e293b;
+  --ids-line-2: #172033;
+  --ids-brand: #3b82f6;
+  --ids-brand-ink: #60a5fa;
+  --ids-brand-soft: rgba(59, 130, 246, 0.14);
+  --ids-ok: #34d399;
+  --ids-ok-soft: rgba(52, 211, 153, 0.14);
+  --ids-warn: #fbbf24;
+  --ids-warn-soft: rgba(251, 191, 36, 0.14);
+  --ids-bad: #f87171;
+  --ids-bad-soft: rgba(248, 113, 113, 0.14);
+  --ids-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --ids-shadow-2: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+* {
+  border-color: var(--ids-line);
+}
+
+html {
+  font-size: 14px;
+}
+
+body {
+  margin: 0;
+  background-color: var(--ids-bg);
+  background-image: var(--ids-bg-grad);
+  background-repeat: no-repeat;
+  color: var(--ids-ink);
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono,
+code,
+pre {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+@keyframes tl-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.tl-bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: tl-grow 0.55s cubic-bezier(0.2, 0.75, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-bar {
+    animation: none;
+  }
+}

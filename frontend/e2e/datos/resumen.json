@@ -1,0 +1,92 @@
+{
+  "ok": true,
+  "pendiente": false,
+  "version": "v-e2e-1",
+  "generado": "2026-12-23T15:00:00-05:00",
+  "ventana_min": 1440,
+  "punto": "_todos",
+  "nombre": "Todos los puntos",
+  "cobertura": "últimas 24 horas",
+  "estado": {
+    "elegida": 1440,
+    "generada": 1440,
+    "pendiente": false,
+    "listos": 2,
+    "total": 2,
+    "v": "v-e2e-1"
+  },
+  "ventana": 1440,
+  "resumen": {
+    "alertas": 342,
+    "origenes": 14,
+    "destinos": 22,
+    "ips_vistas": 1240,
+    "ips_vistas_limite": false,
+    "puertos": 9,
+    "intervalos": [
+      [980000, 12],
+      [980001, 24],
+      [980002, 18],
+      [980003, 42],
+      [980004, 31],
+      [980005, 58],
+      [980006, 27],
+      [980007, 19],
+      [980008, 49],
+      [980009, 62]
+    ],
+    "intervalo_s": 1800,
+    "atacantes_puerto": [
+      [["192.0.2.15", "Punto Norte", "23/TCP"], 118],
+      [["192.0.2.24", "Punto Sur", "445/TCP"], 86],
+      [["192.0.2.31", "Punto Norte", "22/TCP"], 54],
+      [["192.0.2.42", "Punto Sur", "53/UDP"], 39]
+    ],
+    "origenes_top": [
+      [["192.0.2.15", "Punto Norte", ""], 142],
+      [["192.0.2.24", "Punto Sur", ""], 96],
+      [["192.0.2.31", "Punto Norte", ""], 64],
+      [["192.0.2.42", "Punto Sur", ""], 40]
+    ],
+    "destinos_top": [
+      [["198.51.100.10", "", "23/TCP", "+2", ""], 130],
+      [["203.0.113.20", "", "443/TCP", "+1", ""], 88],
+      [["198.51.100.35", "", "80/TCP", "", ""], 62]
+    ],
+    "firmas_top": [
+      ["Escaneo de puertos Telnet (TCP 23)", 128],
+      ["Tráfico SMB sospechoso (puerto 445)", 92],
+      ["Intento de fuerza bruta SSH", 64],
+      ["Consulta DNS a dominio malicioso", 58]
+    ],
+    "mapa": {
+      "paises": {
+        "US": 140,
+        "DE": 72,
+        "NL": 48,
+        "BR": 34,
+        "JP": 22
+      },
+      "total": 316,
+      "detalle": {
+        "US": {
+          "ips": [["198.51.100.10", 110], ["203.0.113.20", 30]],
+          "ports": [["23/TCP", 95], ["443/TCP", 45]],
+          "srcs": [["192.0.2.15", 90], ["192.0.2.24", 50]],
+          "nip": 2,
+          "npt": 2,
+          "nsr": 2
+        },
+        "DE": {
+          "ips": [["198.51.100.35", 72]],
+          "ports": [["80/TCP", 72]],
+          "srcs": [["192.0.2.31", 72]],
+          "nip": 1,
+          "npt": 1,
+          "nsr": 1
+        }
+      },
+      "origen": [-78.1, -1.8]
+    }
+  }
+}

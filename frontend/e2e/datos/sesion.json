@@ -1,0 +1,32 @@
+{
+  "usuario": "operador",
+  "nombre": "Carlos Operador",
+  "rol": "admin",
+  "permisos": [
+    "resumen.ver",
+    "resumen.historico",
+    "resumen.conducta",
+    "resumen.eventos",
+    "resumen.todos",
+    "cuarentena.ver",
+    "reputacion.ver",
+    "reputacion.consultar",
+    "puntos.ver",
+    "ajustes.exclusiones",
+    "ajustes.bitacora",
+    "ajustes.ventana"
+  ],
+  "puntos": [
+    { "id": "p001", "nombre": "Punto Norte" },
+    { "id": "p002", "nombre": "Punto Sur" }
+  ],
+  "puede_todos": true,
+  "nodo_inicial": "_todos",
+  "sin_puntos": false,
+  "inicio": "/",
+  "empresa": {
+    "nombre": "Empresa Ejemplo S.A.",
+    "tiene_logo": false
+  },
+  "version": "2.0.0"
+}

@@ -1,0 +1,589 @@
+import * as React from 'react'
+import { feature } from 'topojson-client'
+import { Minus, Plus, RotateCcw, X } from 'lucide-react'
+import type { MapaResumen } from '../../api/resumen'
+import { Boton } from '../ui/Boton'
+import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+
+const NUM2ISO: Record<number, string> = {
+  4: 'AF', 8: 'AL', 10: 'AQ', 12: 'DZ', 24: 'AO', 31: 'AZ', 32: 'AR', 36: 'AU', 40: 'AT', 44: 'BS',
+  50: 'BD', 51: 'AM', 56: 'BE', 64: 'BT', 68: 'BO', 70: 'BA', 72: 'BW', 76: 'BR', 84: 'BZ', 90: 'SB',
+  96: 'BN', 100: 'BG', 104: 'MM', 108: 'BI', 112: 'BY', 116: 'KH', 120: 'CM', 124: 'CA', 140: 'CF',
+  144: 'LK', 148: 'TD', 152: 'CL', 156: 'CN', 158: 'TW', 170: 'CO', 178: 'CG', 180: 'CD', 188: 'CR',
+  191: 'HR', 192: 'CU', 196: 'CY', 203: 'CZ', 204: 'BJ', 208: 'DK', 214: 'DO', 218: 'EC', 222: 'SV',
+  226: 'GQ', 231: 'ET', 232: 'ER', 233: 'EE', 238: 'FK', 242: 'FJ', 246: 'FI', 250: 'FR', 260: 'TF',
+  262: 'DJ', 266: 'GA', 268: 'GE', 270: 'GM', 275: 'PS', 276: 'DE', 288: 'GH', 300: 'GR', 304: 'GL',
+  320: 'GT', 324: 'GN', 328: 'GY', 332: 'HT', 340: 'HN', 348: 'HU', 352: 'IS', 356: 'IN', 360: 'ID',
+  364: 'IR', 368: 'IQ', 372: 'IE', 376: 'IL', 380: 'IT', 384: 'CI', 388: 'JM', 392: 'JP', 398: 'KZ',
+  400: 'JO', 404: 'KE', 408: 'KP', 410: 'KR', 414: 'KW', 417: 'KG', 418: 'LA', 422: 'LB', 426: 'LS',
+  428: 'LV', 430: 'LR', 434: 'LY', 440: 'LT', 442: 'LU', 450: 'MG', 454: 'MW', 458: 'MY', 466: 'ML',
+  478: 'MR', 484: 'MX', 496: 'MN', 498: 'MD', 499: 'ME', 504: 'MA', 508: 'MZ', 512: 'OM', 516: 'NA',
+  524: 'NP', 528: 'NL', 540: 'NC', 548: 'VU', 554: 'NZ', 558: 'NI', 562: 'NE', 566: 'NG', 578: 'NO',
+  586: 'PK', 591: 'PA', 598: 'PG', 600: 'PY', 604: 'PE', 608: 'PH', 616: 'PL', 620: 'PT', 624: 'GW',
+  626: 'TL', 630: 'PR', 634: 'QA', 642: 'RO', 643: 'RU', 646: 'RW', 682: 'SA', 686: 'SN', 688: 'RS',
+  694: 'SL', 703: 'SK', 704: 'VN', 705: 'SI', 706: 'SO', 710: 'ZA', 716: 'ZW', 724: 'ES', 728: 'SS',
+  729: 'SD', 732: 'EH', 740: 'SR', 748: 'SZ', 752: 'SE', 756: 'CH', 760: 'SY', 762: 'TJ', 764: 'TH',
+  768: 'TG', 780: 'TT', 784: 'AE', 788: 'TN', 792: 'TR', 795: 'TM', 800: 'UG', 804: 'UA', 807: 'MK',
+  818: 'EG', 826: 'GB', 834: 'TZ', 840: 'US', 854: 'BF', 858: 'UY', 860: 'UZ', 862: 'VE', 887: 'YE',
+  894: 'ZM',
+}
+
+const NOMBRES_ES: Record<string, string> = {
+  AF: 'Afganistán', AR: 'Argentina', AU: 'Australia', AT: 'Austria', BD: 'Bangladesh', BE: 'Bélgica',
+  BO: 'Bolivia', BR: 'Brasil', BG: 'Bulgaria', CA: 'Canadá', CL: 'Chile', CN: 'China', CO: 'Colombia',
+  CR: 'Costa Rica', CU: 'Cuba', CZ: 'Chequia', DK: 'Dinamarca', DO: 'Rep. Dominicana', EC: 'Ecuador',
+  EG: 'Egipto', SV: 'El Salvador', FI: 'Finlandia', FR: 'Francia', DE: 'Alemania', GR: 'Grecia',
+  GT: 'Guatemala', HN: 'Honduras', HU: 'Hungría', IN: 'India', ID: 'Indonesia', IR: 'Irán', IQ: 'Irak',
+  IE: 'Irlanda', IL: 'Israel', IT: 'Italia', JP: 'Japón', KZ: 'Kazajistán', KE: 'Kenia',
+  KR: 'Corea del Sur', KP: 'Corea del Norte', MX: 'México', MA: 'Marruecos', NL: 'Países Bajos',
+  NZ: 'Nueva Zelanda', NI: 'Nicaragua', NG: 'Nigeria', NO: 'Noruega', PK: 'Pakistán', PA: 'Panamá',
+  PY: 'Paraguay', PE: 'Perú', PH: 'Filipinas', PL: 'Polonia', PT: 'Portugal', RO: 'Rumania',
+  RU: 'Rusia', SA: 'Arabia Saudita', RS: 'Serbia', SG: 'Singapur', ZA: 'Sudáfrica', ES: 'España',
+  SE: 'Suecia', CH: 'Suiza', SY: 'Siria', TW: 'Taiwán', TH: 'Tailandia', TR: 'Turquía',
+  UA: 'Ucrania', AE: 'Emiratos Árabes', GB: 'Reino Unido', US: 'Estados Unidos', UY: 'Uruguay',
+  UZ: 'Uzbekistán', VE: 'Venezuela', VN: 'Vietnam', HK: 'Hong Kong', BY: 'Bielorrusia',
+  MD: 'Moldavia', BZ: 'Belice',
+}
+
+const ANCHO = 1000
+const ALTO = 500
+const VB0 = { x: 0, y: 20, w: 1000, h: 392 }
+
+function proyectar(lon: number, lat: number): [number, number] {
+  return [(lon + 180) * (ANCHO / 360), (90 - lat) * (ALTO / 180)]
+}
+
+function colorCalor(f: number): string {
+  const clamped = Math.max(0, Math.min(1, f))
+  const stops: [number, [number, number, number]][] = [
+    [0, [42, 120, 214]],
+    [0.35, [27, 175, 122]],
+    [0.65, [237, 161, 0]],
+    [0.85, [235, 104, 52]],
+    [1, [227, 73, 72]],
+  ]
+  for (let j = 0; j < stops.length - 1; j++) {
+    const [a, ca] = stops[j]
+    const [b, cb] = stops[j + 1]
+    if (clamped <= b) {
+      const t = b > a ? (clamped - a) / (b - a) : 0
+      const r = Math.round(ca[0] + (cb[0] - ca[0]) * t)
+      const g = Math.round(ca[1] + (cb[1] - ca[1]) * t)
+      const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t)
+      return `rgb(${r},${g},${bl})`
+    }
+  }
+  return '#e34948'
+}
+
+type Anillo = number[][]
+type Geometria =
+  | { type: 'Polygon'; coordinates: Anillo[] }
+  | { type: 'MultiPolygon'; coordinates: Anillo[][] }
+
+function trazoAnillo(anillo: Anillo): string {
+  let d = ''
+  let prev: number | null = null
+  for (let i = 0; i < anillo.length; i++) {
+    const lon = anillo[i][0]
+    const [px, py] = proyectar(lon, anillo[i][1])
+    if (prev !== null && Math.abs(lon - prev) > 180) {
+      d += `ZM${px.toFixed(1)} ${py.toFixed(1)}`
+    } else {
+      d += `${i === 0 ? 'M' : 'L'}${px.toFixed(1)} ${py.toFixed(1)}`
+    }
+    prev = lon
+  }
+  return `${d}Z`
+}
+
+function trazoGeometria(g: Geometria | null | undefined): string {
+  if (!g) return ''
+  if (g.type === 'Polygon') {
+    return g.coordinates.map(trazoAnillo).join('')
+  }
+  return g.coordinates.map((pl) => pl.map(trazoAnillo).join('')).join('')
+}
+
+function anilloPrincipal(g: Geometria | null | undefined): Anillo | null {
+  if (!g) return null
+  let mejor: Anillo | null = null
+  const revisar = (a: Anillo) => {
+    if (!mejor || a.length > mejor.length) mejor = a
+  }
+  if (g.type === 'Polygon') g.coordinates.forEach(revisar)
+  else g.coordinates.forEach((pl) => pl.forEach(revisar))
+  return mejor
+}
+
+interface BBox {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+function calcularBBox(g: Geometria | null | undefined): BBox | null {
+  const mejor = anilloPrincipal(g)
+  if (!mejor) return null
+  let x0 = Infinity
+  let y0 = Infinity
+  let x1 = -Infinity
+  let y1 = -Infinity
+  for (const pt of mejor) {
+    const [px, py] = proyectar(pt[0], pt[1])
+    if (px < x0) x0 = px
+    if (px > x1) x1 = px
+    if (py < y0) y0 = py
+    if (py > y1) y1 = py
+  }
+  return { x: x0, y: y0, w: Math.max(x1 - x0, 4), h: Math.max(y1 - y0, 4) }
+}
+
+function calcularCentroide(g: Geometria | null | undefined): [number, number] | null {
+  const mejor = anilloPrincipal(g)
+  if (!mejor || mejor.length === 0) return null
+  let sx = 0
+  let sy = 0
+  for (const pt of mejor) {
+    const [px, py] = proyectar(pt[0], pt[1])
+    sx += px
+    sy += py
+  }
+  return [sx / mejor.length, sy / mejor.length]
+}
+
+interface PaisSvg {
+  iso: string
+  nombre: string
+  d: string
+  bbox: BBox | null
+  centroide: [number, number] | null
+}
+
+type TopoArchivo = Parameters<typeof feature>[0] & {
+  objects: {
+    countries: Parameters<typeof feature>[1]
+  }
+}
+
+interface FeaturePais {
+  id?: string | number
+  properties?: { name?: string }
+  geometry?: Geometria
+}
+
+export interface PropsMapaDestinos {
+  mapa: MapaResumen
+}
+
+/** Mapa mundial coropleta de destinos con zoom, detalle al pasar el ratón y ranking top. */
+export function MapaDestinos({ mapa }: PropsMapaDestinos) {
+  const [paisesSvg, setPaisesSvg] = React.useState<PaisSvg[]>([])
+  const [errorMapa, setErrorMapa] = React.useState(false)
+  const [vb, setVb] = React.useState(VB0)
+  const [seleccionado, setSeleccionado] = React.useState<string>('')
+  const [hover, setHover] = React.useState<{ iso: string; x: number; y: number } | null>(null)
+  const contenedorRef = React.useRef<HTMLDivElement>(null)
+
+  React.useEffect(() => {
+    let cancelado = false
+    fetch(`${import.meta.env.BASE_URL}mapa/countries-110m.json`)
+      .then((r) => {
+        if (!r.ok) throw new Error('Error al cargar el mapa')
+        return r.json() as Promise<TopoArchivo>
+      })
+      .then((topo) => {
+        if (cancelado) return
+        const geo = feature(topo, topo.objects.countries) as unknown as {
+          features?: FeaturePais[]
+        }
+        const lista: PaisSvg[] = (geo.features ?? []).map((ft) => {
+          const numId = Number(ft.id)
+          const propName = ft.properties?.name || ''
+          let iso = NUM2ISO[numId] || ''
+          if (!iso && propName === 'Kosovo') iso = 'XK'
+          const nombre = (iso && NOMBRES_ES[iso]) || propName || iso || '?'
+          return {
+            iso,
+            nombre,
+            d: trazoGeometria(ft.geometry),
+            bbox: calcularBBox(ft.geometry),
+            centroide: calcularCentroide(ft.geometry),
+          }
+        })
+        setPaisesSvg(lista)
+      })
+      .catch(() => {
+        if (!cancelado) setErrorMapa(true)
+      })
+    return () => {
+      cancelado = true
+    }
+  }, [])
+
+  const nombresMapa = React.useMemo(() => {
+    const m: Record<string, string> = { ...NOMBRES_ES }
+    for (const p of paisesSvg) {
+      if (p.iso && !m[p.iso]) m[p.iso] = p.nombre
+    }
+    return m
+  }, [paisesSvg])
+
+  const datos = mapa.paises
+  const maxAlertas = React.useMemo(() => {
+    let mx = 0
+    for (const k of Object.keys(datos)) {
+      if (datos[k] > mx) mx = datos[k]
+    }
+    return mx || 1
+  }, [datos])
+
+  const home = proyectar(mapa.origen[0], mapa.origen[1])
+
+  const topPaises = React.useMemo(
+    () =>
+      Object.entries(datos)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10),
+    [datos],
+  )
+
+  const totalPaises = Object.keys(datos).length
+
+  const encuadrarPais = (iso: string) => {
+    setSeleccionado(iso)
+    const pais = paisesSvg.find((p) => p.iso === iso)
+    if (!pais?.bbox) return
+    const b = pais.bbox
+    const pad = Math.max(b.w, b.h) * 0.3 + 8
+    let w = b.w + pad * 2
+    let h = b.h + pad * 2
+    const ar = VB0.w / VB0.h
+    if (w / h < ar) w = h * ar
+    else h = w / ar
+    if (w < 60) {
+      w = 60
+      h = w / ar
+    }
+    setVb({
+      x: b.x + b.w / 2 - w / 2,
+      y: b.y + b.h / 2 - h / 2,
+      w,
+      h,
+    })
+  }
+
+  const hacerZoom = (factor: number) => {
+    const ar = VB0.w / VB0.h
+    let nw = vb.w * factor
+    let nh = vb.h * factor
+    if (nw > VB0.w) {
+      nw = VB0.w
+      nh = VB0.h
+    }
+    if (nw < 60) {
+      nw = 60
+      nh = nw / ar
+    }
+    const cx = vb.x + vb.w / 2
+    const cy = vb.y + vb.h / 2
+    setVb({
+      x: cx - (cx - vb.x) * (nw / vb.w),
+      y: cy - (cy - vb.y) * (nh / vb.h),
+      w: nw,
+      h: nh,
+    })
+  }
+
+  const restablecer = () => {
+    setSeleccionado('')
+    setVb(VB0)
+  }
+
+  const detalleActivo = seleccionado ? mapa.detalle[seleccionado] : undefined
+  const detalleHover = hover ? mapa.detalle[hover.iso] : undefined
+
+  return (
+    <Tarjeta>
+      <TarjetaCabecera>
+        <div>
+          <TarjetaTitulo>A dónde atacan tus CPEs (destino por país)</TarjetaTitulo>
+          <p className="mt-0.5 text-xs text-ink-2">
+            Países destino de las alertas. Pasa el ratón para ver el detalle y haz clic para acercar.
+          </p>
+        </div>
+      </TarjetaCabecera>
+      <TarjetaCuerpo className="space-y-4">
+        {errorMapa ? (
+          <div className="rounded-[10px] border border-dashed border-line bg-surface-2 p-4 text-sm text-ink-2">
+            No se pudo cargar la cartografía del mapa.
+          </div>
+        ) : (
+          <div
+            ref={contenedorRef}
+            className="relative overflow-hidden rounded-[12px] border border-line bg-[#f7f9fc] dark:bg-[#0b1322]"
+          >
+            <div className="absolute right-2.5 top-2.5 z-10 flex gap-1.5">
+              <Boton
+                variante="contorno"
+                tamano="sm"
+                onClick={() => hacerZoom(0.7)}
+                aria-label="Acercar mapa"
+                title="Acercar"
+                className="h-7 w-7 p-0"
+              >
+                <Plus className="size-3.5" />
+              </Boton>
+              <Boton
+                variante="contorno"
+                tamano="sm"
+                onClick={() => hacerZoom(1.43)}
+                aria-label="Alejar mapa"
+                title="Alejar"
+                className="h-7 w-7 p-0"
+              >
+                <Minus className="size-3.5" />
+              </Boton>
+              <Boton
+                variante="contorno"
+                tamano="sm"
+                onClick={restablecer}
+                title="Volver al mundo entero"
+                className="h-7 px-2.5 text-xs"
+              >
+                <RotateCcw className="size-3" />
+                Vista completa
+              </Boton>
+            </div>
+
+            <svg
+              viewBox={`${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`}
+              preserveAspectRatio="xMidYMid meet"
+              role="img"
+              aria-label="Mapa de destinos por país"
+              className="block h-auto w-full select-none"
+              onMouseLeave={() => setHover(null)}
+            >
+              {paisesSvg.map((pais, idx) => {
+                const count = pais.iso ? datos[pais.iso] || 0 : 0
+                const fill = count > 0 ? colorCalor(count / maxAlertas) : undefined
+                const esSel = Boolean(pais.iso && seleccionado === pais.iso)
+                return (
+                  <path
+                    key={`${pais.iso || 'x'}-${idx}`}
+                    d={pais.d}
+                    data-iso={pais.iso}
+                    fill={fill}
+                    className={
+                      count > 0
+                        ? 'cursor-pointer stroke-white/80 transition-opacity hover:opacity-85 dark:stroke-slate-900'
+                        : 'fill-[#e4e9f0] stroke-white/80 dark:fill-[#1c283d] dark:stroke-slate-900'
+                    }
+                    stroke={esSel ? '#0f1720' : undefined}
+                    strokeWidth={esSel ? 1.4 : 0.45}
+                    vectorEffect="non-scaling-stroke"
+                    onMouseMove={(e) => {
+                      if (!pais.iso || !contenedorRef.current) return
+                      const rect = contenedorRef.current.getBoundingClientRect()
+                      setHover({
+                        iso: pais.iso,
+                        x: Math.min(rect.width - 250, Math.max(8, e.clientX - rect.left + 14)),
+                        y: Math.min(rect.height - 160, Math.max(8, e.clientY - rect.top + 14)),
+                      })
+                    }}
+                    onClick={() => {
+                      if (pais.iso) encuadrarPais(pais.iso)
+                      else restablecer()
+                    }}
+                  >
+                    <title>
+                      {pais.nombre}
+                      {count > 0 ? `: ${count.toLocaleString('es-EC')} alertas` : ''}
+                    </title>
+                  </path>
+                )
+              })}
+
+              {/* Arcos desde el origen hacia los países con alertas */}
+              {paisesSvg
+                .filter((p) => p.iso && datos[p.iso] > 0 && p.centroide)
+                .map((p) => {
+                  const ce = p.centroide!
+                  const dx = ce[0] - home[0]
+                  const dy = ce[1] - home[1]
+                  const midX = (home[0] + ce[0]) / 2 - dy * 0.18
+                  const midY = (home[1] + ce[1]) / 2 + dx * 0.18
+                  const d = `M${home[0].toFixed(1)} ${home[1].toFixed(1)} Q${midX.toFixed(1)} ${midY.toFixed(1)} ${ce[0].toFixed(1)} ${ce[1].toFixed(1)}`
+                  const w = 0.8 + 1.6 * (datos[p.iso] / maxAlertas)
+                  return (
+                    <g key={`arco-${p.iso}`} className="pointer-events-none">
+                      <path
+                        d={d}
+                        fill="none"
+                        stroke="#e34948"
+                        strokeOpacity={0.5}
+                        strokeWidth={w}
+                        vectorEffect="non-scaling-stroke"
+                      />
+                      <circle cx={ce[0]} cy={ce[1]} r={2.5} fill="#e34948" />
+                    </g>
+                  )
+                })}
+
+              {totalPaises > 0 && (
+                <circle
+                  cx={home[0]}
+                  cy={home[1]}
+                  r={3}
+                  className="pointer-events-none fill-ink dark:fill-white"
+                />
+              )}
+            </svg>
+
+            {hover && (
+              <div
+                style={{ left: hover.x, top: hover.y }}
+                className="pointer-events-none absolute z-20 w-[240px] rounded-[10px] border border-line bg-surface p-2.5 text-xs text-ink shadow-[var(--ids-shadow-2)]"
+              >
+                <div className="flex items-center gap-1.5 font-bold">
+                  <span className="rounded bg-surface-2 px-1.5 py-0.5 font-mono text-[11px] text-ink-2">
+                    {hover.iso}
+                  </span>
+                  <span>{nombresMapa[hover.iso] || hover.iso}</span>
+                </div>
+                <p className="mt-1 text-ink-2">
+                  {datos[hover.iso]
+                    ? `${datos[hover.iso].toLocaleString('es-EC')} alertas salientes`
+                    : 'Sin alertas en la ventana'}
+                </p>
+                {detalleHover && detalleHover.ips.length > 0 && (
+                  <div className="mt-2 border-t border-line-2 pt-1.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">
+                      IPs destino
+                    </p>
+                    {detalleHover.ips.slice(0, 3).map(([ip, n]) => (
+                      <div key={ip} className="flex justify-between font-mono text-[11px]">
+                        <span className="truncate">{ip}</span>
+                        <span className="font-semibold">{n}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {seleccionado && (
+          <div className="rounded-[12px] border border-line bg-surface-2 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-surface px-1.5 py-0.5 font-mono font-bold text-ink">
+                {seleccionado}
+              </span>
+              <span className="text-sm font-bold text-ink">
+                {nombresMapa[seleccionado] || seleccionado}
+              </span>
+              <span className="text-ink-2">
+                {(datos[seleccionado] || 0).toLocaleString('es-EC')} alertas
+              </span>
+              <Boton
+                variante="fantasma"
+                tamano="sm"
+                onClick={restablecer}
+                aria-label="Cerrar detalle de país"
+                className="ml-auto h-7 w-7 p-0"
+              >
+                <X className="size-4" />
+              </Boton>
+            </div>
+            {detalleActivo && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                <div>
+                  <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-3">
+                    IPs destino ({detalleActivo.nip})
+                  </p>
+                  {detalleActivo.ips.map(([ip, n]) => (
+                    <div key={ip} className="flex justify-between font-mono">
+                      <span className="truncate">{ip}</span>
+                      <span className="font-semibold">{n}</span>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-3">
+                    Puertos destino ({detalleActivo.npt})
+                  </p>
+                  {detalleActivo.ports.map(([pt, n]) => (
+                    <div key={pt} className="flex justify-between font-mono">
+                      <span>{pt}</span>
+                      <span className="font-semibold">{n}</span>
+                    </div>
+                  ))}
+                </div>
+                <div>
+                  <p className="mb-1 text-[10.5px] font-semibold uppercase tracking-wider text-ink-3">
+                    CPEs origen ({detalleActivo.nsr})
+                  </p>
+                  {detalleActivo.srcs.map(([src, n]) => (
+                    <div key={src} className="flex justify-between font-mono">
+                      <span className="truncate">{src}</span>
+                      <span className="font-semibold">{n}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {topPaises.length > 0 && (
+          <div>
+            <div className="mb-2 flex items-baseline justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-2">
+                Top países destino
+              </h3>
+              <span className="text-xs text-ink-3">
+                {mapa.total.toLocaleString('es-EC')} alertas · {totalPaises}{' '}
+                {totalPaises === 1 ? 'país' : 'países'}
+              </span>
+            </div>
+            <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
+              {topPaises.map(([iso, count], i) => {
+                const ancho = Math.max(4, Math.round((count / topPaises[0][1]) * 100))
+                const pct = mapa.total > 0 ? (count / mapa.total) * 100 : 0
+                const pctTxt = pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
+                return (
+                  <button
+                    key={iso}
+                    type="button"
+                    onClick={() => encuadrarPais(iso)}
+                    className="grid cursor-pointer grid-cols-[20px_34px_minmax(75px,1fr)_minmax(50px,1fr)_48px_36px] items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-2"
+                  >
+                    <span className="text-right font-mono text-ink-3">{i + 1}</span>
+                    <span className="rounded bg-surface-2 px-1 py-0.5 text-center font-mono text-[11px] font-semibold text-ink-2">
+                      {iso}
+                    </span>
+                    <span className="truncate font-medium text-ink">
+                      {nombresMapa[iso] || iso}
+                    </span>
+                    <span className="h-1.5 overflow-hidden rounded-full bg-line-2">
+                      <span
+                        className="block h-full rounded-full bg-[#e34948]"
+                        style={{ width: `${ancho}%` }}
+                      />
+                    </span>
+                    <span className="text-right font-mono font-bold text-ink">
+                      {count.toLocaleString('es-EC')}
+                    </span>
+                    <span className="text-right font-mono text-ink-3">{pctTxt}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+      </TarjetaCuerpo>
+    </Tarjeta>
+  )
+}

@@ -1,5 +1,151 @@
-import { BrowserRouter, Route, Routes } from 'react-router-dom'
-import { Inicio } from './Inicio'
+import * as React from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
+import { Marco } from '../componentes/ui/Marco'
+import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
+import { EnVivo } from '../pantallas/EnVivo'
+import { Login } from '../pantallas/Login'
+import { Proximamente } from '../pantallas/Proximamente'
+
+function RutaProtegida({ children }: { children: React.ReactNode }) {
+  const { sesion, cargando } = useSesion()
+  const location = useLocation()
+
+  if (cargando) {
+    return (
+      <div className="grid min-h-screen place-items-center text-sm text-ink-2">
+        Cargando sesión…
+      </div>
+    )
+  }
+
+  if (!sesion) {
+    const destino = `${location.pathname}${location.search}`
+    const volver = destino && destino !== '/' ? `?volver=${encodeURIComponent(destino)}` : ''
+    return <Navigate to={`/login${volver}`} replace />
+  }
+
+  return <Marco>{children}</Marco>
+}
+
+export function RutasAplicacion() {
+  return (
+    <ProveedorSesion>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route
+          path="/"
+          element={
+            <RutaProtegida>
+              <EnVivo />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/top"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Top orígenes" rutaVieja="/top" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/detalle"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Detalle" rutaVieja="/detalle" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/cuarentena"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Cuarentena" rutaVieja="/cuarentena" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/reputacion"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Consultar IP" rutaVieja="/reputacion" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/historico"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Histórico" rutaVieja="/historico" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/conducta"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Reporte" rutaVieja="/conducta" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/eventos"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Eventos" rutaVieja="/eventos" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/exclusiones"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Exclusiones" rutaVieja="/exclusiones" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/puntos/*"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Puntos" rutaVieja="/puntos" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/registro"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Registro" rutaVieja="/registro" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/ajustes/*"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Ajustes" rutaVieja="/ajustes" />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/documentacion"
+          element={
+            <RutaProtegida>
+              <Proximamente titulo="Documentación" rutaVieja="/documentacion" />
+            </RutaProtegida>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </ProveedorSesion>
+  )
+}
+
 export function Router() {
-  return <BrowserRouter basename="/app"><Routes><Route path="/" element={<Inicio />} /><Route path="*" element={<main><h1>Página no encontrada</h1></main>} /></Routes></BrowserRouter>
+  return (
+    <BrowserRouter basename="/app">
+      <RutasAplicacion />
+    </BrowserRouter>
+  )
 }

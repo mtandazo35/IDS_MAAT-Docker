@@ -1,0 +1,51 @@
+{
+  "ok": true,
+  "pendiente": false,
+  "filas": [
+    {
+      "identidad": "p001|192.0.2.15",
+      "ip": "192.0.2.15",
+      "punto": "Punto Norte",
+      "alertas": 142,
+      "riesgo": 82,
+      "banda": "ALTO",
+      "cuarentena": false,
+      "destinos": 4,
+      "puertos": 3,
+      "filas": [
+        {
+          "puerto_origen": "51422",
+          "destino": "198.51.100.10",
+          "puerto_destino": "23",
+          "protocolo": "tcp",
+          "alertas": 95,
+          "dueno": {
+            "org": "Proveedor Ejemplo",
+            "legit": false,
+            "via": "ptr",
+            "pendiente": false,
+            "fuente": ""
+          }
+        },
+        {
+          "puerto_origen": "51428",
+          "destino": "203.0.113.20",
+          "puerto_destino": "443",
+          "protocolo": "tcp",
+          "alertas": 47,
+          "dueno": {
+            "org": "Nube Ejemplo",
+            "legit": true,
+            "via": "ptr",
+            "pendiente": false,
+            "fuente": ""
+          }
+        }
+      ]
+    }
+  ],
+  "destinos": [],
+  "dominios": [],
+  "entrantes": [],
+  "resolutores": []
+}
