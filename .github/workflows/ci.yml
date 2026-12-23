@@ -123,3 +123,20 @@ jobs:
           name: capturas
           path: frontend/capturas/
           if-no-files-found: ignore
+
+  imagenes-panel-web:
+    # que el «Actualizar» de un servidor pueda construir las dos imágenes de la separación (sin publicarlas)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: imagen del panel
+        run: bash images/build.sh panel ci
+      - name: imagen web (Nginx + frontend compilado)
+        run: bash images/build.sh web ci
+      - name: la web arranca y responde sin el panel
+        run: |
+          docker run -d --name web -e IDS_WEB_UPSTREAM=http://192.0.2.1:5637 -p 8080:8080 ids-maat-web:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/app/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/app/ | grep -q '<div id="root"'
+          curl -fsS http://127.0.0.1:8080/app/ids-web.json
+          docker logs web
