@@ -133,3 +133,19 @@ describe('Registro', () => {
     expect(fetchSpy.mock.calls.some(([url]) => String(url).startsWith('/api/v1/registro'))).toBe(false)
   })
 })
+
+describe('Registro: direcciones de las pantallas antiguas', () => {
+  it('/log abre el Registro con el filtro Accesos', async () => {
+    const fetchSpy = montar('/log', ['ajustes.bitacora'])
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith('/api/v1/registro?tipo=accesos&limite=50', expect.anything())
+    })
+  })
+
+  it('/bitacora abre el Registro con todo', async () => {
+    const fetchSpy = montar('/bitacora', ['ajustes.bitacora'])
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith('/api/v1/registro?tipo=log&limite=50', expect.anything())
+    })
+  })
+})

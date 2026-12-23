@@ -127,3 +127,80 @@ describe('Reputacion', () => {
     })
   })
 })
+
+describe('Reputacion: Tus IPs públicas como en la página anterior', () => {
+  it('candidatos con Cuarentena, qué toca hacer ahora e historial de listas negras', async () => {
+    const conAnalisis = {
+      ...inicioEjemplo,
+      dnsbl: {
+        '198.51.100.10': {
+          ts: 1734960000,
+          n_listadas: 1,
+          ips: { '198.51.100.10': { listas: ['Lista de ejemplo'] } },
+          eventos: [
+            { ts: 1734900000, ip: '198.51.100.10', ev: 'entra', lista: 'Lista de ejemplo' },
+            { ts: 1734950000, ip: '198.51.100.11', ev: 'sale', lista: 'Otra lista', estuvo: 7200 },
+          ],
+        },
+      },
+      analisis: {
+        '198.51.100.10': {
+          con_categorias: true,
+          causantes: [
+            { clave: 'p001|10.0.0.5', ip: '10.0.0.5', motivos: ['3 alertas por 25/tcp'], riesgo: 7, en_cuarentena: false },
+            { clave: 'p001|10.0.0.6', ip: '10.0.0.6', motivos: ['1 de spam'], riesgo: 2, en_cuarentena: true },
+          ],
+          listado: { solo_infra: false, por_que: 'correo saliente', culpables: [] },
+          salida: {
+            estado: 'espera',
+            titulo: 'Todavía no conviene pedir la salida',
+            detalle: 'Lleva 2 día(s) sin abuso saliente y hacen falta 7.',
+            tendencia: { pico: 4, hoy: 1, desde_pico: 3 },
+            listas: [{ nombre: 'Lista de ejemplo', politica: 'hay que pedirla', url: 'https://example.org/', nota: 'pide pruebas' }],
+            expediente: '',
+            plan: null,
+          },
+        },
+      },
+    }
+    const sesion = { ...sesionEjemplo, permisos: [...sesionEjemplo.permisos, 'cuarentena.enviar'] }
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesion))
+      if (url.startsWith('/api/v1/redes-publicas/estado')) {
+        return Promise.resolve(crearRespuesta({ ok: true, revisando: [] }))
+      }
+      if (url.startsWith('/api/v1/redes-publicas')) {
+        return Promise.resolve(crearRespuesta({ ok: true, redes: {}, origen: {} }))
+      }
+      if (url === '/api/v1/cuarentena/ips' && init?.method === 'POST') {
+        return Promise.resolve(crearRespuesta({ ok: true, mensaje: '10.0.0.5 enviado.' }))
+      }
+      if (url.startsWith('/api/v1/reputacion')) return Promise.resolve(crearRespuesta(conAnalisis))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reputacion']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/Quién lo está causando \(2\)/)).toBeInTheDocument()
+    expect(screen.getByText('✓ ya en cuarentena')).toBeInTheDocument()
+    expect(screen.getByText(/Qué toca hacer ahora: Todavía no conviene pedir la salida/)).toBeInTheDocument()
+    expect(screen.getByText(/ningún CPE de este nodo aparece haciendo eso/)).toBeInTheDocument()
+    expect(screen.getByText(/Historial de listas negras \(2 movimiento/)).toBeInTheDocument()
+    const historial = screen.getByRole('table', { name: 'Historial de listas negras', hidden: true })
+    expect(historial).toHaveTextContent('SALIÓ')
+    expect(historial).toHaveTextContent('estuvo 2 h')
+    fireEvent.click(screen.getByRole('button', { name: 'Cuarentena' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Enviar' }))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith('/api/v1/cuarentena/ips', expect.objectContaining({ method: 'POST' }))
+    })
+    const envio = fetchSpy.mock.calls.find(([u, i]) => u === '/api/v1/cuarentena/ips' && i?.method === 'POST')
+    expect(JSON.parse(String(envio?.[1]?.body))).toMatchObject({ ip: 'p001|10.0.0.5', score: 7, lista: 'normal' })
+  })
+})

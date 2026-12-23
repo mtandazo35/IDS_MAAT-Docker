@@ -246,8 +246,15 @@ def mikrotik(pet):
             categorias.append({"id": cat, "nombre": nombre, "lista": pet.d.lista_de_categoria(cat),
                                "politica": pet.d.politica_de_clase(cat),
                                "reglas": pet.d.cargar_reglas_propias(cat)})
-        return 200, {"ok": True, "configuracion": config, "categorias": categorias,
-                     "doble": pet.d.conf_dash_get("DOBLE_SENAL", "1") == "1"}
+        datos = {"ok": True, "configuracion": config, "categorias": categorias,
+                 "doble": pet.d.conf_dash_get("DOBLE_SENAL", "1") == "1"}
+        if pet.h._puede("puntos.atacantes"):
+            # «Atacantes de internet por punto»: lo mismo que la tabla de la página vieja (mismo permiso);
+            # el modo se guarda con PUT /api/v1/puntos/{pid}/atacantes, como en la ficha
+            datos["atacantes_puntos"] = [pet.d.datos_atacantes_punto(r) for r in pet.d.cargar_routers()
+                                         if pet.d.nodos.pid_valido(r.get("id", ""))]
+            datos["atacantes_lista"] = pet.d.BL_LISTA
+        return 200, datos
     resultado = pet.d.accion_mikrotik(pet.h, "/mikrotik", _formulario(pet.cuerpo))
     if resultado[0] == "prohibido":
         raise ErrorApi(403, "PROHIBIDO", "No tienes permiso para esta acción.")

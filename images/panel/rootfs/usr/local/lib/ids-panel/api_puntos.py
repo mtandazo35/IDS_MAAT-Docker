@@ -118,11 +118,22 @@ def ficha(pet):
                           "cobertura": puntos_web.cobertura_prefijos(pid, p)},
              "logs": {"disponible": puntos_web._puede(pet.h, "puntos.logs")},
              "baja": {"disponible": puntos_web._puede(pet.h, "puntos.borrar")}}
+    if "origen_ip" in p:
+        # «Origen de la VPN» de la ficha vieja: la orden para fijarlo solo se le da al administrador
+        datos["vpn"]["origen"] = puntos_web.datos_origen(pid, p, puntos_web._es_admin(pet.h))
     if puntos_web._puede(pet.h, "puntos.api"):
         datos["api"].update({"tls": str(router.get("TLS", "1")) != "0",
                              "enviar": str(router.get("ENABLED", "0")) == "1",
                              "clave_guardada": bool(router.get("PASS")),
                              "huella_fijada": bool(router.get("CERT_FP"))})
+        if router.get("CERT_FP"):
+            # confirmada (por quién y cuándo) o fijada automáticamente («Revisar la huella»)
+            estado_huella = getattr(pet.d, "huella_estado", None)
+            datos["api"]["huella"] = {
+                "estado": estado_huella(router) if estado_huella else "confirmada",
+                "fijada": puntos_web._huella_fijada(pet.d, router),
+                "quien": router.get("CERT_FP_QUIEN") or None,
+                "cuando": _fecha(router.get("CERT_FP_CUANDO"))}
     if puntos_web._puede(pet.h, "puntos.telegram"):
         datos["telegram"] = {"chat": puntos_web._tg_chat(pet.d, pid),
                              "bot_configurado": puntos_web._tg_bot(pet.d)}
@@ -275,9 +286,19 @@ def comandos(pet):
     if puesta:
         m = puntos_web.re.search(r"(?:^|\s)user=(\S+)", cmds_txt or "")
         usuario = m.group(1) if m else None
+    # «Recomendaciones antes de pegar» y los avisos en rojo: la cabecera del script, como en la ficha
+    recomendaciones, avisos = [], []
+    if not directo:
+        partes = puntos_web._orq.partir_comandos(cmds_txt or "")
+        if "todo" in partes:
+            avisos = puntos_web.avisos_lineas(cmds_txt)
+        else:
+            recomendaciones = puntos_web.recomendaciones(partes.get("cabecera", ""))
+            avisos = puntos_web.avisos_lineas(partes.get("cabecera", ""))
     return 200, {"ok": True, "directo": directo, "comandos": cmds if directo else cmds_txt,
                  "clave_puesta": bool(puesta), "usuario": usuario, "clave": puesta or None,
-                 "ros_version": p.get("ros_version")}
+                 "ros_version": p.get("ros_version"), "recomendaciones": recomendaciones,
+                 "avisos": avisos}
 
 
 RUTAS = [

@@ -181,3 +181,68 @@ describe('Ajustes', () => {
     })
   })
 })
+
+describe('Ajustes: lo que traía la página anterior', () => {
+  it('IPs de confianza: «Tu IP ahora» y «Usar mi IP» rellena el alta', async () => {
+    montar('/ajustes/confianza', { ...sesion('admin', ['ajustes.confianza']), ip: '198.51.100.25' }, (url) =>
+      url === '/api/v1/ajustes/confianza' ? crearRespuesta(confianza) : undefined,
+    )
+    expect(await screen.findByText('no está en la lista')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Usar mi IP' }))
+    expect(screen.getByLabelText('IP o rango de confianza')).toHaveValue('198.51.100.25')
+    expect(screen.getByLabelText('Nota de la IP de confianza')).toHaveValue('Equipo de Ana Administradora')
+  })
+
+  it('IPs de confianza: si ya entras por un rango de la lista lo marca y no ofrece «Usar mi IP»', async () => {
+    montar('/ajustes/confianza', { ...sesion('admin', ['ajustes.confianza']), ip: '192.0.2.40' }, (url) =>
+      url === '/api/v1/ajustes/confianza' ? crearRespuesta(confianza) : undefined,
+    )
+    expect(await screen.findByText('entra por 192.0.2.0/24')).toBeInTheDocument()
+    expect(screen.getByText('tu IP')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Usar mi IP' })).not.toBeInTheDocument()
+  })
+
+  it('MikroTik: atacantes de internet por punto y blocklist.rsc del punto elegido a la vista', async () => {
+    const mk = {
+      ok: true,
+      configuracion: {},
+      categorias: [],
+      doble: true,
+      atacantes_lista: 'suricata-atacantes',
+      atacantes_puntos: [
+        { id: 'p001', nombre: 'Punto Norte', modo: 'auto', api: 'lista', en_router: 12 },
+        { id: 'p002', nombre: 'Punto Sur', modo: '', api: 'falta_clave', en_router: 0 },
+      ],
+    }
+    const fetchSpy = montar(
+      '/ajustes/mikrotik',
+      sesion('admin', ['ajustes.mikrotik', 'puntos.atacantes']),
+      (url, init) => {
+        if (url.startsWith('/api/v1/puntos/p001/atacantes') && init?.method === 'PUT') {
+          return crearRespuesta({ ok: true, mensaje: 'Mandadas 12 IPs al MikroTik.' })
+        }
+        if (url.startsWith('/api/v1/ajustes/mikrotik/reglas/estado')) return crearRespuesta({ ok: true, texto: '{}', estado: {} })
+        if (url === '/api/v1/ajustes/mikrotik') return crearRespuesta(mk)
+        return undefined
+      },
+    )
+    expect(await screen.findByText('Atacantes de internet por punto')).toBeInTheDocument()
+    expect(screen.getByText('12 IP(s)')).toBeInTheDocument()
+    expect(screen.getByText('falta usuario o clave')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar ahora' }))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/puntos/p001/atacantes',
+        expect.objectContaining({ method: 'PUT' }),
+      )
+    })
+    expect(await screen.findByText('Mandadas 12 IPs al MikroTik.')).toBeInTheDocument()
+
+    const selector = screen.getByLabelText('Punto de blocklist.rsc')
+    fireEvent.change(selector, { target: { value: 'p002' } })
+    expect(screen.getByRole('link', { name: /Descargar blocklist\.rsc/ })).toHaveAttribute(
+      'href',
+      '/api/v1/mikrotik/blocklist.rsc?nodo=p002',
+    )
+  })
+})

@@ -1088,19 +1088,34 @@ def _bloque(ide, titulo, texto):
 def avisos_script(texto):
     """Las lineas «# AVISO: …» del script del orquestador (p. ej. certificado del servidor de antes
     de la verificacion), juntas en un aviso rojo encima de los bloques: dentro del <pre> se perdian."""
-    lineas = [x[len("# AVISO:"):].strip() for x in str(texto or "").splitlines() if x.startswith("# AVISO:")]
+    lineas = avisos_lineas(texto)
     if not lineas:
         return ""
     return ("<div class='aviso err'><b>Aviso del servidor sobre este script:</b> %s</div>"
-            % esc(" ".join(x for x in lineas if x)))
+            % esc(" ".join(lineas)))
+
+
+def avisos_lineas(texto):
+    """Las «# AVISO: …» del script, sin el prefijo y sin las vacias (avisos_script y la API)."""
+    return [y for y in (x[len("# AVISO:"):].strip() for x in str(texto or "").splitlines()
+                        if x.startswith("# AVISO:")) if y]
 
 
 def recomendaciones_html(cabecera):
     """La cabecera del script (los «# …» del orquestador: punto, puerto y tunel, que bloque conecta,
     el reloj del router) como «Recomendaciones antes de pegar», plegada y en texto normal: en un <pre>
-    se leia como parte del script (el user, 2026-10-16). Una frase por punto; una linea que empieza en
-    minuscula sigue la frase anterior (el orquestador las corta a ~100 columnas). Las «# AVISO:» no van:
-    ya salen en rojo arriba (avisos_script)."""
+    se leia como parte del script (el user, 2026-10-16). Las frases salen de recomendaciones."""
+    items = recomendaciones(cabecera)
+    if not items:
+        return ""
+    return ("<details class=precom><summary>Recomendaciones antes de pegar</summary><ul>%s</ul></details>"
+            % "".join("<li>%s</li>" % esc(x) for x in items))
+
+
+def recomendaciones(cabecera):
+    """Las frases de la cabecera del script, una por punto; una linea que empieza en minuscula sigue
+    la frase anterior (el orquestador las corta a ~100 columnas). Las «# AVISO:» no van: ya salen en
+    rojo arriba (avisos_script)."""
     items, nueva = [], True
     for ln in str(cabecera or "").splitlines():
         t = ln.lstrip("#").strip()
@@ -1112,10 +1127,7 @@ def recomendaciones_html(cabecera):
         else:
             items.append(t)
         nueva = False
-    if not items:
-        return ""
-    return ("<details class=precom><summary>Recomendaciones antes de pegar</summary><ul>%s</ul></details>"
-            % "".join("<li>%s</li>" % esc(x) for x in items))
+    return items
 
 
 def ros_txt(ros_version):
@@ -2180,6 +2192,46 @@ def _cuerpo_fin(d, vm):
     return cuerpo
 
 
+def datos_fin(vm):
+    """Lo que _cuerpo_fin pinta de una operacion terminada y la API da como datos: los ultimos logs
+    de una que fallo («Ver los últimos logs»), el aviso «La clave no llegó al panel» (con su boton
+    Regenerar) y, si la operacion entrega la clave de la VPN (alta o Regenerar), el usuario, la
+    clave, si el panel la pudo guardar, la orden para cambiarla en el router (Regenerar), los
+    comandos y sus recomendaciones y avisos. Las mismas ramas, en el mismo orden."""
+    if vm.get("panel"):
+        return {}
+    if not vm.get("ok"):
+        return {"logs": [str(x) for x in (vm.get("log_tail") or [])]}
+    orden = vm.get("orden")
+    if orden == "punto.borrar":
+        return {}
+    r = vm.get("resultado") or {}
+    pid = vm.get("pid")
+    directo = r.get("modo") == "directo" or bool(
+        pid and nodos.pid_valido(pid) and es_directo(nodos.punto(pid)))
+    if orden == "punto.crear" and directo:
+        return {}
+    if r.get("clave"):
+        texto = r.get("comandos", "") or ""
+        partes = _orq.partir_comandos(texto)
+        cabecera = "" if "todo" in partes else partes.get("cabecera", "")
+        cred = {"usuario": r.get("usuario"), "clave": r.get("clave"),
+                "clave_guardada": bool(vm.get("clave_guardada")), "comandos": texto,
+                "recomendaciones": recomendaciones(cabecera),
+                "avisos": avisos_lineas(texto if "todo" in partes else cabecera)}
+        if orden == "punto.vpn.regenerar":
+            cred["orden_set"] = orden_set_clave(r.get("clave"))
+            cred["certificado_renovado"] = "certificado del servidor renovado" in str(vm.get("mensaje") or "")
+        return {"credenciales": cred}
+    if orden == "punto.crear" and (r.get("ya_entregada") or vm.get("ya_existia")):
+        return {}
+    if orden == "punto.ajustar":
+        return {}
+    if orden in ORDENES_CON_CLAVE and vm.get("entrega_clave") == "no_llego":
+        return {"clave_no_llego": True}
+    return {}
+
+
 RE_AVANCE_TOTAL = re.compile(r"^[0-9]+/[0-9]+$")
 
 
@@ -2220,6 +2272,9 @@ def json_op(h, op_id, datos=False):
     j.update(ok=bool(vm.get("ok")), mensaje=vm.get("mensaje") or "", pasos=_pasos_limpios(vm.get("pasos")),
              html=_cuerpo_fin(d, vm), titulo_fin=vm.get("titulo_fin") or "",
              siguiente=vm.get("siguiente") or "")
+    if datos:
+        # la API: lo mismo que lleva `html`, como datos para la ventana nueva
+        j.update(datos_fin(vm))
     _anotar_op(op_id, vista=True)
     return (200, j) if datos else _json_privado(h, j)
 
@@ -3316,17 +3371,27 @@ def origen_html(pid, p, admin=True):
     unas 10 IP llenarían las 32 plazas: se recomienda fijarlo, con la IP desde la que conecta. Se
     fija en la consola del servidor: al operador (2026-10-22) no se le da la orden, sino a quién
     pedírselo."""
-    fijo = _ip_valida(p.get("origen_ip"))
-    if fijo:
-        return "solo desde <code>%s</code> (origen fijo)" % esc(fijo)
-    vc = p.get("vpn_cliente") or {}
-    ip = _ip_valida(vc.get("ip_real")) if vc.get("conectado") else ""
+    o = datos_origen(pid, p, admin)
+    if o["fijo"]:
+        return "solo desde <code>%s</code> (origen fijo)" % esc(o["fijo"])
     if not admin:
         return ("cualquiera<div class=hint>Si el MikroTik sale siempre por la misma IP pública, pídele al "
                 "administrador que la fije: nadie más podrá ocupar las plazas de su VPN.</div>")
-    orden = "ids-orq punto ajustar %s --origen-ip %s" % (pid, ip or "<IP pública del MikroTik>")
     return ("cualquiera<div class=hint>Si el MikroTik sale siempre por la misma IP pública, fíjala y nadie "
-            "más podrá ocupar las plazas de su VPN: <code>%s</code></div>" % esc(orden))
+            "más podrá ocupar las plazas de su VPN: <code>%s</code></div>" % esc(o["orden"]))
+
+
+def datos_origen(pid, p, admin=True):
+    """El origen de la VPN como datos (origen_html y la API): la IP fija o None y, sin ella, la orden
+    de consola para fijarla (solo al administrador; con la IP desde la que conecta si se sabe)."""
+    fijo = _ip_valida(p.get("origen_ip"))
+    if fijo:
+        return {"fijo": fijo, "orden": None}
+    vc = p.get("vpn_cliente") or {}
+    ip = _ip_valida(vc.get("ip_real")) if vc.get("conectado") else ""
+    orden = ("ids-orq punto ajustar %s --origen-ip %s" % (pid, ip or "<IP pública del MikroTik>")
+             if admin else None)
+    return {"fijo": None, "orden": orden}
 
 
 def ip_mikrotik(p):

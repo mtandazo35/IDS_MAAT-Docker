@@ -149,6 +149,9 @@ export function RutasAplicacion() {
             </RutaProtegida>
           }
         />
+        {/* las direcciones de las antiguas pantallas Accesos y Bitácora llevan al Registro, como antes */}
+        <Route path="/log" element={<Navigate to="/registro?tipo=accesos" replace />} />
+        <Route path="/bitacora" element={<Navigate to="/registro" replace />} />
         <Route
           path="/ajustes/*"
           element={

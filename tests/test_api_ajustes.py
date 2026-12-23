@@ -130,6 +130,23 @@ class PerfilApi(unittest.TestCase):
             self.assertEqual(estado, 200)
             self.assertFalse(datos["ok"])
 
+    def test_mikrotik_atacantes_por_punto(self):
+        d = self.panel.d
+        routers = [{"id": "p001", "nombre": "norte", "ENABLED": "1", "USER": "ids-api", "PASS": "secreto"},
+                   {"id": "p002", "nombre": "sur", "ENABLED": "0"}]
+        with patch.object(d, "cargar_routers", return_value=routers), \
+             patch.object(d, "atacantes_api_lista", side_effect=lambda pid, r=None: pid == "p001"), \
+             patch.object(d, "atacantes_modo", side_effect=lambda pid: "auto" if pid == "p001" else ""), \
+             patch.object(d, "atacantes_enviados", side_effect=lambda pid=None: {"p001|198.51.100.7": {}}
+                          if pid == "p001" else {}):
+            estado, datos = self.pedir("/api/v1/ajustes/mikrotik", {}, "GET")
+        self.assertEqual(estado, 200)
+        self.assertEqual(datos["atacantes_puntos"], [
+            {"id": "p001", "nombre": "norte", "modo": "auto", "api": "lista", "en_router": 1},
+            {"id": "p002", "nombre": "sur", "modo": "", "api": "falta_clave", "en_router": 0}])
+        self.assertEqual(datos["atacantes_lista"], d.BL_LISTA)
+        self.assertNotIn("secreto", json.dumps(datos))
+
     def test_actualizacion_y_reglas(self):
         d = self.panel.d
         actualizacion = "/api/v1/actualizacion"

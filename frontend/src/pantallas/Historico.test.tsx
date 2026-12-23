@@ -110,4 +110,46 @@ describe('Historico', () => {
       )
     })
   })
+
+  it('columna «En el router» y qué es cada feed de la tabla', async () => {
+    const conRouter = {
+      ...historicoEjemplo,
+      atacantes: [
+        { ...historicoEjemplo.atacantes[0], en_router: { estado: 'en_router', ts: 1766518200, hasta: 1766604600, en: 1, va: 2 } },
+        { ip: '198.51.100.9', pais: 'US', fuente: '', alertas: 25, destinos: 3, en_router: { estado: 'pendiente' } },
+      ],
+      cortar: {
+        activos: 1,
+        auto: 1,
+        lista: 'suricata-atacantes',
+        min_alertas: 20,
+        min_destinos: 3,
+        feeds: [
+          { id: 'cins', nombre: 'CINS Army', que: 'IPs que la red de sensores de CINS ha visto atacando', url: 'https://cinsscore.com/', ips: 15000, bajada: null, contexto: false },
+        ],
+      },
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/historico')) return Promise.resolve(crearRespuesta(conRouter))
+      return Promise.resolve(crearRespuesta({ ok: true, duenos: {} }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/historico']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('En el router')).toBeInTheDocument()
+    expect(screen.getByText('pendiente')).toBeInTheDocument()
+    expect(screen.getByText(/\(1\/2\)/)).toBeInTheDocument()
+    const leyenda = screen.getByRole('list', { name: 'Qué es cada feed de la tabla' })
+    expect(leyenda).toHaveTextContent('CINS Army: IPs que la red de sensores de CINS ha visto atacando')
+    expect(leyenda).toHaveTextContent('15.000 IPs en su lista')
+    expect(leyenda).toHaveTextContent('ninguno')
+    expect(screen.getByText(/El panel las manda solo cada 15 min a 1 punto/)).toBeInTheDocument()
+  })
 })

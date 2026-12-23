@@ -72,3 +72,50 @@ describe('Marco y barra de navegación', () => {
     expect(localStorage.getItem('ids-theme')).toBe('dark')
   })
 })
+
+describe('Menú de usuario', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  function montar(sesion: unknown, actualizacion: unknown) {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesion))
+      if (url.startsWith('/api/v1/actualizacion')) return Promise.resolve(crearRespuesta(actualizacion))
+      if (url.startsWith('/api/v1/resumen') || url.startsWith('/api/v1/top')) {
+        return Promise.resolve(crearRespuesta({ ok: true, pendiente: true }))
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return fetchSpy
+  }
+
+  it('enseña el usuario además del nombre y no pregunta por actualizaciones si no es administrador', async () => {
+    const fetchSpy = montar(sesionEjemplo, {})
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Menú de usuario' }), { key: 'Enter' })
+    expect(await screen.findByText('operador1')).toBeInTheDocument()
+    expect(screen.queryByText('Actualización disponible')).not.toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).startsWith('/api/v1/actualizacion'))).toBe(false)
+  })
+
+  it('al administrador le avisa de la versión nueva: punto sobre la foto y opción en el menú', async () => {
+    montar(
+      { ...sesionEjemplo, rol: 'admin', permisos: [...sesionEjemplo.permisos, 'ajustes.actualizar'] },
+      { ok: true, avance: {}, busqueda: { disponible: true, objetivo: 'a'.repeat(40), n: 3 } },
+    )
+    expect(await screen.findByText('Actualización disponible')).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Menú de usuario' }), { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: /Actualización disponible/ })).toHaveTextContent(
+      '3 cambio(s) nuevo(s): pulsa para ver las mejoras.',
+    )
+  })
+})

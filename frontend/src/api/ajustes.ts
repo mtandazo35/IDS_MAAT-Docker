@@ -636,11 +636,25 @@ export interface CategoriaMikrotik {
   reglas: string
 }
 
+/** Una fila de «Atacantes de internet por punto». */
+export interface AtacantesPunto {
+  id: string
+  nombre: string
+  modo: '' | 'auto' | 'manual'
+  /** Si la API del punto puede mandar: lista, falta usuario o clave, o «Enviar: no». */
+  api: 'lista' | 'falta_clave' | 'no_enviar'
+  /** IPs que el panel tiene puestas en su router. */
+  en_router: number
+}
+
 export interface MikrotikAjustesRespuesta {
   ok: true
   configuracion: Record<string, string>
   categorias: CategoriaMikrotik[]
   doble: boolean
+  /** Solo con el permiso «Cortar atacantes». */
+  atacantes_puntos?: AtacantesPunto[]
+  atacantes_lista?: string
 }
 
 export interface EstadoReglaClase {

@@ -1,11 +1,78 @@
 import * as React from 'react'
-import { AlertCircle, CheckCircle2, Loader2, XCircle } from 'lucide-react'
+import { AlertCircle, CheckCircle2, KeyRound, Loader2, XCircle } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { ErrorApi } from '../../api/cliente'
-import { obtenerOperacion, ORDENES_TITULO, type EstadoOperacion } from '../../api/puntos'
+import {
+  generarTokenOp,
+  obtenerOperacion,
+  ORDENES_TITULO,
+  regenerarVpnPunto,
+  type CredencialesOperacion,
+  type EstadoOperacion,
+} from '../../api/puntos'
+import { useSesion } from '../../contexto/SesionContexto'
 import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
+import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
+import { AvisosYRecomendaciones, BloqueComandos } from './SeccionVpnComandos'
+
+/** Lo que entrega una operación con la clave de la VPN (alta o Regenerar): se ve UNA vez. */
+function ResultadoClave({ credenciales: c }: { credenciales: CredencialesOperacion }) {
+  return (
+    <div className="space-y-3" data-prueba="resultado-clave">
+      <div
+        className={
+          c.clave_guardada
+            ? 'rounded-[10px] border border-[#b7e0c2] bg-ok-soft p-3 text-xs text-ok dark:border-ok/30'
+            : 'rounded-[10px] border border-[#f2d3ad] bg-warn-soft p-3 text-xs text-warn dark:border-warn/30'
+        }
+      >
+        {c.clave_guardada
+          ? 'Listo. La clave de la VPN ya va puesta en los comandos de abajo y la ficha del punto los vuelve a dar completos.'
+          : 'Listo. Copia ahora la clave: el panel no la pudo guardar (falta la clave maestra) y no la vuelve a mostrar. Si la pierdes, regenérala desde la ficha del punto.'}
+      </div>
+      <div className="grid gap-3 rounded-[10px] border border-line bg-surface-2 p-3 sm:grid-cols-2">
+        <div>
+          <div className="text-xs font-medium text-ink-3">Usuario de la VPN</div>
+          <div className="mt-1 text-sm font-semibold text-ink">
+            <Copiar texto={c.usuario || ''} />
+          </div>
+        </div>
+        <div>
+          <div className="text-xs font-medium text-ink-3">Clave de la VPN</div>
+          <div className="mt-1 text-sm font-semibold text-ink">
+            <Copiar texto={c.clave} />
+          </div>
+        </div>
+      </div>
+      {c.orden_set && (
+        <div className="space-y-1.5">
+          <p className="text-sm font-semibold text-ink">Si el router ya tiene la VPN</p>
+          <p className="text-xs text-ink-2">
+            Pega solo esta orden: cambia la clave de <code className="font-mono">ids-vpn</code> y el túnel vuelve a
+            conectar.
+          </p>
+          <BloqueComandos titulo="Cambiar la clave en el MikroTik" texto={c.orden_set} />
+          {c.certificado_renovado && (
+            <p className="rounded-[10px] border border-[#f2d3ad] bg-warn-soft p-2.5 text-xs text-warn dark:border-warn/30">
+              El servidor renovó además su certificado: antes, pega en el router las líneas de la CA del VPS del
+              bloque de abajo.
+            </p>
+          )}
+        </div>
+      )}
+      {c.comandos && (
+        <div className="space-y-1.5">
+          <p className="text-sm font-semibold text-ink">Comandos para el MikroTik</p>
+          <p className="text-xs text-ink-2">Ya llevan la clave de la VPN: solo crean la VPN.</p>
+          <AvisosYRecomendaciones avisos={c.avisos} recomendaciones={c.recomendaciones} />
+          <BloqueComandos titulo="Comandos para el MikroTik" texto={c.comandos} />
+        </div>
+      )}
+    </div>
+  )
+}
 
 const RE_SIGUIENTE_OP = /\/operaciones\/([0-9a-f-]{36})$/i
 
@@ -24,12 +91,31 @@ export function ContenidoOperacion({
   onIrDestino,
 }: PropsContenidoOperacion) {
   const navigate = useNavigate()
+  const { puede } = useSesion()
   const [opActual, setOpActual] = React.useState(opId)
+  const [regenerando, setRegenerando] = React.useState(false)
+  const [errorRegenerar, setErrorRegenerar] = React.useState<string | null>(null)
   const [estado, setEstado] = React.useState<EstadoOperacion | null>(null)
   const [errorRed, setErrorRed] = React.useState<string | null>(null)
   const [errorFatal, setErrorFatal] = React.useState<string | null>(null)
   const notificadaRef = React.useRef<string | null>(null)
   const onTerminadaRef = React.useRef(onTerminada)
+
+  // «La clave no llegó al panel»: se regenera desde aquí y la ventana sigue la operación nueva
+  const regenerar = async (pid: string) => {
+    setRegenerando(true)
+    setErrorRegenerar(null)
+    try {
+      const res = await regenerarVpnPunto(pid, generarTokenOp())
+      setEstado(null)
+      notificadaRef.current = null
+      setOpActual(res.op_id)
+    } catch (err) {
+      setErrorRegenerar(err instanceof ErrorApi ? err.mensaje : 'No se pudo pedir la regeneración.')
+    } finally {
+      setRegenerando(false)
+    }
+  }
 
   React.useEffect(() => {
     onTerminadaRef.current = onTerminada
@@ -237,6 +323,43 @@ export function ContenidoOperacion({
                 )}
               </div>
             </div>
+          )}
+
+          {estado.terminada && !estado.ok && estado.logs && estado.logs.length > 0 && (
+            <details className="rounded-[10px] border border-line bg-surface-2 p-3 text-xs">
+              <summary className="cursor-pointer font-semibold text-ink">Ver los últimos logs</summary>
+              <pre className="mt-2 max-h-[300px] overflow-auto rounded-[8px] bg-[#0f1720] p-3 font-mono text-[11.5px] leading-relaxed text-[#e6edf3]">
+                {estado.logs.join('\n')}
+              </pre>
+            </details>
+          )}
+
+          {estado.terminada && estado.ok && estado.clave_no_llego && (
+            <div
+              role="alert"
+              className="space-y-2.5 rounded-[10px] border border-[#f3c4c4] bg-bad-soft p-3 text-sm text-bad dark:border-bad/30"
+            >
+              <p>
+                La clave no llegó al panel (el orquestador se reinició antes de entregarla) y ya no se puede
+                recuperar. Regénérala: el MikroTik no puede conectar sin ella.
+              </p>
+              {estado.pid && puede('puntos.vpn_regenerar') && (
+                <Boton
+                  tamano="sm"
+                  variante="peligro"
+                  disabled={regenerando}
+                  onClick={() => void regenerar(estado.pid as string)}
+                >
+                  <KeyRound className="size-3.5" aria-hidden="true" />
+                  {regenerando ? 'Pidiendo…' : 'Regenerar la clave VPN'}
+                </Boton>
+              )}
+              {errorRegenerar && <p className="text-xs">{errorRegenerar}</p>}
+            </div>
+          )}
+
+          {estado.terminada && estado.ok && estado.credenciales && (
+            <ResultadoClave credenciales={estado.credenciales} />
           )}
 
           {estado.pasos && estado.pasos.length > 0 && (

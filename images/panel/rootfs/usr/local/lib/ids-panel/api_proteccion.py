@@ -14,7 +14,12 @@ def reputacion(pet):
         visibles = {r.get("id") for r in datos["routers"]}
         declaraciones = {k: v for k, v in datos["declaraciones"].items() if k in visibles}
         entradas = {e for valores in declaraciones.values() for e in valores}
-        return 200, {"ok": True, "resultados": [], "aviso": "",
+        d = pet.d
+        # candidatos con su botón Cuarentena, «qué toca hacer ahora» y el plan de bloqueo, por entrada
+        analisis = {ent: d.datos_publica(rid, ent, datos["historial"].get(ent), datos["cache"].get(ent),
+                                         datos["dnsbl"].get(ent), datos["limpio"])
+                    for rid, valores in declaraciones.items() for ent in valores}
+        return 200, {"ok": True, "resultados": [], "aviso": "", "analisis": analisis,
                      "configurada": pet.d.aidb_configurada(), "restantes": pet.d.aidb_restantes(),
                      "restantes_red": pet.d.aidb_restantes_bloque(), "publicas": declaraciones,
                      "historial": {k: v for k, v in datos["historial"].items() if k in entradas},
@@ -46,7 +51,11 @@ def publicas_estado(pet):
 
 def cuarentena(pet):
     datos = pet.d.datos_cuarentena()
-    return 200, {"ok": True, **{k: v for k, v in datos.items() if k != "routers"}}
+    # el aviso de arriba de la pagina vieja (verde, rojo «Falta configurar la conexión» o gris) y
+    # la tarjeta «Salud del sensor»; los routers no salen (llevan la clave de la API)
+    return 200, {"ok": True, **{k: v for k, v in datos.items() if k != "routers"},
+                 "estado_envio": pet.d.estado_envio_cuarentena(datos["routers"], datos["listos"]),
+                 "sensor": pet.d.estado_sensor() or None, "refresco_s": pet.d.REFRESH_SECS}
 
 
 def cuarentena_ficha(pet):

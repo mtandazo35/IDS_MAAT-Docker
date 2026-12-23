@@ -38,6 +38,7 @@ import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
 import { Punto, type TonoPunto } from '../ui/Punto'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+import { TablaAtacantesPuntos } from './TablaAtacantesPuntos'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 
 interface HallazgoVerificacion {
@@ -139,6 +140,7 @@ export function AjusteMikrotik() {
   }, [nodoActivo, puntos])
 
   const [rid, setRid] = React.useState(ridInicial)
+  const [nodoBlocklist, setNodoBlocklist] = React.useState('')
   React.useEffect(() => {
     if (!rid && ridInicial) setRid(ridInicial)
   }, [rid, ridInicial])
@@ -439,8 +441,11 @@ export function AjusteMikrotik() {
     return <Chip variante="muted">Sin reglas: esta acción no pone ninguna</Chip>
   }
 
-  const qsBlocklist =
-    nodoActivo && nodoActivo !== '_todos' ? `?nodo=${encodeURIComponent(nodoActivo)}` : ''
+  // blocklist.rsc es del punto elegido aquí, a la vista (antes tomaba el del selector de la cabecera,
+  // que en Ajustes está oculto)
+  const nodoBlocklistEfectivo =
+    nodoBlocklist || (nodoActivo && (nodoActivo !== '_todos' || sesion?.puede_todos) ? nodoActivo : puntos[0]?.id || '')
+  const qsBlocklist = nodoBlocklistEfectivo ? `?nodo=${encodeURIComponent(nodoBlocklistEfectivo)}` : ''
   const ocupadoAccion =
     mutVer.isPending || mutVerificar.isPending || mutPlan.isPending || mutAplicar.isPending
 
@@ -553,8 +558,29 @@ export function AjusteMikrotik() {
                 </span>
                 <p className="text-xs text-ink-2">
                   Descarga las listas listas para RouterOS: destinos de mala reputación (bloqueo
-                  preventivo C2/DROP) y atacantes entrantes detectados por Suricata.
+                  preventivo C2/DROP, la misma para todos) y atacantes entrantes detectados por Suricata
+                  en el punto que elijas.
                 </p>
+                {puntos.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label htmlFor="mk-blocklist-punto" className="text-xs font-semibold text-ink-2">
+                      Punto de blocklist.rsc
+                    </label>
+                    <select
+                      id="mk-blocklist-punto"
+                      value={nodoBlocklistEfectivo}
+                      onChange={(e) => setNodoBlocklist(e.target.value)}
+                      className="h-8 min-w-[12rem] cursor-pointer rounded-[8px] border border-line bg-surface px-2 text-xs text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                    >
+                      {sesion?.puede_todos && <option value="_todos">Todos mis puntos</option>}
+                      {puntos.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.nombre} ({p.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 <div className="flex flex-wrap gap-2 pt-1">
                   <a
                     href="/api/v1/mikrotik/destinos.rsc"
@@ -960,6 +986,13 @@ export function AjusteMikrotik() {
               </TarjetaCuerpo>
             </Tarjeta>
           </form>
+
+          {puede('puntos.atacantes') && (consulta.data?.atacantes_puntos?.length ?? 0) > 0 && (
+            <TablaAtacantesPuntos
+              filas={consulta.data?.atacantes_puntos ?? []}
+              lista={consulta.data?.atacantes_lista || 'suricata-atacantes'}
+            />
+          )}
         </>
       )}
 

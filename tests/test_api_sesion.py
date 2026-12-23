@@ -36,6 +36,8 @@ class SesionApi(unittest.TestCase):
         self.assertIn("nodo_inicial", datos)
         self.assertIn("inicio", datos)
         self.assertIn("version", datos)
+        # «Usar mi IP» de IPs de confianza: la IP del cliente que ve el panel
+        self.assertIn(datos["ip"], ("127.0.0.1", "::1"))
         cookie = cab["Set-Cookie"].split(";", 1)[0]
         consulta = self.panel.pedir("GET", "/api/v1/sesion", cookie=cookie)
         self.assertEqual(json.loads(consulta.texto)["usuario"], "ana")

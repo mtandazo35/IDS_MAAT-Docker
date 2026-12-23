@@ -1382,10 +1382,15 @@ def disponible_desde(pid):
     return mejor
 
 
+def datos_retencion(pids_):
+    """[(pid, marca del primer evento que queda o None)] de los puntos: la retención efectiva que
+    enseña la página (y la API) arriba del buscador."""
+    return [(pid, disponible_desde(pid)) for pid in pids_]
+
+
 def _retencion(pids_):
     partes = []
-    for pid in pids_:
-        d = disponible_desde(pid)
+    for pid, d in datos_retencion(pids_):
         partes.append("%s %s" % (_nodo_html(pid), _e(_fmt(d, False)) if d else "sin eventos"))
     return "<p class='retencion muted'>Eventos disponibles desde: %s</p>" % " &nbsp; ".join(partes)
 

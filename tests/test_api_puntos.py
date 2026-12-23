@@ -279,3 +279,93 @@ class Logs(unittest.TestCase):
                 self.pet.cuerpo = {"accion": enviada}
                 self.assertEqual(self.api.api(self.pet)[0], 200)
                 self.assertEqual(accion.call_args.args[2]["accion"], esperada)
+
+    def test_comandos_con_recomendaciones_y_avisos(self):
+        pw = self.api.puntos_web
+        cabecera = ("# Punto p001: VPN al puerto 1195/tcp\n# que sigue en la línea de abajo\n#\n"
+                    "# AVISO: el certificado del servidor cambió\n# Comprueba el reloj del router")
+        self.assertEqual(pw.recomendaciones(cabecera),
+                         ["Punto p001: VPN al puerto 1195/tcp que sigue en la línea de abajo",
+                          "Comprueba el reloj del router"])
+        self.assertEqual(pw.avisos_lineas(cabecera + "\n# AVISO:"), ["el certificado del servidor cambió"])
+        self.assertIn("Recomendaciones antes de pegar", pw.recomendaciones_html(cabecera))
+        self.assertEqual(pw.recomendaciones_html(""), "")
+        partes = {"cabecera": cabecera, "v7": "/interface ovpn-client", "v6": "/interface ovpn-client"}
+        with patch.object(pw, "_gestiona", return_value=True), \
+             patch.object(pw.nodos, "existe", return_value=True), \
+             patch.object(pw.nodos, "punto", return_value={"pid": "p001", "ros_version": "7"}), \
+             patch.object(pw, "_puede", return_value=True), \
+             patch.object(pw, "datos_comandos", return_value=({}, ["x"], "texto user=ids-p001", "clave")), \
+             patch.object(pw._orq, "partir_comandos", return_value=partes):
+            self.pet.d = object()
+            estado, datos = self.api.comandos(self.pet)
+        self.assertEqual(estado, 200)
+        self.assertEqual(len(datos["recomendaciones"]), 2)
+        self.assertEqual(datos["avisos"], ["el certificado del servidor cambió"])
+
+    def test_ficha_origen_de_la_vpn_y_huella_automatica(self):
+        pw = self.api.puntos_web
+        p = {"pid": "p001", "nombre": "norte", "origen_ip": "",
+             "vpn_cliente": {"conectado": True, "ip_real": "198.51.100.20"}}
+        base = {"punto": p, "salud": {}, "espejo": (None, None), "vpn": {}, "directo": False}
+        router = {"USER": "ids-api", "PASS": "x", "CERT_FP": "ab" * 32, "TLS": "1"}
+        self.pet.d = SimpleNamespace(huella_estado=lambda r: "automatica", huella_fijada=lambda r: "ab" * 32)
+        with patch.object(pw, "_gestiona", return_value=True), \
+             patch.object(pw.nodos, "existe", return_value=True), \
+             patch.object(pw, "datos_ficha", return_value=base), \
+             patch.object(pw, "_router", return_value=router), \
+             patch.object(pw, "_puede", side_effect=lambda h, permiso: permiso == "puntos.api"), \
+             patch.object(pw, "_es_admin", return_value=True), \
+             patch.object(pw, "alertas_24h_html", return_value=("", 0)), \
+             patch.object(pw, "retencion", return_value={}), \
+             patch.object(pw, "cobertura_prefijos", return_value=None):
+            _, datos = self.api.ficha(self.pet)
+        vpn, api = datos["punto"]["vpn"], datos["punto"]["api"]
+        self.assertEqual(vpn["origen"], {"fijo": None,
+                                         "orden": "ids-orq punto ajustar p001 --origen-ip 198.51.100.20"})
+        self.assertEqual((api["huella"]["estado"], api["huella"]["fijada"]), ("automatica", "ab" * 32))
+        self.assertIsNone(api["huella"]["quien"])
+        # a quien no es administrador no se le da la orden de consola
+        self.assertIsNone(pw.datos_origen("p001", p, admin=False)["orden"])
+        self.assertEqual(pw.datos_origen("p001", {"origen_ip": "198.51.100.20"})["fijo"], "198.51.100.20")
+
+
+class FinDeOperacion(unittest.TestCase):
+    def setUp(self):
+        self.panel = PanelP()
+        self.addCleanup(self.panel.cerrar)
+        import puntos_web
+        self.pw = puntos_web
+
+    def test_fallida_da_los_ultimos_logs(self):
+        vm = {"ok": False, "orden": "punto.crear", "log_tail": ["vpn: error", "suricata: parado"]}
+        self.assertEqual(self.pw.datos_fin(vm), {"logs": ["vpn: error", "suricata: parado"]})
+
+    def test_la_clave_no_llego(self):
+        vm = {"ok": True, "orden": "punto.vpn.regenerar", "pid": "p001", "entrega_clave": "no_llego",
+              "resultado": {}}
+        with patch.object(self.pw, "es_directo", return_value=False), \
+             patch.object(self.pw.nodos, "pid_valido", return_value=True), \
+             patch.object(self.pw.nodos, "punto", return_value={}):
+            self.assertEqual(self.pw.datos_fin(vm), {"clave_no_llego": True})
+
+    def test_regenerar_entrega_clave_orden_y_comandos(self):
+        vm = {"ok": True, "orden": "punto.vpn.regenerar", "pid": "p001", "clave_guardada": True,
+              "mensaje": "Clave regenerada", "resultado": {"usuario": "ids-p001", "clave": "Clave-De-Prueba1",
+                                                           "comandos": "texto sin bloques"}}
+        with patch.object(self.pw, "es_directo", return_value=False), \
+             patch.object(self.pw.nodos, "pid_valido", return_value=True), \
+             patch.object(self.pw.nodos, "punto", return_value={}):
+            cred = self.pw.datos_fin(vm)["credenciales"]
+        self.assertEqual((cred["usuario"], cred["clave"], cred["clave_guardada"]),
+                         ("ids-p001", "Clave-De-Prueba1", True))
+        self.assertEqual(cred["orden_set"], self.pw.orden_set_clave("Clave-De-Prueba1"))
+        self.assertFalse(cred["certificado_renovado"])
+        self.assertEqual(cred["comandos"], "texto sin bloques")
+        # el alta no lleva la orden de cambiar la clave
+        vm["orden"] = "punto.crear"
+        with patch.object(self.pw, "es_directo", return_value=False), \
+             patch.object(self.pw.nodos, "pid_valido", return_value=True), \
+             patch.object(self.pw.nodos, "punto", return_value={}):
+            self.assertNotIn("orden_set", self.pw.datos_fin(vm)["credenciales"])
+        self.assertEqual(self.pw.datos_fin({"ok": True, "panel": True}), {})

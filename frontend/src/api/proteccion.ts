@@ -98,6 +98,23 @@ export interface DatosInternosCuarentena {
   reputacion_listas?: { ok?: boolean; info?: string }
 }
 
+/** Lo último que midió el sensor del punto que se mira (en «Todos», el peor). */
+export interface SaludSensor {
+  nivel?: 'ok' | 'warn' | 'down' | string
+  titulo?: string
+  suricata?: boolean
+  tzsp_mode?: boolean
+  tzsp?: boolean
+  ifaces?: string[]
+  pps?: number | null
+  drop_ratio?: number | null
+  reporte_edad?: number | null
+  ts?: number
+}
+
+/** El aviso de arriba de Cuarentena: verde, rojo «Falta configurar la conexión» o gris (dry-run). */
+export type EstadoEnvioCuarentena = 'activo' | 'falta_conexion' | 'sugerencia'
+
 export interface RespuestaCuarentena {
   ok: boolean
   datos: DatosInternosCuarentena
@@ -107,6 +124,9 @@ export interface RespuestaCuarentena {
   enviados_graduada: Record<string, EnviadoCuarentena>
   destinos: DestinoMalo[]
   destinos_confianza: string[]
+  estado_envio?: EstadoEnvioCuarentena
+  sensor?: SaludSensor | null
+  refresco_s?: number
 }
 
 export interface RespuestaFichaCuarentena {
@@ -158,11 +178,15 @@ export function useEnviarCuarentena() {
   })
 }
 
+/** Saca IPs de su lista del MikroTik (sin refrescar la pantalla: lo hace quien llama). */
+export function quitarDeCuarentena(cuerpo: { ips: string[]; lista: ListaCuarentena }) {
+  return enviarApi<{ ok: boolean; resultados: ResultadoQuitar[] }>('DELETE', '/api/v1/cuarentena/ips', cuerpo)
+}
+
 export function useQuitarCuarentena() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (cuerpo: { ips: string[]; lista: ListaCuarentena }) =>
-      enviarApi<{ ok: boolean; resultados: ResultadoQuitar[] }>('DELETE', '/api/v1/cuarentena/ips', cuerpo),
+    mutationFn: quitarDeCuarentena,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['cuarentena'] })
     },
@@ -271,6 +295,51 @@ export interface DnsblInfo {
   truncado?: boolean
   rechazadas?: string[]
   ips?: Record<string, { listas?: string[]; solo_pbl?: boolean }>
+  /** Movimientos en listas negras (el más viejo primero): entró o salió, en qué lista, cuánto estuvo. */
+  eventos?: MovimientoDnsbl[]
+}
+
+export interface MovimientoDnsbl {
+  ts: number
+  ip: string
+  ev: 'entra' | 'sale' | string
+  lista: string
+  estuvo?: number
+}
+
+/** Un CPE del nodo que encaja con lo que se denuncia de la pública (candidato, no culpable). */
+export interface CausantePublica {
+  clave: string
+  ip: string
+  motivos: string[]
+  riesgo: number
+  en_cuarentena: boolean
+}
+
+export interface PlanBloqueo {
+  dias: number
+  filas: { n: number; puerto: string; que_es: string; alertas: number; peso: number; motivo: string }[]
+  ia: { resumen: string; modelo: string; inventados: number } | null
+  reglas: string
+  limpio: number
+}
+
+/** «Qué toca hacer ahora» para salir de las listas negras. */
+export interface SalidaListas {
+  estado: 'espera' | 'caduca' | 'pedir' | string
+  titulo: string
+  detalle: string
+  tendencia: { pico: number; hoy: number; desde_pico: number }
+  listas: { nombre: string; politica: string; url: string; nota: string }[]
+  expediente: string
+  plan: PlanBloqueo | null
+}
+
+export interface AnalisisPublica {
+  con_categorias: boolean
+  causantes: CausantePublica[]
+  listado: { solo_infra: boolean; por_que: string; culpables: CausantePublica[] } | null
+  salida: SalidaListas | null
 }
 
 export interface RespuestaReputacionInicio {
@@ -285,6 +354,8 @@ export interface RespuestaReputacionInicio {
   dnsbl: Record<string, DnsblInfo>
   cache: Record<string, DatosReputacionEntrada>
   dias_sin_abuso: Record<string, number> | number
+  /** Por entrada: candidatos con su botón Cuarentena, a quién mirar por el listado y qué toca hacer. */
+  analisis?: Record<string, AnalisisPublica>
 }
 
 export interface RespuestaReputacionBusqueda {

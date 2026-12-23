@@ -232,6 +232,19 @@ export function Eventos() {
         <p className="mt-1 text-xs text-ink-2">
           Eventos de Suricata (alertas, DNS, HTTP, TLS, estadísticas), más recientes primero.
         </p>
+        {data?.disponible_desde && data.disponible_desde.length > 0 && (
+          <p className="mt-1 text-xs text-ink-3" data-prueba="retencion-eventos">
+            Eventos disponibles desde:{' '}
+            {data.disponible_desde
+              .map(
+                (r) =>
+                  `${nombresPuntos.get(r.pid) || r.pid} ${
+                    r.desde ? formatearFechaHora(r.desde) : 'sin eventos'
+                  }`,
+              )
+              .join(' · ')}
+          </p>
+        )}
       </div>
 
       <Tarjeta>

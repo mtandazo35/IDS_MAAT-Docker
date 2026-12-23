@@ -266,3 +266,74 @@ describe('PuntoFicha', () => {
     expect(screen.getAllByRole('button', { name: 'Regenerar la clave VPN' }).length).toBeGreaterThanOrEqual(2)
   })
 })
+
+describe('PuntoFicha: lo que traía la ficha anterior', () => {
+  function montar(ficha: unknown, comandos: unknown, huella: unknown = huellaEjemplo, sesion: unknown = sesionCompleta) {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesion))
+      if (url === '/api/v1/puntos/p001') return Promise.resolve(crearRespuesta(ficha))
+      if (url === '/api/v1/puntos/p001/huella') return Promise.resolve(crearRespuesta(huella))
+      if (url === '/api/v1/puntos/p001/comandos') return Promise.resolve(crearRespuesta(comandos))
+      return Promise.resolve(crearRespuesta({ ok: true, parte: 'vpn', lineas: [] }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/puntos/p001']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('«Recomendaciones antes de pegar», avisos del script, origen de la VPN y «Revisar la huella»', async () => {
+    const fijada = huellaEjemplo.texto
+    const ficha = {
+      ...fichaEjemplo,
+      punto: {
+        ...fichaEjemplo.punto,
+        vpn: {
+          ...fichaEjemplo.punto.vpn,
+          origen: { fijo: null, orden: 'ids-orq punto ajustar p001 --origen-ip 198.51.100.10' },
+        },
+        api: {
+          ...fichaEjemplo.punto.api,
+          huella_fijada: true,
+          huella: { estado: 'automatica', fijada, quien: null, cuando: null },
+        },
+      },
+    }
+    const comandos = {
+      ...comandosEjemplo,
+      recomendaciones: ['Punto p001: VPN al puerto 11941/tcp', 'Comprueba el reloj del router'],
+      avisos: ['el certificado del servidor cambió'],
+    }
+    montar(ficha, comandos)
+    expect(await screen.findByText('Recomendaciones antes de pegar')).toBeInTheDocument()
+    expect(screen.getByText('Comprueba el reloj del router')).toBeInTheDocument()
+    expect(screen.getByText(/el certificado del servidor cambió/)).toBeInTheDocument()
+    expect(screen.getByText('Origen de la VPN')).toBeInTheDocument()
+    expect(screen.getByText('ids-orq punto ajustar p001 --origen-ip 198.51.100.10')).toBeInTheDocument()
+    expect(screen.getByText('Fijada automáticamente')).toBeInTheDocument()
+    expect(screen.getByText('Revisar la huella')).toBeInTheDocument()
+  })
+
+  it('huella distinta de la confirmada: aviso rojo', async () => {
+    const ficha = {
+      ...fichaEjemplo,
+      punto: {
+        ...fichaEjemplo.punto,
+        vpn: { ...fichaEjemplo.punto.vpn, origen: { fijo: '198.51.100.10', orden: null } },
+        api: {
+          ...fichaEjemplo.punto.api,
+          huella_fijada: true,
+          huella: { estado: 'confirmada', fijada: 'f'.repeat(64), quien: 'admin', cuando: '2026-12-01T10:00:00-05:00' },
+        },
+      },
+    }
+    montar(ficha, comandosEjemplo)
+    expect(await screen.findByText(/presenta un certificado distinto del confirmado/)).toBeInTheDocument()
+    expect(screen.getByText(/solo desde/)).toHaveTextContent('solo desde 198.51.100.10 (origen fijo)')
+  })
+})

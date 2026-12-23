@@ -23,6 +23,8 @@ export interface SesionDatos {
   inicio: string
   empresa: EmpresaResumen
   version: string
+  /** La IP desde la que entras, tal como la ve el panel («Usar mi IP» en IPs de confianza). */
+  ip?: string
 }
 
 /** Inicia sesión con usuario y clave. */

@@ -65,9 +65,13 @@ class Consultas(unittest.TestCase):
         pet.d.aidb_configurada = Mock(return_value=True)
         pet.d.aidb_restantes = Mock(return_value=10)
         pet.d.aidb_restantes_bloque = Mock(return_value=2)
+        pet.d.datos_publica = Mock(return_value={"con_categorias": False, "causantes": [],
+                                                 "listado": None, "salida": None})
         _, respuesta = api.reputacion(pet)
         self.assertEqual(respuesta["publicas"], {"p001": ["192.0.2.1"]})
         self.assertNotIn("192.0.2.2", respuesta["historial"])
+        self.assertEqual(list(respuesta["analisis"]), ["192.0.2.1"])
+        pet.d.datos_publica.assert_called_once_with("p001", "192.0.2.1", {}, None, None, 0)
         self.assertNotIn("PASS", str(respuesta))
         pet.d.aidb_lote.assert_not_called()
 
@@ -233,3 +237,68 @@ class Acciones(unittest.TestCase):
         with patch.object(self.d, "accion_atacantes_enviar", return_value=(409, {"ok": False, "mensaje": "Sin puntos"})):
             with self.assertRaises(ErrorApi):
                 api.atacantes_enviar(self.pet)
+
+    def test_cuarentena_estado_del_envio_y_salud_del_sensor(self):
+        estado = self.d.estado_envio_cuarentena
+        # los tres avisos de la página vieja: verde, rojo «Falta configurar la conexión» y gris
+        self.assertEqual(estado([{"ENABLED": "1", "USER": "ids-api"}], ["p001"]), "activo")
+        self.assertEqual(estado([{"ENABLED": "1", "USER": "ids-api"}], []), "falta_conexion")
+        self.assertEqual(estado([{"ENABLED": "1", "USER": "ids-api", "PASS": "x"}], []), "sugerencia")
+        self.assertEqual(estado([{"ENABLED": "0"}], []), "sugerencia")
+        datos = {"datos": {}, "routers": [{"id": "p001", "ENABLED": "1", "USER": "ids-api", "PASS": ""}],
+                 "listos": [], "enviados": {}, "enviados_dns": {}, "enviados_graduada": {},
+                 "destinos": [], "destinos_confianza": []}
+        sensor = {"nivel": "ok", "titulo": "Viendo tráfico", "suricata": True, "ts": 1}
+        with patch.object(self.d, "datos_cuarentena", return_value=datos), \
+             patch.object(self.d, "estado_sensor", return_value=sensor):
+            _, respuesta = api.cuarentena(self.pet)
+        self.assertEqual(respuesta["estado_envio"], "falta_conexion")
+        self.assertEqual(respuesta["sensor"], sensor)
+        self.assertEqual(respuesta["refresco_s"], self.d.REFRESH_SECS)
+        self.assertNotIn("routers", respuesta)
+        with patch.object(self.d, "datos_cuarentena", return_value=datos), \
+             patch.object(self.d, "estado_sensor", return_value={}):
+            self.assertIsNone(api.cuarentena(self.pet)[1]["sensor"])
+
+    def test_publicas_candidatos_con_cuarentena_y_que_toca_hacer(self):
+        culp = [("p001|10.0.0.5", {"riesgo": 7}, 3, ["3 alertas por 25/tcp"], False),
+                ("p001|10.0.0.6", {}, 1, ["1 de spam"], True)]
+        listado = {"solo_infra": False, "por_que": "correo saliente", "culpables": []}
+        with patch.object(self.d, "culpables_de", return_value=culp) as por_categoria, \
+             patch.object(self.d, "datos_culpables_listado", return_value=listado), \
+             patch.object(self.d, "datos_salida_listas", return_value={"estado": "espera"}):
+            r = self.d.datos_publica("p001", "192.0.2.1", {"ultimo_score": 40}, {"cats": [[11, 3]]},
+                                     {"n_listadas": 2, "ts": 1}, 3)
+        por_categoria.assert_called_once_with("p001", [11])
+        self.assertTrue(r["con_categorias"])
+        self.assertEqual(r["causantes"][0], {"clave": "p001|10.0.0.5", "ip": "10.0.0.5",
+                                             "motivos": ["3 alertas por 25/tcp"], "riesgo": 7,
+                                             "en_cuarentena": False})
+        self.assertEqual((r["causantes"][1]["riesgo"], r["causantes"][1]["en_cuarentena"]), (0, True))
+        self.assertEqual(r["listado"]["por_que"], "correo saliente")
+        self.assertEqual(r["salida"], {"estado": "espera"})
+        # sin denuncias no se busca a nadie, y sin revisar las listas no hay «qué toca hacer»
+        with patch.object(self.d, "culpables_de") as por_categoria:
+            r = self.d.datos_publica("p001", "192.0.2.1", {"ultimo_score": 0}, {"cats": [[11, 3]]}, {}, 0)
+        por_categoria.assert_not_called()
+        self.assertEqual((r["causantes"], r["listado"], r["salida"]), ([], None, None))
+
+    def test_salida_de_listas_negras_como_datos(self):
+        est = {"estado": "pedir", "titulo": "Ya puedes pedir la salida", "detalle": "7 días limpio",
+               "listas": [{"nombre": "Lista de ejemplo", "politica": "formulario",
+                           "url": "https://example.org/", "nota": "pide pruebas"}]}
+        with patch.object(self.d, "dnsbl_salida", return_value=est), \
+             patch.object(self.d, "dnsbl_tendencia", return_value={"pico": 5, "hoy": 1, "desde_pico": 2}), \
+             patch.object(self.d, "dnsbl_expediente", return_value="texto en inglés") as expediente, \
+             patch.object(self.d, "datos_plan_bloqueo", return_value=None):
+            s = self.d.datos_salida_listas("192.0.2.0/29", {"ts": 1}, 7)
+        self.assertEqual(s["listas"][0]["politica"], "hay que pedirla")
+        self.assertEqual((s["expediente"], s["tendencia"]["pico"], s["plan"]), ("texto en inglés", 5, None))
+        expediente.assert_called_once()
+        with patch.object(self.d, "dnsbl_salida", return_value={"estado": "limpio"}):
+            self.assertIsNone(self.d.datos_salida_listas("192.0.2.0/29", {"ts": 1}, 7))
+        self.assertIsNone(self.d.datos_salida_listas("192.0.2.0/29", {}, 7))
+        with patch.object(self.d, "senal_de_listas", return_value=([], [], [], True)):
+            self.assertTrue(self.d.datos_culpables_listado("p001", {"n_listadas": 1})["solo_infra"])
+        with patch.object(self.d, "senal_de_listas", return_value=([], [], [], False)):
+            self.assertIsNone(self.d.datos_culpables_listado("p001", {"n_listadas": 1}))

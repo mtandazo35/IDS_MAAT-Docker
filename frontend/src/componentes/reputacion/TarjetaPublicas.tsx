@@ -17,6 +17,7 @@ import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo } from '../ui/Tarjeta'
+import { AnalisisPublica } from './AnalisisPublica'
 import { formatearFechaEc, varianteScore } from './FichaIpModal'
 import { formatearFechaHoraCorta } from '../../lib/fechas'
 
@@ -366,6 +367,8 @@ export function TarjetaPublicas({
                             Listas de bloqueo: sin revisar todavía (se revisan cada 6 h).
                           </div>
                         )}
+
+                        <AnalisisPublica analisis={inicio.analisis?.[ent]} dnsbl={bl} onAviso={onAviso} />
 
                         {redDat && redDat.denunciadas && redDat.denunciadas.length > 0 && (
                           <Tabla id={`publicas-red-${rid}-${ent}`}>

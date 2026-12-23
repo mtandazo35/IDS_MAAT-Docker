@@ -4336,6 +4336,21 @@ def atacantes_de_punto(pid, tope=None):
     return out[:max(0, int(tope))]
 
 
+def datos_atacantes_punto(r):
+    """Una fila de «Atacantes de internet por punto» (Ajustes → MikroTik; la pagina y la API): el
+    modo del punto, si su API puede mandar ("lista", "falta_clave" o "no_enviar") y cuantas IPs
+    tiene puestas el panel en su router."""
+    pid = r.get("id", "")
+    if not atacantes_api_lista(pid, r):
+        api = "falta_clave"
+    elif str(r.get("ENABLED", "0")) != "1":
+        api = "no_enviar"
+    else:
+        api = "lista"
+    return {"id": pid, "nombre": r.get("nombre") or pid, "modo": atacantes_modo(pid), "api": api,
+            "en_router": len(atacantes_enviados(pid))}
+
+
 def atacantes_api_lista(pid, r=None):
     """El router de ese punto tiene usuario y clave de la API USABLES (la clave descifrada, no solo
     guardada: una ilegible no sirve). Lo usan el nucleo y la ficha (mismo criterio, M4)."""
@@ -9063,6 +9078,25 @@ def dnsbl_historial_html(bl, esc=None, tope=12):
             "<table class=ut style='font-size:12.5px'><tbody>%s</tbody></table></details>"
             % (len(evs), filas))
 
+def datos_culpables(culp):
+    """Los candidatos de culpables_por_senal como datos: clave pid|ip, IP, por qué encajan, riesgo
+    (lo que manda el botón Cuarentena) y si ya están en cuarentena."""
+    return [{"clave": k, "ip": ip_de(k), "motivos": list(mot), "riesgo": c.get("riesgo", 0),
+             "en_cuarentena": bool(yaesta)} for k, c, _pts, mot, yaesta in culp]
+
+
+def datos_culpables_listado(rid, bl, tope=8):
+    """A quién mirar cuando te listan (culpables_lista_html): None si el listado no dice nada útil,
+    {"solo_infra": True, ...} si es de red secuestrada (DROP) o el motivo y los candidatos."""
+    puertos, firmas, motivos, solo_infra = senal_de_listas(bl)
+    if solo_infra:
+        return {"solo_infra": True, "por_que": "", "culpables": []}
+    if not (puertos or firmas):
+        return None
+    return {"solo_infra": False, "por_que": " y ".join(motivos),
+            "culpables": datos_culpables(culpables_por_senal(rid, puertos, firmas, tope=tope))}
+
+
 def culpables_lista_html(rid, bl, esc=None, tope=8):
     """A quien mirar cuando te listan, deducido de POR QUE te listaron.
 
@@ -9074,32 +9108,32 @@ def culpables_lista_html(rid, bl, esc=None, tope=8):
     abonados y NADA une un listado concreto con un CPE concreto; lo honesto es ordenar por
     quien encaja, no senalar a uno."""
     esc = esc or html.escape
-    puertos, firmas, motivos, solo_infra = senal_de_listas(bl)
-    if solo_infra:
+    datos = datos_culpables_listado(rid, bl, tope)
+    if datos is None:
+        return ""
+    if datos["solo_infra"]:
         return ("<div class=hint style='margin-top:6px'>El listado es de <b>red secuestrada "
                 "(DROP)</b>, no de un equipo infectado: va por asignación y BGP, no por "
                 "ningún abonado. Buscar un CPE aquí es buscar donde no está.</div>")
-    if not (puertos or firmas):
-        return ""
-    culp = culpables_por_senal(rid, puertos, firmas, tope=tope)
-    por_que = " y ".join(motivos)
+    culp = datos["culpables"]
+    por_que = datos["por_que"]
     if not culp:
         return ("<div class=hint style='margin-top:6px'>Te listan por <b>%s</b>, pero "
                 "ningún CPE de este nodo aparece haciendo eso en la ventana actual. "
                 "Puede haber pasado antes de la ventana, o salir por otro nodo.</div>"
                 % esc(por_que))
     lis = ""
-    for k, c, _pts, mot, yaesta in culp:
+    for c in culp:
         accion = ("<span class=hint style='color:#3a9d5d'>&#10003; ya en cuarentena</span>"
-                  if yaesta else
+                  if c["en_cuarentena"] else
                   "<form method=post action='/cuarentena/enviar' style='display:inline'>"
                   "<input type=hidden name=ip value='%s'>"
                   "<input type=hidden name=score value='%s'>"
                   "<button class='qbtn send' style='padding:3px 10px;font-size:12px'>"
-                  "Cuarentena</button></form>" % (esc(k), c.get("riesgo", 0)))
+                  "Cuarentena</button></form>" % (esc(c["clave"]), c["riesgo"]))
         lis += ("<li style='margin:6px 0'><b class=mono>%s</b> "
                 "<span class=hint>%s</span> %s</li>"
-                % (esc(ip_de(k)), esc(", ".join(mot)), accion))
+                % (esc(c["ip"]), esc(", ".join(c["motivos"])), accion))
     return ("<details open style='margin-top:8px'><summary style='cursor:pointer;"
             "font-size:13px;font-weight:600'>A quién mirar por este listado (%d)</summary>"
             "<p class=hint style='margin:6px 0 4px'>Te listan por <b>%s</b>. Estos son los "
@@ -9791,16 +9825,14 @@ def ia_plan_bloqueo(perfil, listas):
     _ia_apuntar(True)
     return out
 
-def plan_bloqueo_html(bl, limpio, esc=None):
-    """Que cerrar para dejar de abusar, y por tanto para poder salir de las listas.
-
-    El orden importa: primero lo que se ha MEDIDO (puertos y cuanto pesa cada uno), y la
-    opinion de la IA despues y marcada como tal. Si la IA no esta o falla, este apartado
-    sigue sirviendo: la tabla y las reglas salen igual, porque salen de la medicion."""
-    esc = esc or html.escape
+def datos_plan_bloqueo(bl, limpio):
+    """Los datos de «Qué bloquear para dejar de abusar» (los pinta plan_bloqueo_html y los da la
+    API): los puertos MEDIDOS en el orden del plan, la lectura de la IA si la hay (marcada como
+    opinion), las reglas para el MikroTik de los 5 primeros y los dias limpios. None sin abuso
+    medido."""
     perfil = perfil_abuso(cargar_metricas())
     if not perfil["puertos"]:
-        return ""
+        return None
     listas = [x.get("zona") or x.get("nombre") or ""
               for x in ((bl or {}).get("listas") or [])]
     plan = None
@@ -9811,16 +9843,38 @@ def plan_bloqueo_html(bl, limpio, esc=None):
 
     orden = (plan or {}).get("orden") or [p["puerto"] for p in perfil["puertos"]]
     por_puerto = {p["puerto"]: p for p in perfil["puertos"]}
-    filas = ""
+    filas = []
     for i, pk in enumerate(orden, 1):
         p = por_puerto.get(pk)
         if not p:
             continue
-        mot = (plan or {}).get("motivo", {}).get(pk, "")
+        filas.append({"n": i, "puerto": pk, "que_es": p["que_es"] or "", "alertas": p["n"],
+                      "peso": p["pct"], "motivo": (plan or {}).get("motivo", {}).get(pk, "")})
+    ia = None
+    if plan:
+        ia = {"resumen": plan["resumen"], "modelo": plan.get("modelo", ""),
+              "inventados": len(plan.get("inventados") or [])}
+    return {"dias": perfil["dias"], "filas": filas, "ia": ia,
+            "reglas": reglas_puertos(orden[:5], lista_de_categoria("otros")) or "",
+            "limpio": int(limpio or 0)}
+
+
+def plan_bloqueo_html(bl, limpio, esc=None):
+    """Que cerrar para dejar de abusar, y por tanto para poder salir de las listas.
+
+    El orden importa: primero lo que se ha MEDIDO (puertos y cuanto pesa cada uno), y la
+    opinion de la IA despues y marcada como tal. Si la IA no esta o falla, este apartado
+    sigue sirviendo: la tabla y las reglas salen igual, porque salen de la medicion."""
+    esc = esc or html.escape
+    datos = datos_plan_bloqueo(bl, limpio)
+    if datos is None:
+        return ""
+    filas = ""
+    for f in datos["filas"]:
         filas += ("<tr><td class=num>%d</td><td class=mono>%s</td><td>%s</td>"
                   "<td class=num>%s</td><td class=num>%s&nbsp;%%</td><td>%s</td></tr>"
-                  % (i, esc(pk), esc(p["que_es"]) if p["que_es"] else "&mdash;", format(p["n"], ","),
-                     p["pct"], esc(mot) or "&mdash;"))
+                  % (f["n"], esc(f["puerto"]), esc(f["que_es"]) if f["que_es"] else "&mdash;",
+                     format(f["alertas"], ","), f["peso"], esc(f["motivo"]) or "&mdash;"))
 
     cab = ("<h3 style='margin:16px 0 4px;font-size:14px'>Qué bloquear para dejar de "
            "abusar</h3>"
@@ -9828,22 +9882,22 @@ def plan_bloqueo_html(bl, limpio, esc=None):
            "%d días, medido por el sensor. "
            "<b>Salir de una lista negra empieza por dejar de abusar</b>: "
            "pedir la salida con el abuso en marcha vuelve a listarte, y "
-           "algunas listas castigan la reincidencia.</p>" % perfil["dias"])
+           "algunas listas castigan la reincidencia.</p>" % datos["dias"])
 
     ia = ""
-    if plan:
+    if datos["ia"]:
         ia = ("<div style='background:#f3f7fd;border:1px solid #d8e5f7;border-radius:8px;"
               "padding:10px 12px;margin:0 0 10px'>"
-              "<b>Lectura de la IA:</b> " + esc(plan["resumen"])
+              "<b>Lectura de la IA:</b> " + esc(datos["ia"]["resumen"])
               + "<div class=hint style='margin-top:6px'>Orden sugerido con "
-              + esc(plan.get("modelo", "")) + ". <b>Es una opinión sobre lo medido</b>, no "
+              + esc(datos["ia"]["modelo"]) + ". <b>Es una opinión sobre lo medido</b>, no "
               "una medición: los puertos y los números de la tabla salen del sensor, no "
               "del modelo."
               + (" Se descartaron %d puerto(s) que el modelo nombró y no estaban en los "
-                 "datos." % len(plan["inventados"]) if plan.get("inventados") else "")
+                 "datos." % datos["ia"]["inventados"] if datos["ia"]["inventados"] else "")
               + "</div></div>")
 
-    reglas = reglas_puertos(orden[:5], lista_de_categoria("otros"))
+    reglas = datos["reglas"]
     pre = ""
     if reglas:
         pre = ("<details style='margin-top:8px'><summary style='cursor:pointer;"
@@ -9859,7 +9913,7 @@ def plan_bloqueo_html(bl, limpio, esc=None):
     pasos = ("<div class=hint style='margin-top:8px'><b>Y después:</b> con el abuso "
              "cortado, los días limpios empiezan a contar solos (llevas <b>%d</b>) y "
              "arriba aparece cuando se puede pedir la salida de cada lista y con que "
-             "pruebas.</div>" % int(limpio or 0))
+             "pruebas.</div>" % datos["limpio"])
 
     return (cab + ia
             + "<table class=fichat><thead><tr><th class=num>#</th><th>Puerto</th>"
@@ -9867,6 +9921,25 @@ def plan_bloqueo_html(bl, limpio, esc=None):
               "<th>Por qué cerrarlo</th></tr></thead><tbody>"
             + (filas or "<tr><td colspan=6 class=hint>Sin abuso medido.</td></tr>")
             + "</tbody></table>" + pre + pasos)
+
+def datos_salida_listas(entrada, bl, limpio):
+    """Lo que pinta _salida_html («qué toca hacer ahora» para salir de las listas negras), como
+    datos para la API: estado, titulo, detalle, tendencia, cada lista con su politica y su enlace,
+    el texto para el formulario (solo cuando ya se puede pedir) y el plan de bloqueo. None si no
+    esta revisada o no esta en ninguna lista."""
+    if not (bl or {}).get("ts"):
+        return None
+    est = dnsbl_salida(bl, limpio)
+    if est["estado"] == "limpio":
+        return None
+    tend = dnsbl_tendencia(bl)
+    return {"estado": est["estado"], "titulo": est["titulo"], "detalle": est["detalle"],
+            "tendencia": {"pico": tend["pico"], "hoy": tend["hoy"], "desde_pico": tend["desde_pico"]},
+            "listas": [{"nombre": x["nombre"], "politica": _SAL_POL.get(x["politica"], x["politica"]),
+                        "url": x["url"] or "", "nota": x["nota"]} for x in est["listas"]],
+            "expediente": dnsbl_expediente(entrada, bl, est, tend) if est["estado"] == "pedir" else "",
+            "plan": datos_plan_bloqueo(bl, limpio)}
+
 
 def _salida_html(entrada, bl, limpio, esc=None):
     """Que hacer para salir de las listas en las que esta esta entrada.
@@ -13959,14 +14032,15 @@ def perfil_page(msg="", ok=False, edit_user=None):
 
             def _fila_atac(r):
                 pid = r.get("id", "")
-                modo = atacantes_modo(pid)
-                if not atacantes_api_lista(pid, r):
+                dat = datos_atacantes_punto(r)
+                modo = dat["modo"]
+                if dat["api"] == "falta_clave":
                     api = "<span class='mkcx-no'>falta usuario o clave</span>"
-                elif str(r.get("ENABLED", "0")) != "1":
+                elif dat["api"] == "no_enviar":
                     api = "<span class='mkcx-no'>Enviar: no</span>"
                 else:
                     api = "<span class='mkcx-ok'>lista</span>"
-                n = len(atacantes_enviados(pid))
+                n = dat["en_router"]
                 sel = "".join("<option value='%s'%s>%s</option>" % (v, " selected" if v == modo else "", t)
                               for v, t in _modos)
                 env = ("<button type=button class=cancelbtn onclick=\"mkAtac(this,'enviar')\">Enviar ahora</button>"
@@ -17460,6 +17534,18 @@ def ficha_ip_html(d, ip="", esc=None, scb=None):
     + ejem + "</div>")
 
 
+def datos_publica(rid, entrada, hist, dat, bl, limpio):
+    """Lo que la tarjeta «Tus IPs públicas» de la página vieja cruza por cada entrada: quién de ese
+    nodo lo está causando (por lo que le denuncian), a quién mirar por el listado de las listas
+    negras y qué toca hacer ahora para salir de ellas."""
+    sc = int((hist or {}).get("ultimo_score", 0))
+    cats = _cats_de(dat or {}) if isinstance(dat, dict) else []
+    return {"con_categorias": bool(sc and cats),
+            "causantes": datos_culpables(culpables_de(rid, cats)) if sc and cats else [],
+            "listado": datos_culpables_listado(rid, bl) if int((bl or {}).get("n_listadas", 0)) else None,
+            "salida": datos_salida_listas(entrada, bl, limpio)}
+
+
 def datos_reputacion():
     visibles = set(nodos.nodos_de())
     return {"declaraciones": cargar_publicas(), "historial": _pub_hist(), "dnsbl": _dnsbl_hist(),
@@ -19707,6 +19793,54 @@ def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
     return _cd_doc("<div class=inf id=informe>" + cab + barras + ruidosas_html(filas, esc)
                    + "".join(secciones) + pgr + "</div>")
 
+def atacantes_router_contexto():
+    """(nodo, activos, enviados, va) de la columna «En el router» de Histórico: el nodo que se mira,
+    sus puntos con «Cortar atacantes» activado, lo que el panel ya les mando por la API y, por punto,
+    las IPs que se le mandan (filtros de atacantes_de_punto: B1). Lo comparten la pagina y la API."""
+    try:
+        nodo = nodos.nodo_actual() if nodos.hay_nodo() else nodos.TODOS
+    except Exception:
+        nodo = nodos.TODOS
+    pids = list(nodos.pids()) if nodos.es_todos(nodo) else [nodo]
+    activos = [p for p in pids if atacantes_modo(p)]
+    enviados = atacantes_enviados() if activos else {}
+    va = {}
+    for p in activos:
+        try:
+            va[p] = {f["ip"] for f in atacantes_de_punto(p)}
+        except Exception:
+            va[p] = set()
+    return nodo, activos, enviados, va
+
+
+def atacante_en_router(ip, activos, enviados, va):
+    """Estado de una IP en «En el router»: None (ningun punto de los que se miran lo tiene
+    activado), {"estado": "no_va"}, {"estado": "pendiente"} o {"estado": "en_router", "ts", "hasta",
+    "en", "va"} (en cuantos de los puntos a los que va esta ya)."""
+    if not activos:
+        return None
+    vp = [p for p in activos if ip in va.get(p, ())]
+    if not vp:
+        return {"estado": "no_va"}
+    en = [p for p in vp if (p + "|" + ip) in enviados]
+    if not en:
+        return {"estado": "pendiente"}
+    return {"estado": "en_router", "en": len(en), "va": len(vp),
+            "ts": max(int(enviados[p + "|" + ip].get("ts") or 0) for p in en),
+            "hasta": max(int(enviados[p + "|" + ip].get("hasta") or 0) for p in en)}
+
+
+def datos_feed_ip(k, meta=None):
+    """Que es un feed de IPs (la leyenda de la tabla de atacantes): nombre, que mete, su web, cuantas
+    IPs trae, cuando se bajo y si es solo contexto (Tor)."""
+    nom, que, url = FEEDS_IP_INFO.get(k, (k, "", ""))
+    if meta is None:
+        meta = cargar_feeds_meta().get("sources") or {}
+    m = meta.get(k) or {}
+    return {"id": k, "nombre": nom, "que": que, "url": url, "ips": int(m.get("count") or 0),
+            "bajada": m.get("fetched_valid") or None, "contexto": m.get("categoria") == "anonimizador"}
+
+
 def datos_historico(dias_n=7):
     dias = cargar_metricas()
     acc = cargar_acciones()
@@ -19816,19 +19950,7 @@ def historico_page(dias_n=7):
     atac_js = ""
     # «En el router» y «Enviar al MikroTik ahora» (2026-10-28): lo que el panel ya mando por la API a
     # los puntos que se miran con «Cortar atacantes» activado
-    try:
-        _nodo_h = nodos.nodo_actual() if nodos.hay_nodo() else nodos.TODOS
-    except Exception:
-        _nodo_h = nodos.TODOS
-    _pids_h = list(nodos.pids()) if nodos.es_todos(_nodo_h) else [_nodo_h]
-    _atac_act = [p for p in _pids_h if atacantes_modo(p)]
-    _atac_reg = atacantes_enviados() if _atac_act else {}
-    _atac_va = {}                 # pid -> IPs que se le mandan (filtros de atacantes_de_punto: B1)
-    for _p in _atac_act:
-        try:
-            _atac_va[_p] = {f["ip"] for f in atacantes_de_punto(_p)}
-        except Exception:
-            _atac_va[_p] = set()
+    _nodo_h, _atac_act, _atac_reg, _atac_va = atacantes_router_contexto()
     if bl:
         con_feed = sum(1 for x in bl if x["fuente"])
         vistas = bl[:BL_VISTAS]
@@ -19906,13 +20028,13 @@ def historico_page(dias_n=7):
             return " ".join(out)
 
         def _leyenda(k):
-            nom, que, url = FEEDS_IP_INFO.get(k, (k, "", ""))
-            m = _meta_f.get(k) or {}
+            f = datos_feed_ip(k, _meta_f)
+            nom, que, url = f["nombre"], f["que"], f["url"]
             datos = []
-            if int(m.get("count") or 0):
-                datos.append("%s IPs en su lista" % format(int(m["count"]), ","))
-            if m.get("fetched_valid"):
-                datos.append("bajada " + _hace(m["fetched_valid"]))
+            if f["ips"]:
+                datos.append("%s IPs en su lista" % format(f["ips"], ","))
+            if f["bajada"]:
+                datos.append("bajada " + _hace(f["bajada"]))
             host = url.split("/")[2] if url.count("/") >= 2 else url
             return ("<li><b>" + esc(nom) + "</b>" + (": " + esc(que) if que else "")
                     + (" (" + "; ".join(datos) + ")" if datos else "")
@@ -19921,25 +20043,22 @@ def historico_page(dias_n=7):
                     + "</li>")
 
         def _en_router(ip):
-            if not _atac_act:
+            st = atacante_en_router(ip, _atac_act, _atac_reg, _atac_va)
+            if st is None:
                 return ("<td><span class=hint title='Ningún punto de los que miras tiene activado «Cortar "
                         "atacantes de internet» (ficha del punto)'>&mdash;</span></td>")
-            va = [p for p in _atac_act if ip in _atac_va.get(p, ())]
-            if not va:
+            if st["estado"] == "no_va":
                 return ("<td><span class=hint title='No se manda al MikroTik: «Nunca bloquear», la IP de un "
                         "MikroTik de los puntos o del panel, no es IPv4 o queda fuera del tope de 500'>no va"
                         "</span></td>")
-            en = [p for p in va if (p + "|" + ip) in _atac_reg]
-            if not en:
+            if st["estado"] == "pendiente":
                 return ("<td><span class='obadge pend' title='Todavía no está en el MikroTik: va en el "
                         "próximo envío'>pendiente</span></td>")
-            ts = max(int(_atac_reg[p + "|" + ip].get("ts") or 0) for p in en)
-            hasta = max(int(_atac_reg[p + "|" + ip].get("hasta") or 0) for p in en)
-            txt = "&#10004; " + time.strftime("%H:%M", time.localtime(ts))
-            if len(va) > 1 or len(en) < len(va):
-                txt += " (%d/%d)" % (len(en), len(va))
+            txt = "&#10004; " + time.strftime("%H:%M", time.localtime(st["ts"]))
+            if st["va"] > 1 or st["en"] < st["va"]:
+                txt += " (%d/%d)" % (st["en"], st["va"])
             return ("<td title='En la lista %s del MikroTik hasta el %s'><span class='obadge ok'>%s</span></td>"
-                    % (esc(BL_LISTA), time.strftime("%d/%m %H:%M", time.localtime(hasta)), txt))
+                    % (esc(BL_LISTA), time.strftime("%d/%m %H:%M", time.localtime(st["hasta"])), txt))
 
         top = "".join(
             f"<tr><td class=mono>{esc(x['ip'])}</td><td>{_dueno(x['ip'])}</td>"
@@ -20600,6 +20719,17 @@ def datos_cuarentena():
             "destinos_confianza": sorted(_dest_ok_set()) if puede_ctx("cuarentena.confianza") else []}
 
 
+def estado_envio_cuarentena(routers, listos):
+    """El aviso de arriba de Cuarentena: "activo" (algun router listo para recibir envios),
+    "falta_conexion" (marcaste Permitir enviar pero falta usuario o clave de la API) o
+    "sugerencia" (dry-run). Lo comparten la pagina y la API."""
+    if listos:
+        return "activo"
+    en = any(r.get("ENABLED") == "1" for r in routers)
+    conf_ok = any(r.get("USER") and r.get("PASS") for r in routers)
+    return "falta_conexion" if en and not conf_ok else "sugerencia"
+
+
 def cuarentena_page(msg="", es_admin=False):
     """Cuarentena: CPEs INFECTADOS CONFIRMADOS. Si el MikroTik esta configurado y HABILITADO
     y quien mira es admin, aparece el boton Enviar (a la address-list) / Quitar. Si no, dry-run.
@@ -20619,9 +20749,8 @@ def cuarentena_page(msg="", es_admin=False):
     _vis = set(nodos.nodos_de())
     _rs_vis = datos["routers"]
     _listos = set(datos["listos"])
-    en = any(r.get("ENABLED") == "1" for r in _rs_vis)
     activo = bool(_listos)
-    conf_ok = activo or any(r.get("USER") and r.get("PASS") for r in _rs_vis)
+    estado_envio = estado_envio_cuarentena(_rs_vis, _listos)
     enviados = datos["enviados"]
     enviados_dns = datos["enviados_dns"]
     def _col(b):
@@ -21036,7 +21165,7 @@ def cuarentena_page(msg="", es_admin=False):
                   f"<code>{esc(lista_de_categoria('escaneo'))}</code>, <code>{esc(lista_de_categoria('dns'))}</code>…; "
                   f"los nombres se cambian en Ajustes &rarr; MikroTik) "
                   f"en el MikroTik de cada nodo; el MikroTik decide con tus reglas. Reversible con <b>Quitar</b>.{auto_txt}</div>")
-    elif en and not conf_ok:
+    elif estado_envio == "falta_conexion":
         estado = ("<div class='banner err'><b>Falta configurar la conexión.</b> Marcaste <b>Permitir enviar</b>, pero "
                   "aún falta <b>usuario o clave</b> de la API del MikroTik. Ve a <b>Puntos</b> (ficha &rarr; API), completa los datos "
                   "y pulsa <b>Probar la conexión</b>. Hasta entonces esta pestaña no envía nada.</div>")

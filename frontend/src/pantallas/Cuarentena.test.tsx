@@ -181,3 +181,98 @@ describe('Cuarentena', () => {
     })
   })
 })
+
+describe('Cuarentena: lo que traía la página anterior', () => {
+  function montar(datos: unknown, extra?: (url: string, init?: RequestInit) => Response | undefined) {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const propia = extra?.(url, init)
+      if (propia) return Promise.resolve(propia)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/cuarentena')) return Promise.resolve(crearRespuesta(datos))
+      return Promise.resolve(crearRespuesta({ ok: false }, 404))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/cuarentena']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    return fetchSpy
+  }
+
+  it('enseña la salud del sensor y el aviso rojo «Falta configurar la conexión»', async () => {
+    montar({
+      ...cuarentenaEjemplo,
+      listos: [],
+      estado_envio: 'falta_conexion',
+      refresco_s: 300,
+      sensor: {
+        nivel: 'warn',
+        titulo: 'Sin tráfico: el espejo no llega',
+        suricata: true,
+        tzsp_mode: true,
+        tzsp: false,
+        pps: 0,
+        drop_ratio: 0.05,
+        reporte_edad: 900,
+        ts: Math.floor(Date.now() / 1000) - 30,
+      },
+    })
+    expect(await screen.findByText('Sin tráfico: el espejo no llega')).toBeInTheDocument()
+    expect(screen.getByText('Receptor TZSP CAÍDO')).toBeInTheDocument()
+    expect(screen.getByText('Pérdidas: 5,00 %')).toBeInTheDocument()
+    expect(screen.getByText('Reporte: hace 15 min')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Falta configurar la conexión.')
+    expect(screen.getByText('Falta configurar')).toBeInTheDocument()
+  })
+
+  it('sin medición del sensor lo dice', async () => {
+    montar({ ...cuarentenaEjemplo, sensor: null, estado_envio: 'activo' })
+    expect(await screen.findByText(/aún sin medición/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('«Seleccionar todas» y el quitado IP por IP con su avance', async () => {
+    const datos = {
+      ...cuarentenaEjemplo,
+      estado_envio: 'activo',
+      sensor: null,
+      enviados: {
+        'p001|192.0.2.99': { cuando: 1734960000, por: 'operador', lista: 'suricata-botnet' },
+        'p001|192.0.2.98': { cuando: 1734960000, por: 'operador', lista: 'suricata-botnet' },
+      },
+    }
+    const quitadas: string[] = []
+    const fetchSpy = montar(datos, (url, init) => {
+      if (url === '/api/v1/cuarentena/ips' && init?.method === 'DELETE') {
+        const cuerpo = JSON.parse(String(init.body)) as { ips: string[] }
+        quitadas.push(...cuerpo.ips)
+        const ip = cuerpo.ips[0]
+        return crearRespuesta({
+          ok: true,
+          resultados: [
+            ip.endsWith('.98')
+              ? { ip, ok: false, error: 'el router no responde' }
+              : { ip, ok: true, error: '' },
+          ],
+        })
+      }
+      return undefined
+    })
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar todas' }))
+    fireEvent.click(screen.getByRole('button', { name: /Quitar seleccionados \(2\)/ }))
+    expect(await screen.findByText(/Se sacarán del MikroTik 2 IP/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar 2' }))
+    expect(await screen.findByText(/el router no responde/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('progressbar', { name: 'Avance del quitado' })).toHaveAttribute('aria-valuenow', '100'))
+    // una por una: dos llamadas, cada una con su IP
+    expect(quitadas).toEqual(['p001|192.0.2.99', 'p001|192.0.2.98'])
+    expect(fetchSpy.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(2)
+    expect(screen.getByLabelText('ok')).toHaveTextContent('✓')
+    expect(screen.getByLabelText('fallo')).toHaveTextContent('✗')
+    expect(screen.getByText(/con error/)).toBeInTheDocument()
+  })
+})

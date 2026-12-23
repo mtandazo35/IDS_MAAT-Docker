@@ -105,6 +105,8 @@ export interface FichaPunto {
     sensor: string | null
     tzsp_puerto: number | null
     mk_ip: string | null
+    /** «Origen de la VPN»: la IP fija o, sin ella, la orden de consola para fijarla (solo al administrador). */
+    origen?: { fijo: string | null; orden: string | null }
   }
   api: {
     usuario: string
@@ -113,6 +115,13 @@ export interface FichaPunto {
     enviar?: boolean
     clave_guardada?: boolean
     huella_fijada?: boolean
+    /** Con huella fijada: confirmada (por quién y cuándo) o fijada automáticamente. */
+    huella?: {
+      estado: 'confirmada' | 'automatica' | 'sin' | string
+      fijada: string
+      quien: string | null
+      cuando: string | null
+    }
   }
   prefijos: {
     redes: string[]
@@ -169,6 +178,10 @@ export interface RespuestaComandosPunto {
   usuario: string | null
   clave: string | null
   ros_version: string | number | null
+  /** «Recomendaciones antes de pegar»: la cabecera del script, una frase por punto. */
+  recomendaciones?: string[]
+  /** Las líneas «# AVISO:» del script, que van en rojo arriba. */
+  avisos?: string[]
 }
 
 export interface CertificadoPruebaApi {
@@ -224,6 +237,25 @@ export interface EstadoOperacion {
   mensaje?: string
   titulo_fin?: string
   siguiente?: string
+  /** Operación fallida: lo que dijeron los contenedores antes de deshacer («Ver los últimos logs»). */
+  logs?: string[]
+  /** La clave de la VPN se perdió (el orquestador se reinició antes de entregarla): hay que regenerarla. */
+  clave_no_llego?: boolean
+  /** Alta o Regenerar que entrega la clave de la VPN (se ve UNA vez). */
+  credenciales?: CredencialesOperacion
+}
+
+export interface CredencialesOperacion {
+  usuario: string | null
+  clave: string
+  /** false: falta la clave maestra, el panel no la guardó y no la vuelve a mostrar. */
+  clave_guardada: boolean
+  comandos: string
+  recomendaciones: string[]
+  avisos: string[]
+  /** Solo Regenerar: la orden que cambia la clave en un router que ya tiene la VPN. */
+  orden_set?: string
+  certificado_renovado?: boolean
 }
 
 export const RETENCION_OBJETIVO_DIAS = 30

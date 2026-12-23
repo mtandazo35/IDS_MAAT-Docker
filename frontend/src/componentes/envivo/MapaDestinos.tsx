@@ -49,6 +49,27 @@ const ANCHO = 1000
 const ALTO = 500
 const VB0 = { x: 0, y: 20, w: 1000, h: 392 }
 
+const CLAVE_VISTA = 'mapa-destinos:vista'
+
+type Vista = { x: number; y: number; w: number; h: number }
+
+/** La vista guardada en esta pestaña (sessionStorage): otra pestaña o una sesión nueva empiezan limpias. */
+function leerVista(): { v: Vista; s: string } | null {
+  try {
+    const g = JSON.parse(sessionStorage.getItem(CLAVE_VISTA) || 'null') as {
+      v?: Partial<Vista>
+      s?: unknown
+    } | null
+    const v = g?.v
+    if (!v || ![v.x, v.y, v.w, v.h].every((n) => typeof n === 'number' && Number.isFinite(n)) || !v.w || !v.h) {
+      return null
+    }
+    return { v: v as Vista, s: typeof g?.s === 'string' ? g.s : '' }
+  } catch {
+    return null
+  }
+}
+
 function proyectar(lon: number, lat: number): [number, number] {
   return [(lon + 180) * (ANCHO / 360), (90 - lat) * (ALTO / 180)]
 }
@@ -181,10 +202,84 @@ export interface PropsMapaDestinos {
 export function MapaDestinos({ mapa }: PropsMapaDestinos) {
   const [paisesSvg, setPaisesSvg] = React.useState<PaisSvg[]>([])
   const [errorMapa, setErrorMapa] = React.useState(false)
-  const [vb, setVb] = React.useState(VB0)
-  const [seleccionado, setSeleccionado] = React.useState<string>('')
+  // la vista (zoom, desplazamiento y país abierto) se repone al recargar: se guarda por pestaña
+  const [vistaGuardada] = React.useState(leerVista)
+  const [vb, setVb] = React.useState(vistaGuardada?.v ?? VB0)
+  const [seleccionado, setSeleccionado] = React.useState<string>(vistaGuardada?.s ?? '')
   const [hover, setHover] = React.useState<{ iso: string; x: number; y: number } | null>(null)
   const contenedorRef = React.useRef<HTMLDivElement>(null)
+  const svgRef = React.useRef<SVGSVGElement>(null)
+  const arrastreRef = React.useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
+  const movidoRef = React.useRef(false)
+
+  React.useEffect(() => {
+    const t = window.setTimeout(() => {
+      try {
+        sessionStorage.setItem(CLAVE_VISTA, JSON.stringify({ v: vb, s: seleccionado }))
+      } catch {
+        // sin sessionStorage (modo privado estricto): la vista no se recuerda
+      }
+    }, 300)
+    return () => window.clearTimeout(t)
+  }, [vb, seleccionado])
+
+  // acercar o alejar alrededor de un punto del mapa (el centro si no se da)
+  const zoomEn = React.useCallback((factor: number, px?: number, py?: number) => {
+    setVb((v) => {
+      const ar = VB0.w / VB0.h
+      let nw = v.w * factor
+      let nh = v.h * factor
+      if (nw > VB0.w) {
+        nw = VB0.w
+        nh = VB0.h
+      }
+      if (nw < 60) {
+        nw = 60
+        nh = nw / ar
+      }
+      const cx = px ?? v.x + v.w / 2
+      const cy = py ?? v.y + v.h / 2
+      return { x: cx - (cx - v.x) * (nw / v.w), y: cy - (cy - v.y) * (nh / v.h), w: nw, h: nh }
+    })
+  }, [])
+
+  // arrastrar para mover y Ctrl (o Cmd) + rueda para el zoom, como el mapa del panel anterior
+  React.useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const alMover = (e: MouseEvent) => {
+      const a = arrastreRef.current
+      if (!a) return
+      const dx = e.clientX - a.x
+      const dy = e.clientY - a.y
+      if (!movidoRef.current && Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return
+      movidoRef.current = true
+      setHover(null)
+      const r = svg.getBoundingClientRect()
+      if (!r.width || !r.height) return
+      setVb((v) => ({ ...v, x: a.vx - (dx / r.width) * v.w, y: a.vy - (dy / r.height) * v.h }))
+    }
+    const alSoltar = () => {
+      arrastreRef.current = null
+    }
+    const alRodar = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      e.preventDefault()
+      const r = svg.getBoundingClientRect()
+      const base = r.width && r.height ? svg.viewBox?.baseVal : undefined
+      const px = base ? base.x + ((e.clientX - r.left) / r.width) * base.width : undefined
+      const py = base ? base.y + ((e.clientY - r.top) / r.height) * base.height : undefined
+      zoomEn(e.deltaY < 0 ? 0.82 : 1.22, px, py)
+    }
+    window.addEventListener('mousemove', alMover)
+    window.addEventListener('mouseup', alSoltar)
+    svg.addEventListener('wheel', alRodar, { passive: false })
+    return () => {
+      window.removeEventListener('mousemove', alMover)
+      window.removeEventListener('mouseup', alSoltar)
+      svg.removeEventListener('wheel', alRodar)
+    }
+  }, [zoomEn, errorMapa])
 
   React.useEffect(() => {
     let cancelado = false
@@ -274,27 +369,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
     })
   }
 
-  const hacerZoom = (factor: number) => {
-    const ar = VB0.w / VB0.h
-    let nw = vb.w * factor
-    let nh = vb.h * factor
-    if (nw > VB0.w) {
-      nw = VB0.w
-      nh = VB0.h
-    }
-    if (nw < 60) {
-      nw = 60
-      nh = nw / ar
-    }
-    const cx = vb.x + vb.w / 2
-    const cy = vb.y + vb.h / 2
-    setVb({
-      x: cx - (cx - vb.x) * (nw / vb.w),
-      y: cy - (cy - vb.y) * (nh / vb.h),
-      w: nw,
-      h: nh,
-    })
-  }
+  const hacerZoom = (factor: number) => zoomEn(factor)
 
   const restablecer = () => {
     setSeleccionado('')
@@ -310,7 +385,8 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
         <div>
           <TarjetaTitulo>A dónde atacan tus CPEs (destino por país)</TarjetaTitulo>
           <p className="mt-0.5 text-xs text-ink-2">
-            Países destino de las alertas. Pasa el ratón para ver el detalle y haz clic para acercar.
+            Países destino de las alertas. Pasa el ratón para ver el detalle, haz clic para acercar, arrastra
+            para mover y usa Ctrl + rueda para el zoom.
           </p>
         </div>
       </TarjetaCabecera>
@@ -358,12 +434,18 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
             </div>
 
             <svg
+              ref={svgRef}
               viewBox={`${vb.x.toFixed(1)} ${vb.y.toFixed(1)} ${vb.w.toFixed(1)} ${vb.h.toFixed(1)}`}
               preserveAspectRatio="xMidYMid meet"
               role="img"
               aria-label="Mapa de destinos por país"
-              className="block h-auto w-full select-none"
+              className="block h-auto w-full cursor-grab select-none active:cursor-grabbing"
               onMouseLeave={() => setHover(null)}
+              onMouseDown={(e) => {
+                if (e.button !== 0) return
+                arrastreRef.current = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y }
+                movidoRef.current = false
+              }}
             >
               {paisesSvg.map((pais, idx) => {
                 const count = pais.iso ? datos[pais.iso] || 0 : 0
@@ -384,6 +466,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                     strokeWidth={esSel ? 1.4 : 0.45}
                     vectorEffect="non-scaling-stroke"
                     onMouseMove={(e) => {
+                      if (arrastreRef.current && movidoRef.current) return
                       if (!pais.iso || !contenedorRef.current) return
                       const rect = contenedorRef.current.getBoundingClientRect()
                       setHover({
@@ -393,6 +476,11 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                       })
                     }}
                     onClick={() => {
+                      // soltar tras arrastrar no es un clic: no acerca ni cierra
+                      if (movidoRef.current) {
+                        movidoRef.current = false
+                        return
+                      }
                       if (pais.iso) encuadrarPais(pais.iso)
                       else restablecer()
                     }}

@@ -1,5 +1,7 @@
 import * as React from 'react'
-import { Eye, Send, ShieldBan, ShieldCheck, Trash2, X } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { AlertCircle, Eye, Send, ShieldBan, ShieldCheck, Trash2, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   useCuarentena,
@@ -13,6 +15,11 @@ import {
   type ListaCuarentena,
 } from '../api/proteccion'
 import { FichaCuarentenaModal } from '../componentes/cuarentena/FichaCuarentenaModal'
+import {
+  QuitadoMasivoModal,
+  type FilaQuitado,
+} from '../componentes/cuarentena/QuitadoMasivoModal'
+import { SaludSensor } from '../componentes/cuarentena/SaludSensor'
 import { AccionesFila } from '../componentes/ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
@@ -41,6 +48,41 @@ function claveCpe(c: CandidatoCuarentena): string {
 
 function formatearFechaHora(epochS?: number): string {
   return formatearFechaHoraCorta(epochS)
+}
+
+/** Casilla de la cabecera de «Enviados manualmente»: marca o desmarca todas (indeterminada con algunas). */
+function CasillaTodas({
+  tokens,
+  seleccionados,
+  onCambiar,
+}: {
+  tokens: string[]
+  seleccionados: string[]
+  onCambiar: (siguientes: string[]) => void
+}) {
+  const ref = React.useRef<HTMLInputElement>(null)
+  const marcadas = tokens.filter((t) => seleccionados.includes(t)).length
+  const todas = tokens.length > 0 && marcadas === tokens.length
+  React.useEffect(() => {
+    if (ref.current) ref.current.indeterminate = marcadas > 0 && !todas
+  }, [marcadas, todas])
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label="Seleccionar todas"
+      disabled={tokens.length === 0}
+      checked={todas}
+      onChange={(e) =>
+        onCambiar(
+          e.target.checked
+            ? Array.from(new Set([...seleccionados, ...tokens]))
+            : seleccionados.filter((t) => !tokens.includes(t)),
+        )
+      }
+      className="size-4 cursor-pointer accent-brand"
+    />
+  )
 }
 
 type EstadoConfirmacion =
@@ -72,9 +114,11 @@ export function Cuarentena() {
   const destinoBloqMut = useGestionarDestinoBloqueado()
   const confianzaMut = useGestionarDestinoConfianza()
 
+  const queryClient = useQueryClient()
   const [fichaIp, setFichaIp] = React.useState<string | null>(null)
   const [destinoInput, setDestinoInput] = React.useState('')
   const [seleccionados, setSeleccionados] = React.useState<string[]>([])
+  const [quitado, setQuitado] = React.useState<FilaQuitado[] | null>(null)
   const [confirmacion, setConfirmacion] = React.useState<EstadoConfirmacion>(null)
   const [aviso, setAviso] = React.useState<{
     titulo: string
@@ -102,6 +146,7 @@ export function Cuarentena() {
   const destinos = data?.destinos ?? []
   const destinosConfianza = data?.destinos_confianza ?? []
   const activo = listos.size > 0
+  const estadoEnvio = data?.estado_envio ?? (activo ? 'activo' : 'sugerencia')
 
   const nombreNodo = (pid: string) =>
     sesion?.puntos.find((p) => p.id === pid)?.nombre || pid || '—'
@@ -249,50 +294,23 @@ export function Cuarentena() {
     return puede('cuarentena.enviar')
   }
 
+  // «Quitar seleccionados»: la ventana confirma con la lista y las saca una por una con su avance
   const confirmarQuitarVarios = () => {
     if (seleccionados.length === 0) return
-    setConfirmacion({
-      titulo: 'Quitar seleccionados',
-      mensaje: `Se sacarán del MikroTik ${seleccionados.length} IP(s). Es reversible: puedes volver a enviarlas cuando quieras.`,
-      textoConfirmar: `Quitar ${seleccionados.length}`,
-      peligro: true,
-      accion: async () => {
-        const porLista: Record<ListaCuarentena, string[]> = {
-          normal: [],
-          dns: [],
-          graduada: [],
-        }
-        for (const tok of seleccionados) {
-          const sep = tok.indexOf('|')
-          const lista = tok.slice(0, sep) as ListaCuarentena
-          const clave = tok.slice(sep + 1)
-          if (porLista[lista]) porLista[lista].push(clave)
-        }
-        let okCount = 0
-        const errores: string[] = []
-        try {
-          for (const lista of ['normal', 'dns', 'graduada'] as const) {
-            if (porLista[lista].length === 0) continue
-            const res = await quitarMut.mutateAsync({ ips: porLista[lista], lista })
-            for (const r of res.resultados) {
-              if (r.ok) okCount += 1
-              else errores.push(`${r.ip} (${r.error || 'error'})`)
-            }
-          }
-          setSeleccionados([])
-          const msg =
-            `${okCount} entrada(s) quitada(s).` +
-            (errores.length > 0 ? ` ${errores.length} con error: ${errores.slice(0, 3).join(', ')}` : '')
-          setAviso({
-            titulo: 'Quitado masivo',
-            mensaje: msg,
-            tono: errores.length > 0 && okCount === 0 ? 'bad' : 'ok',
-          })
-        } catch (err) {
-          mostrarError(err)
-        }
-      },
-    })
+    const porToken = new Map(filasManuales.map((f) => [tokenManual(f), f]))
+    const filas: FilaQuitado[] = []
+    for (const tok of seleccionados) {
+      const f = porToken.get(tok)
+      if (f) {
+        filas.push({ token: tok, clave: f.clave, ip: f.ip, punto: nombreNodo(f.rid), lista: f.lista })
+      }
+    }
+    if (filas.length > 0) setQuitado(filas)
+  }
+
+  const quitadoTerminado = (quitadas: string[]) => {
+    setSeleccionados((prev) => prev.filter((t) => !quitadas.includes(t)))
+    void queryClient.invalidateQueries({ queryKey: ['cuarentena'] })
   }
 
   const manejarAgregarConfianza = (e: React.FormEvent) => {
@@ -529,6 +547,26 @@ export function Cuarentena() {
 
       {data && (
         <>
+          <SaludSensor sensor={data.sensor} refrescoS={data.refresco_s} />
+
+          {estadoEnvio === 'falta_conexion' && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-[12px] border border-[#f3c4c4] bg-bad-soft p-3.5 text-sm text-bad dark:border-bad/30"
+            >
+              <AlertCircle className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+              <p>
+                <b>Falta configurar la conexión.</b> Marcaste «Permitir enviar», pero aún falta usuario o
+                clave de la API del MikroTik. Ve a{' '}
+                <Link to="/puntos" className="font-semibold underline-offset-2 hover:underline">
+                  Puntos
+                </Link>{' '}
+                (ficha → API), completa los datos y pulsa «Probar la conexión». Hasta entonces esta sección
+                no envía nada.
+              </p>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Kpi
               valor={candidatos.length}
@@ -550,9 +588,21 @@ export function Cuarentena() {
               tono="brand"
             />
             <Kpi
-              valor={activo ? 'Activo' : 'Sugerencia'}
-              etiqueta={activo ? 'Se envía al MikroTik' : 'Modo dry-run'}
-              tono={activo ? 'ok' : 'warn'}
+              valor={
+                estadoEnvio === 'activo'
+                  ? 'Activo'
+                  : estadoEnvio === 'falta_conexion'
+                    ? 'Falta configurar'
+                    : 'Sugerencia'
+              }
+              etiqueta={
+                estadoEnvio === 'activo'
+                  ? 'Se envía al MikroTik'
+                  : estadoEnvio === 'falta_conexion'
+                    ? 'Falta usuario o clave de la API'
+                    : 'Modo dry-run'
+              }
+              tono={estadoEnvio === 'activo' ? 'ok' : estadoEnvio === 'falta_conexion' ? 'bad' : 'warn'}
             />
           </div>
 
@@ -823,7 +873,16 @@ export function Cuarentena() {
                 >
                   <thead>
                     <tr>
-                      <Th sinOrden>Sel.</Th>
+                      <Th sinOrden title="Seleccionar todas">
+                        <span className="sr-only">Sel.</span>
+                        <CasillaTodas
+                          tokens={filasManuales
+                            .filter((f) => puedeQuitarLista(f.lista))
+                            .map(tokenManual)}
+                          seleccionados={seleccionados}
+                          onCambiar={setSeleccionados}
+                        />
+                      </Th>
                       <Th>CPE</Th>
                       <Th>Punto</Th>
                       <Th>Lista</Th>
@@ -922,6 +981,12 @@ export function Cuarentena() {
           )}
         </>
       )}
+
+      <QuitadoMasivoModal
+        filas={quitado}
+        onCerrar={() => setQuitado(null)}
+        onTerminado={quitadoTerminado}
+      />
 
       <FichaCuarentenaModal
         ip={fichaIp}

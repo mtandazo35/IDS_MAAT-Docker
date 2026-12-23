@@ -119,7 +119,7 @@ export function Reputacion() {
         <Tarjeta className="border-[#f2d3ad] bg-warn-soft">
           <TarjetaCuerpo className="text-sm text-warn">
             Falta la <strong>clave de AbuseIPDB</strong>. Configúrala en{' '}
-            <strong>Ajustes → Reputación</strong> para consultar direcciones nuevas.
+            <strong>Ajustes → Feeds y reputación</strong> para consultar direcciones nuevas.
           </TarjetaCuerpo>
         </Tarjeta>
       )}

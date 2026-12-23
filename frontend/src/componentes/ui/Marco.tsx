@@ -1,9 +1,11 @@
 import * as React from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
   BookOpen,
   ChevronDown,
+  Download,
   FileBarChart2,
   FilterX,
   History,
@@ -23,6 +25,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { obtenerActualizacion } from '../../api/ajustes'
 import { useSesion } from '../../contexto/SesionContexto'
 import { aplicarTema, leerTema } from '../../lib/tema'
 import { cn } from '../../lib/utils'
@@ -161,16 +164,30 @@ function SelectorPunto() {
 }
 
 function MenuUsuario() {
-  const { sesion, segundosRestantes, salir } = useSesion()
+  const { sesion, segundosRestantes, salir, puede } = useSesion()
   const navigate = useNavigate()
   const [fotoError, setFotoError] = React.useState(false)
   const [confirmarSalida, setConfirmarSalida] = React.useState(false)
   const [saliendo, setSaliendo] = React.useState(false)
+  // el aviso de versión nueva, como la notificación de una app: solo al administrador
+  const esAdmin = sesion?.rol === 'admin' && puede('ajustes.actualizar')
+  const actualizacion = useQuery({
+    queryKey: ['aviso-actualizacion'],
+    queryFn: () => obtenerActualizacion(),
+    enabled: esAdmin,
+    refetchInterval: (q) => (q.state.data?.avance?.estado === 'en_curso' ? 10_000 : 300_000),
+    refetchIntervalInBackground: false,
+    retry: false,
+  })
 
   if (!sesion) return null
 
   const nombre = sesion.nombre || sesion.usuario
   const iniciales = inicialesDe(nombre)
+  const busqueda = esAdmin ? actualizacion.data?.busqueda : undefined
+  const actualizando = esAdmin && actualizacion.data?.avance?.estado === 'en_curso'
+  const disponible = Boolean(busqueda?.disponible && busqueda.objetivo)
+  const nCambios = Number(busqueda?.n ?? 0)
 
   const confirmarCerrarSesion = async () => {
     setSaliendo(true)
@@ -188,18 +205,26 @@ function MenuUsuario() {
           aria-label="Menú de usuario"
           className="flex h-9 cursor-pointer items-center gap-2 rounded-[9px] border border-line bg-surface px-2 text-sm font-medium text-ink transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
         >
-          {!fotoError ? (
-            <img
-              src="/api/v1/yo/foto"
-              alt=""
-              onError={() => setFotoError(true)}
-              className="size-6 rounded-full object-cover"
-            />
-          ) : (
-            <span className="flex size-6 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand-ink">
-              {iniciales}
-            </span>
-          )}
+          <span className="relative">
+            {!fotoError ? (
+              <img
+                src="/api/v1/yo/foto"
+                alt=""
+                onError={() => setFotoError(true)}
+                className="size-6 rounded-full object-cover"
+              />
+            ) : (
+              <span className="flex size-6 items-center justify-center rounded-full bg-brand-soft text-[11px] font-bold text-brand-ink">
+                {iniciales}
+              </span>
+            )}
+            {(disponible || actualizando) && (
+              <span className="absolute -right-0.5 -top-0.5" title="Actualización disponible">
+                <Punto tono="warn" late />
+                <span className="sr-only">Actualización disponible</span>
+              </span>
+            )}
+          </span>
           <span className="hidden max-w-[8rem] truncate sm:inline">{nombre}</span>
           <ChevronDown className="size-3.5 text-ink-3" aria-hidden="true" />
         </button>
@@ -212,6 +237,9 @@ function MenuUsuario() {
         >
           <div className="border-b border-line-2 px-2.5 py-2">
             <p className="truncate font-semibold text-ink">{nombre}</p>
+            <p className="truncate font-mono text-[11px] text-ink-3" title="Usuario con el que entras">
+              {sesion.usuario}
+            </p>
             <div className="mt-0.5 flex items-center justify-between gap-2 text-xs text-ink-2">
               <span className="capitalize">{sesion.rol}</span>
               <span
@@ -222,6 +250,22 @@ function MenuUsuario() {
               </span>
             </div>
           </div>
+          {(disponible || actualizando) && (
+            <DropdownMenu.Item
+              onSelect={() => navigate('/ajustes/actualizar')}
+              className="mt-1 flex cursor-pointer select-none items-start gap-2 rounded-[8px] bg-warn-soft px-2.5 py-1.5 text-ink outline-none data-[highlighted]:bg-surface-2"
+            >
+              <Download className="mt-0.5 size-4 text-warn" aria-hidden="true" />
+              <span className="flex flex-col">
+                <b className="text-sm">{actualizando ? 'Actualizando el panel…' : 'Actualización disponible'}</b>
+                <small className="text-xs text-ink-2">
+                  {actualizando
+                    ? 'Pulsa para ver el avance.'
+                    : `${nCambios > 0 ? `${nCambios} cambio(s) nuevo(s)` : 'Hay una versión nueva'}: pulsa para ver las mejoras.`}
+                </small>
+              </span>
+            </DropdownMenu.Item>
+          )}
           <DropdownMenu.Item
             onSelect={() => navigate('/ajustes/perfil')}
             className="mt-1 flex cursor-pointer select-none items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-ink outline-none data-[highlighted]:bg-surface-2"

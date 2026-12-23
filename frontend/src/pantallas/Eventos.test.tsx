@@ -120,3 +120,30 @@ describe('Eventos', () => {
     })
   })
 })
+
+describe('Eventos: retención efectiva', () => {
+  it('dice desde cuándo hay eventos de cada punto', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/eventos')) {
+        return Promise.resolve(
+          crearRespuesta({
+            ...eventosEjemplo,
+            disponible_desde: [{ pid: 'p001', desde: '2026-12-01T08:30:00-05:00' }],
+          }),
+        )
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/eventos']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/Eventos disponibles desde: Punto Norte 01\/12\/2026 08:30/)).toBeInTheDocument()
+  })
+})

@@ -13,6 +13,7 @@ import { useSesion } from '../../contexto/SesionContexto'
 import { AccionesFila } from '../ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
+import { Chip } from '../ui/Chip'
 import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Punto } from '../ui/Punto'
@@ -24,9 +25,34 @@ const COMANDOS_RESCATE = `ids-orq panel confianza agregar <tu-IP-nueva> --nota C
 ids-orq panel confianza vaciar
 ids-orq panel confianza ver`
 
+function ipv4ANumero(ip: string): number | null {
+  const partes = ip.split('.')
+  if (partes.length !== 4) return null
+  let n = 0
+  for (const p of partes) {
+    if (!/^\d{1,3}$/.test(p) || Number(p) > 255) return null
+    n = n * 256 + Number(p)
+  }
+  return n
+}
+
+/** ¿La IP cae en esa entrada (IP suelta o rango CIDR)? IPv6 solo por coincidencia exacta. */
+export function ipEnRed(ip: string, red: string): boolean {
+  const [base, mascaraTxt] = red.split('/')
+  if (mascaraTxt === undefined) return ip.toLowerCase() === base.toLowerCase()
+  const nIp = ipv4ANumero(ip)
+  const nBase = ipv4ANumero(base)
+  const mascara = Number(mascaraTxt)
+  if (nIp === null || nBase === null || !Number.isInteger(mascara) || mascara < 0 || mascara > 32) {
+    return ip.toLowerCase() === base.toLowerCase()
+  }
+  const bloque = 2 ** (32 - mascara)
+  return Math.floor(nIp / bloque) === Math.floor(nBase / bloque)
+}
+
 /** Sub-ruta `/app/ajustes/confianza`: lista de IPs/CIDR de confianza para entrar al panel e IPs bloqueadas por fallos. */
 export function AjusteConfianza() {
-  const { puede } = useSesion()
+  const { puede, sesion } = useSesion()
   const queryClient = useQueryClient()
   const permitido = puede('ajustes.confianza')
 
@@ -130,6 +156,9 @@ export function AjusteConfianza() {
   const bloqueos = consulta.data?.bloqueos ?? []
   const restringido = redes.length > 0
   const esUltimaRed = redes.length === 1
+  // la IP desde la que entras (la que ve el panel) y la entrada de la lista que la deja pasar
+  const miIp = sesion?.ip || ''
+  const redMia = miIp ? redes.find((e) => ipEnRed(miIp, e.red))?.red : undefined
 
   const alEnviarAlta = (e: React.FormEvent) => {
     e.preventDefault()
@@ -197,6 +226,11 @@ export function AjusteConfianza() {
                         <tr key={e.red}>
                           <Td valor={e.red}>
                             <Copiar texto={e.red} className="text-xs font-semibold" />
+                            {e.red === redMia && (
+                              <Chip variante="default" className="ml-2">
+                                tu IP
+                              </Chip>
+                            )}
                           </Td>
                           <Td valor={e.nota} className="text-xs text-ink-2">
                             {e.nota || <span className="text-ink-3">—</span>}
@@ -219,6 +253,32 @@ export function AjusteConfianza() {
                     </tbody>
                   </Tabla>
                 </div>
+              )}
+
+              {miIp && (
+                <p className="flex flex-wrap items-center gap-2 text-xs text-ink-2" data-prueba="mi-ip">
+                  <span>
+                    Tu IP ahora: <b className="font-mono text-ink">{miIp}</b>
+                  </span>
+                  {redMia ? (
+                    <span className="font-semibold text-ok">entra por {redMia}</span>
+                  ) : redes.length > 0 ? (
+                    <span className="font-semibold text-warn">no está en la lista</span>
+                  ) : null}
+                  {!redMia && (
+                    <Boton
+                      type="button"
+                      tamano="sm"
+                      variante="contorno"
+                      onClick={() => {
+                        setIpNueva(miIp)
+                        setNotaNueva(`Equipo de ${sesion?.nombre || sesion?.usuario || ''}`.slice(0, 60))
+                      }}
+                    >
+                      Usar mi IP
+                    </Boton>
+                  )}
+                </p>
               )}
 
               <form onSubmit={alEnviarAlta} className="grid gap-2.5 sm:grid-cols-[1.3fr_1fr_auto]">

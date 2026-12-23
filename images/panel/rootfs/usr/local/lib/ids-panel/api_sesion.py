@@ -15,7 +15,9 @@ def datos_sesion(pet):
             "puntos": puntos, "puede_todos": d.nodos.todos_visible(), "nodo_inicial": pet.nodo,
             "sin_puntos": bool(d.CTX.sin_puntos), "inicio": d.inicio_permitido(),
             "empresa": {"nombre": empresa["nombre"], "tiene_logo": bool(empresa["logo"])},
-            "version": d.version_panel()}
+            "version": d.version_panel(),
+            # la IP desde la que entra (la misma que usa ip_confiable): «Usar mi IP» en IPs de confianza
+            "ip": pet.h._client_ip()}
 
 
 def entrar(pet):

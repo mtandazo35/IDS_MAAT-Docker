@@ -101,13 +101,46 @@ class Lectura(unittest.TestCase):
                  "paginas": 2, "por": 1, "porcat": {"otros": [1, 2]},
                  "alertas": 3, "graves": 0, "firmas_ruidosas": [], "actividad": []}
         d = SimpleNamespace(datos_conducta=Mock(return_value=datos),
-                            datos_historico=Mock(return_value={"total": 4}))
+                            datos_historico=Mock(return_value={"total": 4}),
+                            atacantes_router_contexto=Mock(return_value=("p001", [], {}, {})),
+                            atacante_en_router=Mock(return_value=None),
+                            cargar_feeds_meta=Mock(return_value={}), atacantes_modo=Mock(return_value=""),
+                            datos_feed_ip=Mock(), BL_LISTA="suricata-atacantes", BL_MIN_ALERTAS=20,
+                            BL_MIN_DESTINOS=3)
         pet = self.pet(d, {"q": ["x"], "p": ["2"], "n": ["10"], "d": ["90"]})
         self.assertEqual(api_lectura.conducta(pet)[1]["filas"], [2])
         self.assertNotIn("filas", api_lectura.conducta(pet)[1]["reporte"])
         d.datos_conducta.assert_called_with("x", 2, "10")
         self.assertEqual(api_lectura.historico(pet)[1]["total"], 4)
         d.datos_historico.assert_called_once_with(90)
+
+    def test_historico_en_el_router_y_explicacion_de_feeds(self):
+        panel = PanelP()
+        self.addCleanup(panel.cerrar)
+        d = panel.d
+        activos = ["p001"]
+        enviados = {"p001|198.51.100.7": {"ts": 100, "hasta": 200}}
+        va = {"p001": {"198.51.100.7", "198.51.100.8"}}
+        # la misma decisión que la columna de la página vieja
+        self.assertIsNone(d.atacante_en_router("198.51.100.7", [], {}, {}))
+        self.assertEqual(d.atacante_en_router("198.51.100.9", activos, enviados, va), {"estado": "no_va"})
+        self.assertEqual(d.atacante_en_router("198.51.100.8", activos, enviados, va), {"estado": "pendiente"})
+        self.assertEqual(d.atacante_en_router("198.51.100.7", activos, enviados, va),
+                         {"estado": "en_router", "en": 1, "va": 1, "ts": 100, "hasta": 200})
+        feed = d.datos_feed_ip("cins", {"cins": {"count": 5, "fetched_valid": 50}})
+        self.assertEqual((feed["nombre"], feed["ips"], feed["bajada"], feed["contexto"]),
+                         ("CINS Army", 5, 50, False))
+        atacantes = [{"ip": "198.51.100.7", "pais": "XX", "fuente": "cins", "fuentes": ["cins"],
+                      "alertas": 30, "destinos": 4}]
+        with patch.object(d, "datos_historico", return_value={"total": 1, "atacantes": atacantes}), \
+             patch.object(d, "atacantes_router_contexto", return_value=("p001", activos, enviados, va)), \
+             patch.object(d, "atacantes_modo", return_value="auto"), \
+             patch.object(d, "cargar_feeds_meta", return_value={"sources": {"cins": {"count": 5}}}):
+            _, respuesta = api_lectura.historico(self.pet(d, {"d": ["7"]}))
+        self.assertEqual(respuesta["atacantes"][0]["en_router"]["estado"], "en_router")
+        self.assertEqual((respuesta["cortar"]["activos"], respuesta["cortar"]["auto"]), (1, 1))
+        self.assertEqual([f["id"] for f in respuesta["cortar"]["feeds"]], ["cins"])
+        self.assertEqual(respuesta["cortar"]["feeds"][0]["ips"], 5)
 
     def test_registro_cursor_y_filtros(self):
         filas = [{"tipo": "accesos", "origen": "accesos", "que": str(i)} for i in range(51)]
@@ -236,6 +269,9 @@ class EventosApi(EntornoEventos):
         listado = api_lectura.eventos(pet)[1]
         self.assertEqual(len(listado["filas"]), 1)
         self.assertTrue(listado["filas"][0]["fecha"].endswith("+00:00"))
+        # la retención efectiva que la página vieja enseña arriba («Eventos disponibles desde»)
+        self.assertEqual([r["pid"] for r in listado["disponible_desde"]], ["p001"])
+        self.assertTrue(listado["disponible_desde"][0]["desde"].endswith("+00:00"))
         referencia = listado["filas"][0]["ref"]
         detalle = api_lectura.evento_detalle(Lectura.pet(d, {"ref": [referencia]}))[1]
         self.assertEqual(detalle["evento"]["src_ip"], "192.0.2.5")

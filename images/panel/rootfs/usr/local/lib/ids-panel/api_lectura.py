@@ -79,8 +79,24 @@ def historico(pet):
         dias = 7
     if dias not in (7, 30, 90, 365):
         dias = 7
-    datos = pet.d.datos_historico(dias)
-    return 200, {"ok": True, **{k: v for k, v in datos.items() if not k.startswith("_")}}
+    d = pet.d
+    datos = d.datos_historico(dias)
+    salida = {k: v for k, v in datos.items() if not k.startswith("_")}
+    # la columna «En el router», la explicación de cada feed debajo de la tabla y el modo de los
+    # puntos que se miran: lo mismo que pinta la página vieja (atacantes_router_contexto)
+    atacantes = datos.get("atacantes") or []
+    _nodo, activos, enviados, va = d.atacantes_router_contexto()
+    salida["atacantes"] = [dict(x, en_router=d.atacante_en_router(x["ip"], activos, enviados, va))
+                           for x in atacantes]
+    meta = d.cargar_feeds_meta().get("sources") or {}
+    usados = list(dict.fromkeys(k for x in atacantes
+                                for k in (x.get("fuentes") or ([x["fuente"]] if x.get("fuente") else []))))
+    salida["cortar"] = {"activos": len(activos),
+                        "auto": sum(1 for p in activos if d.atacantes_modo(p) == "auto"),
+                        "lista": d.BL_LISTA, "min_alertas": d.BL_MIN_ALERTAS,
+                        "min_destinos": d.BL_MIN_DESTINOS,
+                        "feeds": [d.datos_feed_ip(k, meta) for k in usados]}
+    return 200, {"ok": True, **salida}
 
 
 def registro(pet):
@@ -148,6 +164,9 @@ def eventos(pet):
             resultado = ev.buscar(filtros, pet.nodo)
         except ev.FiltroInvalido as exc:
             raise ErrorApi(400, "PETICION_INVALIDA", str(exc))
+        # «Eventos disponibles desde» (retención efectiva de cada punto), como arriba de la página vieja
+        retencion = [{"pid": pid, "desde": datetime.fromtimestamp(us / 1000000, pet.d.TZ_EC).isoformat()
+                      if us else None} for pid, us in ev.datos_retencion(ev.nodos.nodos_de(pet.nodo))]
     finally:
         ev._CONSULTAS.release()
     filas = []
@@ -159,6 +178,7 @@ def eventos(pet):
     datos = dict(resultado)
     datos["filas"] = filas
     datos["siguiente"] = ev.cursor_txt(resultado["siguiente"]) if resultado["siguiente"] else None
+    datos["disponible_desde"] = retencion
     return 200, {"ok": True, **datos}
 
 

@@ -185,6 +185,8 @@ export interface EventosRespuesta {
   desde_us: number
   techo_us: number
   sin_garantia: boolean
+  /** Retención efectiva: desde cuándo hay eventos de cada punto (null si no queda ninguno). */
+  disponible_desde?: { pid: string; desde: string | null }[]
 }
 
 export interface EventoDetalleRespuesta {
@@ -240,6 +242,33 @@ export interface AtacanteBorde {
   alertas: number
   destinos: number
   ultima?: number
+  /** «En el router»: null si ningún punto de los que se miran tiene «Cortar atacantes» activado. */
+  en_router?: EnRouterAtacante | null
+}
+
+export type EnRouterAtacante =
+  | { estado: 'no_va' }
+  | { estado: 'pendiente' }
+  | { estado: 'en_router'; ts: number; hasta: number; en: number; va: number }
+
+/** Qué es un feed de IPs (la explicación debajo de la tabla de atacantes). */
+export interface FeedIp {
+  id: string
+  nombre: string
+  que: string
+  url: string
+  ips: number
+  bajada: number | null
+  contexto: boolean
+}
+
+export interface CortarAtacantes {
+  activos: number
+  auto: number
+  lista: string
+  min_alertas: number
+  min_destinos: number
+  feeds: FeedIp[]
 }
 
 export interface HistoricoRespuesta {
@@ -262,6 +291,7 @@ export interface HistoricoRespuesta {
   enviados: number
   liberados: number
   atacantes: AtacanteBorde[]
+  cortar?: CortarAtacantes
 }
 
 export function obtenerHistorico(dias: 7 | 30 | 90 | 365, nodo?: string | null) {

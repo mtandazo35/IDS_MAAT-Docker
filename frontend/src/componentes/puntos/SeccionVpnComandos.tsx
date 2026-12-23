@@ -14,7 +14,43 @@ export interface PropsSeccionVpnComandos {
   onRegenerar: () => void
 }
 
-function BloqueComandos({
+/** Las «# AVISO:» del script en rojo y la cabecera como «Recomendaciones antes de pegar», plegada y en
+ * texto normal (dentro del bloque se leía como parte del script). */
+export function AvisosYRecomendaciones({
+  avisos = [],
+  recomendaciones = [],
+}: {
+  avisos?: string[]
+  recomendaciones?: string[]
+}) {
+  return (
+    <>
+      {avisos.length > 0 && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-[10px] border border-[#f3c4c4] bg-bad-soft p-3 text-xs text-bad dark:border-bad/30"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p>
+            <b>Aviso del servidor sobre este script:</b> {avisos.join(' ')}
+          </p>
+        </div>
+      )}
+      {recomendaciones.length > 0 && (
+        <details className="rounded-[10px] border border-line bg-surface-2 p-3 text-xs text-ink-2">
+          <summary className="cursor-pointer font-semibold text-ink">Recomendaciones antes de pegar</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {recomendaciones.map((r) => (
+              <li key={r}>{r}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  )
+}
+
+export function BloqueComandos({
   titulo,
   subtitulo,
   texto,
@@ -172,6 +208,8 @@ export function SeccionVpnComandos({
           )}
         </div>
       )}
+
+      <AvisosYRecomendaciones avisos={datos.avisos} recomendaciones={datos.recomendaciones} />
 
       <BloqueComandos
         titulo="Comandos para el MikroTik"

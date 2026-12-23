@@ -673,6 +673,32 @@ export function PuntoFicha() {
                     <Copiar texto={punto.vpn.red_tunel} />
                   </div>
                 </div>
+                {punto.vpn.origen && (
+                  <div className="sm:col-span-2">
+                    <div className="text-xs font-medium text-ink-3">Origen de la VPN</div>
+                    {punto.vpn.origen.fijo ? (
+                      <div className="mt-0.5 text-sm">
+                        solo desde <span className="font-mono">{punto.vpn.origen.fijo}</span> (origen fijo)
+                      </div>
+                    ) : (
+                      <div className="mt-0.5 space-y-1 text-sm">
+                        <div>cualquiera</div>
+                        {punto.vpn.origen.orden ? (
+                          <p className="text-xs text-ink-2">
+                            Si el MikroTik sale siempre por la misma IP pública, fíjala y nadie más podrá ocupar
+                            las plazas de su VPN (en la consola del servidor):{' '}
+                            <Copiar texto={punto.vpn.origen.orden} className="text-xs" />
+                          </p>
+                        ) : (
+                          <p className="text-xs text-ink-2">
+                            Si el MikroTik sale siempre por la misma IP pública, pídele al administrador que la
+                            fije: nadie más podrá ocupar las plazas de su VPN.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
           </div>

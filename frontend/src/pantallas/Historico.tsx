@@ -1,13 +1,14 @@
 import * as React from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Loader2, Send } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   enviarAtacantesMikrotik,
   obtenerDuenos,
   obtenerHistorico,
   type AtacanteBorde,
+  type EnRouterAtacante,
   type MetricaDia,
 } from '../api/lectura'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
@@ -20,7 +21,7 @@ import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { cn } from '../lib/utils'
-import { formatearDiaMes } from '../lib/fechas'
+import { formatearDiaMes, formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
 
 const PERIODOS: (7 | 30 | 90 | 365)[] = [7, 30, 90, 365]
 
@@ -42,6 +43,62 @@ function formatearHace(epochS?: number): string {
   if (s < 86400) return `hace ${Math.floor(s / 3600)} h`
   const d = Math.floor(s / 86400)
   return `hace ${d} día${d === 1 ? '' : 's'}`
+}
+
+function hostDe(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+function valorEnRouter(estado: EnRouterAtacante | null | undefined): number {
+  if (!estado) return 0
+  if (estado.estado === 'no_va') return 1
+  if (estado.estado === 'pendiente') return 2
+  return 3 + estado.ts / 1e10
+}
+
+/** «En el router»: si el panel ya la mandó al MikroTik de los puntos que se miran con «Cortar atacantes». */
+function CeldaEnRouter({ estado, lista }: { estado?: EnRouterAtacante | null; lista?: string }) {
+  if (!estado) {
+    return (
+      <span
+        className="text-ink-3"
+        title="Ningún punto de los que miras tiene activado «Cortar atacantes de internet» (ficha del punto)"
+      >
+        —
+      </span>
+    )
+  }
+  if (estado.estado === 'no_va') {
+    return (
+      <span
+        className="text-xs text-ink-3"
+        title="No se manda al MikroTik: «Nunca bloquear», la IP de un MikroTik de los puntos o del panel, no es IPv4 o queda fuera del tope de 500"
+      >
+        no va
+      </span>
+    )
+  }
+  if (estado.estado === 'pendiente') {
+    return (
+      <Chip variante="warn" title="Todavía no está en el MikroTik: va en el próximo envío">
+        pendiente
+      </Chip>
+    )
+  }
+  const parcial = estado.va > 1 || estado.en < estado.va ? ` (${estado.en}/${estado.va})` : ''
+  return (
+    <Chip
+      variante="ok"
+      title={`En la lista ${lista || 'de atacantes'} del MikroTik hasta el ${formatearFechaHoraCorta(estado.hasta)}`}
+    >
+      ✔ {formatearHora(estado.ts)}
+      {parcial}
+    </Chip>
+  )
 }
 
 function agregarCampo(
@@ -252,6 +309,14 @@ export function Historico() {
   }, [data])
 
   const atacantes: AtacanteBorde[] = data?.atacantes ?? []
+  const cortar = data?.cortar
+  const minAlertas = cortar?.min_alertas ?? 20
+  const minDestinos = cortar?.min_destinos ?? 3
+  const feeds = React.useMemo(
+    () => new Map((data?.cortar?.feeds ?? []).map((f) => [f.id, f])),
+    [data?.cortar?.feeds],
+  )
+  const leyenda = data?.cortar?.feeds ?? []
   const paginasAtac =
     tamanoAtac > 0 ? Math.max(1, Math.ceil(atacantes.length / tamanoAtac)) : 1
   const paginaAtacSegura = Math.min(paginaAtac, paginasAtac)
@@ -481,6 +546,7 @@ export function Historico() {
                     <Th className="text-right">Destinos</Th>
                     <Th>Última vez</Th>
                     <Th>Feed</Th>
+                    <Th>En el router</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -518,15 +584,30 @@ export function Historico() {
                         <Td>
                           {fuentes.length > 0 ? (
                             <span className="inline-flex flex-wrap gap-1">
-                              {fuentes.map((f) => (
-                                <Chip key={f} variante="bad">
-                                  {f}
-                                </Chip>
-                              ))}
+                              {fuentes.map((f) => {
+                                const info = feeds.get(f)
+                                return (
+                                  <Chip
+                                    key={f}
+                                    variante={info?.contexto ? 'muted' : 'bad'}
+                                    title={info ? `${info.nombre}${info.que ? `: ${info.que}` : ''}` : f}
+                                  >
+                                    {info?.nombre || f}
+                                  </Chip>
+                                )
+                              })}
                             </span>
                           ) : (
-                            <Chip variante="muted">ninguno</Chip>
+                            <Chip
+                              variante="muted"
+                              title={`No está en ningún feed: entra por lo que hizo (${minAlertas} alertas o más contra ${minDestinos} equipos tuyos o más)`}
+                            >
+                              ninguno
+                            </Chip>
                           )}
+                        </Td>
+                        <Td valor={valorEnRouter(x.en_router)}>
+                          <CeldaEnRouter estado={x.en_router} lista={data?.cortar?.lista} />
                         </Td>
                       </tr>
                     )
@@ -545,6 +626,73 @@ export function Historico() {
                 }}
                 unidad="atacantes"
               />
+              <div className="space-y-2 border-t border-line-2 px-4 py-3 text-xs text-ink-2">
+                {puede('puntos.atacantes') &&
+                  (cortar && cortar.activos > 0 ? (
+                    <p>
+                      {cortar.auto > 0
+                        ? `El panel las manda solo cada 15 min a ${cortar.auto} punto(s); `
+                        : ''}
+                      a la lista <code className="font-mono">{cortar.lista}</code>, con caducidad de 1 día (la que
+                      deja de atacar sale sola).
+                    </p>
+                  ) : (
+                    <p>
+                      Para que el panel las mande solo al MikroTik,{' '}
+                      {puede('ajustes.mikrotik') ? (
+                        <>
+                          actívalo en{' '}
+                          <Link to="/ajustes/mikrotik" className="font-semibold text-brand hover:underline">
+                            Ajustes → MikroTik → Atacantes de internet por punto
+                          </Link>{' '}
+                          (o en la ficha del punto).
+                        </>
+                      ) : (
+                        <>activa «Cortar atacantes de internet» en la ficha del punto (Puntos).</>
+                      )}
+                    </p>
+                  ))}
+                {leyenda.length > 0 && (
+                  <div>
+                    <p className="mb-1 font-semibold text-ink">Qué es cada feed de la tabla:</p>
+                    <ul className="list-disc space-y-0.5 pl-5" aria-label="Qué es cada feed de la tabla">
+                      {leyenda.map((f) => (
+                        <li key={f.id}>
+                          <b className="text-ink">{f.nombre}</b>
+                          {f.que ? `: ${f.que}` : ''}
+                          {f.ips > 0 || f.bajada
+                            ? ` (${[
+                                f.ips > 0 ? `${f.ips.toLocaleString('es-EC')} IPs en su lista` : '',
+                                f.bajada ? `bajada ${formatearHace(f.bajada)}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join('; ')})`
+                            : ''}
+                          {f.url && (
+                            <>
+                              {' · '}
+                              <a
+                                href={f.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-brand hover:underline"
+                              >
+                                {hostDe(f.url)}
+                              </a>
+                            </>
+                          )}
+                        </li>
+                      ))}
+                      {atacantes.some((x) => !(x.fuentes?.length || x.fuente)) && (
+                        <li>
+                          <b className="text-ink">ninguno</b>: no está en ningún feed; entra en la lista por lo
+                          que hizo, {minAlertas} alertas o más contra {minDestinos} equipos tuyos o más.
+                        </li>
+                      )}
+                    </ul>
+                  </div>
+                )}
+              </div>
             </Tarjeta>
           )}
         </>

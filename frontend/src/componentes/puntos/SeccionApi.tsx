@@ -17,6 +17,7 @@ import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+import { formatearFechaHora } from '../../lib/fechas'
 
 const CMD_SERVICIO_API = '/ip service print detail where name=api-ssl'
 const CMD_HUELLA_ROUTER = '/certificate print detail where name=<certificado>'
@@ -175,6 +176,7 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
   const ocupado = mutGuardar.isPending || mutProbar.isPending
   const textoHuella = consultaHuella.data?.texto ?? ''
   const esSha256 = RE_HUELLA_SHA256.test(textoHuella)
+  const huella = punto.api.huella
 
   const alCambiarTls = (marcado: boolean) => {
     setTls(marcado)
@@ -345,12 +347,59 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
                 </p>
               ) : (
                 <div className="space-y-3">
-                  {punto.api.huella_fijada ? (
+                  {punto.api.huella_fijada &&
+                  huella?.fijada &&
+                  esSha256 &&
+                  textoHuella.toLowerCase() !== huella.fijada.toLowerCase() ? (
+                    <div
+                      role="alert"
+                      className="space-y-1.5 rounded-[10px] border border-[#f3c4c4] bg-bad-soft p-3 text-xs text-bad dark:border-bad/30"
+                    >
+                      <p>
+                        <b>El MikroTik presenta un certificado distinto del confirmado.</b> Puede ser una
+                        suplantación (alguien en medio) o que se cambió el certificado del router. El panel{' '}
+                        <b>no le manda la clave</b> de <code className="font-mono">ids-api</code> hasta que lo revises.
+                      </p>
+                      <p className="font-mono text-ink">
+                        Confirmada: {formatearHuellaBloques(huella.fijada).join(' ')}
+                      </p>
+                    </div>
+                  ) : punto.api.huella_fijada && huella?.estado === 'automatica' ? (
+                    <div className="space-y-2 rounded-[10px] border border-[#f2d3ad] bg-warn-soft p-3 text-xs text-warn dark:border-warn/30">
+                      <p>
+                        <b>Fijada automáticamente</b> en la primera conexión, antes de que el panel pidiera
+                        confirmarla. Se sigue exigiendo; conviene revisarla.
+                      </p>
+                      <div className="font-mono text-ink">
+                        <div>{formatearHuellaBloques(huella.fijada)[0]}</div>
+                        <div>{formatearHuellaBloques(huella.fijada)[1]}</div>
+                      </div>
+                      <details>
+                        <summary className="cursor-pointer font-semibold">Revisar la huella</summary>
+                        <div className="mt-2 space-y-2 text-ink-2">
+                          <p>
+                            Compárala en el router: <Copiar texto={CMD_SERVICIO_API} className="text-xs" /> dice qué
+                            certificado usa la API-SSL y <Copiar texto={CMD_HUELLA_ROUTER} className="text-xs" /> da
+                            su <code className="font-mono">fingerprint</code> (la misma huella, seguida).
+                          </p>
+                          {puedeEditar && (
+                            <Boton tamano="sm" onClick={() => setConfirmarHuella(huella.fijada)}>
+                              La huella coincide: confirmar
+                            </Boton>
+                          )}
+                        </div>
+                      </details>
+                    </div>
+                  ) : punto.api.huella_fijada ? (
                     <div className="flex items-start gap-2 rounded-[10px] border border-[#b7e0c2] bg-ok-soft p-3 text-xs text-ok dark:border-ok/30">
                       <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
                       <span>
-                        Huella fijada: el panel solo enviará la clave de la API si el MikroTik presenta el
-                        certificado confirmado.
+                        Huella fijada
+                        {huella?.quien
+                          ? `: confirmada por ${huella.quien}${huella.cuando ? ` el ${formatearFechaHora(huella.cuando)}` : ''}`
+                          : ''}
+                        . El panel solo enviará la clave de la API si el MikroTik presenta el certificado
+                        confirmado.
                       </span>
                     </div>
                   ) : (
