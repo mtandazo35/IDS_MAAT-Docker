@@ -13359,8 +13359,8 @@ def _card_dns_ids():
             "font:12px ui-monospace,Consolas,monospace'>"
             "<button type=button class='mini pwb' onclick=\"verClave('dnsidstok',this)\">Ver</button>"
             "<button type=button class=mini onclick=\"dnsIdsCopiar('dnsidstok',this)\">Copiar</button>"
-            "<form method=post action='/dns-ids/token' style='margin:0' onsubmit=\"return confirm("
-            "'El token actual dejará de valer: el DNS no podrá bajar la lista hasta que pongas el nuevo. ¿Seguir?')\">"
+            "<form method=post action='/dns-ids/token' style='margin:0' onsubmit=\"return ask(this,'Regenerar el token del DNS',"
+            "'El token actual dejará de valer: el DNS no podrá bajar la lista hasta que pongas el nuevo.','Regenerar','danger')\">"
             "<button class=mini type=submit>Regenerar</button></form></div>"
             "<div class=hint>Va en la URL que baja el DNS: trátalo como una clave. Un token malo cuenta como "
             "intento fallido de esa IP (8 en 10 minutos la bloquean, igual que la entrada al panel).</div></div>")
@@ -21618,7 +21618,8 @@ class H(BaseHTTPRequestHandler):
             ruta = self.path.split("?", 1)[0]
             try:
                 # la query de la lista del DNS lleva su token: al registro va sin ella
-                _vis = ruta if ruta == DNS_IDS_RUTA else self.path
+                # (sin depender de globales: este bloque es la red de seguridad de todo)
+                _vis = ruta if "token=" in self.path else self.path
                 sys.stderr.write("ERROR en %s %s\n%s" % (self.command, _vis, det))
                 sys.stderr.flush()
             except Exception:
