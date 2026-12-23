@@ -88,15 +88,17 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-      # Sin package-lock.json (todavía): npm install lo genera y se publica como artefacto para commitearlo.
+      # npm install (no ci): durante la fase 3 los constructores añaden dependencias sin poder ejecutar npm; el
+      # package-lock.json al día sale como artefacto y el coordinador lo commitea. Al terminar la fase, npm ci.
       - name: dependencias
-        run: if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+        run: npm install --no-audit --no-fund
       - name: package-lock.json (artefacto)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: package-lock
           path: frontend/package-lock.json
+          overwrite: true
           if-no-files-found: ignore
       - name: tipos
         run: npm run typecheck
