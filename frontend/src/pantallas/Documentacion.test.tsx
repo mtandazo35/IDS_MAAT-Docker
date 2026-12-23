@@ -41,8 +41,12 @@ function montar(ruta: string) {
 }
 
 describe('Documentación', () => {
-  it('tiene el mismo índice que la vieja: 36 temas en 7 categorías', () => {
-    expect(SECCIONES_DOCUMENTACION).toHaveLength(36)
+  it('tiene el índice de la vieja más «Cómo moverse por el panel»: 37 temas en 7 categorías', () => {
+    expect(SECCIONES_DOCUMENTACION).toHaveLength(37)
+    expect(SECCIONES_DOCUMENTACION[0]).toMatchObject({
+      slug: 'como-moverse-por-el-panel',
+      categoria: 'Primeros pasos',
+    })
     expect(CATEGORIAS_DOCUMENTACION).toEqual([
       'Primeros pasos',
       'Detección',
@@ -52,7 +56,7 @@ describe('Documentación', () => {
       'Ajustes',
       'Mantenimiento',
     ])
-    expect(new Set(SECCIONES_DOCUMENTACION.map((s) => s.slug)).size).toBe(36)
+    expect(new Set(SECCIONES_DOCUMENTACION.map((s) => s.slug)).size).toBe(37)
     for (const s of SECCIONES_DOCUMENTACION) {
       expect(s.html.length).toBeGreaterThan(0)
       expect(s.html).not.toContain('<script')
@@ -61,7 +65,7 @@ describe('Documentación', () => {
 
   it('abre el primer tema, navega por el índice y no llama a ninguna API propia', async () => {
     const fetchSpy = montar('/documentacion')
-    expect(await screen.findByRole('heading', { level: 2, name: 'Las pestañas del menú' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 2, name: 'Cómo moverse por el panel' })).toBeInTheDocument()
 
     const indice = screen.getByRole('navigation', { name: 'Índice de la documentación' })
     fireEvent.click(within(indice).getByRole('button', { name: 'Avisos por Telegram' }))
@@ -92,9 +96,21 @@ describe('Documentación', () => {
     expect(screen.getByRole('heading', { level: 3, name: /Archivos y comandos útiles/ })).toBeInTheDocument()
   })
 
+  it('los enlaces al tema del menú (slug y alias viejos) abren «Las secciones del menú»', async () => {
+    montar('/documentacion?p=las-pesta-as-del-menu')
+    expect(await screen.findByRole('heading', { level: 2, name: 'Las secciones del menú' })).toBeInTheDocument()
+  })
+
+  it('ningún tema habla de pestañas del panel ni de tarjetas viejas de Ajustes', () => {
+    for (const s of SECCIONES_DOCUMENTACION) {
+      expect(s.texto).not.toMatch(/la pestaña [A-ZÉ]|pestañas de datos/)
+      expect(s.texto).not.toMatch(/Ajustes → (Reputación|Versión|DNS)(?! resolutores)/)
+    }
+  })
+
   it('el buscador filtra el índice sin distinguir tildes', async () => {
     montar('/documentacion')
-    await screen.findByRole('heading', { level: 2, name: 'Las pestañas del menú' })
+    await screen.findByRole('heading', { level: 2, name: 'Cómo moverse por el panel' })
     const buscador = screen.getByRole('searchbox', { name: 'Buscar en la documentación' })
 
     fireEvent.change(buscador, { target: { value: 'xyzzy-nada' } })
