@@ -135,6 +135,9 @@ restaurar_estado() {   # $1 = origen (anterior | original)
   systemctl daemon-reload
   reiniciar_orq
   aplicar_panel
+  if python3 -c 'import json,sys; sys.exit(not json.load(open(sys.argv[1])).get("imagenes", {}).get("web"))' "$ETC/imagenes.json"; then
+    ids-orq web aplicar
+  fi
 }
 
 reiniciar_orq() {
@@ -156,6 +159,28 @@ aplicar_panel() {
   done
   docker logs --tail 40 ids-core-panel 2>&1 | sed 's/^/[panel] /' >&2 || true
   fallar "el panel no quedó sano en 120 s (estado: ${estado:-desconocido}); vuelve con --revertir"
+}
+
+podar_web() {
+  local conservar imagen listado
+  conservar=$(python3 - "$ETC/imagenes.json" "$ETC/imagenes.anterior.json" "$GUARDA/anterior/imagenes.json" "$GUARDA/original/imagenes.json" <<'PY'
+import json, os, sys
+for ruta in sys.argv[1:]:
+    if os.path.isfile(ruta):
+        d = json.load(open(ruta, encoding="utf-8"))
+        ref = d.get("imagenes", {}).get("web", "") or d.get("web", "")
+        if ref:
+            print(ref)
+PY
+  ) || fallar "no se pudieron leer las imágenes web guardadas"
+  listado=$(docker image ls ids-maat-web --format '{{.Repository}}:{{.Tag}}') || fallar "no se pudieron listar las imágenes web"
+  while IFS= read -r imagen; do
+    [[ "$imagen" == ids-maat-web:lab-* ]] || continue
+    if ! grep -Fxq -- "$imagen" <<< "$conservar"; then
+      docker image rm "$imagen" || fallar "no se pudo podar $imagen"
+      log "imagen vieja borrada: $imagen"
+    fi
+  done <<< "$listado"
 }
 
 case "${1:-}" in
@@ -198,6 +223,7 @@ exigir_ci "$(git -C "$SRC" rev-parse HEAD)" "$SIN_CI"
 declare -A REFS=()
 IFS=, read -r -a lista <<< "$IMGS"
 [[ ",$IMGS," == *",dns,"* ]] || lista+=(dns)   # la DNS siempre, sin construirla dos veces
+lista+=(web)
 for img in "${lista[@]}"; do
   log "construyendo ids-maat-$img:lab-$SHA"
   VERSION="lab-$SHA" bash "$SRC/images/build.sh" "$img" "lab-$SHA" >/root/ids-maat/lab-build-"$img".log 2>&1 \
@@ -215,15 +241,15 @@ systemctl daemon-reload
 log "host del commit $SHA (fail2ban y journald)"
 instalar_host
 
-python3 - "$ETC/imagenes.json" "$SHA" "${REFS[panel]:-}" "${REFS[vpn]:-}" "${REFS[suricata]:-}" "${REFS[dns]}" \
+python3 - "$ETC/imagenes.json" "$SHA" "${REFS[panel]:-}" "${REFS[vpn]:-}" "${REFS[suricata]:-}" "${REFS[dns]}" "${REFS[web]}" \
     "$(git -C "$SRC" rev-parse HEAD)" <<'PY'
 import json, os, sys
-p, sha, panel, vpn, suri, dns, completo = sys.argv[1:8]
+p, sha, panel, vpn, suri, dns, web, completo = sys.argv[1:9]
 d = json.load(open(p, encoding="utf-8"))
 d["dev"] = True
 d["version"] = "lab-" + sha
 d["commit"] = completo           # el botón «Actualizar» del panel compara desde aquí
-for k, v in (("panel", panel), ("vpn", vpn), ("suricata", suri), ("dns", dns)):
+for k, v in (("panel", panel), ("vpn", vpn), ("suricata", suri), ("dns", dns), ("web", web)):
     if v:
         d["imagenes"][k] = v
 t = p + ".tmp"
@@ -235,5 +261,7 @@ PY
 
 reiniciar_orq
 aplicar_panel
+ids-orq web aplicar
+podar_web
 [ -n "${REFS[vpn]:-}${REFS[suricata]:-}" ] && log "aviso: vpn/suricata nuevos solo se usan al recrear cada punto"
 log "listo: lab-$SHA. Para deshacer: bash $0 --revertir"

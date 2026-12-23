@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        img: [panel, vpn, suricata, dns]
+        img: [panel, vpn, suricata, dns, web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: base fijada y serie de Suricata
@@ -71,7 +71,8 @@ jobs:
       - id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: images/${{ matrix.img }}
+          context: ${{ matrix.img == 'web' && '.' || format('images/{0}', matrix.img) }}
+          file: images/${{ matrix.img }}/Dockerfile
           platforms: linux/amd64
           push: true
           provenance: mode=max
@@ -127,6 +128,7 @@ jobs:
           ref_suricata="ghcr.io/mtandazo35/ids-maat-suricata@$(digest suricata)"
           ref_panel="ghcr.io/mtandazo35/ids-maat-panel@$(digest panel)"
           ref_dns="ghcr.io/mtandazo35/ids-maat-dns@$(digest dns)"
+          ref_web="ghcr.io/mtandazo35/ids-maat-web@$(digest web)"
           # versión exacta de Suricata: solo se conoce dentro de la imagen (la etiqueta lleva la serie)
           docker pull -q "$ref_suricata" >/dev/null
           suricata_version=$(docker run --rm --network none --entrypoint cat "$ref_suricata" \
@@ -134,7 +136,7 @@ jobs:
           tar_nombre="ids-maat-host-$v.tar.gz"
           git archive --format=tar.gz -o "$tar_nombre" HEAD orquestador host install.sh
           python3 .github/scripts/release_json.py --version "$v" --vpn "$ref_vpn" \
-            --suricata "$ref_suricata" --panel "$ref_panel" --dns "$ref_dns" --suricata-version "$suricata_version" \
+            --suricata "$ref_suricata" --panel "$ref_panel" --dns "$ref_dns" --web "$ref_web" --suricata-version "$suricata_version" \
             --tar "$tar_nombre" > release.json
           cat release.json
           "$RUNNER_TEMP/cosign" sign-blob --yes --bundle release.json.bundle release.json
@@ -155,4 +157,4 @@ jobs:
       - name: imágenes descargables sin credenciales
         env:
           ETIQUETA: ${{ github.ref_name }}
-        run: python3 .github/scripts/ghcr_publico.py --estricto "${ETIQUETA#v}" panel vpn suricata dns
+        run: python3 .github/scripts/ghcr_publico.py --estricto "${ETIQUETA#v}" panel vpn suricata dns web

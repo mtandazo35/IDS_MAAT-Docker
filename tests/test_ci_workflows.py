@@ -46,6 +46,14 @@ class ReleaseJson(unittest.TestCase):
     SUR = "ghcr.io/mtandazo35/ids-maat-suricata@sha256:" + "2" * 64
     PANEL = "ghcr.io/mtandazo35/ids-maat-panel@sha256:" + "3" * 64
     DNS = "ghcr.io/mtandazo35/ids-maat-dns@sha256:" + "4" * 64
+    WEB = "ghcr.io/mtandazo35/ids-maat-web@sha256:" + "5" * 64
+
+    def test_web_opcional_y_validada(self):
+        args = ("0.1.0", self.VPN, self.SUR, self.PANEL, self.DNS, self.tar)
+        self.assertNotIn("web", self.mod.construir(*args)["imagenes"])
+        self.assertEqual(self.mod.construir(*args, web=self.WEB)["imagenes"]["web"], self.WEB)
+        with self.assertRaises(ValueError):
+            self.mod.construir(*args, web="web:latest")
 
     def test_formato_del_contrato_con_panel(self):
         d = self.mod.construir("0.1.0", self.VPN, self.SUR, self.PANEL, self.DNS, self.tar)
@@ -279,6 +287,13 @@ class BuildSh(unittest.TestCase):
         self.assertEqual(args[:8], ["build", "--build-arg", base, "--build-arg", "VERSION=dev", "-t",
                                     "ids-maat-dns:ci", "dns"])
 
+    @unittest.skipUnless((REPO / "images" / "web" / "Dockerfile").exists(), "falta images/web/Dockerfile")
+    def test_web_contexto_raiz(self):
+        r = self.correr("web", "ci")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        args = self.reg.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(args[-5:], ["-t", "ids-maat-web:ci", "-f", "web/Dockerfile", ".."])
+
     def test_argumentos_malos(self):
         self.assertEqual(self.correr("otro").returncode, 2)
         self.assertEqual(self.correr("panel;x").returncode, 2)
@@ -327,7 +342,7 @@ class Workflows(unittest.TestCase):
         rel = self.leer("release.yml")
         self.assertRegex(rel, r'tags: \["v\*"\]')
         matriz = re.search(r"(?m)^\s+img: \[([^\]]*)\]$", rel).group(1)
-        self.assertEqual([x.strip() for x in matriz.split(",")], ["panel", "vpn", "suricata", "dns"])
+        self.assertEqual([x.strip() for x in matriz.split(",")], ["panel", "vpn", "suricata", "dns", "web"])
         # no repite el CI: exige que ci.yml esté en verde para el commit etiquetado
         self.assertNotIn("uses: ./.github/workflows/ci.yml", rel)
         self.assertIn("actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&status=success", rel)
@@ -360,9 +375,9 @@ class Workflows(unittest.TestCase):
         for img in matriz:
             self.assertIn('ref_%s="ghcr.io/mtandazo35/ids-maat-%s@$(digest %s)"' % (img, img, img), rel)
             self.assertIn('--%s "$ref_%s"' % (img, img), rel)
-            if img == "dns":
-                self.assertIn('if "dns" in d["imagenes"]:', inst)
-                self.assertIn('ids-maat-dns@sha256:', inst)
+            if img in ("dns", "web"):
+                self.assertIn('if "%s" in d["imagenes"]:' % img, inst)
+                self.assertIn('ids-maat-%s@sha256:' % img, inst)
             else:
                 self.assertIn('"%s"' % img, exigidas)
             self.assertIn(img, re.search(r"^  ([a-z|]+)\) ;;$", build, re.M).group(1).split("|"))
