@@ -26,6 +26,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 import time
 
@@ -67,7 +68,7 @@ def dominio_valido(d):
 
 
 def _vacio():
-    return {"activo": False, "token_hash": "", "token_cifrado": "", "dominios": {}}
+    return {"activo": False, "dns_propio": False, "token_hash": "", "token_cifrado": "", "dominios": {}}
 
 
 def cargar():
@@ -81,6 +82,7 @@ def cargar():
         return _vacio()
     base = _vacio()
     base["activo"] = st.get("activo") is True
+    base["dns_propio"] = st.get("dns_propio") is True
     for k in ("token_hash", "token_cifrado"):
         if isinstance(st.get(k), str):
             base[k] = st[k]
@@ -156,6 +158,48 @@ def poner_activo(valor):
 
 def activo():
     return cargar()["activo"]
+
+
+def propio_activo():
+    return cargar()["dns_propio"]
+
+
+def poner_propio(valor):
+    with _lock:
+        st = cargar()
+        st["dns_propio"] = bool(valor)
+        guardar(st)
+
+
+def zona_texto(ahora):
+    dominios = cargar()["dominios"]
+    aprobados = sorted({d.lower().rstrip(".") for d, v in dominios.items()
+                        if v.get("estado") == "aprobado" and dominio_valido(d)})
+    return ("$ORIGIN rpz-ids.local.\n$TTL 60\n"
+            "@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n"
+            "@ NS localhost.\n" % int(ahora)
+            + "".join(d + " CNAME .\n" for d in aprobados))
+
+
+def escribir_zona(ruta=None):
+    ruta = ruta or os.environ.get("IDS_DNS_ZONA", "/srv/ids/dns/ids.zone")
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix=".ids-zone-", dir=os.path.dirname(os.path.abspath(ruta)))
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(zona_texto(time.time()))
+            f.flush()
+            os.fchmod(f.fileno(), 0o644)
+            os.fsync(f.fileno())
+        os.replace(tmp, ruta)
+        return True
+    except OSError:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        return False
 
 
 # --- candidatos -------------------------------------------------------------------------------

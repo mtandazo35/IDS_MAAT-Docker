@@ -11148,8 +11148,11 @@ def _vuelta_refrescador(estado):
             # el IDS alimenta tu DNS: con los dominios-malos.json recien generados, propone los nuevos
             # (solo si esta encendido en Ajustes; las exclusiones ya las aplico el generador)
             try:
-                if dns_ids.activo():
-                    dns_ids.actualizar(pids)
+                if dns_ids.activo() or dns_ids.propio_activo():
+                    _antes = dns_ids.publicada()
+                    _despues = dns_ids.actualizar(pids)
+                    if dns_ids.propio_activo() and _antes != dns_ids.publicada(_despues):
+                        _dns_ids_recargar()
             except Exception as _e:
                 sys.stderr.write("dns_ids: %s\n" % _e)
             # «Todos mis puntos» de cada usuario limitado (bloque C): un grupo por conjunto de puntos
@@ -13308,6 +13311,16 @@ def aviso_modal(msg, tipo="ok"):
 
 DNS_IDS_FILAS = 200   # filas por tabla en Ajustes (la lista publicada puede llegar a dns_ids.TOPE_PUBLICADOS)
 
+def _dns_ids_recargar():
+    if not dns_ids.escribir_zona():
+        bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona", quien="panel")
+        return False
+    r = puntos_web.cliente().pedir("dns.recargar", {})
+    if not r.get("ok") or (r.get("datos") or {}).get("ok") is False:
+        bitacora("DNS-IDS-FALLO", "No se pudo recargar la zona: " + str(r.get("mensaje") or r.get("codigo") or "error"), quien="panel")
+        return False
+    return True
+
 def _card_dns_ids():
     """Ajustes -> «Dominios para tu DNS» (el IDS alimenta tu DNS, fase 1). Decisiones del user
     (2026-12-22): CON REVISION (solo se publica lo que se aprueba aqui) y SOLO POR FIRMA de Suricata.
@@ -13371,6 +13384,29 @@ def _card_dns_ids():
     linea = ("ids|<span class=dnsidsorg>https://&lt;panel&gt;</span>" + DNS_IDS_RUTA
              + "?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain")
     n_pub, n_pro, n_rec = len(grupos["aprobado"]), len(grupos["propuesto"]), len(grupos["rechazado"])
+    propio = st.get("dns_propio", False)
+    accion = "Apagar" if propio else "Encender"
+    filas_dns = ""
+    for punto in nodos.puntos():
+        sensor = punto.get("sensor") or ""
+        if puntos_web.es_directo(punto) or not sensor:
+            continue
+        filas_dns += ("<tr><td>%s</td><td><code>%s</code></td><td><code>"
+                      "/ip dns set servers=%s,&lt;DNS secundario&gt; allow-remote-requests=yes"
+                      "</code></td></tr>" % (esc(punto.get("nombre", punto["pid"])), esc(sensor), esc(sensor)))
+    tabla_dns = ("<div style='overflow-x:auto'><table class=feedt><thead><tr><th>Punto</th><th>DNS</th>"
+                 "<th>Comando MikroTik</th></tr></thead><tbody>%s</tbody></table></div>" % filas_dns
+                 if filas_dns else "<p class=hint>No hay puntos de túnel con dirección disponible.</p>")
+    bloque_propio = (
+        "<h3>DNS del IDS</h3><p>Estado solicitado: <b>%s</b>.</p>"
+        "<p>El MikroTik de cada punto usa como DNS la IP del IDS dentro del túnel. "
+        "Configura siempre un DNS secundario de respaldo. Solo se bloquean los dominios aprobados aquí; "
+        "los puntos directos no disponen de este DNS.</p>"
+        "<form method=post action='/dns-ids/propio' onsubmit=\"return ask(this,'DNS del IDS',"
+        "'Se cambiará el DNS del IDS para los puntos de túnel.','%s')\">"
+        "<input type=hidden name=activo value='%s'><button class='%s' type=submit>%s</button></form>%s"
+        % ("encendido" if propio else "apagado", accion, "0" if propio else "1",
+           "cancelbtn" if propio else "primary", accion, tabla_dns))
     return (
         "<section class=card><h2>Dominios para tu DNS</h2>"
         "<p class=sub2>El IDS ve qué dominios <b>sospechosos</b> (malware, C2, botnet, phishing, DGA...) consultan tus abonados "
@@ -13383,7 +13419,7 @@ def _card_dns_ids():
         f"<div style='display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0 12px'>"
         f"<span>Estado: {estado}</span>{interruptor}"
         f"<span class=hint>{n_pub} publicados &middot; {n_pro} propuestos &middot; {n_rec} rechazados</span></div>"
-        + bloque_tok +
+        + bloque_propio + bloque_tok +
         "<div class=field><label>Línea para el <code>sources.conf</code> del Unbound</label>"
         f"<pre class=mono style='white-space:pre-wrap;word-break:break-all;margin:4px 0;padding:8px;"
         f"background:#f4f3f0;border-radius:8px;font-size:12px'>{linea}</pre>"
@@ -15317,6 +15353,11 @@ contar la alerta para todos; esto solo quita la víctima falsa. Si a ese mismo D
 puerto, eso <b>sí</b> es un ataque y sigue saliendo como tal.</p>
 
 <h2>El IDS alimenta tu DNS</h2>
+<p>El <b>DNS del IDS</b> es un resolutor opcional para cada punto con túnel, apagado de serie. Enciéndelo
+en <b>Ajustes &rarr; Dominios para tu DNS &rarr; DNS del IDS</b>. Configura en cada MikroTik la dirección
+del sensor indicada en la tabla y <b>siempre un DNS secundario de respaldo</b>, usando el comando mostrado.
+Solo bloquea los dominios aprobados aquí; los cambios se recargan al instante. Los puntos directos no
+disponen de este DNS.</p>
 <p>El IDS ve qué dominios de <b>malware, C2, botnet o phishing</b> consultan tus abonados. En
 <b>Ajustes &rarr; Dominios para tu DNS</b> (apagado de serie; permiso «Dominios para tu DNS») el panel
 los <b>propone</b> y tú decides: solo lo que <b>apruebas</b> sale en la lista que baja el Unbound de la
@@ -22858,10 +22899,27 @@ class H(BaseHTTPRequestHandler):
                 return self._html(perfil_page("Clave de AbuseIPDB VÁLIDA y guardada (solo en este servidor).", ok=True))
             bitacora("CONFIG-ABUSEIPDB", f"guardada sin validar ({det})")
             return self._html(perfil_page(f"Clave guardada, pero {det}.", ok=True))
-        if ruta in ("/dns-ids/activar", "/dns-ids/token", "/dns-ids/decidir"):
+        if ruta in ("/dns-ids/activar", "/dns-ids/token", "/dns-ids/decidir", "/dns-ids/propio"):
             if not self._puede("ajustes.dnsids"):
                 return self._prohibido()
             try:
+                if ruta == "/dns-ids/propio":
+                    valor = q.get("activo", [""])[0]
+                    if valor not in ("0", "1"):
+                        return self._redirect(ajustes_aviso_url("Estado del DNS del IDS no válido.", False, "dnsids"))
+                    on = valor == "1"
+                    if on and not dns_ids.escribir_zona():
+                        bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona")
+                        return self._redirect(ajustes_aviso_url("No se pudo escribir la zona del DNS del IDS.", False, "dnsids"))
+                    r = puntos_web.cliente().pedir("sistema.dns", {"activo": on},
+                                                   quien="panel:%s" % (getattr(CTX, "user", "?") or "?"),
+                                                   ip=getattr(CTX, "ip", "") or "")
+                    if not r.get("ok"):
+                        bitacora("DNS-IDS-FALLO", "No se pudo cambiar el DNS: " + str(r.get("codigo") or "error"))
+                        return self._redirect(ajustes_aviso_url("No se pudo pedir el cambio del DNS del IDS.", False, "dnsids"))
+                    dns_ids.poner_propio(on)
+                    bitacora("CONFIG-DNS-IDS", "DNS del IDS " + ("encendido" if on else "apagado"))
+                    return self._redirect(ajustes_aviso_url("Cambio del DNS del IDS solicitado.", True, "dnsids"))
                 if ruta == "/dns-ids/activar":
                     on = q.get("activo", [""])[0] == "1"
                     if on and not dns_ids.cargar().get("token_hash"):
@@ -22886,6 +22944,8 @@ class H(BaseHTTPRequestHandler):
                 if motivo:
                     return self._html(perfil_page("No se pudo: " + motivo + ".", ok=False))
                 bitacora("DNS-IDS-" + acc.upper(), dom)
+                if dns_ids.propio_activo():
+                    _dns_ids_recargar()
                 return self._html(perfil_page(
                     ("Aprobado: %s sale en la lista del DNS en su próxima descarga." if acc == "aprobar" else
                      "Rechazado: %s no se publica ni vuelve a proponerse.") % dom, ok=True))
