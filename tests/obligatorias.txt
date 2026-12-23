@@ -66,3 +66,4 @@ test_panel_directo_huella.*             todas   # escaneo F1: punto directo sin 
 test_panel_terminologia.*               todas   # QA U-11: «IDS MAAT» y permisos con el nombre de su pestaña
 test_dns_ids.*                          linux   # DNS desde el IDS: solo firma, evidencia, revisión, caducidad y token
 test_panel_dns_ids.*                    linux   # DNS desde el IDS: ruta con token sin IPs de confianza, bloqueo y Ajustes
+test_orq_dns.*                          linux   # DNS por punto y órdenes del orquestador

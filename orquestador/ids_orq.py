@@ -46,7 +46,7 @@ GID_PANEL = 10500
 REGISTRO = "ghcr.io/mtandazo35"
 # `\Z` y `[0-9]`, no `$` ni `\d` (auditoría A-23): `$` deja pasar un «\n» final (un nombre con
 # salto de línea rompía el bloque RouterOS) y `\d` acepta dígitos Unicode.
-RE_IMAGEN_PROD = re.compile(r"^ghcr\.io/mtandazo35/ids-maat-(vpn|suricata|panel)@sha256:[0-9a-f]{64}\Z")
+RE_IMAGEN_PROD = re.compile(r"^ghcr\.io/mtandazo35/ids-maat-(vpn|suricata|panel|dns)@sha256:[0-9a-f]{64}\Z")
 RE_IMAGEN_DEV = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:@-]{0,254}\Z")
 RE_PID = re.compile(r"^p[0-9]{3}\Z")
 RE_NOMBRE = re.compile(r"^[a-z0-9][a-z0-9-]{1,30}\Z")
@@ -139,13 +139,13 @@ PASOS_CREAR = ["validar", "asignar", "admisión de RAM", "directorios", "certifi
 ORDENES_COLA = {"punto.crear", "punto.borrar", "punto.arrancar", "punto.parar",
                 "punto.reiniciar", "punto.ajustar", "punto.vpn.regenerar", "punto.threshold",
                 "punto.reconfigurar", "reglas.actualizar", "sistema.reconciliar",
-                "sistema.actualizar"}
+                "sistema.actualizar", "sistema.dns"}
 ORDENES_LECTURA = {"punto.estado", "punto.logs", "punto.comandos", "punto.api.huella",
                    "punto.medir", "logs.reabrir", "sistema.estado", "sistema.capacidad",
                    "op.estado"}
 # Cambian algo pero no esperan a la cola (un alta de minutos no debe retrasar un desbaneo): se
 # ejecutan al recibirlas y quedan en orq.jsonl con quién las pidió. En el panel, solo para admin.
-ORDENES_INMEDIATAS = {"vpn.desbanear"}
+ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar"}
 JAULA_VPN = "ids-vpn"
 ORDENES_RESERVADAS = {"acceso.aplicar", "acceso.confirmar",
                       "sistema.buscar_actualizacion", "sistema.revertir",
@@ -454,7 +454,7 @@ def imagenes():
     dev = bool(d.get("dev", False))
     imgs = d.get("imagenes") or {}
     # el panel es opcional aquí (un imagenes.json de F1a no lo trae); `panel aplicar` lo exige
-    for parte in ("vpn", "suricata") + (("panel",) if "panel" in imgs else ()):
+    for parte in ("vpn", "suricata") + tuple(x for x in ("panel", "dns") if x in imgs):
         ref = imgs.get(parte, "")
         if dev:
             if not RE_IMAGEN_DEV.match(ref or ""):
@@ -467,7 +467,7 @@ def imagenes():
     # commit: el de main que puso ids-actualizar (o lab-actualizar); una release no lo trae
     commit = d.get("commit") if isinstance(d.get("commit"), str) and RE_COMMIT.match(d["commit"]) else ""
     return {"dev": dev, "version": d.get("version", ""), "vpn": imgs["vpn"],
-            "suricata": imgs["suricata"], "panel": imgs.get("panel"), "commit": commit}
+            "suricata": imgs["suricata"], "panel": imgs.get("panel"), "dns": imgs.get("dns"), "commit": commit}
 
 
 def leer_token():
@@ -563,28 +563,28 @@ def coste_punto(perfil, hilos):
 
 def memoria_comprometida(puntos):
     """puntos: lista de (perfil, hilos). Fórmula de INSTANCIA §10.3."""
-    total = sum(coste_punto(pf, h) for pf, h in puntos)
-    reserva_t = max([PERFILES[pf]["reserva_mb"] for pf, _ in puntos] or [0])
+    total = sum(coste_punto(p[0], p[1]) + (48 if len(p) > 2 and p[2] else 0) for p in puntos)
+    reserva_t = max([PERFILES[p[0]]["reserva_mb"] for p in puntos] or [0])
     return total + reserva_t + RESERVA_HOST_MB + RESERVA_PANEL_MB
 
 
 def cabe(puntos, nuevo, mem):
-    pf, h = nuevo
+    pf = nuevo[0]
     if memoria_comprometida(puntos + [nuevo]) > mem["total"]:
         return False
-    return mem["disponible"] >= PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB
+    return mem["disponible"] >= PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + (48 if len(nuevo) > 2 and nuevo[2] else 0)
 
 
-def caben(puntos, mem):
+def caben(puntos, mem, dns_activo=False):
     out = {}
     for pf in PERFILES:
         k = 0
         lista = list(puntos)
         while k < N_MAX:
-            nuevo = (pf, 1)
+            nuevo = (pf, 1, dns_activo)
             if memoria_comprometida(lista + [nuevo]) > mem["total"]:
                 break
-            if mem["disponible"] - k * coste_punto(pf, 1) < PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB:
+            if mem["disponible"] - k * (coste_punto(pf, 1) + 48 * dns_activo) < PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + 48 * dns_activo:
                 break
             lista.append(nuevo)
             k += 1
@@ -724,13 +724,48 @@ def leer_plantilla(nombre):
     return (dir_plantillas() / nombre).read_text(encoding="utf-8")
 
 
-def render_compose(p, imgs, version, nc, raiz_host="/"):
+def estado_dns():
+    path = ruta("/srv/ids/estado/dns.json")
+    if not path.exists():
+        return False
+    datos = json.loads(path.read_text(encoding="utf-8"))
+    if datos.get("v") != 1 or not isinstance(datos.get("activo"), bool):
+        raise ErrorOrden("FALLO", "estado DNS inválido")
+    return datos["activo"]
+
+
+def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     """p: dict del punto (pid, n, puerto, tun_net, sensor, mk, api_puerto, perfil, hilos,
     cpuset_suricata, subred)."""
     prefijo = "" if raiz_host in ("/", "") else raiz_host.replace("\\", "/").rstrip("/")
     vpn_cpu = cpuset_vpn(nc)
     sur_cpu = p.get("cpuset_suricata")
     directo = es_directo(p)
+    dns_activo = estado_dns() if dns_activo is None else dns_activo
+    bloque_dns = None
+    if dns_activo and not directo:
+        if not imgs.get("dns"):
+            raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
+        bloque_dns = '''  dns:
+    image: @@IMAGEN_DNS@@
+    container_name: ids-@@PID@@-dns
+    network_mode: "service:vpn"
+    depends_on: { vpn: { condition: service_healthy, restart: true } }
+    restart: unless-stopped
+    labels: { ids-maat.punto: "@@PID@@", ids-maat.parte: "dns", ids-maat.version: "@@VERSION@@" }
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs: ["/run:size=8m", "/tmp:size=4m"]
+    environment: { PUNTO: "@@PID@@", TUN_SENSOR: "@@TUN_SENSOR@@", TUN_MK: "@@TUN_MK@@", TZ: "UTC" }
+    volumes:
+      - @@RAIZ@@/srv/ids/dns:/dns:ro
+    logging: { driver: journald, options: { tag: ids-dns } }
+    mem_limit: 128m
+    mem_reservation: 48m
+    pids_limit: 32
+    healthcheck: { test: ["CMD", "/usr/local/bin/salud-dns"], interval: 30s, timeout: 10s, retries: 3, start_period: 30s, start_interval: 5s }'''
     valores = {
         "PID": p["pid"], "N": p["n"], "PUERTO": p["puerto"], "TUN_NET": p["tun_net"],
         "TUN_SENSOR": p["sensor"], "TUN_MK": p["mk"], "API_PUERTO": p["api_puerto"],
@@ -739,10 +774,12 @@ def render_compose(p, imgs, version, nc, raiz_host="/"):
         "RAIZ": prefijo, "HILOS": p["hilos"],
         "MEM_SURICATA": "%dm" % PERFILES[p["perfil"]]["reserva_mb"], "MEM_VPN": "%dm" % MEM_VPN_MB,
         "SUBRED": p["subred"],
+        "IMAGEN_DNS": imgs.get("dns") or "",
     }
     # un punto directo no lleva túnel: publica su puerto UDP del espejo en vez del de OpenVPN, no
     # necesita /dev/net/tun y le dice al contenedor el modo y la IP del MikroTik en la LAN
     lineas = {
+        "BLOQUE_DNS": bloque_dns,
         "LINEA_CPUSET_VPN": '    cpuset: "%s"' % vpn_cpu if vpn_cpu else None,
         "LINEA_CPUSET_SURICATA": '    cpuset: "%s"' % sur_cpu if sur_cpu else None,
         "LINEA_DEVICES": None if directo else '    devices: ["/dev/net/tun:/dev/net/tun"]',
@@ -2453,7 +2490,12 @@ def validar_params(orden, params, cfg_fn):
     if orden == "vpn.desbanear":
         _solo(params, {"ip"}, ("ip",))
         return {"ip": _ip_desbanear(params["ip"])}
-    if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad"):
+    if orden == "sistema.dns":
+        _solo(params, {"activo"}, ("activo",))
+        if not isinstance(params["activo"], bool):
+            raise _inv("activo debe ser booleano")
+        return {"activo": params["activo"]}
+    if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad", "dns.recargar"):
         _solo(params, set())
         return {}
     if orden == "sistema.actualizar":
@@ -2708,6 +2750,8 @@ class Orquestador:
             if orden == "vpn.desbanear":
                 hecho, mensaje = desbanear_vpn(params["ip"])
                 datos = {"ip": params["ip"], "desbaneada": hecho, "jaula": JAULA_VPN}
+            elif orden == "dns.recargar":
+                datos = self.recargar_dns()
             else:
                 raise ErrorOrden("INVALIDO", "orden desconocida")
         except ErrorOrden as e:
@@ -2879,11 +2923,53 @@ class Orquestador:
             "reglas.actualizar": self.o_reglas,
             "sistema.reconciliar": self.o_reconciliar,
             "sistema.actualizar": self.o_actualizar,
+            "sistema.dns": self.o_dns,
         }
         r = manejadores[orden](ctx, params)
         if isinstance(r, tuple):
             return r
         return r, None
+
+    def o_dns(self, ctx, params):
+        activo = params["activo"]
+        imgs = imagenes()
+        if activo and not imgs.get("dns"):
+            raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
+        puntos = [p for p in self.puntos() if not es_directo(p)]
+        cfg = config()
+        textos = []
+        for p in puntos:
+            path = ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
+            actual = path.read_text(encoding="utf-8")
+            actual = re.sub(r"(?ms)^  dns:\n.*?(?=^  [a-zA-Z0-9_-]+:|^networks:)", "", actual)
+            if activo:
+                generado = render_compose(p, imgs, cfg.version, ncpu(), raiz_host=raiz(), dns_activo=True)
+                bloque = generado[generado.index("  dns:\n"):generado.index("\nnetworks:") + 1]
+                actual = actual.replace("\nnetworks:\n", "\n" + bloque + "networks:\n", 1)
+            textos.append((p, path, actual))
+        directorio = asegurar_dir(ruta("/srv/ids/dns"), 0o755, 10500, 10500)
+        zona = directorio / "ids.zone"
+        if not zona.exists():
+            escribir_atomico(zona, "$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( 1 3600 1200 604800 60 )\n@ NS localhost.\n", modo=0o644, uid=10500, gid=10500)
+        asegurar_dir(ruta("/srv/ids/estado"), 0o700)
+        escribir_atomico(ruta("/srv/ids/estado/dns.json"), canon({"v": 1, "activo": activo}) + "\n", modo=0o600)
+        for p, path, texto in textos:
+            escribir_atomico(path, texto, modo=0o600)
+            if p["deseado"] == "activo":
+                ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--remove-orphans"), timeout=600)
+        return {"activo": activo}
+
+    def recargar_dns(self):
+        puntos = [p for p in self.puntos() if not es_directo(p)]
+        nombres = ["ids-%s-dns" % p["pid"] for p in puntos]
+        info = docker_inspect(nombres)
+        resultados = {}
+        for p, nombre in zip(puntos, nombres):
+            if (info.get(nombre) or {}).get("estado") != "running":
+                continue
+            r = ejecutar(["docker", "exec", nombre, "unbound-control", "auth_zone_reload", "rpz-ids.local"], timeout=5)
+            resultados[p["pid"]] = "ok" if r.rc == 0 else (r.err.strip() or r.out.strip() or "falló la recarga")[:200]
+        return {"ok": all(x == "ok" for x in resultados.values()), "puntos": resultados}
 
     # ---- lecturas -----------------------------------------------------------------------------
     def leer(self, orden, params):
@@ -2899,6 +2985,7 @@ class Orquestador:
         if orden == "sistema.estado":
             est = self.construir_estado(con_puntos=False)
             est.pop("puntos", None)
+            est["dns"] = {"activo": estado_dns()}
             return est
         if orden == "sistema.capacidad":
             return self.capacidad()
@@ -2986,9 +3073,10 @@ class Orquestador:
 
     def capacidad(self):
         mem = meminfo()
-        vivos = [(p["perfil"], p["hilos"]) for p in self.puntos()]
+        dns = estado_dns()
+        vivos = [(p["perfil"], p["hilos"], dns and not es_directo(p)) for p in self.puntos()]
         return {"mem_total_mb": mem["total"], "mem_comprometida_mb": memoria_comprometida(vivos),
-                "mem_disponible_mb": mem["disponible"], "caben": caben(vivos, mem)}
+                "mem_disponible_mb": mem["disponible"], "caben": caben(vivos, mem, dns)}
 
     # ---- estado.json --------------------------------------------------------------------------
     def _redes_espejo(self, p):
@@ -3910,6 +3998,8 @@ class Orquestador:
             # clave ya generada y perdida. Si aún no existe la crea el paso «certificado». Un punto
             # directo no lleva VPN ni CA.
             directo = prm["modo"] == "directo"
+            if estado_dns() and not directo and not imgs.get("dns"):
+                raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
             if not directo:
                 self._validar_ca(si_existe=True)
             elif not imagen_admite_directo(imgs["vpn"]):
@@ -3922,10 +4012,11 @@ class Orquestador:
             # D11: la admisión de RAM también ANTES de reservar el pid (los pid no se reutilizan:
             # un alta que no cabe no debe gastar uno). Se repite tras asignar, como siempre.
             mem = meminfo()
-            vivos = [(x["perfil"], x["hilos"]) for x in self.puntos()]
-            if not cabe(vivos, (prm["perfil"], prm["hilos"]), mem):
+            dns = estado_dns()
+            vivos = [(x["perfil"], x["hilos"], dns and not es_directo(x)) for x in self.puntos()]
+            if not cabe(vivos, (prm["perfil"], prm["hilos"], dns and not directo), mem):
                 raise ErrorOrden("CONFLICTO", "no cabe un punto %s con %d hilo(s)" % (prm["perfil"], prm["hilos"]),
-                                 {"caben": caben(vivos, mem)})
+                                 {"caben": caben(vivos, mem, dns)})
         with ctx.paso("asignar"):
             n = self.asignar_n(prm["n"])
             der = derivar(n, cfg.tun_base, cfg.pool)
@@ -3957,10 +4048,11 @@ class Orquestador:
                                                                " (directo, MikroTik %s)" % prm["mk_ip"] if directo else ""))
         with ctx.paso("admisión de RAM"):
             mem = meminfo()
-            otros = [(x["perfil"], x["hilos"]) for x in self.puntos() if x["pid"] != pid]
-            if not cabe(otros, (prm["perfil"], prm["hilos"]), mem):
+            dns = estado_dns()
+            otros = [(x["perfil"], x["hilos"], dns and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
+            if not cabe(otros, (prm["perfil"], prm["hilos"], dns and not directo), mem):
                 raise ErrorOrden("CONFLICTO", "no cabe un punto %s con %d hilo(s)" % (prm["perfil"], prm["hilos"]),
-                                 {"caben": caben(otros, mem)})
+                                 {"caben": caben(otros, mem, dns)})
         with ctx.paso("directorios"):
             self.crear_dirs(pid)
         # los tres pasos de la VPN no hacen nada en un punto directo (se quedan en la lista para
@@ -4208,10 +4300,11 @@ class Orquestador:
         if sube:
             with ctx.paso("admisión de RAM"):
                 mem = meminfo()
-                otros = [(x["perfil"], x["hilos"]) for x in self.puntos() if x["pid"] != pid]
-                if not cabe(otros, (nuevo["perfil"], nuevo["hilos"]), mem):
+                dns = estado_dns()
+                otros = [(x["perfil"], x["hilos"], dns and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
+                if not cabe(otros, (nuevo["perfil"], nuevo["hilos"], dns and not es_directo(nuevo)), mem):
                     raise ErrorOrden("CONFLICTO", "no cabe el perfil %s" % nuevo["perfil"],
-                                     {"caben": caben(otros, mem)})
+                                     {"caben": caben(otros, mem, dns)})
         if nuevo["hilos"] != p["hilos"]:
             nuevo["cpuset_suricata"] = cpuset_suricata(ncpu(), nuevo["hilos"], self._ocupadas(excluir=pid))
         imagen = p.get("imagen_suricata") or imgs["suricata"]
@@ -4274,7 +4367,7 @@ class Orquestador:
                 hecho.add("ficheros")
                 self.escribir_yaml(nuevo, imagen, info_tmpl)
             with ctx.paso("compose.yml"):
-                self.escribir_compose(nuevo, {"vpn": p.get("imagen_vpn") or imgs["vpn"], "suricata": imagen},
+                self.escribir_compose(nuevo, {"vpn": p.get("imagen_vpn") or imgs["vpn"], "suricata": imagen, "dns": imgs.get("dns")},
                                       cfg.version)
         elif cambia_home:
             # sin -T: valida con un HOME_NET fijo (validar_T) y no probaría las redes nuevas
@@ -4712,8 +4805,11 @@ class Orquestador:
         for p in self.puntos():
             if p["deseado"] != "activo" or p["estado"] in ("error", "creando", "borrando"):
                 continue
-            info = docker_inspect(list(nombres_contenedores(p["pid"]).values()))
-            if all((info.get(n) or {}).get("estado") == "running" for n in nombres_contenedores(p["pid"]).values()):
+            nombres = list(nombres_contenedores(p["pid"]).values())
+            if estado_dns() and not es_directo(p):
+                nombres.append("ids-%s-dns" % p["pid"])
+            info = docker_inspect(nombres)
+            if all((info.get(n) or {}).get("estado") == "running" for n in nombres):
                 self.comprobar_netns(p["pid"])
                 continue
             try:
@@ -5068,6 +5164,10 @@ def construir_parser():
     vd = vps.add_parser("desbanear", parents=[comun],
                         help="quita el ban de la jaula ids-vpn a una IP (p. ej. el MikroTik tras regenerar)")
     vd.add_argument("ip")
+    dns = sub.add_parser("dns", help="DNS de los puntos")
+    dns_sub = dns.add_subparsers(dest="sub", required=True)
+    for nombre in ("activar", "desactivar", "recargar", "estado"):
+        dns_sub.add_parser(nombre, parents=[comun])
     sub.add_parser("reconciliar", parents=[comun])
     ac = sub.add_parser("actualizar", parents=[comun],
                         help="lleva el panel y el orquestador a un commit de main (botón Actualizar)")
@@ -5143,6 +5243,10 @@ def orden_desde_args(a):
         return "logs.reabrir", ({"pid": a.pid} if a.pid else {})
     if a.cmd == "vpn" and a.sub == "desbanear":
         return "vpn.desbanear", {"ip": a.ip}
+    if a.cmd == "dns":
+        if a.sub in ("activar", "desactivar"):
+            return "sistema.dns", {"activo": a.sub == "activar"}
+        return ("dns.recargar" if a.sub == "recargar" else "sistema.estado"), {}
     if a.cmd == "reconciliar":
         return "sistema.reconciliar", {}
     if a.cmd == "actualizar":
@@ -5330,6 +5434,7 @@ def panel_aplicar(esperar=True):
     cfg = config()
     imgs = imagenes_con_panel()
     dirs_panel()
+    asegurar_dir(ruta("/srv/ids/dns"), 0o755, 10500, 10500)
     for d in ("/srv/ids/datos", "/srv/ids/run", "/run/ids-orq"):
         asegurar_dir(ruta(d), 0o750, 0, GID_PANEL)
     asegurar_master_key()

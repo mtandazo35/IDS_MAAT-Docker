@@ -84,7 +84,7 @@ class ComposeCore(Base):
 
     def test_montajes_del_contrato(self):
         vols = re.findall(r"(?m)^      - (\S+)$", self.render())
-        self.assertEqual(vols, ["/srv/ids/panel:/srv/ids/panel", "/srv/ids/datos:/srv/ids/datos:ro",
+        self.assertEqual(vols, ["/srv/ids/panel:/srv/ids/panel", "/srv/ids/dns:/srv/ids/dns", "/srv/ids/datos:/srv/ids/datos:ro",
                                 "/srv/ids/run:/srv/ids/run:ro", "/run/ids-orq:/run/ids-orq:ro",
                                 "/etc/ids-maat/orq_token:/run/secrets/orq_token:ro",
                                 "/etc/ids-maat/master.key:/run/secrets/master_key:ro"])
