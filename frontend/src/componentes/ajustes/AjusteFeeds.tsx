@@ -129,6 +129,8 @@ interface PropsGestionClave {
   etiqueta: string
   /** «Auth-Key» o «clave»: va en los botones y en los títulos */
   nombre: string
+  /** «abuse.ch», «AbuseIPDB», «Groq»: para los títulos de las ventanas */
+  servicio: string
   marcador: string
   info?: EstadoClaveFeed
   guardando: boolean
@@ -160,7 +162,7 @@ function GestionClave(p: PropsGestionClave) {
     const v = clave.trim()
     if (v) p.onGuardar(v, cerrar)
   }
-  const titulo = tiene ? `Cambiar ${p.nombre}` : `Agregar ${p.nombre}`
+  const titulo = `${tiene ? 'Cambiar' : 'Agregar'} la ${p.nombre} de ${p.servicio}`
   return (
     <div className="space-y-2.5 border-t border-line-2 pt-3">
       <div>
@@ -253,7 +255,7 @@ function GestionClave(p: PropsGestionClave) {
         abierto={ventana === 'eliminar'}
         onCerrar={cerrar}
         onConfirmar={() => p.onEliminar(cerrar)}
-        titulo={`Eliminar ${p.etiqueta}`}
+        titulo={`Eliminar la ${p.nombre} de ${p.servicio}`}
         mensaje={`Se borra la ${p.nombre} guardada. ${p.aviso}`}
         textoConfirmar="Eliminar"
         peligro
@@ -578,6 +580,7 @@ export function AjusteFeeds() {
                   id="clave-abusech"
                   etiqueta="Auth-Key de abuse.ch"
                   nombre="Auth-Key"
+                  servicio="abuse.ch"
                   marcador="pega tu Auth-Key"
                   info={datos?.abusech}
                   guardando={mutAbuseCh.isPending}
@@ -621,6 +624,7 @@ export function AjusteFeeds() {
                     id="clave-aidb"
                     etiqueta="Clave de AbuseIPDB"
                     nombre="clave"
+                    servicio="AbuseIPDB"
                     marcador="pega tu clave de AbuseIPDB"
                     info={datos?.aidb}
                     guardando={mutAidb.isPending}
@@ -689,6 +693,7 @@ export function AjusteFeeds() {
                   id="clave-groq"
                   etiqueta="Clave de Groq"
                   nombre="clave"
+                  servicio="Groq"
                   marcador="pega tu clave de Groq (gsk_…)"
                   info={datos?.groq}
                   guardando={mutGroq.isPending}
