@@ -100,7 +100,10 @@ describe('Conducta', () => {
     expect(screen.getByText('Descargar CSV')).toBeInTheDocument()
     expect(screen.getByText('Generar informe PDF')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: /Ver detalle/i }))
+    // «Ver detalle» sale en la tabla de actividad (arriba, alineada con las de categoría) y en la de su categoría
+    const detalles = screen.getAllByRole('button', { name: /Ver detalle/i })
+    expect(detalles).toHaveLength(2)
+    fireEvent.click(detalles[0])
     await waitFor(() => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(screen.getByText('Conducta de 192.0.2.40')).toBeInTheDocument()
