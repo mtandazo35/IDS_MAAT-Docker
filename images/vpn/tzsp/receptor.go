@@ -181,7 +181,7 @@ type Receptor struct {
 	rxBytes, txBytes                uint64
 	rechazados, recortados          uint64
 
-	flujos        map[claveFlujo]*flujo
+	flujos        map[claveFlujo]flujo
 	ultimaLimpia  float64
 	ventanaAcept  map[uint32]uint64
 	ventanaRechaz map[uint32]uint64
@@ -199,7 +199,7 @@ func nuevoReceptor(allow []red, recorte int, estadoJSON, punto string, ahora flo
 	return &Receptor{
 		allow: allow, recorte: recorte, estadoJSON: estadoJSON, punto: punto,
 		inicio:        int64(ahora),
-		flujos:        map[claveFlujo]*flujo{},
+		flujos:        map[claveFlujo]flujo{},
 		ultimaLimpia:  ahora,
 		ventanaAcept:  map[uint32]uint64{},
 		ventanaRechaz: map[uint32]uint64{},
@@ -253,16 +253,18 @@ func (r *Receptor) recortar(f []byte, ahora float64) bool {
 	if ahora-r.ultimaLimpia > 30 {
 		r.limpiarFlujos(ahora)
 	}
-	v := r.flujos[k]
-	if v == nil {
-		r.flujos[k] = &flujo{bytes: len(f), visto: ahora}
+	v, ya := r.flujos[k] // por valor: un flujo nuevo no reserva memoria aparte
+	if !ya {
+		r.flujos[k] = flujo{bytes: len(f), visto: ahora}
 		return false
 	}
 	v.visto = ahora
 	if v.bytes >= r.recorte {
+		r.flujos[k] = v
 		return true
 	}
 	v.bytes += len(f)
+	r.flujos[k] = v
 	return false
 }
 

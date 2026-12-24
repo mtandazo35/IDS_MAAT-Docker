@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -69,6 +70,7 @@ func abrirTx(nombre string) (int, error) {
 }
 
 func servir(cfg config) int {
+	runtime.LockOSThread() // un solo hilo hace todo: el bucle no salta de hilo en hilo
 	rx, err := abrirRx(cfg.puerto)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tzsp-decap: no se pudo abrir UDP %d: %s\n", cfg.puerto, err)
@@ -115,7 +117,11 @@ func servir(cfg config) int {
 			msgs[i].hdr.Namelen = syscall.SizeofSockaddrInet4
 			msgs[i].hdr.Flags = 0
 		}
-		n, _, e := syscall.Syscall6(sysRecvmmsg, uintptr(rx), uintptr(unsafe.Pointer(&msgs[0])),
+		// RawSyscall6: sin avisar al planificador de Go. Con Syscall6, cada espera en recvmmsg hacía
+		// que sysmon le quitara el procesador y lo devolviera, con despertares y cambios de hilo
+		// que duplicaban el tiempo de kernel (banco del CI, 2026-12-24). Hay una sola goroutine, así
+		// que no hay nadie a quien ceder; una señal del runtime corta la espera con EINTR.
+		n, _, e := syscall.RawSyscall6(sysRecvmmsg, uintptr(rx), uintptr(unsafe.Pointer(&msgs[0])),
 			lote, msgWaitForOne, 0, 0)
 		if e != 0 {
 			if e != syscall.EAGAIN && e != syscall.EINTR {
@@ -140,7 +146,7 @@ func servir(cfg config) int {
 		}
 		// sendmmsg devuelve cuántos salieron; el que falla (p. ej. EMSGSIZE) se cuenta y se salta
 		for k := 0; k < j; {
-			s, _, e := syscall.Syscall6(sysSendmmsg, uintptr(tx),
+			s, _, e := syscall.RawSyscall6(sysSendmmsg, uintptr(tx),
 				uintptr(unsafe.Pointer(&txMsgs[k])), uintptr(j-k), 0, 0, 0)
 			if e != 0 || s == 0 {
 				if e == syscall.EINTR {
