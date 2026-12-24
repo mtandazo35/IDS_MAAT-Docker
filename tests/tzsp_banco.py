@@ -8,7 +8,6 @@ UDP desde 127.0.0.1, cuenta en el otro extremo (AF_PACKET) las tramas que salen 
 no cuadra; imprime la CPU de cada uno para comparar.
 """
 import hashlib
-import json
 import os
 import random
 import socket

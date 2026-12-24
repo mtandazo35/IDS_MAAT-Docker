@@ -181,18 +181,18 @@ type Receptor struct {
 	rxBytes, txBytes                uint64
 	rechazados, recortados          uint64
 
-	flujos         map[claveFlujo]*flujo
-	ultimaLimpia   float64
-	ventanaAcept   map[uint32]uint64
-	ventanaRechaz  map[uint32]uint64
-	ultimoVisto    map[uint32]int64
-	ultimoOrigen   uint32
-	hayOrigen      bool
-	ultimaEscrit   float64
-	hayEscritura   bool
-	ultimoResumen  float64
-	permitidos     map[uint32]bool
-	salidaErrores  *os.File
+	flujos        map[claveFlujo]*flujo
+	ultimaLimpia  float64
+	ventanaAcept  map[uint32]uint64
+	ventanaRechaz map[uint32]uint64
+	ultimoVisto   map[uint32]int64
+	ultimoOrigen  uint32
+	hayOrigen     bool
+	ultimaEscrit  float64
+	hayEscritura  bool
+	ultimoResumen float64
+	permitidos    map[uint32]bool
+	salidaErrores *os.File
 }
 
 func nuevoReceptor(allow []red, recorte int, estadoJSON, punto string, ahora float64) *Receptor {
