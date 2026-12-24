@@ -22,6 +22,7 @@ legado.test_groq_ajustes
 legado.test_politicas_clase
 legado.test_resolutores_dns
 test_dns_ids
+test_ia_dominios
 test_panel_dns_ids
 test_feeds_panel
 test_orq_dns
