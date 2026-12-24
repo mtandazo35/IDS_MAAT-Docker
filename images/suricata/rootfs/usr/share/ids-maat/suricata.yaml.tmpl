@@ -61,8 +61,8 @@ threshold-file: /etc/ids/suricata/threshold.config
 # El dataset de feeds se carga solo con load (sin save/state) desde la release.
 datasets:
   defaults:
-    memcap: 64mb
-    hashsize: 65536
+    memcap: 128mb
+    hashsize: 262144
   rules:
     allow-write: no
     allow-absolute-filenames: yes

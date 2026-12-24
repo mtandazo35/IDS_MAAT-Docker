@@ -1,6 +1,7 @@
 {
   "v": 1,
   "max_dominios": 100000,
+  "max_phishing": 200000,
   "fuentes": [
     {
       "nombre": "urlhaus-filter",
@@ -17,6 +18,24 @@
       "licencia": "GPL-3.0",
       "ttl_horas": 72,
       "nota": "HaGeZi Threat Intelligence Feeds (mini): agregado sin clave de malware, C2 y phishing; incluye lo de URLhaus y ThreatFox."
+    },
+    {
+      "nombre": "openphish",
+      "url": "https://openphish.com/feed.txt",
+      "tipo": "urls",
+      "categoria": "phishing",
+      "licencia": "ver openphish.com",
+      "intervalo_horas": 1,
+      "ttl_horas": 24
+    },
+    {
+      "nombre": "phishing-army",
+      "url": "https://phishing.army/download/phishingarmy_blocklist.txt",
+      "tipo": "dominios",
+      "categoria": "phishing",
+      "licencia": "ver phishing.army",
+      "intervalo_horas": 12,
+      "ttl_horas": 48
     }
   ]
 }
