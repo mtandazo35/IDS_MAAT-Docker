@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && amd64
 
 package main
 
@@ -16,6 +16,10 @@ const (
 	lote          = 64       // datagramas por llamada a recvmmsg / sendmmsg
 	rcvbuf        = 16 << 20 // 16 MB, como el de Python
 	msgWaitForOne = 0x10000  // MSG_WAITFORONE: vuelve con lo que haya tras el primero
+	// números de llamada de Linux x86_64 (el paquete syscall no trae SYS_SENDMMSG; la imagen
+	// solo se construye para amd64, como el s6-overlay)
+	sysRecvmmsg = 299
+	sysSendmmsg = 307
 )
 
 // struct mmsghdr de Linux (amd64): msghdr + msg_len, alineado a 8.
@@ -111,7 +115,7 @@ func servir(cfg config) int {
 			msgs[i].hdr.Namelen = syscall.SizeofSockaddrInet4
 			msgs[i].hdr.Flags = 0
 		}
-		n, _, e := syscall.Syscall6(syscall.SYS_RECVMMSG, uintptr(rx), uintptr(unsafe.Pointer(&msgs[0])),
+		n, _, e := syscall.Syscall6(sysRecvmmsg, uintptr(rx), uintptr(unsafe.Pointer(&msgs[0])),
 			lote, msgWaitForOne, 0, 0)
 		if e != 0 {
 			if e != syscall.EAGAIN && e != syscall.EINTR {
@@ -136,7 +140,7 @@ func servir(cfg config) int {
 		}
 		// sendmmsg devuelve cuántos salieron; el que falla (p. ej. EMSGSIZE) se cuenta y se salta
 		for k := 0; k < j; {
-			s, _, e := syscall.Syscall6(syscall.SYS_SENDMMSG, uintptr(tx),
+			s, _, e := syscall.Syscall6(sysSendmmsg, uintptr(tx),
 				uintptr(unsafe.Pointer(&txMsgs[k])), uintptr(j-k), 0, 0, 0)
 			if e != 0 || s == 0 {
 				if e == syscall.EINTR {
