@@ -124,6 +124,48 @@ jobs:
           path: frontend/capturas/
           if-no-files-found: ignore
 
+  dns-memoria:
+    # v22: el DNS del IDS carga una zona RPZ con los feeds de dominios + HaGeZi TIF medium (~283.000
+    # dominios, dos registros cada uno). Mide cuánta memoria usa Unbound con esa zona real y si cabe en
+    # el mem_limit del contenedor (orquestador: plantilla del compose del dns).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: imagen dns
+        run: bash images/build.sh dns ci
+      - name: memoria de Unbound con la zona real
+        run: |
+          mkdir -p zona
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt -o tif.txt
+          python3 - <<'PY'
+          import sys, time
+          sys.path.insert(0, "images/panel/rootfs/usr/local/lib/ids-panel")
+          import dns_ids
+          doms, inv = dns_ids.interpretar_lista(open("tif.txt", encoding="utf-8").read().splitlines())
+          cuerpo = "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in sorted(doms))
+          open("zona/ids.zone", "w").write("$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n@ NS localhost.\n" % time.time() + cuerpo)
+          print("dominios:", len(doms), "inválidos:", inv)
+          PY
+          chmod -R a+rX zona
+          lim=$(awk '/ids-maat.parte: "dns"/{f=1} f&&/mem_limit/{gsub(/[^0-9]/,"");print;exit}' orquestador/ids_orq.py)
+          echo "mem_limit del compose: ${lim:-?}m"
+          for mem in 0 ${lim:-128}; do
+            extra=""; [ "$mem" != 0 ] && extra="--memory ${mem}m --memory-swap ${mem}m"
+            docker rm -f dnsm >/dev/null 2>&1 || true
+            docker run -d --name dnsm $extra -e TUN_SENSOR=192.0.2.1 -e TUN_MK=192.0.2.2 -v "$PWD/zona:/dns:ro" ids-maat-dns:ci >/dev/null
+            ok=no
+            for i in $(seq 1 90); do
+              if docker exec dnsm unbound-control status >/dev/null 2>&1; then ok=si; break; fi
+              [ "$(docker inspect -f '{{.State.Running}}' dnsm)" = true ] || break
+              sleep 2
+            done
+            sleep 5
+            echo "== límite ${mem}m: arrancó=$ok, corriendo=$(docker inspect -f '{{.State.Running}} oom={{.State.OOMKilled}}' dnsm)"
+            docker stats --no-stream --format 'memoria {{.MemUsage}}' dnsm || true
+            docker exec dnsm drill -p 53 malo-no-existe.example.com @127.0.0.1 >/dev/null 2>&1 || true
+            docker logs dnsm 2>&1 | tail -5
+          done
+
   imagenes-panel-web:
     # que el «Actualizar» de un servidor pueda construir las dos imágenes de la separación (sin publicarlas)
     runs-on: ubuntu-24.04
