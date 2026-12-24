@@ -39,7 +39,8 @@ services:
       - @@RAIZ@@/srv/ids/run/@@PID@@:/run/ids
       - @@RAIZ@@/srv/ids/ctl/@@PID@@/vpn:/run/ids-ctl
     logging: { driver: journald, options: { tag: ids-vpn } }
-    @@LINEA_CPUSET_VPN@@
+    # sin fijar CPU: con todas las VPN atadas a las CPU 0-1, 8 puntos las saturaban y tzsp-decap
+    # perdía el espejo (RcvbufErrors) con el resto de CPU libres (2026-12-23)
     # memoria compartida (decision del user, 2026-10-16): sin tope duro; reserva blanda y la VPN
     # protegida si el VPS se queda sin memoria (sin ella el punto queda ciego)
     mem_reservation: @@MEM_VPN@@

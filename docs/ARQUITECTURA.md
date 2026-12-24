@@ -341,8 +341,8 @@ carga su propio ruleset. Estimación, **a medir en el canario (F1a)**:
   cola en serie garantiza que solo hay uno a la vez.
 - **El orquestador niega** crear un punto, o subirle el perfil, si no cabe, y dice cuántos caben
   con cada perfil. El panel muestra la capacidad restante.
-- **Valores fijos:** memcaps, hilos (1–2), `ring-size` y `snaplen`. Un `cpuset` por Suricata y la
-  CPU 0-1 para el host, el panel y los OpenVPN.
+- **Valores fijos:** memcaps, hilos (1–2), `ring-size` y `snaplen`. Un `cpuset` por Suricata,
+  a partir de la CPU 2; el host, el panel y las VPN usan cualquiera.
 - **Coste de cambiar las reglas:** 30–90 s sin captura por punto, una vez al día de madrugada. Los
   cambios de exclusiones se agrupan como mucho cada 15 min.
 

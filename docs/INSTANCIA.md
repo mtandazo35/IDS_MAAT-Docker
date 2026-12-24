@@ -437,7 +437,8 @@ y además  MemAvailable ≥ reserva(nuevo) + 512 MB
 
 ### 10.4 CPU
 
-- La CPU 0-1 queda para el host, el panel y los OpenVPN.
+- El host, el panel y las VPN usan cualquier CPU (las VPN, sin `cpuset` desde 2026-12-23); los
+  Suricata se asignan a partir de la 2.
 - Cada Suricata recibe un `cpuset` mientras haya CPU libres. Con más puntos que CPU, se comparte
   con la cuota `cpus:`.
 

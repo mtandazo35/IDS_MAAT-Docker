@@ -344,7 +344,6 @@ services:
       - /srv/ids/run/p003:/run/ids
       - /srv/ids/ctl/p003/vpn:/run/ids-ctl
     logging: { driver: journald, options: { tag: ids-vpn } }
-    cpuset: "0-1"
     mem_reservation: 192m                 # sin tope duro (2026-10-16): reserva blanda
     oom_score_adj: -800                   # la VPN, la última en caer si el VPS se queda sin memoria
     pids_limit: 64
@@ -396,7 +395,8 @@ networks:
 
 Reglas de render (decidido en el contrato):
 
-- `cpuset` del `vpn`: `"0-1"` si el host tiene ≥ 4 CPU; si no, se omite la clave.
+- El `vpn` va **sin `cpuset`** (2026-12-23; antes `"0-1"`): con 8 puntos, todas las VPN saturaban esas
+  dos CPU y `tzsp-decap` perdía el espejo por buffer lleno (`RcvbufErrors`) con las demás libres.
 - `cpuset` de `suricata`: las `hilos` CPU libres más bajas a partir de la 2, asignadas por orden de
   `N`. Si no quedan, `"2-<ncpu-1>"` compartido. Con ≤ 2 CPU se omite. `cpus` = `hilos` siempre.
 - `mem_reservation` de `suricata` sale de la tabla de perfiles (`reserva_mb`, §4.6.2). Del `vpn`,
