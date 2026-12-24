@@ -50,6 +50,10 @@ class ImagenDns(unittest.TestCase):
                           "access-control: 100.64.1.1/32 allow", "name: rpz-ids.local",
                           "zonefile: " + str(raiz / "dns/ids.zone"), "ip-freebind: yes"):
                 self.assertIn(linea, config)
+            # sin log de cada bloqueo: las estadísticas ya los cuentan y con ~283k dominios
+            # llenaría journald
+            self.assertIn("rpz-log: no", config)
+            self.assertNotIn("rpz-log: yes", config)
             for linea in ("extended-statistics: yes", "statistics-cumulative: yes",
                           "statistics-interval: 0", "control-interface: " + str(raiz / "run/unbound.ctl")):
                 self.assertIn(linea, config)

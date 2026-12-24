@@ -128,6 +128,22 @@ def entorno(arbol, **extra):
     os.environ.update({k: str(v) for k, v in extra.items()})
 
 
+def _abrir_sin_red(*_a, **_k):
+    import urllib.error
+    raise urllib.error.URLError("las pruebas no salen a Internet")
+
+
+def sin_red(mod):
+    """Ninguna prueba sale a Internet: las rutas /dns-ids/actualizar y /dns-ids/agregar (y la API
+    de listas) lanzan la descarga de HaGeZi en segundo plano; aquí queda anulada, y el `abrir` por
+    defecto de dns_ids.descargar_listas falla sin red (las pruebas que lo usan pasan el suyo)."""
+    mod._dns_ids_descargar_async = lambda forzar=False: None
+    dns = sys.modules.get("dns_ids") or getattr(mod, "dns_ids", None)
+    if dns is not None:
+        dns._abridor = lambda: _abrir_sin_red
+    return mod
+
+
 def cargar(arbol, **extra):
     """Importa nodos, secretos y dashboard desde cero sobre el arbol. Devuelve el modulo."""
     entorno(arbol, **extra)
@@ -140,6 +156,7 @@ def cargar(arbol, **extra):
     mod = importlib.util.module_from_spec(spec)
     sys.modules["dashboard"] = mod
     spec.loader.exec_module(mod)
+    sin_red(mod)
     nodos.quitar_nodo()
     return mod
 

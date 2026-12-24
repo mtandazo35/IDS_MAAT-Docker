@@ -62,8 +62,7 @@ rpz:
     name: rpz-ids.local
     zonefile: /dns/ids.zone
     rpz-action-override: nxdomain
-    rpz-log: yes
-    rpz-log-name: "ids"
+    rpz-log: no
 remote-control:
     control-enable: yes
     control-interface: /run/unbound.ctl

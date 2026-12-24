@@ -21,7 +21,7 @@
       "ataque": {
         "activo": true,
         "desde": 1798041600,
-        "motivo": "QPS 1.420 >= 5x mediana última hora (210)"
+        "motivo": "Consultas por segundo elevadas"
       },
       "tipos": [
         ["A", 2410200],

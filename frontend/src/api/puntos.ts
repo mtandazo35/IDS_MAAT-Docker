@@ -290,6 +290,7 @@ export const AVISOS_PUNTO: Record<string, string> = {
   'NETNS-DISTINTO': 'VPN y Suricata quedaron en redes distintas (el orquestador lo corrige)',
   REINICIOS: '3 o más reinicios en la última hora',
   DISCO: 'Queda poco disco libre en el servidor (< 15 %): pueden borrarse eventos antes de 30 días',
+  'DNS-ATAQUE': 'Posible ataque al DNS del punto',
 }
 
 export const SALUD_TEXTO: Record<string, string> = {
@@ -385,36 +386,14 @@ export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Da
   avisoAnticipado: boolean
   bajoObjetivo: boolean
   tituloAnticipado: string
+  bytes: number | null
   bytesTexto: string | null
   pctDisco: number | null
   librePct: number | null
 } {
-  const vacio = {
-    texto: 'Sin eventos todavía',
-    dias: null,
-    avisoAnticipado: false,
-    bajoObjetivo: false,
-    tituloAnticipado: '',
-    bytesTexto: null,
-    pctDisco: null,
-    librePct: null,
-  }
-  const d = aFecha(ret?.desde)
-  if (!d) return vacio
-
-  const dias =
-    typeof ret?.dias === 'number' && Number.isFinite(ret.dias)
-      ? Math.max(0, Math.floor(ret.dias))
-      : Math.max(0, Math.floor((ahoraMs - d.getTime()) / 86_400_000))
-  const fecha = formatearFecha(d)
-  const avisoAnticipado = Boolean(ret?.anticipado)
-  const fechaAnticipado = ret?.ultimo_anticipado ? formatearFechaHoraCorta(ret.ultimo_anticipado) : '—'
-  const tituloAnticipado = avisoAnticipado
-    ? fechaAnticipado !== '—'
-      ? `Hubo borrado anticipado por disco el ${fechaAnticipado}`
-      : 'Hubo borrado anticipado por disco'
-    : ''
-  const bytesTexto = ret?.bytes !== null && ret?.bytes !== undefined ? formatearBytes(ret.bytes) : null
+  const bytes =
+    typeof ret?.bytes === 'number' && Number.isFinite(ret.bytes) && ret.bytes >= 0 ? ret.bytes : null
+  const bytesTexto = bytes !== null ? formatearBytes(bytes) : null
   const pctDisco =
     typeof ret?.pct_disco === 'number' && Number.isFinite(ret.pct_disco) ? ret.pct_disco : null
   const librePct =
@@ -424,16 +403,29 @@ export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Da
     Number.isFinite(ret.disco_libre)
       ? (ret.disco_libre / ret.disco_total) * 100
       : null
+  const avisoAnticipado = Boolean(ret?.anticipado)
+  const fechaAnticipado = ret?.ultimo_anticipado ? formatearFechaHoraCorta(ret.ultimo_anticipado) : '—'
+  const tituloAnticipado = avisoAnticipado
+    ? fechaAnticipado !== '—'
+      ? `Hubo borrado anticipado por disco el ${fechaAnticipado}: el disco bajó del 15 % libre y se borraron antes de tiempo los eventos más viejos`
+      : 'Hubo borrado anticipado por disco: el disco bajó del 15 % libre y se borraron antes de tiempo los eventos más viejos'
+    : ''
+  const comun = { avisoAnticipado, tituloAnticipado, bytes, bytesTexto, pctDisco, librePct }
+
+  const d = aFecha(ret?.desde)
+  if (!d) return { ...comun, texto: 'Sin eventos todavía', dias: null, bajoObjetivo: false }
+
+  const dias =
+    typeof ret?.dias === 'number' && Number.isFinite(ret.dias)
+      ? Math.max(0, Math.floor(ret.dias))
+      : Math.max(0, Math.floor((ahoraMs - d.getTime()) / 86_400_000))
+  const fecha = formatearFecha(d)
 
   return {
+    ...comun,
     texto: `Desde ${fecha} (${dias} día${dias === 1 ? '' : 's'})`,
     dias,
-    avisoAnticipado,
     bajoObjetivo: !avisoAnticipado && dias < RETENCION_OBJETIVO_DIAS,
-    tituloAnticipado,
-    bytesTexto,
-    pctDisco,
-    librePct,
   }
 }
 

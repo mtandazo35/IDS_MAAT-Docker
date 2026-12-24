@@ -28,8 +28,12 @@ export const CATALOGO_PERMISOS: readonly GrupoPermisosCatalogo[] = [
       { id: 'resumen.informe', etiqueta: 'Informe PDF', global: false },
       { id: 'resumen.eventos', etiqueta: 'Eventos', global: false },
       { id: 'resumen.todos', etiqueta: 'Vista «Todos» (acumulado de los puntos que ve)', global: false },
-      { id: 'dns.ver', etiqueta: 'DNS (estadísticas del resolutor)', global: false },
     ],
+  },
+  {
+    clave: 'dns',
+    titulo: 'DNS',
+    permisos: [{ id: 'dns.ver', etiqueta: 'Estadísticas DNS', global: false }],
   },
   {
     clave: 'cuarentena',
@@ -627,10 +631,6 @@ export interface DnsIdsRespuesta {
 
 export function obtenerDnsIds() {
   return consultarApi<DnsIdsRespuesta>('/api/v1/ajustes/dns-ids')
-}
-
-export function cambiarActivoDnsIds(activo: boolean) {
-  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/activo', { activo })
 }
 
 /** Enciende o apaga el DNS del IDS de un solo punto. */

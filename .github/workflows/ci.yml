@@ -163,6 +163,13 @@ jobs:
             echo "== límite ${mem}m: arrancó=$ok, corriendo=$(docker inspect -f '{{.State.Running}} oom={{.State.OOMKilled}}' dnsm)"
             docker stats --no-stream --format 'memoria {{.MemUsage}}' dnsm || true
             docker exec dnsm drill -p 53 malo-no-existe.example.com @127.0.0.1 >/dev/null 2>&1 || true
+            if [ "$mem" != 0 ] && [ "$ok" = si ]; then
+              # cuánto tarda la recarga de la zona real (el orquestador espera hasta 30 s por punto)
+              t0=$(date +%s.%N)
+              docker exec dnsm unbound-control auth_zone_reload rpz-ids.local || echo "la recarga falló"
+              t1=$(date +%s.%N)
+              echo "auth_zone_reload rpz-ids.local con ${mem}m: $(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.2f", b-a}') s"
+            fi
             docker logs dnsm 2>&1 | tail -5
           done
 

@@ -145,6 +145,49 @@ class Salvaguarda(A.Base):
 PUNTOS_TODOS = frozenset(x for x in permisos.TODOS if x.startswith("puntos."))
 
 
+class MigracionDnsVer(A.Base):
+    """v22: `dns.ver` es nuevo. Los roles guardados en roles.json y los usuarios con lista propia
+    que tienen «En vivo» lo reciben UNA vez (marca migr_v22); si luego el admin lo quita, no vuelve."""
+
+    def test_una_vez_y_no_vuelve(self):
+        d = self.d
+        d.guardar_roles({"lectura": ["resumen.ver", "cuarentena.ver"], "operador": ["cuarentena.ver"]})
+        us = d.cargar_usuarios()
+        for r in us:
+            if r["user"] == "luis":
+                r["permisos"] = ["resumen.ver"]
+            elif r["user"] == "olga":
+                r["permisos"] = ["cuarentena.ver"]
+        d.guardar_usuarios(us)
+        self.assertEqual(d.migrar_v22_dns_ver(), 2)               # el rol lectura y luis
+        roles = d.cargar_roles_dict()
+        self.assertEqual(roles["lectura"], ["cuarentena.ver", "dns.ver", "resumen.ver"])
+        self.assertEqual(roles["operador"], ["cuarentena.ver"])    # sin «En vivo»: no se toca
+        self.assertIs(roles["migr_v22"], True)
+        por = {r["user"]: r for r in d.cargar_usuarios()}
+        self.assertEqual(por["luis"]["permisos"], ["dns.ver", "resumen.ver"])
+        self.assertEqual(por["olga"]["permisos"], ["cuarentena.ver"])
+        self.assertIn("dns.ver", d.permisos.plantilla("lectura"))
+        # el admin lo quita: el siguiente arranque no lo vuelve a poner
+        roles["lectura"] = ["cuarentena.ver", "resumen.ver"]
+        d.guardar_roles(roles)
+        for r in (us := d.cargar_usuarios()):
+            if r["user"] == "luis":
+                r["permisos"] = ["resumen.ver"]
+        d.guardar_usuarios(us)
+        self.assertIsNone(d.migrar_v22_dns_ver())
+        self.assertEqual(d.cargar_roles_dict()["lectura"], ["cuarentena.ver", "resumen.ver"])
+        self.assertEqual({r["user"]: r for r in d.cargar_usuarios()}["luis"]["permisos"], ["resumen.ver"])
+
+    def test_la_marca_sobrevive_a_guardar_un_rol(self):
+        """Conservación: guardar un rol desde Ajustes › Roles relee roles.json y no pierde la marca."""
+        self.d.migrar_v22_dns_ver()
+        self.post("/perfil", {"accion": "rol_permisos", "role": "lectura", "perm": ["resumen.ver"]}, "ana")
+        roles = self.d.cargar_roles_dict()
+        self.assertEqual(roles.get("lectura"), ["resumen.ver"])      # se guardó de verdad
+        self.assertIs(roles.get("migr_v22"), True)
+
+
 class DelFormulario(unittest.TestCase):
     def test_grupos_editables_y_plantilla(self):
         """Lo que se guarda: en Puntos, lo marcado (válido); el resto, la plantilla del rol; sin

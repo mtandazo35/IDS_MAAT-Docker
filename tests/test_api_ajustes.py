@@ -163,6 +163,12 @@ class PerfilApi(unittest.TestCase):
             self.assertEqual(self.pedir(listas + "/actualizar", {}, "POST")[0], 200)
             descarga.assert_any_call(forzar=True)
             self.assertTrue(any("Ejemplo" in c.args[1] for c in bitacora.call_args_list if c.args[0] == "CONFIG-DNS-IDS"))
+            # disco que no deja guardar: error controlado, no un 500 sin mensaje
+            with patch.object(self.panel.d.dns_ids, "guardar", side_effect=OSError("solo lectura")):
+                estado, datos = self.pedir(listas, {"nombre": "Otra", "url": "https://example.com/otra"}, "POST")
+                self.assertEqual((estado, datos["codigo"]), (500, "INTERNO"))
+                self.assertIn("disco", datos["mensaje"])
+                self.assertEqual(self.pedir(listas + "/feeds", {"activa": True})[0], 500)
         self.assertEqual(self.pedir(dns + "/token", {}, "POST")[0], 404)
         self.assertEqual(self.pedir(dns + "/decidir", {}, "POST")[0], 404)
         mk = "/api/v1/ajustes/mikrotik"

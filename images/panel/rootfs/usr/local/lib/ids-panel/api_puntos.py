@@ -58,7 +58,13 @@ def lista(pet):
                                   if visible else None)}
         if not puntos_web.nodos.limitado():
             datos_cola["pendientes"] = cola.get("pendientes", 0)
+    # lo global del servidor, como la capacidad: no a un usuario limitado a unos puntos
+    disco = (estado.get("disco") if isinstance(estado.get("disco"), dict)
+             and not puntos_web.nodos.limitado() else None)
     datos = {"ok": True, "puntos": filas, "cola": datos_cola,
+             # disco de /srv/ids que publica el orquestador (null sin estado o con uno viejo)
+             "disco": ({k: disco.get(k) for k in ("total", "usado", "libre", "srv_ids_libre_pct")}
+                       if disco else None),
              "estado_actualizado": _fecha(estado.get("ts")),
              "totales": {"puntos": len(filas),
                          "operativos": sum(f["salud"].get("estado") == "operativa" for f in filas),

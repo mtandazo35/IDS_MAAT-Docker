@@ -10,7 +10,7 @@
     {
       "id": "feeds",
       "tipo": "feeds",
-      "nombre": "Feeds de dominios de Feeds y reputación",
+      "nombre": "Feeds de dominios (URLhaus, ThreatFox)",
       "detalle": "urlhaus, threatfox",
       "activa": true,
       "dominios": 42150,

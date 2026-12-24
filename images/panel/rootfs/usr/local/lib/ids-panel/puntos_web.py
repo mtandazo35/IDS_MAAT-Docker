@@ -82,6 +82,7 @@ AVISOS = {
     "NETNS-DISTINTO": "VPN y Suricata quedaron en redes distintas (el orquestador lo corrige)",
     "REINICIOS": "3 o más reinicios en la última hora",
     "DISCO": "Queda poco disco libre en el servidor (< 15 %): pueden borrarse eventos antes de 30 días",
+    "DNS-ATAQUE": "Posible ataque al DNS del punto",
 }
 # estados de la salud por etapas (CONTRATO-F2 §10.6). Tras un alta correcta el punto NO es rojo:
 # la VPN sana esperando al MikroTik es ámbar («esperando MikroTik»), mientras se crea o arranca es
@@ -429,9 +430,10 @@ def retencion(pid, punto=None):
         fuente = "ficheros" if desde else ""
     disco = (nodos.leer_estado() or {}).get("disco") or {}
     total, libre, cantidad = disco.get("total"), disco.get("libre"), r.get("bytes")
+    ult = _a_epoch(r.get("ultimo_anticipado"))
     return {"desde": int(desde) if desde else None,
             "dias": round(max(0, time.time() - desde) / 86400, 1) if desde else None,
-            "anticipado": bool(anticipado), "ultimo_anticipado": _a_epoch(r.get("ultimo_anticipado")),
+            "anticipado": bool(anticipado), "ultimo_anticipado": int(ult) if ult else None,
             "fuente": fuente, "bytes": cantidad, "disco_total": total, "disco_libre": libre,
             "pct_disco": round(cantidad * 100 / total, 1) if cantidad is not None and total else None}
 

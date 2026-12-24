@@ -17,6 +17,8 @@ ARCHIVO = "dns-ids.json"
 URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"
 TOPE_PUBLICADOS = 350000   # medido (CI dns-memoria): 283.000 dominios = 339 MB en Unbound; mem_limit del dns 512m
 MAX_BYTES = 40 * 1024 * 1024
+REINTENTO_ERROR_S = 3600   # tras una descarga fallida se reintenta a la hora, no a las intervalo_h
+NOMBRE_FEEDS = "Feeds de dominios (URLhaus, ThreatFox)"
 _lock = threading.RLock()
 _descargas = threading.Lock()
 _etiqueta = re.compile(r"^[a-z0-9_-]{1,63}$")
@@ -111,7 +113,10 @@ def _cargar():
             listas.insert(0, _serie())
         st["listas"] = listas
     if any(k in datos for k in ("token_hash", "token_cifrado", "dominios", "propuestos", "aprobados", "rechazados", "token")):
-        guardar(st)
+        try:
+            guardar(st)       # migración: si no se puede escribir, se sigue con lo leído
+        except OSError:
+            pass
     return st
 
 
@@ -165,7 +170,7 @@ def agregar(nombre, url, usuario):
         raise ValueError("La URL debe ser HTTP o HTTPS válida.") from None
     with _lock:
         st = cargar()
-        if nombre.casefold() == "feeds de dominios de feeds y reputación" or any(
+        if nombre.casefold() in ("feeds de dominios de feeds y reputación", NOMBRE_FEEDS.casefold()) or any(
                 x.get("nombre", "").casefold() == nombre.casefold() for x in st["listas"]):
             raise ValueError("Ya existe una lista con ese nombre.")
         normal = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()
@@ -191,7 +196,7 @@ def cambiar_lista(ident, activa=None, borrar=False):
                 raise ValueError("La fuente de feeds no se puede borrar.")
             st["feeds_activa"] = activa
             guardar(st)
-            return "Feeds de dominios de Feeds y reputación"
+            return NOMBRE_FEEDS
         lista = next((x for x in st["listas"] if x["id"] == ident), None)
         if lista is None:
             raise KeyError(ident)
@@ -210,17 +215,38 @@ def cambiar_lista(ident, activa=None, borrar=False):
         return lista["nombre"]
 
 
+class _RedirHttp(urllib.request.HTTPRedirectHandler):
+    """Solo sigue redirecciones a http/https (nada de ftp:, file: ni otros esquemas)."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
+            raise urllib.error.HTTPError(newurl, code, "Redirección a un esquema no permitido.", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _abridor():
+    """Opener propio: HTTP/HTTPS y redirecciones solo a http/https (como feeds_update)."""
+    return urllib.request.build_opener(_RedirHttp).open
+
+
+def _toca(lista, ahora):
+    """¿Toca descargar? Cada intervalo_h; si la última quedó en error, a la hora."""
+    intento = lista.get("intento") or 0
+    espera = max(1, lista.get("intervalo_h", 12)) * 3600
+    if lista.get("estado") == "error":
+        espera = min(espera, REINTENTO_ERROR_S)
+    return ahora - intento >= espera
+
+
 def descargar_listas(forzar=False, abrir=None):
     """Descarga sin solapar ejecuciones; conserva la copia anterior si falla."""
     _descargas.acquire()
     try:
-        abrir = abrir or urllib.request.urlopen
+        abrir = abrir or _abridor()
         for lista in cargar()["listas"]:
             if not lista.get("activa"):
                 continue
             ahora = int(time.time())
-            intento = lista.get("intento") or 0
-            if not forzar and ahora - intento < max(1, lista.get("intervalo_h", 12)) * 3600:
+            if not forzar and not _toca(lista, ahora):
                 continue
             ident = lista["id"]
             with _lock:
@@ -302,7 +328,7 @@ def fuentes(st=None):
     estados = {x.get("estado") for x in fuente_meta.values()}
     fallidas = [k for k, v in fuente_meta.items() if v.get("estado") == "error"]
     estado = ("error" if fallidas else "sin-clave" if "sin-clave" in estados else "ok" if doms else "vacia")
-    feed = {"id": "feeds", "tipo": "feeds", "nombre": "Feeds de dominios de Feeds y reputación",
+    feed = {"id": "feeds", "tipo": "feeds", "nombre": NOMBRE_FEEDS,
             "detalle": "urlhaus, threatfox", "activa": st["feeds_activa"], "dominios": len(doms),
             "actualizada": meta.get("generated") or None, "estado": estado,
             "error": "Error en: " + ", ".join(fallidas) if fallidas else ""}
@@ -314,13 +340,17 @@ def regenerar(ruta_zona=None):
     destino = ruta_zona or os.environ.get("IDS_DNS_ZONA", "/srv/ids/dns/ids.zone")
     with _lock:
         st = cargar()
-        dominios = _leer(os.path.join(nodos.FEEDS, "domains.lst")) if st["feeds_activa"] else set()
+        # primero los feeds; si hay que recortar, se recorta de las listas, nunca de los feeds
+        feeds = sorted(_leer(os.path.join(nodos.FEEDS, "domains.lst"))) if st["feeds_activa"] else []
+        de_listas = set()
         for lista in st["listas"]:
             if lista.get("activa"):
-                dominios.update(_leer(_ruta_lista(lista["id"])))
-        ordenados = sorted(dominios)
-        recortada = len(ordenados) > TOPE_PUBLICADOS
-        ordenados = ordenados[:TOPE_PUBLICADOS]
+                de_listas.update(_leer(_ruta_lista(lista["id"])))
+        de_listas.difference_update(feeds)
+        extra = sorted(de_listas)
+        hueco = max(0, TOPE_PUBLICADOS - len(feeds))
+        recortada = len(feeds) + len(extra) > TOPE_PUBLICADOS
+        ordenados = sorted(feeds[:TOPE_PUBLICADOS] + extra[:hueco])
         cuerpo = "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in ordenados)
         try:
             try:

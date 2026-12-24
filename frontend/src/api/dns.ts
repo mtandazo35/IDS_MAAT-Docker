@@ -31,7 +31,8 @@ export interface PuntoDnsEstado {
 
 export interface DnsEstadoRespuesta {
   ok: true
-  activo: boolean
+  /** null: no se sabe (el orquestador no respondió); no es lo mismo que apagado. */
+  activo: boolean | null
   generado: number
   puntos: PuntoDnsEstado[]
 }

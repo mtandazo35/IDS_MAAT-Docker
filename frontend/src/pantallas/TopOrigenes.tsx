@@ -224,7 +224,7 @@ function TarjetaDestino({
       <Tabla pareja id={`top-destino-${puesto}`}>
         <thead>
           <tr>
-            <Th peso={3.8}>CPE origen (quien ataca)</Th>
+            <Th peso={3.8}>CPE origen (quién ataca)</Th>
             <Th peso={2}>Cliente</Th>
             <Th peso={1.1}>Puerto origen</Th>
             <Th peso={1.1}>Puerto destino</Th>

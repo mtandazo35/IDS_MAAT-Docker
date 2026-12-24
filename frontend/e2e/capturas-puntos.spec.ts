@@ -1,7 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { cargarJson, capturar, mockApi, ponerTema, type RutaSimulada } from './ayudas'
 
-const sesionBase = cargarJson('sesion.json') as Record<string, unknown>
+// Ana Administradora: el administrador tiene todos los permisos (como en el panel real)
+const sesionBase = cargarJson('ajustes-sesion.json') as Record<string, unknown>
 const listaBase = cargarJson('puntos-lista.json') as Record<string, unknown>
 const fichaData = cargarJson('puntos-ficha.json')
 const comandosData = cargarJson('puntos-comandos.json')

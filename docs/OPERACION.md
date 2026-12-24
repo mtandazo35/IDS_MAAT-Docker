@@ -738,9 +738,15 @@ activarlas o desactivarlas y quitar las propias; se admiten formatos RPZ, hosts,
 dominios por línea.
 
 Las listas se descargan en segundo plano, normalmente cada 12 horas. El botón **Actualizar listas
-ahora** adelanta la descarga. Ante un error se conserva la última copia; el panel muestra el estado,
-los dominios y los inválidos. La zona elimina duplicados, tiene un límite de seguridad y se recarga
+ahora** adelanta la descarga. Ante un error se conserva la última copia y se reintenta a la hora; el
+panel muestra el estado, los dominios y los inválidos. La zona elimina duplicados, tiene un límite de
+seguridad (los dominios de los feeds entran primero; lo que se recorta sale de las listas) y se recarga
 solo cuando cambia. Cada cambio de lista queda en la bitácora.
+
+Con HaGeZi, cada DNS encendido usa unos 350 MB (medido: 283.000 dominios = 339 MB en Unbound); el
+orquestador lo cuenta en la capacidad (`MEM_DNS_MB`) y el contenedor reserva 256 MB con límite de
+512 MB. Unbound no escribe cada bloqueo en el registro (`rpz-log: no`): las estadísticas del apartado
+**DNS** (`/srv/ids/run/dns-stats.json`, cada 60 s) ya los cuentan.
 
 Cada punto tiene su propio interruptor. Configura en su MikroTik la dirección del sensor y un DNS
 secundario de respaldo; antes de apagarlo, retira la dirección del sensor del MikroTik. El estado de

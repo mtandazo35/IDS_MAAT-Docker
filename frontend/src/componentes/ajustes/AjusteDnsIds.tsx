@@ -26,12 +26,13 @@ import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Ta
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 import { TablaDnsPuntos } from './TablaDnsPuntos'
 
+/** El estado de la descarga de la lista (no si está activa: eso lo dice el interruptor). */
 function estadoListaChip(estado: string): { variante: VarianteChip; texto: string } {
   switch (estado) {
     case 'ok':
-      return { variante: 'ok', texto: 'Activa' }
+      return { variante: 'ok', texto: 'Descargada' }
     case 'pendiente':
-      return { variante: 'warn', texto: 'Descargando…' }
+      return { variante: 'warn', texto: 'Pendiente' }
     case 'sin-clave':
       return { variante: 'warn', texto: 'Sin clave' }
     case 'vacia':
@@ -302,8 +303,17 @@ export function AjusteDnsIds() {
                         >
                           {f.dominios.toLocaleString('es-EC')}
                         </Td>
-                        <Td valor={est.texto} title={f.error || undefined}>
-                          <Chip variante={est.variante}>{est.texto}</Chip>
+                        <Td
+                          valor={est.texto}
+                          title={
+                            [f.error, f.activa ? '' : 'Lista desactivada: no bloquea nada hasta que la actives']
+                              .filter(Boolean)
+                              .join(' · ') || undefined
+                          }
+                        >
+                          <Chip variante={f.activa ? est.variante : 'muted'} className={f.activa ? undefined : 'opacity-60'}>
+                            {est.texto}
+                          </Chip>
                         </Td>
                         <Td valor={f.actualizada ?? 0} className="font-mono text-xs text-ink-2">
                           {formatearFechaHoraCorta(f.actualizada)}

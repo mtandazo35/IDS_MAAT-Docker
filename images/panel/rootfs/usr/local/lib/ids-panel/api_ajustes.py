@@ -253,6 +253,9 @@ def listas_dns_ids(pet):
         raise ErrorApi(404, "NO_EXISTE", "La lista no existe.") from None
     except ValueError as ex:
         raise ErrorApi(422, "DATOS_INVALIDOS", str(ex)) from None
+    except OSError:
+        raise ErrorApi(500, "INTERNO", "No se pudo guardar la configuración de listas del DNS "
+                                       "(error al escribir en el disco).") from None
 
 
 def mikrotik(pet):

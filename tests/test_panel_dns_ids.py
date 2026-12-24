@@ -89,6 +89,40 @@ class PanelDnsIds(unittest.TestCase):
             self.assertTrue(self.d._dns_ids_recargar())
             self.assertEqual(cliente.return_value.pedir.call_count, 2)
 
+    def test_zona_escrita_basta_para_encender(self):
+        """Corrección: al encender un punto basta con que la zona se escriba; si la recarga de los
+        OTROS puntos falla, queda pendiente y en la bitácora, pero no impide encender."""
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(True, True)), \
+                mock.patch.object(self.d, "_dns_ids_estado_real", return_value=True), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente, \
+                mock.patch.object(self.d, "bitacora"):
+            cliente.return_value.pedir.return_value = {"ok": False, "codigo": "TIEMPO"}
+            self.assertTrue(self.d._dns_ids_recargar(zona_basta=True))
+            self.assertFalse(self.d._dns_ids_recargar())
+            self.assertTrue(self.d._DNS_IDS_RECARGA_PENDIENTE)
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(False, False)), \
+                mock.patch.object(self.d, "bitacora"):
+            self.assertFalse(self.d._dns_ids_recargar(zona_basta=True))
+
+    def test_aviso_de_limite_solo_al_pasar_a_recortada(self):
+        """La bitácora «La zona alcanzó el límite» solo cuando recortada pasa de False a True."""
+        tras = iter([True, True, False, True])          # recortada después de cada regeneración
+        zona = {"recortada": False}
+
+        def regenerar():
+            zona["recortada"] = next(tras)
+            return True, False
+
+        def cargar():
+            return {"zona": dict(zona)}
+        with mock.patch.object(self.d.dns_ids, "regenerar", side_effect=regenerar), \
+                mock.patch.object(self.d.dns_ids, "cargar", side_effect=cargar), \
+                mock.patch.object(self.d, "bitacora") as bitacora:
+            for _ in range(4):
+                self.d._dns_ids_recargar()
+        limite = [c for c in bitacora.call_args_list if "límite" in c.args[1]]
+        self.assertEqual(len(limite), 2)
+
     def test_al_terminar_feeds_regenera_y_descarga(self):
         proceso = mock.Mock()
         proceso.poll.return_value = 0

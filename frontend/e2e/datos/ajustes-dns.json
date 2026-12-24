@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "resolutores": "# Resolutores DNS públicos (de serie)\n1.1.1.1\n1.1.1.2\n1.1.1.3\n8.8.8.8\n9.9.9.9\n208.67.222.222\n192.0.2.53\n198.51.100.0/24",
+  "resolutores": "# Resolutores DNS públicos (de serie)\n1.1.1.1\n1.1.1.2\n1.1.1.3\n1.0.0.1\n8.8.8.8\n8.8.4.4\n9.9.9.9\n149.112.112.112\n208.67.222.222\n208.67.220.220\n208.67.222.123\n208.67.220.123\n192.0.2.53\n198.51.100.0/24",
   "detalle": [
     {
       "red": "1.1.1.1",
@@ -13,6 +13,36 @@
       "consultas_24h": 412
     },
     {
+      "red": "1.1.1.2",
+      "proveedor": "Cloudflare (bloquea malware)",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 0
+    },
+    {
+      "red": "1.1.1.3",
+      "proveedor": "Cloudflare (familiar)",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 0
+    },
+    {
+      "red": "1.0.0.1",
+      "proveedor": "Cloudflare",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 5
+    },
+    {
       "red": "8.8.8.8",
       "proveedor": "Google",
       "tipo": "IP",
@@ -23,6 +53,16 @@
       "consultas_24h": 285
     },
     {
+      "red": "8.8.4.4",
+      "proveedor": "Google",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 37
+    },
+    {
       "red": "9.9.9.9",
       "proveedor": "Quad9",
       "tipo": "IP",
@@ -31,6 +71,56 @@
       "por": "",
       "nota": "",
       "consultas_24h": 19
+    },
+    {
+      "red": "149.112.112.112",
+      "proveedor": "Quad9",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 0
+    },
+    {
+      "red": "208.67.222.222",
+      "proveedor": "OpenDNS",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 8
+    },
+    {
+      "red": "208.67.220.220",
+      "proveedor": "OpenDNS",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 0
+    },
+    {
+      "red": "208.67.222.123",
+      "proveedor": "OpenDNS FamilyShield",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 0
+    },
+    {
+      "red": "208.67.220.123",
+      "proveedor": "OpenDNS FamilyShield",
+      "tipo": "IP",
+      "origen": "serie",
+      "agregado": null,
+      "por": "",
+      "nota": "",
+      "consultas_24h": 0
     },
     {
       "red": "192.0.2.53",

@@ -143,6 +143,7 @@ describe('Ajustes', () => {
         detalle: [
           { red: '1.1.1.1', proveedor: 'Cloudflare', tipo: 'IP', origen: 'serie', agregado: null, por: '', nota: '', consultas_24h: 15 },
           { red: '8.8.8.8', proveedor: 'Google', tipo: 'IP', origen: 'serie', agregado: null, por: '', nota: '', consultas_24h: 4 },
+          { red: '192.0.2.53', proveedor: '', tipo: 'IP', origen: 'manual', agregado: 1797955200, por: 'admin', nota: 'DNS interno', consultas_24h: 2 },
         ],
       })
     })
@@ -152,12 +153,20 @@ describe('Ajustes', () => {
     expect(tabla).toHaveTextContent('De serie')
     expect(tabla).toHaveTextContent('15')
 
-    // Editar nota
-    fireEvent.click(screen.getByRole('button', { name: 'Editar nota: 1.1.1.1' }))
+    // Editar nota: solo en las manuales (las de serie no llevan nota)
+    expect(screen.queryByRole('button', { name: 'Editar nota: 1.1.1.1' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Editar nota: 192.0.2.53' }))
     const inputNota = await screen.findByLabelText('Nota')
     fireEvent.change(inputNota, { target: { value: 'Principal de respaldo' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
-    await waitFor(() => expect(guardados.at(-1)?.notas).toEqual({ '1.1.1.1': 'Principal de respaldo' }))
+    await waitFor(() => expect(guardados.at(-1)?.notas).toEqual({ '192.0.2.53': 'Principal de respaldo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
+
+    // Vaciar la nota manda la clave con '' (no la omite)
+    fireEvent.click(screen.getByRole('button', { name: 'Editar nota: 192.0.2.53' }))
+    fireEvent.change(await screen.findByLabelText('Nota'), { target: { value: '   ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(guardados.at(-1)?.notas).toEqual({ '192.0.2.53': '' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
 
     const campo = screen.getByLabelText('IP o rango del servidor DNS')
@@ -198,7 +207,7 @@ describe('Ajustes', () => {
           {
             id: 'feeds',
             tipo: 'feeds',
-            nombre: 'Feeds de dominios de Feeds y reputación',
+            nombre: 'Feeds de dominios (URLhaus, ThreatFox)',
             detalle: 'urlhaus, threatfox',
             activa: true,
             dominios: 42150,

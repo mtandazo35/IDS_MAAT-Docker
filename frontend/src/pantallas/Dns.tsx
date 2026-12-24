@@ -47,8 +47,14 @@ const ALTO_GRAFICA = 190
 const ARRIBA = 18
 const ABAJO = 4
 const DERECHA = 8
+const COLOR_PETICIONES = '#2a78d6'
+const COLOR_BLOQUEADAS = '#e34948'
 
-/** Gráfica de 24 h de peticiones/s y bloqueadas/s para un punto DNS, con el mismo estilo que EnVivo. */
+/**
+ * Gráfica de 24 h para un punto DNS, con el mismo estilo que En vivo: peticiones/s en barras (eje de la
+ * izquierda) y bloqueadas/s en una línea roja encima con su propio eje a la derecha (son cientos de veces
+ * menos y en el mismo eje no se verían).
+ */
 function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: string }) {
   const wrapRef = React.useRef<HTMLDivElement>(null)
   const [activa, setActiva] = React.useState<number | null>(null)
@@ -76,16 +82,19 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
   }
 
   const n = serie.length
-  const maximo = Math.max(
-    1,
-    ...serie.map((m) => Math.max(m[1], m[2])),
-  )
+  const maximo = Math.max(1, ...serie.map((m) => m[1]))
   const guias = marcasEje(maximo)
   const tope = guias[guias.length - 1]
+  const maximoBloq = Math.max(0, ...serie.map((m) => m[2]))
+  const guiasBloq = maximoBloq > 0 ? marcasEje(maximoBloq) : []
+  const topeBloq = guiasBloq.length > 0 ? guiasBloq[guiasBloq.length - 1] : 1
   const izquierda = Math.max(28, tope.toLocaleString('es-EC').length * 7 + 12)
+  const derecha =
+    guiasBloq.length > 0 ? Math.max(28, topeBloq.toLocaleString('es-EC').length * 7 + 14) : DERECHA
   const base = ALTO_GRAFICA - ABAJO
   const y = (v: number) => base - ((base - ARRIBA) * v) / tope
-  const paso = Math.max(1, ancho - izquierda - DERECHA) / n
+  const yBloq = (v: number) => base - ((base - ARRIBA) * v) / topeBloq
+  const paso = Math.max(1, ancho - izquierda - derecha) / n
   const centro = (i: number) => izquierda + i * paso + paso / 2
   const anchoBarra = Math.max(1, Math.min(10, paso * 0.72))
 
@@ -117,7 +126,7 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
             <g key={g}>
               <line
                 x1={izquierda}
-                x2={ancho - DERECHA}
+                x2={ancho - derecha}
                 y1={y(g)}
                 y2={y(g)}
                 className={g === 0 ? 'stroke-ink-3/60' : 'stroke-line'}
@@ -142,38 +151,60 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
               className="fill-ink/[0.06]"
             />
           )}
+          {guiasBloq.map((g) => (
+            <text
+              key={`b-${g}`}
+              x={ancho - derecha + 6}
+              y={yBloq(g)}
+              dy={g === 0 ? 0 : 4}
+              textAnchor="start"
+              fill={COLOR_BLOQUEADAS}
+              className="text-[11px] tabular-nums"
+            >
+              {g.toLocaleString('es-EC')}
+            </text>
+          ))}
           {serie.map((m, i) => {
             const qps = m[1]
-            const bloq = m[2]
             const x = centro(i) - anchoBarra / 2
             const hQps = qps > 0 ? Math.max(1.5, base - y(qps)) : 0
-            const hBloq = bloq > 0 ? Math.max(1.5, base - y(bloq)) : 0
-            return (
-              <g key={m[0]}>
-                {hQps > 0 && (
-                  <rect
-                    x={x}
-                    y={base - hQps}
-                    width={anchoBarra}
-                    height={hQps}
-                    rx={1.5}
-                    fill="#2a78d6"
-                    fillOpacity={0.85}
-                  />
-                )}
-                {hBloq > 0 && (
-                  <rect
-                    x={x}
-                    y={base - hBloq}
-                    width={anchoBarra}
-                    height={hBloq}
-                    rx={1.5}
-                    fill="#e34948"
-                  />
-                )}
-              </g>
-            )
+            return hQps > 0 ? (
+              <rect
+                key={m[0]}
+                x={x}
+                y={base - hQps}
+                width={anchoBarra}
+                height={hQps}
+                rx={1.5}
+                fill={COLOR_PETICIONES}
+                fillOpacity={0.55}
+              />
+            ) : null
           })}
+          {maximoBloq > 0 && (
+            <g data-serie="bloqueadas">
+              <polyline
+                points={serie.map((m, i) => `${centro(i)},${yBloq(m[2])}`).join(' ')}
+                fill="none"
+                stroke={COLOR_BLOQUEADAS}
+                strokeWidth={2.25}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+              {n <= 96 &&
+                serie.map((m, i) => (
+                  <circle
+                    key={m[0]}
+                    cx={centro(i)}
+                    cy={yBloq(m[2])}
+                    r={2.5}
+                    fill={COLOR_BLOQUEADAS}
+                    className="stroke-surface"
+                    strokeWidth={1}
+                  />
+                ))}
+            </g>
+          )}
         </svg>
 
         <div className="relative mt-1 h-4 text-[11px] leading-4 text-ink-2" aria-hidden="true">
@@ -201,7 +232,7 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
           >
             <p className="font-semibold tabular-nums text-ink">{formatearHora(serie[activa][0])}</p>
             <p className="tabular-nums">
-              Consultas: <b className="text-ink">{formatearQps(serie[activa][1])} /s</b>
+              Peticiones: <b className="text-ink">{formatearQps(serie[activa][1])} /s</b>
             </p>
             <p className="tabular-nums">
               Bloqueadas: <b className="text-bad">{formatearQps(serie[activa][2])} /s</b>
@@ -216,11 +247,11 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden="true" className="size-2.5 rounded-[3px] bg-[#2a78d6]" />
-          Peticiones / s
+          Peticiones / s (eje izquierdo)
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-2.5 rounded-[3px] bg-[#e34948]" />
-          Bloqueadas / s
+          <span aria-hidden="true" className="h-0.5 w-3.5 rounded-full bg-[#e34948]" />
+          Bloqueadas / s (eje derecho, en rojo)
         </span>
       </div>
     </div>
@@ -255,7 +286,8 @@ function TarjetaPuntoDns({ p }: { p: PuntoDnsEstado }) {
               <strong className="font-bold">
                 Posible ataque desde {formatearFechaHoraCorta(p.ataque.desde)}:
               </strong>{' '}
-              <span>{p.ataque.motivo}</span>
+              <span>{p.ataque.motivo || 'Tráfico fuera de lo normal'}</span>
+              <span> · {Math.round(p.qps).toLocaleString('es-EC')} peticiones/s</span>
             </div>
           </div>
         )}
@@ -358,9 +390,10 @@ export function Dns() {
   const qpsTotal = puntos.reduce((s, p) => s + p.qps, 0)
   const peticiones24h = puntos.reduce((s, p) => s + p.peticiones_24h, 0)
   const bloqueadas24h = puntos.reduce((s, p) => s + p.bloqueadas_24h, 0)
-  const conCache = puntos.filter((p) => p.estado === 'encendido' || p.peticiones_24h > 0)
+  // % caché de todos: ponderado por las peticiones de cada punto (un punto pequeño no pesa lo mismo que uno grande)
   const cacheMedia =
-    conCache.length > 0 ? conCache.reduce((s, p) => s + p.cache_pct, 0) / conCache.length : 0
+    peticiones24h > 0 ? puntos.reduce((s, p) => s + p.cache_pct * p.peticiones_24h, 0) / peticiones24h : 0
+  const sinSaber = datos?.activo === null
   const enAtaque = puntos.filter((p) => p.ataque.activo).length
 
   return (
@@ -402,7 +435,17 @@ export function Dns() {
               : 'No se pudo cargar el estado del DNS.'}
           </TarjetaCuerpo>
         </Tarjeta>
-      ) : !datos || !datos.activo ? (
+      ) : sinSaber && puntos.length === 0 ? (
+        <Tarjeta>
+          <TarjetaCuerpo>
+            <EstadoVacio
+              icono={AlertTriangle}
+              titulo="No se pudo saber el estado del DNS"
+              descripcion="El orquestador no respondió. Se vuelve a intentar cada 30 s; si sigue, revisa el servicio ids-orq en el servidor."
+            />
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : !datos || datos.activo === false ? (
         <Tarjeta>
           <TarjetaCuerpo>
             <EstadoVacio
@@ -425,6 +468,12 @@ export function Dns() {
         </Tarjeta>
       ) : (
         <>
+          {sinSaber && (
+            <div className="flex items-start gap-2.5 rounded-[12px] border border-[#f2d3ad] bg-warn-soft px-4 py-3 text-xs text-warn dark:border-warn/30">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p>No se pudo saber el estado del DNS: el orquestador no respondió. Se muestran las últimas estadísticas.</p>
+            </div>
+          )}
           <section
             aria-label="Indicadores DNS"
             className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"

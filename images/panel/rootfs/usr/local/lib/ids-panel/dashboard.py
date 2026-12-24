@@ -10493,6 +10493,44 @@ def guardar_roles(d):
         os.replace(tmp, ROLES_FILE)
     _ROLES_MT[0] = None
 
+MIGR_V22 = "migr_v22"     # marca en conf/roles.json: la migración de dns.ver ya se hizo
+
+
+def migrar_v22_dns_ver():
+    """v22: permiso nuevo `dns.ver` (apartado DNS). Los roles editados (conf/roles.json) y los
+    usuarios con lista `permisos` propia son de antes y no lo tienen: a quien tiene «En vivo»
+    (resumen.ver) se le añade UNA vez y se deja la marca `migr_v22` en roles.json; después el
+    administrador puede quitarlo y no vuelve. Devuelve cuántos roles/usuarios cambiaron (None si
+    ya estaba hecha o no se pudo leer/guardar: se reintenta en el siguiente arranque)."""
+    with usuarios_cerrojo():
+        d = cargar_roles_dict(estricto=True)
+        if d is None or d.get(MIGR_V22):
+            return None
+        n = 0
+        for rol in permisos.ROLES_EDITABLES:
+            v = d.get(rol)
+            if isinstance(v, list) and "resumen.ver" in v and "dns.ver" not in v:
+                d[rol] = sorted(v + ["dns.ver"])
+                n += 1
+        us = cargar_usuarios()
+        cambiados = 0
+        for r in us:
+            p = r.get("permisos")
+            if isinstance(p, list) and "resumen.ver" in p and "dns.ver" not in p:
+                r["permisos"] = sorted(p + ["dns.ver"])
+                cambiados += 1
+        d[MIGR_V22] = True
+        try:
+            if cambiados:
+                guardar_usuarios(us)
+            guardar_roles(d)
+        except OSError as ex:
+            sys.stderr.write("panel: migración v22 (dns.ver): %s\n" % ex)
+            return None
+    cargar_roles()
+    return n + cambiados
+
+
 def buscar_usuario(user):
     for r in cargar_usuarios():
         if r.get("user") == user:
@@ -13577,19 +13615,25 @@ _DNS_IDS_RECARGA_LOCK = threading.Lock()
 _DNS_IDS_RECARGA_PENDIENTE = False
 
 
-def _dns_ids_recargar():
-    """Regenera la zona y pide recargarla solo si cambió y hay DNS encendido."""
+def _dns_ids_recargar(zona_basta=False):
+    """Regenera la zona y pide recargarla solo si cambió y hay DNS encendido. Con zona_basta,
+    devuelve True si la zona se escribió aunque la recarga de los puntos encendidos falle (queda
+    pendiente y en la bitácora): es lo que necesita quien enciende un punto nuevo."""
     with _DNS_IDS_RECARGA_LOCK:
-        return _dns_ids_recargar_bajo_cerrojo()
+        return _dns_ids_recargar_bajo_cerrojo(zona_basta)
 
 
-def _dns_ids_recargar_bajo_cerrojo():
+def _dns_ids_recargar_bajo_cerrojo(zona_basta=False):
     global _DNS_IDS_RECARGA_PENDIENTE
+    try:
+        antes_recortada = dns_ids.cargar()["zona"].get("recortada") is True
+    except (OSError, KeyError, TypeError):
+        antes_recortada = False
     ok, cambio = dns_ids.regenerar()
     if not ok:
         bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona", quien="panel")
         return False
-    if dns_ids.cargar()["zona"]["recortada"]:
+    if not antes_recortada and dns_ids.cargar()["zona"]["recortada"]:    # solo al pasar de no a sí
         bitacora("DNS-IDS-FALLO", "La zona alcanzó el límite de dominios", quien="panel")
     _DNS_IDS_RECARGA_PENDIENTE = _DNS_IDS_RECARGA_PENDIENTE or cambio
     if not _DNS_IDS_RECARGA_PENDIENTE:
@@ -13603,7 +13647,7 @@ def _dns_ids_recargar_bajo_cerrojo():
     r = puntos_web.cliente().pedir("dns.recargar", {})
     if not r.get("ok") or (r.get("datos") or {}).get("ok") is False:
         bitacora("DNS-IDS-FALLO", "No se pudo recargar la zona: " + str(r.get("mensaje") or r.get("codigo") or "error"), quien="panel")
-        return False
+        return zona_basta
     _DNS_IDS_RECARGA_PENDIENTE = False
     return True
 
@@ -15602,8 +15646,12 @@ respaldo; antes de apagarlo, quita esa dirección del MikroTik.</p>
 HaGeZi Threat Intelligence medium viene activada de serie. Puedes agregar listas por URL, activarlas,
 desactivarlas o quitar las propias. Se admiten formatos RPZ, hosts, adblock simple y dominio por línea.
 Las descargas se realizan en segundo plano, normalmente cada 12 horas, y puedes forzarlas con
-«Actualizar listas ahora». Si falla una descarga se conserva la última copia. Los cambios de listas
-se registran en la bitácora. La zona tiene un límite de seguridad y avisa si se recorta.</p>
+«Actualizar listas ahora». Si falla una descarga se conserva la última copia y se reintenta a la hora.
+Los cambios de listas se registran en la bitácora. La zona tiene un límite de seguridad y avisa si se
+recorta; los dominios de los feeds entran siempre primero y lo que se recorta sale de las listas.
+Con HaGeZi cada DNS encendido usa unos 350 MB de memoria, que cuentan en la capacidad del servidor.
+Los bloqueos no se escriben uno a uno en el registro: los cuenta el apartado <b>DNS</b>, que además
+avisa de un <b>posible ataque al DNS del punto</b> cuando las consultas por segundo se disparan.</p>
 
 <h2>Salud de cada punto (por etapas)</h2>
 <p>La salud se mide <b>por punto y por etapas</b>, porque cada una falla por su lado. La ven todos los
@@ -22003,15 +22051,20 @@ def accion_resolutores(texto, notas=None):
     for red, nota in (notas or {}).items():
         if red in actuales and red not in RESOLUTORES_DEFECTO and isinstance(nota, str):
             meta.setdefault(red, {"agregado": None, "por": "", "nota": ""})["nota"] = nota
-    ruta_meta = os.path.join(os.path.dirname(RESOLUTORES_FILE), "resolutores-meta.json")
-    tmp = ruta_meta + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(meta, f, ensure_ascii=False)
-    os.replace(tmp, ruta_meta)
+    # la lista ya está guardada: la bitácora va antes del meta, que si falla no la deja sin rastro
     cambios = ["+" + red for red in sorted(actuales - anteriores)] + ["−" + red for red in sorted(anteriores - actuales)]
     bitacora("CONFIG-DNS", " ".join(cambios) or "sin cambios en la lista (%d resolutor(es))" % n)
+    ruta_meta = os.path.join(os.path.dirname(RESOLUTORES_FILE), "resolutores-meta.json")
+    import tempfile
+    fd, tmp = tempfile.mkstemp(prefix=".resolutores-meta-", dir=os.path.dirname(ruta_meta))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            os.fchmod(f.fileno(), 0o600)
+            json.dump(meta, f, ensure_ascii=False)
+        os.replace(tmp, ruta_meta)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
     return n
 
 
@@ -22508,7 +22561,9 @@ def accion_post_ajustes(self, ruta, q):
                     return _resultado_ajuste_aviso("Ese punto ya tiene un cambio en marcha.", False, "dnsids")
                 import uuid as _uuid
                 op_id = str(_uuid.uuid4())
-                if on and not _dns_ids_recargar():
+                # éxito = la zona quedó escrita; si la recarga de los OTROS puntos falla, queda
+                # pendiente y en la bitácora, pero no impide encender este
+                if on and not _dns_ids_recargar(zona_basta=True):
                     bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona")
                     return _resultado_ajuste_aviso("No se pudo escribir la zona del DNS del IDS.", False, "dnsids")
                 r = puntos_web.cliente().pedir("sistema.dns", dict({"activo": on}, **({"pid": pid} if pid else {})),
@@ -24533,6 +24588,12 @@ def crear_servidor(bind=None, port=None):
 def main():
     _aplicar_tz()
     nodos.asegurar_dirs()
+    try:
+        n = migrar_v22_dns_ver()
+        if n:
+            sys.stderr.write("panel: %d rol(es)/usuario(s) reciben el permiso «Estadísticas DNS» (v22)\n" % n)
+    except Exception as _e:
+        sys.stderr.write("panel: migración v22 (dns.ver): %s\n" % _e)
     if not cargar_usuarios():
         sys.stderr.write("panel: no hay usuarios: nadie puede entrar hasta crear uno con "
                          "«ids-panel crear-admin --usuario admin»\n")

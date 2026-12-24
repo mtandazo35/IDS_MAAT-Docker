@@ -27,6 +27,21 @@ from http.server import ThreadingHTTPServer
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 LIB = os.path.join(RAIZ, "images", "panel", "rootfs", "usr", "local", "lib", "ids-panel")
 CLAVE = "clave-de-prueba-1"
+
+
+def _abrir_sin_red(*_a, **_k):
+    import urllib.error
+    raise urllib.error.URLError("las pruebas no salen a Internet")
+
+
+def _sin_red(mod):
+    """Como _dash.sin_red (sin importar _dash: guarda el entorno al importarse): anula la descarga
+    de listas del DNS del IDS en segundo plano y el `abrir` por defecto de dns_ids."""
+    mod._dns_ids_descargar_async = lambda forzar=False: None
+    dns = sys.modules.get("dns_ids") or getattr(mod, "dns_ids", None)
+    if dns is not None:
+        dns._abridor = lambda: _abrir_sin_red
+    return mod
 USUARIOS = (("ana", "admin"), ("olga", "operador"), ("luis", "lectura"))
 
 
@@ -110,6 +125,7 @@ class PanelP:
             sys.modules.pop(m, None)
         import dashboard
         self.d = dashboard
+        _sin_red(dashboard)               # ninguna prueba descarga listas de Internet
         self._redirigir_rutas()
         import puntos_web
         self.pw = puntos_web

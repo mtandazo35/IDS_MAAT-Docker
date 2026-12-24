@@ -15,7 +15,7 @@ async function preparar(page: Page, tema: 'light' | 'dark' = 'light') {
     { patron: '/api/v1/ajustes/dns-ids/listas', metodo: 'POST', cuerpo: { ok: true, fuente: { id: 'nueva', tipo: 'lista', nombre: 'Lista Phishing', url: 'https://lists.example.com/phishing.txt', activa: true, dominios: 0, invalidos: 0, actualizada: null, estado: 'pendiente', error: '', de_serie: false, agregada_por: 'admin', agregada: 1798042200 } } },
     { patron: '/api/v1/ajustes/dns-ids', metodo: 'GET', cuerpo: dnsIdsData },
     { patron: '/api/v1/ajustes/dns', metodo: 'GET', cuerpo: resolutoresData },
-    { patron: '/api/v1/ajustes/dns', metodo: 'PUT', cuerpo: { ok: true, cantidad: 8 } },
+    { patron: '/api/v1/ajustes/dns', metodo: 'PUT', cuerpo: { ok: true, cantidad: 14 } },
     { patron: '/api/v1/dns/estado', metodo: 'GET', cuerpo: dnsEstadoData },
   ]
 

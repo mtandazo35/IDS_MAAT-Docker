@@ -19,6 +19,7 @@ AVISOS = {
     "NETNS-DISTINTO": "VPN y Suricata quedaron en redes distintas (el orquestador lo corrige)",
     "REINICIOS": "3 o más reinicios en la última hora",
     "DISCO": "Queda poco disco libre en el servidor (< 15 %)",
+    "DNS-ATAQUE": "Posible ataque al DNS del punto",
 }
 
 ESTADOS = {

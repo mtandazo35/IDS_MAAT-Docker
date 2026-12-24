@@ -131,9 +131,9 @@ function SelectorPunto() {
   if (sesion.puntos.length === 1 && !sesion.puede_todos) {
     const unico = sesion.puntos[0]
     return (
-      <Chip variante="nodo" title="Punto activo">
+      <Chip variante="nodo" title={`Punto activo: ${unico.nombre}`} className="min-w-0 max-w-[9rem] sm:max-w-[16rem]">
         <Punto tono={unico.salud ?? 'ok'} />
-        <span>{unico.nombre}</span>
+        <span className="truncate">{unico.nombre}</span>
       </Chip>
     )
   }
@@ -144,15 +144,19 @@ function SelectorPunto() {
   const etiquetaTodos = puede('resumen.todos')
     ? 'Todos los puntos (acumulado)'
     : 'Todos mis puntos'
+  // el texto entero del elegido, en el title: en el teléfono el selector se corta con «…»
+  const textoSeleccionado =
+    nodoActivo === '_todos' ? etiquetaTodos : puntoActual ? `${puntoActual.nombre} (${puntoActual.id})` : undefined
 
   return (
-    <div className="flex items-center gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-1">
+    <div className="flex min-w-0 items-center gap-2 rounded-[9px] border border-line bg-surface px-2.5 py-1">
       <Punto tono={tono} />
       <select
         aria-label="Seleccionar punto"
+        title={textoSeleccionado}
         value={nodoActivo}
         onChange={(e) => setNodoActivo(e.target.value)}
-        className="h-7 max-w-[10rem] cursor-pointer bg-transparent text-sm font-medium text-ink focus:outline-none sm:max-w-[16rem]"
+        className="h-7 w-full min-w-0 max-w-[9rem] cursor-pointer truncate bg-transparent text-sm font-medium text-ink focus:outline-none sm:max-w-[16rem]"
       >
         {sesion.puede_todos && <option value="_todos">{etiquetaTodos}</option>}
         {sesion.puntos.map((p) => (

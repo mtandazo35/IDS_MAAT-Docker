@@ -16,6 +16,11 @@ import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 
+/** El mismo guion en todas las celdas vacías. */
+const VACIO = '—'
+/** Columnas secundarias: en el teléfono se ocultan para que Servidor, Proveedor, Origen y Acciones quepan. */
+const SOLO_ANCHA = 'max-md:hidden'
+
 const sinComentario = (linea: string) => linea.split('#', 1)[0].trim()
 
 /** Los servidores de la lista guardada, sin comentarios ni repetidos. */
@@ -152,8 +157,8 @@ export function AjusteDns() {
   const alGuardarNota = (e: React.FormEvent) => {
     e.preventDefault()
     if (!editandoNota) return
+    // vaciar una nota manda la clave con '' (si no se manda, el panel deja la nota que tenía)
     const notasNuevas = { ...notasActuales, [editandoNota.red]: editandoNota.nota.trim() }
-    if (!notasNuevas[editandoNota.red]) delete notasNuevas[editandoNota.red]
     mutGuardar.mutate({
       texto,
       notas: notasNuevas,
@@ -213,12 +218,12 @@ export function AjusteDns() {
                 <tr>
                   <Th peso={1.2}>Servidor</Th>
                   <Th peso={1.1}>Proveedor</Th>
-                  <Th peso={0.6}>Tipo</Th>
+                  <Th peso={0.6} className={SOLO_ANCHA}>Tipo</Th>
                   <Th peso={0.8}>Origen</Th>
-                  <Th peso={1.0}>Agregado</Th>
-                  <Th peso={0.8}>Por</Th>
-                  <Th peso={0.9}>Consultas 24 h</Th>
-                  <Th peso={1.4} encoge>
+                  <Th peso={1.0} className={SOLO_ANCHA}>Agregado</Th>
+                  <Th peso={0.8} className={SOLO_ANCHA}>Por</Th>
+                  <Th peso={0.9} className={SOLO_ANCHA}>Consultas 24 h</Th>
+                  <Th peso={1.4} encoge className={SOLO_ANCHA}>
                     Nota
                   </Th>
                   <Th peso={0.8} sinOrden>
@@ -233,9 +238,9 @@ export function AjusteDns() {
                       <Copiar texto={r.red} flotante className="font-semibold text-ink" />
                     </Td>
                     <Td valor={r.proveedor || ''} className="text-ink-2">
-                      {r.proveedor || '—'}
+                      {r.proveedor || VACIO}
                     </Td>
-                    <Td valor={r.tipo} className="text-ink-2">
+                    <Td valor={r.tipo} className={`text-ink-2 ${SOLO_ANCHA}`}>
                       {r.tipo}
                     </Td>
                     <Td valor={r.origen}>
@@ -243,28 +248,38 @@ export function AjusteDns() {
                         {r.origen === 'serie' ? 'De serie' : 'Manual'}
                       </Chip>
                     </Td>
-                    <Td valor={r.agregado ?? 0} className="font-mono text-xs text-ink-2">
-                      {formatearFechaHoraCorta(r.agregado)}
+                    <Td valor={r.agregado ?? 0} className={`text-xs text-ink-2 ${SOLO_ANCHA}`}>
+                      {r.agregado ? <span className="font-mono">{formatearFechaHoraCorta(r.agregado)}</span> : VACIO}
                     </Td>
-                    <Td valor={r.por || ''} className="text-xs text-ink-2">
-                      {r.por || '—'}
+                    <Td valor={r.por || ''} className={`text-xs text-ink-2 ${SOLO_ANCHA}`}>
+                      {r.por || VACIO}
                     </Td>
-                    <Td valor={r.consultas_24h} className="font-mono text-xs font-semibold">
+                    <Td valor={r.consultas_24h} className={`font-mono text-xs font-semibold ${SOLO_ANCHA}`}>
                       {r.consultas_24h.toLocaleString('es-EC')}
                     </Td>
-                    <Td encoge valor={r.nota || ''} title={r.nota || undefined} className="text-xs text-ink-2">
-                      {r.nota || '—'}
+                    <Td
+                      encoge
+                      valor={r.nota || ''}
+                      title={r.nota || undefined}
+                      className={`text-xs text-ink-2 ${SOLO_ANCHA}`}
+                    >
+                      {r.nota || VACIO}
                     </Td>
                     <Td>
                       <AccionesFila
                         sujeto={r.red}
                         acciones={[
-                          {
-                            texto: 'Editar nota',
-                            icono: Pencil,
-                            deshabilitada: mutGuardar.isPending,
-                            onSelect: () => setEditandoNota({ red: r.red, nota: r.nota || '' }),
-                          },
+                          // las de serie no llevan nota (el panel no guarda datos de ellas)
+                          ...(r.origen === 'serie'
+                            ? []
+                            : [
+                                {
+                                  texto: 'Editar nota',
+                                  icono: Pencil,
+                                  deshabilitada: mutGuardar.isPending,
+                                  onSelect: () => setEditandoNota({ red: r.red, nota: r.nota || '' }),
+                                },
+                              ]),
                           {
                             texto: 'Quitar',
                             icono: Trash2,
