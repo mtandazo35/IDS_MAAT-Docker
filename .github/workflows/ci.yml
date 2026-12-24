@@ -82,7 +82,8 @@ jobs:
         run: |
           rm -f images/vpn/tzsp/tzsp-decap-go
           bash images/build.sh vpn ci
-          docker run --rm --entrypoint /usr/local/bin/tzsp-decap-go ids-maat-vpn:ci --vectores </dev/null; test $? = 2
+          rc=0; docker run --rm --entrypoint /usr/local/bin/tzsp-decap-go ids-maat-vpn:ci --vectores </dev/null || rc=$?
+          test "$rc" = 2   # sin TZSP_ALLOW no arranca (fail-closed): el binario corre en la imagen
           docker run --rm --entrypoint sh ids-maat-vpn:ci -c 'test -x /usr/local/bin/tzsp-decap-go && grep -q tzsp-decap-go /etc/s6-overlay/s6-rc.d/tzsp-decap/run'
 
   pruebas-separacion:
