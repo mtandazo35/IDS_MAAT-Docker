@@ -8,8 +8,10 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  ShieldCheck,
 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
+import { agregarNuncaDnsIds } from '../api/ajustes'
 import { ErrorApi } from '../api/cliente'
 import {
   obtenerConducta,
@@ -17,11 +19,14 @@ import {
   urlConductaCsv,
   urlInformePdf,
   type ConductaFila,
+  type VeredictoIa,
+  type VictimaPhishing,
 } from '../api/lectura'
 import { AccionesFila } from '../componentes/ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip, type VarianteChip } from '../componentes/ui/Chip'
+import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
 import { Modal } from '../componentes/ui/Modal'
@@ -91,6 +96,56 @@ function formatearFechaHora(epochS: number): string {
   return formatearFechaHoraCorta(epochS)
 }
 
+const ETIQUETA_IA: Record<string, { texto: string; variante: VarianteChip }> = {
+  malicioso: { texto: 'Malicioso', variante: 'bad' },
+  legitimo: { texto: 'Parece legítimo', variante: 'warn' },
+  dudoso: { texto: 'Dudoso', variante: 'muted' },
+}
+
+function resumirIaVictima(v: VictimaPhishing): {
+  principal: { texto: string; variante: VarianteChip }
+  titulo: string
+  legitimo?: { dominio: string; motivo: string }
+} | null {
+  const mapa = v.ia
+  if (!mapa) return null
+  const ordenados: [string, VeredictoIa][] = []
+  const vistos = new Set<string>()
+  for (const [dom] of v.dominios) {
+    if (mapa[dom]) {
+      ordenados.push([dom, mapa[dom]])
+      vistos.add(dom)
+    }
+  }
+  for (const [dom, ver] of Object.entries(mapa)) {
+    if (!vistos.has(dom) && ver) ordenados.push([dom, ver])
+  }
+  if (ordenados.length === 0) return null
+
+  const prioridad = ['malicioso', 'legitimo', 'dudoso']
+  const elegido =
+    prioridad
+      .map((tipo) => ordenados.find(([, ver]) => ver.veredicto === tipo))
+      .find(Boolean) ?? ordenados[0]
+
+  const info = ETIQUETA_IA[elegido[1].veredicto] ?? {
+    texto: elegido[1].veredicto,
+    variante: 'muted' as VarianteChip,
+  }
+  const legitimoEntry = ordenados.find(([, ver]) => ver.veredicto === 'legitimo')
+  const titulo = ordenados
+    .map(([dom, ver]) => (ver.motivo ? `${dom}: ${ver.motivo}` : dom))
+    .join(' · ')
+
+  return {
+    principal: info,
+    titulo,
+    legitimo: legitimoEntry
+      ? { dominio: legitimoEntry[0], motivo: legitimoEntry[1].motivo }
+      : undefined,
+  }
+}
+
 function MiniBarras({
   titulo,
   datos,
@@ -145,6 +200,10 @@ export function Conducta() {
   const [busqueda, setBusqueda] = React.useState(qUrl)
   const [diasPdf, setDiasPdf] = React.useState(7)
   const [detalleCpe, setDetalleCpe] = React.useState<ConductaFila | null>(null)
+  const [nuncaCandidato, setNuncaCandidato] = React.useState<{
+    dominio: string
+    motivo: string
+  } | null>(null)
   const [aviso, setAviso] = React.useState<{
     titulo: string
     mensaje: string
@@ -180,6 +239,29 @@ export function Conducta() {
     },
   })
 
+  const mutAgregarNunca = useMutation({
+    mutationFn: ({ dominio, nota }: { dominio: string; nota: string }) =>
+      agregarNuncaDnsIds(dominio, nota),
+    onSuccess: (_res, vars) => {
+      setNuncaCandidato(null)
+      void queryClient.invalidateQueries({ queryKey: ['conducta'] })
+      void queryClient.invalidateQueries({ queryKey: ['ajustes-dns-ids'] })
+      setAviso({
+        titulo: 'Dominio agregado a nunca bloquear',
+        mensaje: `Se excluyó «${vars.dominio}» del DNS del IDS y de las víctimas de phishing.`,
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setNuncaCandidato(null)
+      setAviso({
+        titulo: 'No se pudo agregar a nunca bloquear',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al excluir el dominio.',
+        tono: 'bad',
+      })
+    },
+  })
+
   const actualizarUrl = (cambios: { q?: string; p?: number; n?: number }) => {
     const siguientes = new URLSearchParams(searchParams)
     if (cambios.q !== undefined) {
@@ -205,6 +287,7 @@ export function Conducta() {
 
   const data = consulta.data
   const esTodos = !nodoActivo || nodoActivo === '_todos'
+  const puedeNunca = puede('ajustes.dnsids')
   const victimasPhishing = data && !data.pendiente ? (data.victimas_phishing ?? []) : []
   const maxActividad = React.useMemo(() => {
     if (!data || data.pendiente || data.actividad.length === 0) return 1
@@ -606,20 +689,26 @@ export function Conducta() {
               <Tabla pareja id="conducta-victimas-phishing" aria-label="Víctimas de phishing">
                 <thead>
                   <tr>
-                    {esTodos && <Th peso={1.3}>Punto</Th>}
-                    <Th peso={1.2}>IP</Th>
-                    <Th peso={1.4} encoge>
+                    {esTodos && <Th peso={1.0}>Punto</Th>}
+                    <Th peso={1.0}>IP</Th>
+                    <Th peso={1.0} encoge>
                       Cliente
                     </Th>
-                    <Th peso={1.8} encoge>
+                    <Th peso={1.35} encoge>
                       Dominios
                     </Th>
-                    <Th peso={0.7}>Visitas</Th>
-                    <Th peso={1.1}>Primera</Th>
-                    <Th peso={1.1}>Última</Th>
-                    <Th peso={1.0} sinOrden>
+                    <Th peso={1.15}>Visitas</Th>
+                    <Th peso={0.9}>Primera</Th>
+                    <Th peso={0.9}>Última</Th>
+                    <Th peso={1.15} sinOrden>
                       Origen
                     </Th>
+                    <Th peso={1.1}>IA</Th>
+                    {puedeNunca && (
+                      <Th peso={0.75} sinOrden>
+                        Acciones
+                      </Th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -629,6 +718,7 @@ export function Conducta() {
                     const todosDominios = v.dominios
                       .map(([d, n]) => `${d} (${n.toLocaleString('es-EC')})`)
                       .join(', ')
+                    const iaResumen = resumirIaVictima(v)
                     return (
                       <tr key={`${v.pid}-${v.ip}-${idx}`}>
                         {esTodos && (
@@ -660,7 +750,7 @@ export function Conducta() {
                           {formatearFechaHora(v.ultima)}
                         </Td>
                         <Td>
-                          <div className="flex flex-wrap items-center justify-center gap-1">
+                          <div className="flex flex-nowrap items-center justify-center gap-1">
                             {v.origen.map((orig) => (
                               <Chip
                                 key={orig}
@@ -671,6 +761,36 @@ export function Conducta() {
                             ))}
                           </div>
                         </Td>
+                        <Td valor={iaResumen?.principal.texto ?? ''} title={iaResumen?.titulo || undefined}>
+                          {iaResumen ? (
+                            <Chip variante={iaResumen.principal.variante}>
+                              {iaResumen.principal.texto}
+                            </Chip>
+                          ) : (
+                            <span className="text-xs text-ink-3">—</span>
+                          )}
+                        </Td>
+                        {puedeNunca && (
+                          <Td>
+                            {iaResumen?.legitimo ? (
+                              <AccionesFila
+                                sujeto={iaResumen.legitimo.dominio}
+                                acciones={[
+                                  {
+                                    texto: 'Agregar a nunca bloquear',
+                                    icono: ShieldCheck,
+                                    deshabilitada: mutAgregarNunca.isPending,
+                                    onSelect: () => {
+                                      if (iaResumen.legitimo) setNuncaCandidato(iaResumen.legitimo)
+                                    },
+                                  },
+                                ]}
+                              />
+                            ) : (
+                              <span className="text-xs text-ink-3">—</span>
+                            )}
+                          </Td>
+                        )}
                       </tr>
                     )
                   })}
@@ -733,6 +853,24 @@ export function Conducta() {
           </div>
         )}
       </Modal>
+
+      <Confirmar
+        abierto={nuncaCandidato !== null}
+        onCerrar={() => setNuncaCandidato(null)}
+        onConfirmar={() => {
+          if (!nuncaCandidato) return
+          const nota = `IA: ${nuncaCandidato.motivo}`.trim().slice(0, 200)
+          mutAgregarNunca.mutate({ dominio: nuncaCandidato.dominio, nota })
+        }}
+        titulo="Agregar a nunca bloquear"
+        mensaje={
+          nuncaCandidato
+            ? `Se excluirá «${nuncaCandidato.dominio}» (y sus subdominios) del DNS del IDS y de las víctimas de phishing con la nota «${`IA: ${nuncaCandidato.motivo}`.trim().slice(0, 200)}». La IA solo recomienda; tú decides.`
+            : ''
+        }
+        textoConfirmar="Agregar a nunca bloquear"
+        ocupado={mutAgregarNunca.isPending}
+      />
 
       <Aviso
         abierto={aviso !== null}

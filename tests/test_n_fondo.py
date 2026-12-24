@@ -2,11 +2,14 @@
 (CONTRATO-F2 §3, §10.4, §10.6).
 """
 import json
+import http.client
 import os
 import sys
 import tempfile
 import time
 import unittest
+from contextlib import ExitStack
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "panel2"))
 import _dash  # noqa: E402
@@ -253,6 +256,32 @@ class PorPunto(Base):
 
 
 class Generador(Base):
+    def test_fallo_ia_no_interrumpe_avisos_ni_informe_total(self):
+        d = self.d
+        ahora = time.time()
+        claves = ("ult_poda", "ult_sensor", "ult_fast", "ult_dur", "ult_fin", "ult_aidb", "ult_pub",
+                  "ult_diag", "ult_feeds", "ult_forzado", "ult_cond", "ult_hist", "ult_bajas")
+        estado = {clave: ahora for clave in claves}
+        estado["ult_dur"] = 0
+        reemplazos = {"pids_activos": lambda: [], "ventana_actual": lambda: 60,
+                      "ventana_generada": lambda _: 60, "grupos_en_uso": lambda: {},
+                      "newest_report": lambda _: None, "mk_sync_enviados": lambda: None,
+                      "refrescar_abonados": lambda: None, "_por_nodo": lambda *a: None,
+                      "cargar_usuarios": lambda: []}
+        with ExitStack() as pila:
+            for nombre, funcion in reemplazos.items():
+                pila.enter_context(patch.object(d, nombre, side_effect=funcion))
+            pila.enter_context(patch.object(d.puntos_web, "barrer_bajas", return_value=None))
+            pila.enter_context(patch.object(d, "FORCE_CONDUCTA", False))
+            pila.enter_context(patch.object(d, "FORCE_REGEN", False))
+            pila.enter_context(patch.object(d, "ia_revisar_victimas", side_effect=http.client.IncompleteRead(b"parcial")))
+            avisar = pila.enter_context(patch.object(d, "notificar_phishing"))
+            generar = pila.enter_context(patch.object(d, "generar_reporte"))
+            d._PARAR.clear()
+            d._vuelta_refrescador(estado)
+        avisar.assert_called_once_with([])
+        generar.assert_called_once_with(self.n.TODOS, 60)
+
     def test_generador_por_nodo_y_todos_de_uno_en_uno(self):
         """Tipo: capacidad nueva. El generador se lanza con --nodo pNNN y con --todos, con
         nice, como subproceso; un pid mal formado no se lanza."""

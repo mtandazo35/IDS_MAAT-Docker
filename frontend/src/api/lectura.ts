@@ -1,7 +1,8 @@
+import { type VeredictoIa } from './ajustes'
 import { consultarApi, enviarApi } from './cliente'
 import { type DuenoIp, type TopOrigen } from './resumen'
 
-export type { DuenoIp, TopOrigen }
+export type { DuenoIp, TopOrigen, VeredictoIa }
 
 function sufijoNodo(nodo?: string | null) {
   return nodo ? `?nodo=${encodeURIComponent(nodo)}` : ''
@@ -345,6 +346,7 @@ export interface VictimaPhishing {
   primera: number
   ultima: number
   origen: ('firma' | 'dns' | string)[]
+  ia?: Record<string, VeredictoIa>
 }
 
 export type ConductaRespuesta =

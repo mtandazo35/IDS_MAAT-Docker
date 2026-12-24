@@ -472,4 +472,141 @@ describe('Ajustes: lo que traía la página anterior', () => {
       '/api/v1/mikrotik/blocklist.rsc?nodo=p002',
     )
   })
+
+  it('Feeds: Groq muestra estado del modelo y permite comprobarlo en modal', async () => {
+    const feedsBase = {
+      ok: true,
+      tabla: '',
+      generado: '2026-12-23T09:30:00-05:00',
+      generado_texto: '23/12 09:30',
+      corriendo: false,
+      abusech: { tiene_clave: false, estado: null, comprobada: null },
+      aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+      groq: {
+        tiene_clave: true,
+        modelo: 'llama-3.3-70b-versatile',
+        estado: 'valida',
+        comprobada: '2026-12-23T09:30:00-05:00',
+        modelo_estado: {
+          ok: true,
+          msg: 'El modelo responde en 640 ms',
+          comprobado: '23/12 09:30',
+        },
+      },
+    }
+
+    const fetchSpy = montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsBase)
+      if (url === '/api/v1/ajustes/feeds/groq/comprobar-modelo' && init?.method === 'POST') {
+        return crearRespuesta({ ok: true, msg: 'El modelo responde en 520 ms', ms: 520 })
+      }
+      return undefined
+    })
+
+    expect(await screen.findByText('Modelo operativo · 640 ms')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Comprobar modelo' }))
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/ajustes/feeds/groq/comprobar-modelo',
+        expect.objectContaining({ method: 'POST' }),
+      )
+    })
+    expect(await screen.findByText('Modelo operativo')).toBeInTheDocument()
+    expect(screen.getByText('El modelo responde en 520 ms')).toBeInTheDocument()
+  })
+
+  it('Feeds: Groq muestra chip rojo cuando el modelo no responde', async () => {
+    montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url !== '/api/v1/ajustes/feeds') return undefined
+      return crearRespuesta({
+        ok: true,
+        tabla: '',
+        generado: null,
+        generado_texto: 'nunca',
+        corriendo: false,
+        abusech: { tiene_clave: false, estado: null, comprobada: null },
+        aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+        groq: {
+          tiene_clave: true,
+          modelo: 'meta-llama/llama-prompt-guard-2-22m',
+          estado: 'valida',
+          comprobada: '2026-12-23T09:30:00-05:00',
+          modelo_estado: {
+            ok: false,
+            msg: 'Ese modelo no es de chat',
+            comprobado: '23/12 09:30',
+          },
+        },
+      })
+    })
+
+    expect(await screen.findByText('No responde: Ese modelo no es de chat')).toBeInTheDocument()
+  })
+
+  it('DNS del IDS: revisar un dominio con IA muestra veredicto, listas y maneja IA_NO_DISPONIBLE', async () => {
+    let disponible = true
+    montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
+      if (url === '/api/v1/ajustes/dns-ids') {
+        return crearRespuesta({
+          ok: true,
+          activo: true,
+          zona: { dominios: 100, generada: 1798041600, recortada: false },
+          fuentes: [
+            {
+              id: 'phishing',
+              tipo: 'feeds',
+              nombre: 'Feeds de phishing',
+              activa: true,
+              dominios: 50,
+              actualizada: 1798041000,
+              estado: 'ok',
+              error: '',
+            },
+          ],
+          puntos: [],
+          nunca: [],
+        })
+      }
+      if (url === '/api/v1/ajustes/dns-ids/revisar-ia' && init?.method === 'POST') {
+        if (!disponible) {
+          return crearRespuesta(
+            { ok: false, codigo: 'IA_NO_DISPONIBLE', msg: 'Cuota diaria de IA agotada.' },
+            409,
+          )
+        }
+        return crearRespuesta({
+          ok: true,
+          dominio: 'telemetria.example.com',
+          veredicto: {
+            veredicto: 'legitimo',
+            motivo: 'Servicio de telemetría de televisor inteligente.',
+            revisado: 1798041600,
+            modelo: 'llama-3.3-70b-versatile',
+          },
+          en_listas: ['phishing'],
+          nunca: false,
+          msg: '',
+        })
+      }
+      return undefined
+    })
+
+    const campo = await screen.findByLabelText('Dominio a revisar con IA')
+    fireEvent.change(campo, { target: { value: 'telemetria.example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar' }))
+
+    const modal = await screen.findByRole('dialog')
+    expect(within(modal).getByText('Revisión de telemetria.example.com')).toBeInTheDocument()
+    expect(within(modal).getByText('Parece legítimo')).toBeInTheDocument()
+    expect(within(modal).getByText('Servicio de telemetría de televisor inteligente.')).toBeInTheDocument()
+    expect(within(modal).getByText('Feeds de phishing')).toBeInTheDocument()
+    expect(within(modal).getByText('No está en nunca bloquear')).toBeInTheDocument()
+    fireEvent.click(within(modal).getAllByRole('button', { name: 'Cerrar' })[0])
+
+    disponible = false
+    fireEvent.click(screen.getByRole('button', { name: 'Revisar' }))
+    expect(await screen.findByText('IA no disponible')).toBeInTheDocument()
+    expect(screen.getByText('Cuota diaria de IA agotada.')).toBeInTheDocument()
+  })
 })

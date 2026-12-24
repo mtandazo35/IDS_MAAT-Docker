@@ -14,6 +14,7 @@ Config: /srv/ids/panel/conf/panel.conf + entorno (IDS_PUERTO, IDS_PROXY, IDS_TZ,
 import base64, glob, hashlib, html, json, os, re, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import contextlib, traceback
+import http.client
 import urllib.request, urllib.parse, urllib.error, ipaddress
 from datetime import datetime, timezone, timedelta
 
@@ -6088,8 +6089,13 @@ def notificar_phishing(pids):
             for v in pendientes[:10]:
                 nombre = " (" + v["cliente"] + ")" if v.get("cliente") else ""
                 dominio = v["dominios"][0][0] if v.get("dominios") else "dominio desconocido"
-                lineas.append("%s: %s%s visitó %s (%d veces)." %
-                              (nodos.nombre(v["pid"]), v["ip"], nombre, dominio, v.get("visitas", 0)))
+                linea = "%s: %s%s visitó %s (%d veces)." % (nodos.nombre(v["pid"]), v["ip"], nombre, dominio, v.get("visitas", 0))
+                veredicto = ia_dominios_cache([dominio]).get(dominio, {})
+                if veredicto.get("veredicto") == "legitimo":
+                    linea += " · IA: parece legítimo (%s)" % veredicto.get("motivo", "")[:100]
+                elif veredicto.get("veredicto") == "dudoso":
+                    linea += " · IA: dudoso"
+                lineas.append(linea)
             if len(pendientes) > 10:
                 lineas.append("y %d más" % (len(pendientes) - 10))
             texto = ("🎣 Posibles víctimas de phishing:\n%s\n"
@@ -7850,6 +7856,8 @@ def probar_clave(serv, clave="", chat=""):
         if not clave.startswith("gsk_"):
             return "invalida", "las claves de Groq empiezan por gsk_", guardada
         e, msg, _ms = groq_probar(clave)
+        if groq_modelo():
+            groq_probar_modelo(groq_modelo(), clave)
     else:
         e, msg, bot = telegram_probar(clave)
         if e is True:
@@ -10215,12 +10223,53 @@ def groq_modelos(key=""):
     out = []
     for m in (d.get("data") or []):
         mid = str(m.get("id") or "").strip()
-        if mid:
+        if mid and not any(x in mid.lower() for x in _GROQ_NO_CHAT):
             out.append(mid)
     return sorted(out)
 
 # Modelos de Groq que no sirven para el análisis (no son de chat): voz a texto y texto a voz.
-_GROQ_NO_CHAT = ("whisper", "tts", "orpheus")
+_GROQ_NO_CHAT = ("guard", "whisper", "tts", "playai", "orpheus", "embed", "distil-whisper")
+
+def groq_probar_modelo(modelo, key=""):
+    inicio = time.monotonic()
+    modelo = (modelo or "").strip()
+    mensaje = ""
+    ok = False
+    if not modelo or any(x in modelo.lower() for x in _GROQ_NO_CHAT):
+        mensaje = "Ese modelo no es de chat"
+    elif not (key or groq_key()):
+        mensaje = "No hay clave de Groq guardada"
+    else:
+        cuerpo = json.dumps({"model": modelo, "max_tokens": 20, "temperature": 0,
+                             "response_format": {"type": "json_object"},
+                             "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
+        req = urllib.request.Request(GROQ_URL + "/chat/completions", data=cuerpo,
+                                     headers={"Authorization": "Bearer " + (key or groq_key()),
+                                              "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as respuesta:
+                contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+            objeto = json.loads(contenido)
+            if not isinstance(objeto, dict):
+                raise ValueError("La respuesta no es un objeto")
+            ok = True
+        except urllib.error.HTTPError as error:
+            try:
+                detalle = json.loads(error.read().decode("utf-8")).get("error", {}).get("message", "")
+            except (ValueError, UnicodeError, AttributeError, http.client.HTTPException):
+                detalle = ""
+            detalle = str(detalle).replace(key or groq_key(), "[oculto]")
+            mensaje = "Groq respondió HTTP %s: %s" % (error.code, detalle[:160])
+        except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
+            mensaje = "El modelo respondió pero no en JSON"
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            mensaje = "No se pudo contactar con Groq o se agotó el tiempo de espera"
+    ms = int((time.monotonic() - inicio) * 1000)
+    if ok:
+        mensaje = "El modelo responde en %d ms" % ms
+    if modelo == groq_modelo():
+        claves_estado_set("groq_modelo", "valida" if ok else "invalida", mensaje)
+    return {"ok": ok, "msg": mensaje, "ms": ms}
 
 def groq_modelos_detalle(key=""):
     """(True|False|None, mensaje, modelos) para ELEGIR el modelo en el panel.
@@ -10340,6 +10389,43 @@ def _ia_guardar_estado(d):
 
 def ia_restantes():
     return max(0, IA_CUOTA - int(_ia_estado().get("gastadas", 0)))
+
+def _ia_reservar_dominio():
+    with _IA_LOCK:
+        estado = _ia_estado()
+        if int(estado.get("gastadas", 0)) >= IA_CUOTA:
+            return False
+        estado["gastadas"] = int(estado.get("gastadas", 0)) + 1
+        _ia_guardar_estado(estado)
+        return True
+
+def ia_revisar_dominios(dominios, contexto, cuota_agotada=None):
+    def reservar():
+        disponible = _ia_reservar_dominio()
+        if not disponible and cuota_agotada is not None:
+            cuota_agotada.append(True)
+        return disponible
+    return ia_dominios.revisar(dominios, contexto, key=groq_key(), modelo=groq_modelo(),
+                                ruta=nodos.ruta("estado", "ia-dominios.json"), url=GROQ_URL,
+                                timeout=IA_TIMEOUT, reservar=reservar)
+
+def ia_dominios_cache(dominios):
+    return ia_dominios.consultar_cache(dominios, nodos.ruta("estado", "ia-dominios.json"))
+
+def ia_revisar_victimas(pids):
+    if not ia_activa():
+        return
+    dominios = []
+    for pid in pids:
+        reporte = _cargar_cuarentena(pid)
+        for victima in reporte.get("victimas_phishing_todas", reporte.get("victimas_phishing", [])):
+            dominios.extend(d[0] for d in victima.get("dominios", []) if d)
+    dominios = list(dict.fromkeys(dominios))
+    cache = ia_dominios_cache(dominios)
+    recientes = ia_dominios.intentos_recientes(dominios, nodos.ruta("estado", "ia-dominios.json"))
+    pendientes = [dominio for dominio in dominios if dominio not in cache and dominio not in recientes and dns_ids.dominio_valido(dominio)][:40]
+    if pendientes:
+        ia_revisar_dominios(pendientes, "Víctimas de phishing")
 
 def _ia_apuntar(ok, detalle=""):
     """Como fue el ultimo intento. Sin esto, 'la fila no sale' puede ser cuatro cosas
@@ -11579,6 +11665,10 @@ def _vuelta_refrescador(estado):
             reportes_nuevos = []
             _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos)
             try:
+                ia_revisar_victimas(reportes_nuevos)
+            except (http.client.HTTPException, OSError, ValueError) as error:
+                sys.stderr.write("ia_revisar_victimas: %s\n" % error)
+            try:
                 notificar_phishing(reportes_nuevos)
             except Exception as error:
                 sys.stderr.write("notificar_phishing: %s\n" % error)
@@ -11705,6 +11795,7 @@ import puntos_web   # noqa: E402  (apartado Puntos; importa nodos y idspanel, no
 import eventos_web  # noqa: E402  (pagina Eventos; tampoco importa el dashboard)
 import api_v1       # noqa: E402  (API /api/v1; carga sus rutas al primer uso, no al importarse)
 import dns_ids      # noqa: E402  (listas y zona RPZ del DNS del IDS)
+import ia_dominios  # noqa: E402
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
 from idspanel import orq as orq_textos   # noqa: E402  (textos claros de las respuestas del orquestador)
@@ -17300,6 +17391,11 @@ del servidor, y no se vuelve a mostrar. Al guardarla se <b>valida contra Groq</b
 Esto no es un capricho &mdash; Groq retira modelos cada cierto tiempo, y un nombre que ya no existe
 no falla al guardarlo sino en la primera consulta, lejos de donde se configuró. Si el modelo elegido
 desaparece de la cuenta, el panel lo deja en blanco y hay que volver a elegir.</p>
+<p>El selector muestra solo modelos de chat. Al comprobar la clave, guardar una clave o cambiar el
+modelo, el panel prueba también que el modelo responda en JSON. La revisión de dominios usa la
+cuota diaria compartida y conserva los veredictos siete días. Las víctimas de phishing pueden mostrar
+una recomendación y los avisos siguen enviándose. La revisión manual indica las listas y exclusiones;
+la IA solo recomienda y nunca cambia bloqueos ni exclusiones.</p>
 <p><b>Qué se le manda y qué no.</b> Solo la evidencia técnica: nombres de firma, dominios consultados,
 puertos, recuentos y categorías. <b>Nunca</b> la IP del abonado, su nombre ni la identidad del router.
 La IA no necesita saber <b>quién</b> es para decir <b>qué</b> es, y esos datos saldrían de tu red.</p>
@@ -20021,7 +20117,9 @@ def victimas_phishing_visibles():
     pids = nodos.pids() if nodo == nodos.TODOS else [nodo]
     victimas = (v for pid in pids for v in _cargar_cuarentena(pid).get("victimas_phishing", [])
                 if v.get("pid") == pid)
-    return sorted(victimas, key=lambda v: v.get("ultima", 0), reverse=True)[:200]
+    victimas = sorted(victimas, key=lambda v: v.get("ultima", 0), reverse=True)[:200]
+    cache = ia_dominios_cache([d[0] for v in victimas for d in v.get("dominios", []) if d])
+    return [{**v, "ia": {d[0]: cache[d[0]] for d in v.get("dominios", []) if d and d[0] in cache}} for v in victimas]
 
 
 def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
@@ -22935,6 +23033,7 @@ def accion_post_ajustes(self, ruta, q):
         if k.strip() == "BORRAR":
             groq_set(""); groq_set_modelo("")
             claves_estado_set("groq", None)
+            claves_estado_set("groq_modelo", None)
             bitacora("CONFIG-GROQ", "borrada")
             return _resultado_perfil("Clave de Groq borrada.", ok=True)
         if not mod.isprintable():
@@ -22955,6 +23054,7 @@ def accion_post_ajustes(self, ruta, q):
                     return _resultado_perfil(
                         "No se guardó: tu cuenta de Groq no tiene el modelo «%s»." % mod, ok=False)
                 groq_set_modelo(mod)
+                groq_probar_modelo(mod)
                 bitacora("CONFIG-GROQ", "modelo " + mod)
                 return _resultado_perfil("Modelo de Groq guardado: " + mod, ok=True)
             return _resultado_perfil("Sin cambios en la clave de Groq.", ok=True)
@@ -22978,6 +23078,8 @@ def accion_post_ajustes(self, ruta, q):
         elif groq_modelo() and modelos and groq_modelo() not in modelos:
             groq_set_modelo("")
         claves_estado_set("groq", _estado_de(estado), det)
+        if groq_modelo():
+            groq_probar_modelo(groq_modelo())
         if estado is True:
             bitacora("CONFIG-GROQ", "validada y guardada")
             return _resultado_perfil(
