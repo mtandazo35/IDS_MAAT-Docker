@@ -25,7 +25,8 @@
             "via": "",
             "pendiente": true,
             "fuente": ""
-          }
+          },
+          "servicio": "Telnet"
         },
         {
           "puerto_origen": "51428",
@@ -39,7 +40,8 @@
             "via": "ptr",
             "pendiente": false,
             "fuente": ""
-          }
+          },
+          "servicio": "HTTPS"
         }
       ]
     }
@@ -63,7 +65,8 @@
           "puerto_origen": "51422",
           "puerto_destino": "23",
           "protocolo": "tcp",
-          "alertas": 95
+          "alertas": 95,
+          "cliente": "Cliente Ejemplo 1"
         }
       ]
     }
@@ -74,8 +77,19 @@
       "por": "ThreatFox",
       "consultas": 18,
       "cpes": 2,
-      "origenes": [["192.0.2.15", 12], ["192.0.2.25", 6]],
-      "resolutores": ["203.0.113.53"]
+      "origenes": [
+        [
+          "192.0.2.15",
+          12
+        ],
+        [
+          "192.0.2.25",
+          6
+        ]
+      ],
+      "resolutores": [
+        "203.0.113.53"
+      ]
     }
   ],
   "entrantes": [
@@ -104,6 +118,10 @@
     }
   ],
   "resolutores": [
-    { "ip": "203.0.113.53", "consultas": 18, "cpes": 2 }
+    {
+      "ip": "203.0.113.53",
+      "consultas": 18,
+      "cpes": 2
+    }
   ]
 }
