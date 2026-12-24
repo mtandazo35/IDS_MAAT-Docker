@@ -90,8 +90,9 @@ outputs:
             tagged-packets: yes
         - http:
             extended: yes
-        - tls:
-            extended: yes
+        # sin «- tls» (2026-12-23): un evento por cada conexión HTTPS era el 91 % del eve.json
+        # (~8,5 GB en 11 días en un punto) y solo lo miraba la pestaña TLS de Eventos. Las firmas
+        # TLS siguen funcionando (el analizador tls sigue activo) y sus alertas van en «- alert».
         - files:
             force-magic: no
         - smtp

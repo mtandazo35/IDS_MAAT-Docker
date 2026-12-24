@@ -193,6 +193,9 @@ class Plantilla(unittest.TestCase):
             self.assertNotIn(otro, cuerpo)
         principal = [b for b in bloques if "filename: eve.json" in b][0]
         self.assertIn("- stats:", principal)
+        # sin eventos TLS en el eve (91 % del disco; 2026-12-23): las alertas sí
+        self.assertNotIn("        - tls", principal)
+        self.assertIn("        - alert:", principal)
 
     def test_logrotate_copytruncate(self):
         """Corrección: stats.json se rota aparte, con copytruncate y un solo anterior."""
