@@ -41,8 +41,7 @@ API, de lógica de negocio y de generador de la interfaz. Corre en el contenedor
    sueltas por nombre (`_comun.piezas`); `tests/legado/extraer.py` saca JS y rutas por nombre
    (`cuarentena_page`, `_SORT_JS`, `/cuarentena/quitar-uno`…); ~153 aserciones comparan HTML. Mover una función de
    archivo rompe pruebas aunque el comportamiento no cambie.
-9. **Salidas que no son HTML ni JSON** (se quedan en el backend tal cual): `/dns/ids-dominios.txt` (texto),
-   CSV (l.22045), PDF (l.22080), texto plano de reglas RouterOS (l.22491…).
+9. **Salidas que no son HTML ni JSON** (se quedan en el backend): CSV, PDF y texto plano de reglas RouterOS.
 10. **Despliegue de una sola pieza:** la release y el botón «Actualizar» (`ids-actualizar.sh`) construyen una sola
     imagen de panel; no hay forma de actualizar o revertir la interfaz sin el backend.
 
@@ -227,8 +226,7 @@ sin `frontend/`.
   ejecuta se separa de la que redirige, y la usan el POST viejo y la API.
 - **Bitácora.** Cada acción por la API deja la misma línea de bitácora que su equivalente viejo.
 - **Formatos no JSON** que se quedan: CSV de conducta, PDF del informe, texto RouterOS (`.rsc`),
-  `/dns/ids-dominios.txt`, la foto de usuario y el logo de la empresa (imagen). Van bajo `/api/v1/` salvo
-  `/dns/ids-dominios.txt`, que lo pide el MikroTik y conserva su ruta.
+  la foto de usuario y el logo de la empresa (imagen).
 - **Documentación.** El contenido pasa al frontend como estático (fase 3); no hay API para ella.
 
 ### 9.2 Endpoints por pantalla
@@ -304,9 +302,9 @@ Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica 
   `PUT …/reportar`, `POST …/probar`, `POST …/actualizar` (ajustes.feeds)
 - DNS resolutores: `GET|PUT /api/v1/ajustes/dns` (ajustes.dns)
 - Telegram: `GET|PUT /api/v1/ajustes/telegram`, `POST …/detectar`, `POST …/prueba` (ajustes.telegram)
-- Dominios para tu DNS: `GET /api/v1/ajustes/dns-ids`, `PUT …/activo`, `PUT …/propio`, `POST …/token`,
-  `POST …/decidir` (ajustes.dnsids). `PUT …/propio` con `{activo, pid}` cambia solo ese punto; `decidir`
-  admite un dominio o una lista
+- DNS del IDS: `GET /api/v1/ajustes/dns-ids`, `PUT …/activo`, `PUT …/propio`, `POST …/listas`,
+  `PUT|DELETE …/listas/{id}` y `POST …/listas/actualizar` (ajustes.dnsids). `PUT …/propio` con
+  `{activo, pid}` cambia solo ese punto.
 - MikroTik: `GET|PUT /api/v1/ajustes/mikrotik`; reglas `GET …/reglas/estado`, `GET …/reglas/ver?cat`,
   `POST …/reglas/{verificar|plan|aplicar|quitar}`, `POST …/listas/recargar` — todas JSON
   `{ok, texto}` (el texto RouterOS va dentro); `GET /api/v1/mikrotik/destinos.rsc|blocklist.rsc`

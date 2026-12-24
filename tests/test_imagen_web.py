@@ -42,7 +42,7 @@ class ImagenWeb(unittest.TestCase):
             self.assertTrue(any(e.search(real) for e in self._pantallas()), real)
 
     def test_lo_que_no_es_pantalla_sigue_en_el_panel(self):
-        for ruta in ('/dns/ids-dominios.txt', '/destinos.rsc', '/blocklist.rsc', '/conducta.csv', '/informe.pdf',
+        for ruta in ('/destinos.rsc', '/blocklist.rsc', '/conducta.csv', '/informe.pdf',
                      '/actualizando', '/actualizacion.json', '/logout', '/cuarentena/ficha', '/r/report-1.html',
                      '/vendor/tailwind.css', '/puntos/p001/logs', '/operaciones/x', '/ventana-estado', '/mi-foto'):
             self.assertFalse(any(e.search(ruta) for e in self._pantallas()), ruta)

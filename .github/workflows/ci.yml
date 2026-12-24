@@ -154,7 +154,6 @@ jobs:
           HTTPServer(('',5637),H).serve_forever()"
           docker run -d --name web2 --network redweb -e IDS_WEB_UPSTREAM=http://198.18.0.2:5637 -p 8081:8080 ids-maat-web:ci
           for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8081/api/x >/dev/null 2>&1 && break; sleep 1; done
-          test "$(curl -s 'http://127.0.0.1:8081/dns/ids-dominios.txt?token=x')" = 'panel GET /dns/ids-dominios.txt?token=x '
           test "$(curl -s -d a=1 http://127.0.0.1:8081/login)" = 'panel POST /login a=1'
           test "$(curl -s -d a=1 http://127.0.0.1:8081/exclusiones)" = 'panel POST /exclusiones a=1'
           curl -fsS http://127.0.0.1:8081/exclusiones | grep -q '<div id="root"'

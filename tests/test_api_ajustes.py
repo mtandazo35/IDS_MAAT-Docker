@@ -111,20 +111,35 @@ class PerfilApi(unittest.TestCase):
                 patch.object(self.panel.d, "_dns_ids_puntos", return_value=[punto]):
             estado, datos = self.pedir(dns, {}, "GET")
         self.assertEqual(estado, 200)
-        self.assertIs(datos["propio_real"], True)
+        self.assertIs(datos["estado"]["propio_real"], True)
         self.assertEqual(datos["puntos"], [punto])
+        self.assertEqual(datos["fuentes"][0]["id"], "feeds")
+        self.assertEqual(datos["fuentes"][1]["id"], "hagezi-tif-medium")
         self.assertEqual(self.pedir(dns + "/activo", {"activo": False})[0], 200)
-        self.assertEqual(self.pedir(dns + "/token", {}, "POST")[0], 200)
         with patch.object(self.panel.d.puntos_web, "cliente") as cliente:
             cliente.return_value.pedir.return_value = {"ok": True}
             self.assertEqual(self.pedir(dns + "/propio", {"activo": False})[0], 200)
-        self.assertEqual(self.pedir(dns + "/decidir", {"dominio": "example.com", "accion": "aprobar"}, "POST")[0], 422)
-        self.assertEqual(self.pedir(dns + "/decidir", {"accion": "aprobar"}, "POST")[0], 422)
-        with patch.object(self.panel.d.dns_ids, "decidir_varios", return_value=(["a.example", "b.example"], {})) as varios:
-            estado, datos = self.pedir(dns + "/decidir", {"dominio": ["a.example", "b.example"], "accion": "aprobar"}, "POST")
-        self.assertEqual(estado, 200)
-        self.assertIn("2 dominios", datos["mensaje"])
-        self.assertEqual(varios.call_args.args[:2], (["a.example", "b.example"], "aprobar"))
+        with patch.object(self.panel.d, "_dns_ids_recargar", return_value=True), \
+                patch.object(self.panel.d, "_dns_ids_descargar_async") as descarga, \
+                patch.object(self.panel.d, "bitacora") as bitacora:
+            listas = dns + "/listas"
+            self.assertEqual(self.pedir(listas, {"nombre": "", "url": "https://example.com"}, "POST")[0], 422)
+            self.assertEqual(self.pedir(listas, {"nombre": "Ejemplo", "url": "file:///tmp/lista"}, "POST")[0], 422)
+            estado, datos = self.pedir(listas, {"nombre": "Ejemplo", "url": "https://example.com/lista"}, "POST")
+            self.assertEqual(estado, 200)
+            self.assertEqual(datos["fuente"]["estado"], "pendiente")
+            ident = datos["fuente"]["id"]
+            self.assertEqual(self.pedir(listas, {"nombre": "ejemplo", "url": "https://example.com"}, "POST")[0], 422)
+            self.assertEqual(self.pedir(listas + "/" + ident, {"activa": False})[0], 200)
+            self.assertEqual(self.pedir(listas + "/feeds", {"activa": False})[0], 200)
+            self.assertEqual(self.pedir(listas + "/hagezi-tif-medium", {}, "DELETE")[0], 422)
+            self.assertEqual(self.pedir(listas + "/ausente", {}, "DELETE")[0], 404)
+            self.assertEqual(self.pedir(listas + "/" + ident, {}, "DELETE")[0], 200)
+            self.assertEqual(self.pedir(listas + "/actualizar", {}, "POST")[0], 200)
+            descarga.assert_any_call(forzar=True)
+            self.assertTrue(any("Ejemplo" in c.args[1] for c in bitacora.call_args_list if c.args[0] == "CONFIG-DNS-IDS"))
+        self.assertEqual(self.pedir(dns + "/token", {}, "POST")[0], 404)
+        self.assertEqual(self.pedir(dns + "/decidir", {}, "POST")[0], 404)
         mk = "/api/v1/ajustes/mikrotik"
         self.assertEqual(self.pedir(mk, {}, "GET")[0], 200)
         self.assertEqual(self.pedir(mk, {"doble": True})[0], 200)
