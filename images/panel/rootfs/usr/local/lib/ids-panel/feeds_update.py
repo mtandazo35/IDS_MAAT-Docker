@@ -378,10 +378,11 @@ if rep_lines:
     tmp = os.path.join(DIR, "reputation.lst.tmp")
     open(tmp, "w", encoding="utf-8").write("\n".join(rep_lines) + "\n")
     os.replace(tmp, os.path.join(DIR, "reputation.lst"))
-if dom_lines:
-    tmp = os.path.join(DIR, "domains.lst.tmp")
-    open(tmp, "w", encoding="utf-8").write("\n".join(dom_lines) + "\n")
-    os.replace(tmp, os.path.join(DIR, "domains.lst"))
+# SIEMPRE, vacío si no queda ninguna fuente de dominios vigente: el DNS del IDS bloquea con este
+# fichero y no debe seguir bloqueando para siempre dominios de un feed caducado (v22)
+tmp = os.path.join(DIR, "domains.lst.tmp")
+open(tmp, "w", encoding="utf-8").write("\n".join(dom_lines) + ("\n" if dom_lines else ""))
+os.replace(tmp, os.path.join(DIR, "domains.lst"))
 
 meta = {"generated": now, "total": n_ip, "total_dominios": n_dom, "sources": sources}
 tmp = os.path.join(DIR, "reputation.meta.tmp")
