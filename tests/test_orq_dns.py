@@ -16,9 +16,10 @@ class DNS(unittest.TestCase):
         self.imgs = {"vpn": "ghcr.io/mtandazo35/ids-maat-vpn@sha256:<digest>",
                      "suricata": "ghcr.io/mtandazo35/ids-maat-suricata@sha256:<digest>",
                      "dns": "dns:prueba"}
-        self.admite = patch.object(self.mod, "imagen_admite_dns", return_value=True)
-        self.admite.start()
-        self.addCleanup(self.admite.stop)
+        self.admite_real = self.mod.imagen_admite_dns
+        admite = patch.object(self.mod, "imagen_admite_dns", return_value=True)
+        admite.start()
+        self.addCleanup(admite.stop)
 
     def contexto(self, orq):
         orq._progreso = lambda ctx: None
@@ -114,8 +115,11 @@ class DNS(unittest.TestCase):
         puntos = [dict(punto3(self.mod), deseado="activo"),
                   dict(punto3(self.mod), pid="p004", deseado="activo", imagen_vpn="vpn:vieja")]
         orq.puntos = lambda: puntos
+        rutas = [self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]) for p in puntos]
+        for path in rutas:
+            path.parent.mkdir(parents=True)
+            path.write_text("anterior\n", encoding="utf-8")
         llamadas = []
-        self.admite.stop()
         with patch.object(self.mod, "imagen_admite_dns", side_effect=lambda img: img != "vpn:vieja"), \
              patch.object(self.mod, "imagenes", return_value=self.imgs), \
              patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: llamadas.append(args)):
@@ -123,18 +127,22 @@ class DNS(unittest.TestCase):
                 orq.o_dns(self.contexto(orq), {"activo": True})
             self.assertIn("p004", str(e.exception))
             self.assertNotIn("p003", str(e.exception))
+            # el rechazo llega antes de tocar nada
+            self.assertEqual(llamadas, [])
+            self.assertEqual([path.read_text(encoding="utf-8") for path in rutas], ["anterior\n"] * 2)
+            self.assertFalse(self.entorno.ruta("/srv/ids/dns").exists())
+            self.assertFalse(self.mod.estado_dns())
             orq.o_dns(self.contexto(orq), {"activo": False})   # apagar no lo exige
-        self.admite.start()
-        self.assertFalse(self.entorno.ruta("/srv/ids/dns").exists())
+        self.assertEqual(len(llamadas), 2)
         self.assertFalse(self.mod.estado_dns())
 
     def test_etiqueta_dns_de_la_imagen(self):
         with patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(0, "1\n")):
-            self.assertTrue(self.mod.imagen_admite_dns("vpn:nueva"))
+            self.assertTrue(self.admite_real("vpn:nueva"))
         with patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(0, "<no value>\n")):
-            self.assertFalse(self.mod.imagen_admite_dns("vpn:vieja"))
+            self.assertFalse(self.admite_real("vpn:vieja"))
         with patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(1, "", "No such image")):
-            self.assertFalse(self.mod.imagen_admite_dns("vpn:falta"))
+            self.assertFalse(self.admite_real("vpn:falta"))
         self.assertIn('ids-maat.dns="1"', (A.REPO / "images/vpn/Dockerfile").read_text(encoding="utf-8"))
 
     def test_conserva_imagenes_propias(self):
