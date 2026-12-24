@@ -11,7 +11,7 @@ de Origin/Referer y la cookie SameSite=Strict.
 ## 0. Orden de despacho
 
 - **GET**: `do_GET` (D:21714) → `_seguro` → `_get` (D:21822): `/api/*` (antes de IP y sesión) →
-  `/dns/ids-dominios.txt` (pub con token) → `/logo.png`, `/favicon.ico` → `/vendor/*` → **`ip_confiable`**
+  `/logo.png`, `/favicon.ico` → `/vendor/*` → **`ip_confiable`**
   (D:21887) → `/login`, `/logout` → **`_auth_ok`** (D:21905) → `_ctx_nodo` → `/puntos*` y `/operaciones/*`
   (`puntos_web.get`) → **`PERMISO_RUTA_GET`** (D:21914) → `/eventos` → `.rsc` → resto → `/r/report-*.html` → 404.
 - **POST**: `do_POST` (D:21717) → `_post_mismo_origen` → `_post` (D:22252): `ip_confiable`, límite 1 MiB
@@ -33,7 +33,6 @@ de Origin/Referer y la cookie SameSite=Strict.
 | GET /login | — | HTML | pub (tras IP) | `login_page` D:14932 |
 | POST /login | `usuario`, `clave` | 303 + cookie `sid` | pub, IP | `login_reservar` D:326, `verificar_login` D:10513, `sesion_abrir` D:169 |
 | GET /logout | — | 303 /login | S, GET sin CSRF | `sesion_cerrar` D:183 |
-| GET /dns/ids-dominios.txt | `token` | texto | pub con token | `dns_ids`, `_dns_ids_lista` D:21793 |
 | GET /logo.png, /favicon.ico | — | PNG | pub | — |
 | GET /vendor/tailwind.css, /vendor/mapa/* | — | CSS/JS/JSON | pub | — |
 
@@ -139,7 +138,7 @@ Barra y selector de punto: sin ruta propia; `nav` (D:12104), `_selector_nodo` (D
 | Feeds | POST /feeds, /feeds/groq, /feeds/probar (JSON), /feeds/actualizar (JSON) | ajustes.feeds |
 | DNS resolutores | POST /dns | ajustes.dns |
 | Telegram | POST /telegram, /telegram/detectar (JSON), /telegram/prueba (JSON) | ajustes.telegram |
-| Dominios para tu DNS | POST /dns-ids/activar, /token, /decidir, /propio | ajustes.dnsids |
+| DNS del IDS | POST /dns-ids/activar, /propio, /agregar, /lista, /quitar, /actualizar | ajustes.dnsids |
 | MikroTik | POST /mikrotik; /mikrotik/reglas/verificar, /ver, /plan, /aplicar, /quitar, /estado (JSON); /mikrotik/listas/recargar; GET /destinos.rsc, /blocklist.rsc | ajustes.mikrotik |
 | Reglas | POST /update-reglas | ajustes.reglas |
 | Actualizar | GET /actualizando, /actualizacion.json; POST /buscar-actualizacion, /actualizar-panel | ajustes.actualizar |
@@ -172,6 +171,6 @@ GET /documentacion (`embed, p`), S (también sin puntos), `documentacion_page` D
 
 ## 7. Observaciones
 
-- `/api/*`, `/dns/ids-dominios.txt`, `/logo.png` y `/vendor/*` se atienden antes de `ip_confiable` y de la
+- `/api/*`, `/logo.png` y `/vendor/*` se atienden antes de `ip_confiable` y de la
   sesión: la API con sesión no puede ir por ese atajo.
 - `/mikrotik/reglas/estado` es un POST que solo lee; varias acciones de MikroTik devuelven texto plano.

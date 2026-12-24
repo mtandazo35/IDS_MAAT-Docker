@@ -1,65 +1,26 @@
-"""El IDS alimenta tu DNS (fase 1): dominios que Suricata vio en la red, para el Unbound de la empresa.
-
-Decisiones del user (2026-12-22):
-- CON REVISIÓN: lo que pasa los filtros queda «propuesto»; solo lo que aprueba un administrador se
-  publica. Un dominio rechazado (o retirado) no vuelve a proponerse.
-- SOLO POR FIRMA de Suricata: nada de lo que sale de los feeds (URLhaus, ThreatFox, ni la regla propia
-  de los feeds, SID 9000050), que el Unbound ya carga por su cuenta.
-
-De dónde sale: el `dominios-malos.json` que el generador deja en `nodos/<pid>/` cada 5 min (top 200 por
-consultas en la ventana del resumen, con su `origen` y `sid`). Filtros:
-- `origen == "firma"` y SID no excluido (exclusiones del IDS por SID; las decide quien llama);
-- evidencia: 2 abonados distintos, o 3 consultas (UMBRAL_DNS del generador);
-- nombre de dominio válido para una zona RPZ (etiquetas de 63, 253 en total, nada que sea una IP);
-- un JSON de más de FRESCO segundos no cuenta: el generador no lo reescribe si en su pasada no hay
-  dominios, y lo viejo no puede pasar por visto ahora.
-CONFIRMADOS (2026-12-23, orden del user): un propuesto que además figura (él o un dominio superior) en
-la lista de inteligencia de amenazas de HaGeZi —malware, C2 y phishing, la que cargan los RPZ— se
-aprueba solo, con quien = AUTOR_LISTA. La firma sola no basta: «*.top» marca también webs normales. Lo
-rechazado por una persona no se toca.
-Caducidad: un propuesto o aprobado que no se ve en CADUCA segundos sale de la lista. Tope de publicados.
-
-Estado en `conf/dns-ids.json` (0600): {"activo", "token_hash", "token_cifrado", "dominios": {dominio:
-{estado, primera, ultima, por, sid, puntos, cpes, consultas, quien, cuando}}}. El token se comprueba
-contra su sha256 en tiempo constante; la copia cifrada (clave maestra) es solo para enseñarlo en Ajustes.
-"""
-
-import hashlib
-import hmac
+"""Listas de dominios que alimentan la zona RPZ del DNS del IDS."""
+import http.client
 import json
 import os
 import re
-import secrets
-import sys
 import tempfile
 import threading
 import time
+import unicodedata
+import urllib.error
+import urllib.parse
 import urllib.request
 
 import nodos
-import secretos
 
 ARCHIVO = "dns-ids.json"
-FRESCO = 3600                    # segundos: un dominios-malos.json más viejo no cuenta (generar puede tardar)
-CADUCA = 7 * 86400               # sin verse en 7 días, sale (propuestos y aprobados)
-TOPE_PUBLICADOS = 2000           # un DGA no infla la zona
-TOPE_PROPUESTOS = 2000
-TOPE_RECHAZADOS = 5000           # los más viejos se olvidan (y podrían volver a proponerse)
-MIN_CPES = 2
-MIN_CONSULTAS = 3
-ASOC_TOKEN = "dns-ids:token"
-AUTOR_LISTA = "lista de amenazas"
 URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"
-CONOCIDOS_CADA = 12 * 3600       # se baja como mucho cada 12 h
-CONOCIDOS_REINTENTO = 3600       # si falla, no se insiste antes de una hora
-CONOCIDOS_VIGENTE = 7 * 86400    # una copia más vieja ya no aprueba nada
-CONOCIDOS_MIN = 10000            # menos dominios que esto: no es la lista, o llegó cortada
-CONOCIDOS_BYTES = 40 * 1024 * 1024
-ESTADOS = ("propuesto", "aprobado", "rechazado")
-
+TOPE_PUBLICADOS = 1000000
+MAX_BYTES = 40 * 1024 * 1024
 _lock = threading.RLock()
-_intento = {"t": 0.0}
-_RE_ETIQUETA = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
+_descargas = threading.Lock()
+_etiqueta = re.compile(r"^[a-z0-9_-]{1,63}$")
+_slug = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
 
 def ruta():
@@ -67,100 +28,106 @@ def ruta():
 
 
 def dominio_valido(d):
-    """Nombre utilizable como dueño en una zona RPZ: minúsculas, 2 etiquetas o más, cada una de 1 a 63
-    caracteres [a-z0-9_-] sin guion en los extremos, 253 en total, y que no sea una IP (TLD numérico)."""
-    if not isinstance(d, str) or d != d.strip():
-        return False                   # espacios o saltos: se rechaza, no se limpia (se guardaria con ellos)
-    d = d.lower().rstrip(".")
-    if not d or len(d) > 253:
+    if not isinstance(d, str) or not d or d != d.lower() or len(d) > 253 or d.endswith("."):
         return False
     partes = d.split(".")
-    # fullmatch: con match, el «$» casa antes de un \n final y una etiqueta «com\n» partia la lista en dos
-    if len(partes) < 2 or not all(_RE_ETIQUETA.fullmatch(p) for p in partes):
-        return False
-    return not partes[-1].isdigit()
+    return len(partes) >= 2 and not partes[-1].isdigit() and all(_etiqueta.fullmatch(p) for p in partes)
+
+
+def interpretar_lista(lineas):
+    """Lee RPZ, hosts, adblock simple o texto plano; cuenta entradas inválidas."""
+    dominios, invalidos = set(), 0
+    for linea in lineas:
+        linea = linea.strip()
+        if not linea or linea.startswith(("#", "!", ";", "$")):
+            continue
+        linea = linea.split("#", 1)[0].split(";", 1)[0].strip()
+        campos = linea.split()
+        if not campos:
+            continue
+        if linea.startswith("||"):
+            candidatos = [linea[2:-1]] if linea.endswith("^") else [""]
+        elif len(campos) >= 3 and campos[-2].upper() == "CNAME" and campos[-1] == ".":
+            candidatos = [campos[0].removeprefix("*.").removesuffix(".")]
+        elif campos[0] in ("0.0.0.0", "127.0.0.1", "::", "::1"):
+            candidatos = campos[1:] or [""]
+        elif len(campos) == 1:
+            candidatos = [campos[0].removeprefix("*.")]
+        else:
+            candidatos = [""]
+        for candidato in candidatos:
+            candidato = candidato.lower()
+            if dominio_valido(candidato):
+                dominios.add(candidato)
+            else:
+                invalidos += 1
+    return dominios, invalidos
+
+
+def _serie():
+    return {"id": "hagezi-tif-medium", "nombre": "HaGeZi Threat Intelligence (medium)",
+            "url": URL_CONOCIDOS, "activa": True, "intervalo_h": 12, "de_serie": True,
+            "agregada_por": "", "agregada": None, "dominios": 0, "invalidos": 0,
+            "actualizada": None, "estado": "pendiente", "error": "", "intento": None}
 
 
 def _vacio():
-    return {"activo": False, "dns_propio": False, "token_hash": "", "token_cifrado": "", "dominios": {}}
+    return {"activo": False, "dns_propio": False, "feeds_activa": True, "listas": [_serie()],
+            "zona": {"dominios": 0, "generada": None, "recortada": False}}
 
 
 def cargar():
-    """El estado guardado; uno vacío si no hay o está dañado (nunca lanza)."""
+    with _lock:
+        return _cargar()
+
+
+def _cargar():
     try:
         with open(ruta(), encoding="utf-8") as f:
-            st = json.load(f)
+            datos = json.load(f)
     except (OSError, ValueError):
         return _vacio()
-    if not isinstance(st, dict):
+    if not isinstance(datos, dict):
         return _vacio()
-    base = _vacio()
-    base["activo"] = st.get("activo") is True
-    base["dns_propio"] = st.get("dns_propio") is True
-    for k in ("token_hash", "token_cifrado"):
-        if isinstance(st.get(k), str):
-            base[k] = st[k]
-    doms = st.get("dominios")
-    if isinstance(doms, dict):
-        base["dominios"] = {d: v for d, v in doms.items()
-                            if dominio_valido(d) and d == d.lower().rstrip(".")
-                            and isinstance(v, dict) and v.get("estado") in ESTADOS}
-    return base
+    st = _vacio()
+    st["activo"] = datos.get("activo") is True
+    st["dns_propio"] = datos.get("dns_propio", datos.get("propio")) is True
+    st["feeds_activa"] = datos.get("feeds_activa", True) is True
+    if isinstance(datos.get("zona"), dict):
+        st["zona"].update({k: datos["zona"][k] for k in st["zona"] if k in datos["zona"]})
+    if isinstance(datos.get("listas"), list):
+        listas = []
+        for lista in datos["listas"]:
+            if not isinstance(lista, dict) or not isinstance(lista.get("id"), str) or not _slug.fullmatch(lista["id"]):
+                continue
+            base = _serie() if lista["id"] == "hagezi-tif-medium" else {}
+            base.update(lista)
+            if lista["id"] == "hagezi-tif-medium":
+                base["de_serie"] = True
+                base["agregada_por"] = ""
+                base["agregada"] = None
+            listas.append(base)
+        if not any(x["id"] == "hagezi-tif-medium" for x in listas):
+            listas.insert(0, _serie())
+        st["listas"] = listas
+    if any(k in datos for k in ("token_hash", "token_cifrado", "dominios", "propuestos", "aprobados", "rechazados", "token")):
+        guardar(st)
+    return st
 
 
 def guardar(st):
-    """Escritura atómica 0600. Si falla, lanza OSError y lo de disco queda como estaba."""
-    p = ruta()
-    tmp = "%s.%d.%d.tmp" % (p, os.getpid(), threading.get_ident())
+    os.makedirs(nodos.CONF, mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".dns-ids-", dir=nodos.CONF)
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            os.fchmod(f.fileno(), 0o600)
             json.dump(st, f, ensure_ascii=False, separators=(",", ":"))
             f.flush()
-            os.fsync(f.fileno())      # un corte de luz no deja el archivo vacio (y la lista y el token perdidos)
-        os.replace(tmp, p)
-    except OSError:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
-
-
-# --- token ------------------------------------------------------------------------------------
-
-def _hash(token):
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
-
-
-def token_nuevo():
-    """Genera y guarda un token nuevo (el anterior deja de valer). Devuelve el token.
-    Sin clave maestra lanza secretos.SecretoNoDisponible y no cambia nada: no se guarda en claro."""
-    tok = secrets.token_urlsafe(32)
-    cif = secretos.cifrar(tok, ASOC_TOKEN)
-    with _lock:
-        st = cargar()
-        st["token_hash"] = _hash(tok)
-        st["token_cifrado"] = cif
-        guardar(st)
-    return tok
-
-
-def token_actual():
-    """El token en claro para enseñarlo en Ajustes, o "" si no hay (o no se puede descifrar)."""
-    st = cargar()
-    try:
-        return secretos.descifrar(st.get("token_cifrado", ""), ASOC_TOKEN)
-    except secretos.SecretoNoDisponible:
-        return ""
-
-
-def token_ok(token):
-    """El token presentado es el vigente (comparación en tiempo constante)."""
-    if not isinstance(token, str) or not token or len(token) > 200:
-        return False
-    h = cargar().get("token_hash", "")
-    return bool(h) and hmac.compare_digest(_hash(token), h)
+            os.fsync(f.fileno())
+        os.replace(tmp, ruta())
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def poner_activo(valor):
@@ -181,252 +148,214 @@ def poner_propio(valor):
         guardar(st)
 
 
-def zona_texto(ahora):
-    dominios = cargar()["dominios"]
-    aprobados = sorted({d.lower().rstrip(".") for d, v in dominios.items()
-                        if v.get("estado") == "aprobado" and dominio_valido(d)})
-    return ("$ORIGIN rpz-ids.local.\n$TTL 60\n"
-            "@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n"
-            "@ NS localhost.\n" % int(ahora)
-            + "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in aprobados))
+def _ruta_lista(identificador):
+    return os.path.join(nodos.FEEDS, "src", "rpz-" + identificador + ".lst")
+
+
+def agregar(nombre, url, usuario):
+    if not isinstance(nombre, str) or not nombre.strip() or not isinstance(url, str):
+        raise ValueError("Indica el nombre y la URL de la lista.")
+    nombre, url = nombre.strip(), url.strip()
+    try:
+        partes = urllib.parse.urlsplit(url)
+        if partes.scheme.lower() not in ("http", "https") or not partes.hostname or partes.username or partes.password:
+            raise ValueError()
+        partes.port
+    except ValueError:
+        raise ValueError("La URL debe ser HTTP o HTTPS válida.") from None
+    with _lock:
+        st = cargar()
+        if nombre.casefold() == "feeds de dominios de feeds y reputación" or any(
+                x.get("nombre", "").casefold() == nombre.casefold() for x in st["listas"]):
+            raise ValueError("Ya existe una lista con ese nombre.")
+        normal = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()
+        base = re.sub(r"[^a-z0-9]+", "-", normal).strip("-")[:60].strip("-") or "lista"
+        usado = {x["id"] for x in st["listas"]} | {"feeds", "actualizar"}
+        ident, n = base, 2
+        while ident in usado:
+            ident, n = "%s-%d" % (base, n), n + 1
+        lista = {"id": ident, "nombre": nombre, "url": url, "activa": True, "intervalo_h": 12,
+                 "de_serie": False, "agregada_por": str(usuario or ""), "agregada": int(time.time()),
+                 "dominios": 0, "invalidos": 0, "actualizada": None, "estado": "pendiente", "error": "",
+                 "intento": None}
+        st["listas"].append(lista)
+        guardar(st)
+        return _fuente_lista(lista)
+
+
+def cambiar_lista(ident, activa=None, borrar=False):
+    with _lock:
+        st = cargar()
+        if ident == "feeds":
+            if borrar:
+                raise ValueError("La fuente de feeds no se puede borrar.")
+            st["feeds_activa"] = activa
+            guardar(st)
+            return "Feeds de dominios de Feeds y reputación"
+        lista = next((x for x in st["listas"] if x["id"] == ident), None)
+        if lista is None:
+            raise KeyError(ident)
+        if borrar:
+            if lista.get("de_serie"):
+                raise ValueError("Una lista de serie no se puede borrar.")
+            st["listas"].remove(lista)
+        else:
+            lista["activa"] = activa
+        guardar(st)
+        if borrar:
+            try:
+                os.unlink(_ruta_lista(ident))
+            except FileNotFoundError:
+                pass
+        return lista["nombre"]
+
+
+def descargar_listas(forzar=False, abrir=None):
+    """Descarga sin solapar ejecuciones; conserva la copia anterior si falla."""
+    _descargas.acquire()
+    try:
+        abrir = abrir or urllib.request.urlopen
+        for lista in cargar()["listas"]:
+            if not lista.get("activa"):
+                continue
+            ahora = int(time.time())
+            intento = lista.get("intento") or 0
+            if not forzar and ahora - intento < max(1, lista.get("intervalo_h", 12)) * 3600:
+                continue
+            ident = lista["id"]
+            with _lock:
+                st = cargar()
+                actual = next((x for x in st["listas"] if x["id"] == ident), None)
+                if (actual is None or not actual.get("activa") or actual.get("url") != lista.get("url")
+                        or actual.get("agregada") != lista.get("agregada")):
+                    continue
+                actual["intento"] = ahora
+                guardar(st)
+            try:
+                pet = urllib.request.Request(lista["url"], headers={"User-Agent": "suricata-feeds/2.0",
+                                                                  "Accept": "text/plain, application/json"})
+                with abrir(pet, timeout=30) as respuesta:
+                    datos = respuesta.read(MAX_BYTES + 1)
+                    if len(datos) > MAX_BYTES:
+                        raise ValueError("La lista supera el tamaño máximo.")
+                    esperado = respuesta.headers.get("Content-Length")
+                    if esperado and esperado.isdigit() and int(esperado) != len(datos):
+                        raise ValueError("La descarga está incompleta.")
+                dominios, invalidos = interpretar_lista(datos.decode("utf-8", "replace").splitlines())
+                with _lock:
+                    st = cargar()
+                    actual = next((x for x in st["listas"] if x["id"] == ident), None)
+                    if (actual is None or actual.get("url") != lista.get("url")
+                            or actual.get("agregada") != lista.get("agregada")):
+                        continue
+                    destino = _ruta_lista(ident)
+                    os.makedirs(os.path.dirname(destino), mode=0o700, exist_ok=True)
+                    fd, tmp = tempfile.mkstemp(prefix=".rpz-", dir=os.path.dirname(destino))
+                    try:
+                        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                            f.write("".join(d + "\n" for d in sorted(dominios)))
+                        os.replace(tmp, destino)
+                    finally:
+                        if os.path.exists(tmp):
+                            os.unlink(tmp)
+                    actual.update(dominios=len(dominios), invalidos=invalidos, actualizada=ahora,
+                                  estado="ok" if dominios else "vacia", error="")
+                    guardar(st)
+            except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as ex:
+                with _lock:
+                    st = cargar()
+                    actual = next((x for x in st["listas"] if x["id"] == ident), None)
+                    if (actual is not None and actual.get("url") == lista.get("url")
+                            and actual.get("agregada") == lista.get("agregada")):
+                        detalle = ("Error HTTP %s al descargar la lista." % ex.code
+                                   if isinstance(ex, urllib.error.HTTPError) else
+                                   "No se pudo descargar o guardar la lista.")
+                        actual.update(estado="error", error=detalle)
+                        guardar(st)
+    finally:
+        _descargas.release()
+
+
+def _leer(ruta_archivo, feeds=False):
+    try:
+        with open(ruta_archivo, encoding="utf-8") as f:
+            return {d for linea in f if dominio_valido(d := linea.strip().split("\t", 1)[0].lower())}
+    except OSError:
+        return set()
+
+
+def _fuente_lista(lista):
+    campos = ("id", "nombre", "url", "activa", "dominios", "invalidos", "actualizada", "estado", "error",
+              "de_serie", "agregada_por", "agregada")
+    return {"tipo": "lista", **{k: lista.get(k) for k in campos}}
+
+
+def fuentes(st=None):
+    st = st or cargar()
+    try:
+        with open(os.path.join(nodos.FEEDS, "reputation.meta"), encoding="utf-8") as f:
+            meta = json.load(f)
+    except (OSError, ValueError):
+        meta = {}
+    fuente_meta = {k: v for k, v in meta.get("sources", {}).items() if k in ("urlhaus", "threatfox")}
+    doms = _leer(os.path.join(nodos.FEEDS, "domains.lst"))
+    estados = {x.get("estado") for x in fuente_meta.values()}
+    fallidas = [k for k, v in fuente_meta.items() if v.get("estado") == "error"]
+    estado = ("error" if fallidas else "sin-clave" if "sin-clave" in estados else "ok" if doms else "vacia")
+    feed = {"id": "feeds", "tipo": "feeds", "nombre": "Feeds de dominios de Feeds y reputación",
+            "detalle": "urlhaus, threatfox", "activa": st["feeds_activa"], "dominios": len(doms),
+            "actualizada": meta.get("generated") or None, "estado": estado,
+            "error": "Error en: " + ", ".join(fallidas) if fallidas else ""}
+    return [feed] + [_fuente_lista(x) for x in st["listas"]]
+
+
+def regenerar(ruta_zona=None):
+    """Escribe solo si cambian los dominios. Devuelve (éxito, cambió)."""
+    destino = ruta_zona or os.environ.get("IDS_DNS_ZONA", "/srv/ids/dns/ids.zone")
+    with _lock:
+        st = cargar()
+        dominios = _leer(os.path.join(nodos.FEEDS, "domains.lst")) if st["feeds_activa"] else set()
+        for lista in st["listas"]:
+            if lista.get("activa"):
+                dominios.update(_leer(_ruta_lista(lista["id"])))
+        ordenados = sorted(dominios)
+        recortada = len(ordenados) > TOPE_PUBLICADOS
+        ordenados = ordenados[:TOPE_PUBLICADOS]
+        cuerpo = "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in ordenados)
+        try:
+            try:
+                with open(destino, encoding="utf-8") as f:
+                    anterior = f.read()
+            except FileNotFoundError:
+                anterior = ""
+            partes = anterior.split("@ NS localhost.\n", 1)
+            cambio = len(partes) != 2 or partes[1] != cuerpo
+            ahora = int(time.time())
+            if cambio:
+                cabecera = ("$ORIGIN rpz-ids.local.\n$TTL 60\n"
+                            "@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n"
+                            "@ NS localhost.\n" % ahora)
+                fd, tmp = tempfile.mkstemp(prefix=".ids-zone-", dir=os.path.dirname(os.path.abspath(destino)))
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(cabecera + cuerpo)
+                        f.flush()
+                        os.fchmod(f.fileno(), 0o644)
+                        os.fsync(f.fileno())
+                    os.replace(tmp, destino)
+                finally:
+                    if os.path.exists(tmp):
+                        os.unlink(tmp)
+            generada = ahora if cambio else (st["zona"].get("generada") or int(os.path.getmtime(destino)))
+            zona = {"dominios": len(ordenados), "generada": generada,
+                    "recortada": recortada}
+            if zona != st["zona"]:
+                st["zona"] = zona
+                guardar(st)
+            return True, cambio
+        except OSError:
+            return False, False
 
 
 def escribir_zona(ruta=None):
-    ruta = ruta or os.environ.get("IDS_DNS_ZONA", "/srv/ids/dns/ids.zone")
-    tmp = None
-    try:
-        fd, tmp = tempfile.mkstemp(prefix=".ids-zone-", dir=os.path.dirname(os.path.abspath(ruta)))
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            f.write(zona_texto(time.time()))
-            f.flush()
-            os.fchmod(f.fileno(), 0o644)
-            os.fsync(f.fileno())
-        os.replace(tmp, ruta)
-        return True
-    except OSError:
-        if tmp:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-        return False
-
-
-# --- candidatos -------------------------------------------------------------------------------
-
-def recoger(pids, sid_excluido=None, ahora=None):
-    """{dominio: {por, sid, puntos, cpes, consultas}} de los dominios-malos.json frescos de esos puntos
-    que pasan los filtros. `sid_excluido(pid, sid)` -> True si las exclusiones del IDS quitan ese SID."""
-    ahora = time.time() if ahora is None else ahora
-    out = {}
-    for pid in pids:
-        if not nodos.pid_valido(pid):
-            continue
-        p = os.path.join(nodos.NODOS, pid, "dominios-malos.json")
-        try:
-            with open(p, encoding="utf-8") as f:
-                dat = json.load(f)
-        except (OSError, ValueError):
-            continue
-        gen = dat.get("generado") if isinstance(dat, dict) else None
-        if not isinstance(gen, (int, float)) or isinstance(gen, bool) or not 0 <= ahora - gen <= FRESCO:
-            continue
-        for x in dat.get("dominios") or ():
-            if not isinstance(x, dict) or x.get("origen") != "firma":
-                continue
-            # solo cuenta lo que vio la firma: si el dominio tambien estaba en un feed, sus consultas por
-            # el feed no suben la evidencia ni su «por» sale como firma (revision 2026-12-22)
-            x = dict(x, por=x.get("por_firma", x.get("por")), cpes=x.get("cpes_firma", x.get("cpes")),
-                     consultas=x.get("consultas_firma", x.get("consultas")))
-            d = str(x.get("dominio") or "").lower().rstrip(".")
-            sid = str(x.get("sid") or "")
-            if not dominio_valido(d) or not sid.isdigit():
-                continue
-            if sid_excluido and sid_excluido(pid, sid):
-                continue
-            cpes, nq = x.get("cpes"), x.get("consultas")
-            cpes = cpes if isinstance(cpes, int) and not isinstance(cpes, bool) else 0
-            nq = nq if isinstance(nq, int) and not isinstance(nq, bool) else 0
-            o = out.setdefault(d, {"por": str(x.get("por") or "")[:90], "sid": sid, "puntos": [],
-                                   "cpes": 0, "consultas": 0})
-            if pid not in o["puntos"]:
-                o["puntos"].append(pid)
-            o["cpes"] += cpes                  # abonados de puntos distintos son distintos
-            o["consultas"] += nq
-    return {d: o for d, o in out.items() if o["cpes"] >= MIN_CPES or o["consultas"] >= MIN_CONSULTAS}
-
-
-def ruta_conocidos():
-    return os.path.join(nodos.FEEDS, "src", "dominios-amenazas.lst")
-
-
-def bajar_conocidos(ahora=None, abrir=urllib.request.urlopen):
-    """Baja la lista de amenazas si toca. True si hay copia nueva. Se escribe línea a línea (son cientos
-    de miles) y solo sustituye a la anterior si llegó entera y tiene pinta de lista. Nunca lanza."""
-    ahora = time.time() if ahora is None else ahora
-    destino = ruta_conocidos()
-    try:
-        if 0 <= ahora - os.path.getmtime(destino) < CONOCIDOS_CADA:
-            return False
-    except OSError:
-        pass
-    if 0 <= ahora - _intento["t"] < CONOCIDOS_REINTENTO:
-        return False
-    _intento["t"] = ahora
-    tmp = "%s.%d.tmp" % (destino, os.getpid())
-    try:
-        os.makedirs(os.path.dirname(destino), mode=0o700, exist_ok=True)
-        pet = urllib.request.Request(URL_CONOCIDOS, headers={"User-Agent": "suricata-feeds/2.0"})
-        n = leidos = 0
-        with abrir(pet, timeout=30) as r, open(tmp, "w", encoding="utf-8", newline="\n") as f:
-            esperados = r.headers.get("Content-Length")
-            for linea in r:
-                leidos += len(linea)
-                if leidos > CONOCIDOS_BYTES:
-                    raise ValueError("la lista pasa del tamaño máximo")
-                d = linea.decode("utf-8", "replace").strip().lower()
-                if d and d[0] != "#" and dominio_valido(d):
-                    f.write(d + "\n")
-                    n += 1
-        if n < CONOCIDOS_MIN or (esperados and esperados.isdigit() and int(esperados) != leidos):
-            raise ValueError("lista incompleta (%d dominios)" % n)
-        os.replace(tmp, destino)
-        os.utime(destino, (ahora, ahora))
-        return True
-    except (OSError, ValueError) as e:       # URLError y los cortes de red son OSError
-        sys.stderr.write("dns_ids: no se pudo bajar la lista de amenazas: %s\n" % e)
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        return False
-
-
-def en_lista(dominios, ahora=None):
-    """{dominio: entrada de la lista que lo cubre} (él mismo o un dominio superior). Vacío si no hay
-    lista o está vieja. Recorre el archivo sin cargarlo en memoria."""
-    ahora = time.time() if ahora is None else ahora
-    buscados = {}
-    for d in dominios:
-        partes = d.split(".")
-        for i in range(len(partes) - 1):
-            buscados.setdefault(".".join(partes[i:]), []).append(d)
-    out = {}
-    if not buscados:
-        return out
-    try:
-        if not 0 <= ahora - os.path.getmtime(ruta_conocidos()) <= CONOCIDOS_VIGENTE:
-            return out
-        with open(ruta_conocidos(), encoding="utf-8") as f:
-            for linea in f:
-                e = linea.strip()
-                for d in buscados.get(e, ()):
-                    if len(e) > len(out.get(d, "")):
-                        out[d] = e
-    except OSError:
-        return {}
-    return out
-
-
-def _aprobar_conocidos(doms, ahora):
-    propuestos = [d for d, v in doms.items() if v["estado"] == "propuesto"]
-    libres = TOPE_PUBLICADOS - sum(1 for v in doms.values() if v["estado"] == "aprobado")
-    for d, entrada in sorted(en_lista(propuestos, ahora).items())[:max(0, libres)]:
-        doms[d].update(estado="aprobado", quien=AUTOR_LISTA, cuando=ahora, lista=entrada)
-
-
-def aprobados_por_lista(antes, despues):
-    """Los que en `despues` están aprobados por la lista y en `antes` no lo estaban (para la bitácora)."""
-    return sorted(d for d, v in despues["dominios"].items()
-                  if v["estado"] == "aprobado" and v.get("quien") == AUTOR_LISTA
-                  and (antes["dominios"].get(d) or {}).get("estado") != "aprobado")
-
-
-def actualizar(pids, sid_excluido=None, ahora=None):
-    """Mete lo recogido en el estado: nuevos = «propuesto»; los ya conocidos actualizan cuándo se vieron
-    (su estado no cambia: un rechazado sigue rechazado). Caduca lo que no se ve. Devuelve el estado."""
-    ahora = int(time.time() if ahora is None else ahora)
-    vistos = recoger(pids, sid_excluido, ahora)
-    with _lock:
-        st = cargar()
-        doms = st["dominios"]
-        for d, o in vistos.items():
-            v = doms.get(d)
-            if v is None:
-                v = doms[d] = {"estado": "propuesto", "primera": ahora, "quien": "", "cuando": 0}
-            # abonados y consultas: los de la ventana del resumen de esta pasada (no se acumulan)
-            v.update(ultima=ahora, por=o["por"], sid=o["sid"], puntos=sorted(o["puntos"]),
-                     cpes=o["cpes"], consultas=o["consultas"])
-        for d in [d for d, v in doms.items()
-                  if v["estado"] != "rechazado" and ahora - (v.get("ultima") or 0) > CADUCA]:
-            del doms[d]
-        _aprobar_conocidos(doms, ahora)
-        _podar(doms, "propuesto", TOPE_PROPUESTOS, "ultima")
-        _podar(doms, "rechazado", TOPE_RECHAZADOS, "cuando")
-        guardar(st)
-        return st
-
-
-def _podar(doms, estado, tope, campo):
-    ds = [d for d, v in doms.items() if v["estado"] == estado]
-    if len(ds) > tope:
-        ds.sort(key=lambda d: doms[d].get(campo) or 0)
-        for d in ds[:len(ds) - tope]:
-            del doms[d]
-
-
-def decidir(dominio, accion, quien, ahora=None):
-    """«aprobar» un propuesto, o «rechazar» un propuesto o un aprobado (retirarlo). Devuelve "" si se
-    hizo o el motivo en español si no."""
-    d = str(dominio or "").strip().lower().rstrip(".")
-    return decidir_varios([d], accion, quien, ahora)[1].get(d, "")
-
-
-def decidir_varios(dominios, accion, quien, ahora=None):
-    """La misma decisión para varios, en una sola escritura. Devuelve ([hechos], {dominio: motivo}):
-    uno que no se puede no frena a los demás."""
-    ds = list(dict.fromkeys(str(x or "").strip().lower().rstrip(".") for x in dominios))
-    if accion not in ("aprobar", "rechazar"):
-        return [], {d: "acción desconocida" for d in ds}
-    hechos, fallos = [], {}
-    with _lock:
-        st = cargar()
-        aprobados = sum(1 for x in st["dominios"].values() if x["estado"] == "aprobado")
-        for d in ds:
-            v = st["dominios"].get(d)
-            if v is None:
-                fallos[d] = "ese dominio ya no está en la lista (caducó o lo quitó otro usuario)"
-            elif accion == "aprobar" and v["estado"] != "propuesto":
-                fallos[d] = "solo se aprueba un dominio propuesto"
-            elif accion == "aprobar" and aprobados >= TOPE_PUBLICADOS:
-                fallos[d] = "ya hay %d dominios publicados, el máximo: retira alguno antes" % TOPE_PUBLICADOS
-            elif accion == "rechazar" and v["estado"] == "rechazado":
-                fallos[d] = "ese dominio ya está rechazado"
-            else:
-                aprobados += accion == "aprobar"
-                v["estado"] = "aprobado" if accion == "aprobar" else "rechazado"
-                v["quien"] = str(quien or "")[:64]
-                v["cuando"] = int(time.time() if ahora is None else ahora)
-                hechos.append(d)
-        if hechos:
-            guardar(st)
-    return hechos, fallos
-
-
-def publicada(st=None):
-    """La lista que baja el Unbound (plain-list): los aprobados, uno por línea, ordenados."""
-    st = st or cargar()
-    ds = sorted(d for d, v in st["dominios"].items() if v["estado"] == "aprobado" and dominio_valido(d)
-                and "\n" not in d)
-    return "".join(d + "\n" for d in ds[:TOPE_PUBLICADOS])
-
-
-def por_estado(st=None):
-    """{estado: [(dominio, datos)]}, lo más reciente primero (para Ajustes)."""
-    st = st or cargar()
-    out = {e: [] for e in ESTADOS}
-    for d, v in st["dominios"].items():
-        out[v["estado"]].append((d, v))
-    for e in out:
-        out[e].sort(key=lambda dv: (-(dv[1].get("ultima") or 0), dv[0]))
-    return out
+    return regenerar(ruta)[0]
