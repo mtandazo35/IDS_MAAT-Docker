@@ -216,6 +216,7 @@ def dns_ids(pet):
                 if campo in datos:
                     datos[campo] = _fecha(datos[campo], pet.d.TZ_EC)
     return 200, {"ok": True, "activo": estado["activo"], "propio": estado["dns_propio"],
+                 "propio_real": pet.d._dns_ids_estado_real(), "puntos": pet.d._dns_ids_puntos(),
                  "tiene_token": bool(estado["token_hash"]), "token": pet.d.dns_ids.token_actual(),
                  "dominios": dominios}
 

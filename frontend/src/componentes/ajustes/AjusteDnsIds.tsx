@@ -166,7 +166,7 @@ export function AjusteDnsIds() {
     typeof window !== 'undefined' && window.location.origin
       ? window.location.origin
       : 'https://<panel>'
-  const lineaSourcesConf = `ids|${origenUrl}/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain`
+  const lineaSourcesConf = `ids|${origenUrl}/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard`
 
   const renderTablaDominios = (
     idTabla: string,
@@ -412,8 +412,18 @@ export function AjusteDnsIds() {
             <Tarjeta>
               <TarjetaCabecera>
                 <TarjetaTitulo>DNS del IDS (puntos con túnel)</TarjetaTitulo>
-                <Punto tono={datos?.propio ? 'ok' : 'muted'} className="text-xs font-bold">
-                  {datos?.propio ? 'Encendido' : 'Apagado'}
+                <Punto
+                  tono={datos?.propio_real == null ? 'muted' : datos.propio_real ? 'ok' : 'muted'}
+                  className="text-xs font-bold"
+                >
+                  {datos?.propio_real == null
+                    ? 'Desconocido'
+                    : datos.propio_real
+                      ? 'Encendido'
+                      : 'Apagado'}
+                  {datos?.propio_real != null && datos.propio_real !== datos.propio
+                    ? ' (cambio en curso)'
+                    : ''}
                 </Punto>
               </TarjetaCabecera>
               <TarjetaCuerpo className="space-y-3 text-xs leading-relaxed text-ink-2">
@@ -435,12 +445,34 @@ export function AjusteDnsIds() {
                 </div>
                 <div className="space-y-1.5 pt-2">
                   <span className="block font-semibold text-ink">
-                    Orden orientativa en el MikroTik del punto:
+                    Orden para el MikroTik de cada punto:
                   </span>
-                  <Copiar
-                    texto="/ip dns set servers=<IP-sensor-del-punto>,<DNS-secundario> allow-remote-requests=yes"
-                    bloque
-                  />
+                  {datos?.puntos?.length ? (
+                    <Tabla>
+                      <thead>
+                        <tr>
+                          <Th>Punto</Th>
+                          <Th>DNS</Th>
+                          <Th>Comando MikroTik</Th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {datos.puntos.map((p) => (
+                          <tr key={p.pid}>
+                            <Td>{p.nombre}</Td>
+                            <Td className="font-mono">{p.sensor}</Td>
+                            <Td>
+                              <Copiar
+                                texto={`/ip dns set servers=${p.sensor},<DNS-secundario> allow-remote-requests=yes`}
+                              />
+                            </Td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </Tabla>
+                  ) : (
+                    <p className="text-ink-3">No hay puntos de túnel con dirección disponible.</p>
+                  )}
                 </div>
               </TarjetaCuerpo>
             </Tarjeta>

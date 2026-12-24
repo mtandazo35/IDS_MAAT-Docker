@@ -106,7 +106,13 @@ class PerfilApi(unittest.TestCase):
 
     def test_dns_ids_y_mikrotik(self):
         dns = "/api/v1/ajustes/dns-ids"
-        self.assertEqual(self.pedir(dns, {}, "GET")[0], 200)
+        punto = {"pid": "p001", "nombre": "norte", "sensor": "100.64.1.1"}
+        with patch.object(self.panel.d, "_dns_ids_estado_real", return_value=True), \
+                patch.object(self.panel.d, "_dns_ids_puntos", return_value=[punto]):
+            estado, datos = self.pedir(dns, {}, "GET")
+        self.assertEqual(estado, 200)
+        self.assertIs(datos["propio_real"], True)
+        self.assertEqual(datos["puntos"], [punto])
         self.assertEqual(self.pedir(dns + "/activo", {"activo": False})[0], 200)
         self.assertEqual(self.pedir(dns + "/token", {}, "POST")[0], 200)
         with patch.object(self.panel.d.puntos_web, "cliente") as cliente:

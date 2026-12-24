@@ -25,6 +25,7 @@ cat > /run/unbound/unbound.conf <<EOF
 server:
     interface: 127.0.0.1
     interface: ${TUN_SENSOR}
+    ip-freebind: yes
     port: 53
     do-ip6: no
     access-control: 0.0.0.0/0 refuse

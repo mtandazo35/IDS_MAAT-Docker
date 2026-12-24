@@ -198,7 +198,7 @@ class DnsIds(unittest.TestCase):
         self.assertIn("Dominios para tu DNS", h)
         self.assertIn("id=dnsidstok type=password", h)
         self.assertIn(tok, h)                                             # en el input oculto, para copiarlo
-        self.assertIn("ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain", h)
+        self.assertIn("ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard", h)
         self.assertIn("c2.example", h)
         self.assertIn("value='aprobar'", h)
 

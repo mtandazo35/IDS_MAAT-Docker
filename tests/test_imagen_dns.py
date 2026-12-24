@@ -46,7 +46,7 @@ class ImagenDns(unittest.TestCase):
             config = (raiz / "run/unbound/unbound.conf").read_text(encoding="utf-8")
             for linea in ("interface: 100.64.1.1", "access-control: 100.64.1.2/32 allow",
                           "access-control: 100.64.1.1/32 allow", "name: rpz-ids.local",
-                          "zonefile: " + str(raiz / "dns/ids.zone")):
+                          "zonefile: " + str(raiz / "dns/ids.zone"), "ip-freebind: yes"):
                 self.assertIn(linea, config)
             for campo, valor in (("TUN_MK", "256.1.1.1"), ("TUN_SENSOR", "1.2.3"), ("PUNTO", "")):
                 malo = dict(entorno, **{campo: valor})

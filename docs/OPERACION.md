@@ -745,10 +745,11 @@ se ve en 7 días caduca. Lo de URLhaus y ThreatFox no se propone: el DNS ya carg
 - **En el Unbound** (repo `unbound-malware-blocklist`, fase 2), una línea en `sources.conf`:
 
   ```
-  ids|https://<panel>/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain
+  ids|https://<panel>/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard
   ```
 
-  La lista blanca del DNS (`00-whitelist`) manda siempre sobre esta zona.
+  `live` la refresca cada 15 minutos sin esperar a la actualización diaria; `wildcard` bloquea también
+  los subdominios (`*.dominio`), igual que el DNS propio del IDS. La lista blanca del DNS (`00-whitelist`) manda siempre sobre esta zona.
 - **Estado:** `conf/dns-ids.json` (0600). Cada aprobación, rechazo y cambio va a la bitácora.
 - **Ojo con la IP del DNS:** el bloqueo por token malo es el mismo que el de la entrada al panel. Si el
   DNS sale por la misma IP pública que los administradores (misma NAT), tras **Regenerar** el DNS con el

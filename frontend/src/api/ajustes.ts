@@ -583,6 +583,10 @@ export interface DnsIdsRespuesta {
   ok: true
   activo: boolean
   propio: boolean
+  /** Estado real del orquestador; null si no responde. */
+  propio_real: boolean | null
+  /** Puntos de túnel con la IP del IDS dentro del túnel (el DNS de su MikroTik). */
+  puntos: { pid: string; nombre: string; sensor: string }[]
   tiene_token: boolean
   token: string
   dominios: {

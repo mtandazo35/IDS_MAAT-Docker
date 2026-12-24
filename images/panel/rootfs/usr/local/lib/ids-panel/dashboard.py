@@ -13469,6 +13469,17 @@ def aviso_modal(msg, tipo="ok"):
 
 DNS_IDS_FILAS = 200   # filas por tabla en Ajustes (la lista publicada puede llegar a dns_ids.TOPE_PUBLICADOS)
 
+def _dns_ids_puntos():
+    """Puntos de tunel con su IP del IDS dentro del tunel (el DNS que pone su MikroTik)."""
+    filas = []
+    for punto in nodos.puntos():
+        sensor = punto.get("sensor") or ""
+        if puntos_web.es_directo(punto) or not sensor:
+            continue
+        filas.append({"pid": punto["pid"], "nombre": punto.get("nombre", punto["pid"]), "sensor": sensor})
+    return filas
+
+
 def _dns_ids_estado_real():
     import time
     ahora = time.monotonic()
@@ -13556,7 +13567,7 @@ def _card_dns_ids():
                       "<button class=primary type=submit>Generar el token del DNS</button>"
                       "<span class=hint style='margin-left:8px'>Sin token, el DNS no puede bajar la lista.</span></form>")
     linea = ("ids|<span class=dnsidsorg>https://&lt;panel&gt;</span>" + DNS_IDS_RUTA
-             + "?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain")
+             + "?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard")
     n_pub, n_pro, n_rec = len(grupos["aprobado"]), len(grupos["propuesto"]), len(grupos["rechazado"])
     propio = st.get("dns_propio", False)
     real = _dns_ids_estado_real()
@@ -13564,13 +13575,10 @@ def _card_dns_ids():
     pendiente = " <span class=hint>Cambio en curso.</span>" if real is not None and propio != real else ""
     accion = "Apagar" if propio else "Encender"
     filas_dns = ""
-    for punto in nodos.puntos():
-        sensor = punto.get("sensor") or ""
-        if puntos_web.es_directo(punto) or not sensor:
-            continue
+    for punto in _dns_ids_puntos():
         filas_dns += ("<tr><td>%s</td><td><code>%s</code></td><td><code>"
                       "/ip dns set servers=%s,&lt;DNS secundario&gt; allow-remote-requests=yes"
-                      "</code></td></tr>" % (esc(punto.get("nombre", punto["pid"])), esc(sensor), esc(sensor)))
+                      "</code></td></tr>" % (esc(punto["nombre"]), esc(punto["sensor"]), esc(punto["sensor"])))
     tabla_dns = ("<div style='overflow-x:auto'><table class=feedt><thead><tr><th>Punto</th><th>DNS</th>"
                  "<th>Comando MikroTik</th></tr></thead><tbody>%s</tbody></table></div>" % filas_dns
                  if filas_dns else "<p class=hint>No hay puntos de túnel con dirección disponible.</p>")
@@ -15551,6 +15559,8 @@ proponerse. Hasta 2000 publicados.</li>
 sesión ni IP de confianza, pero sí el token de la tarjeta (trátalo como una clave; <b>Regenerar</b>
 invalida el anterior). Un token malo cuenta como intento fallido de esa IP: 8 en 10 minutos la
 bloquean. Apagado, la ruta no existe (404).</li>
+<li>Se bloquea el dominio <b>y todos sus subdominios</b>, tanto en el DNS del IDS como en tu Unbound
+(la línea del <code>sources.conf</code> lleva <code>wildcard</code>).</li>
 <li>La <b>lista blanca de tu DNS</b> manda siempre sobre esta zona. Cada aprobación, rechazo y cambio
 queda en la bitácora.</li>
 <li><b>Ojo:</b> el bloqueo por token malo es el mismo que el de la entrada al panel. Si el DNS sale por la
