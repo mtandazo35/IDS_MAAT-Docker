@@ -115,5 +115,53 @@ describe('Conducta', () => {
         expect.objectContaining({ method: 'POST' }),
       )
     })
+
+    // Sin el campo victimas_phishing (panel viejo) muestra sección vacía
+    expect(screen.getByText('Sin víctimas de phishing en la ventana del reporte')).toBeInTheDocument()
+  })
+
+  it('muestra la tabla de víctimas de phishing cuando el reporte incluye victimas_phishing', async () => {
+    const conVictimas = {
+      ...conductaEjemplo,
+      victimas_phishing: [
+        {
+          pid: 'p001',
+          ip: '192.0.2.77',
+          cliente: 'Cliente Ejemplo',
+          dominios: [
+            ['ejemplo-phish.test', 3],
+            ['otro-phish.test', 1],
+          ],
+          visitas: 4,
+          primera: 1766510000,
+          ultima: 1766518000,
+          origen: ['firma', 'dns'],
+        },
+      ],
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/conducta')) return Promise.resolve(crearRespuesta(conVictimas))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/conducta']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Víctimas de phishing')).toBeInTheDocument()
+    expect(screen.getByText('192.0.2.77')).toBeInTheDocument()
+    expect(screen.getByText('Cliente Ejemplo')).toBeInTheDocument()
+    expect(screen.getByText('ejemplo-phish.test')).toBeInTheDocument()
+    expect(screen.getByText('+1')).toBeInTheDocument()
+    expect(screen.getByText('Firma')).toBeInTheDocument()
+    expect(screen.getByText('DNS')).toBeInTheDocument()
   })
 })

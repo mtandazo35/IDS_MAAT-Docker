@@ -4,10 +4,13 @@ import { Loader2, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react'
 import {
   actualizarListasDnsIds,
   agregarListaDnsIds,
+  agregarNuncaDnsIds,
   cambiarDnsPunto,
   cambiarListaDnsIds,
   eliminarListaDnsIds,
+  eliminarNuncaDnsIds,
   useDnsIds,
+  type DominioNuncaDnsIds,
   type FuenteDnsIds,
   type PuntoDnsIds,
 } from '../../api/ajustes'
@@ -57,6 +60,10 @@ export function AjusteDnsIds() {
   const [nombreLista, setNombreLista] = React.useState('')
   const [urlLista, setUrlLista] = React.useState('')
   const [listaEliminar, setListaEliminar] = React.useState<FuenteDnsIds | null>(null)
+  const [modalNunca, setModalNunca] = React.useState(false)
+  const [dominioNunca, setDominioNunca] = React.useState('')
+  const [notaNunca, setNotaNunca] = React.useState('')
+  const [nuncaEliminar, setNuncaEliminar] = React.useState<DominioNuncaDnsIds | null>(null)
 
   const [aviso, setAviso] = React.useState<{
     titulo: string
@@ -173,6 +180,50 @@ export function AjusteDnsIds() {
     },
   })
 
+  const mutAgregarNunca = useMutation({
+    mutationFn: ({ dominio, nota }: { dominio: string; nota: string }) =>
+      agregarNuncaDnsIds(dominio, nota),
+    onSuccess: () => {
+      setModalNunca(false)
+      setDominioNunca('')
+      setNotaNunca('')
+      recargar()
+      setAviso({
+        titulo: 'Dominio agregado',
+        mensaje: 'Se excluyó del DNS del IDS y de las víctimas de phishing. La zona se está regenerando.',
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setAviso({
+        titulo: 'No se pudo agregar el dominio',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al excluir el dominio.',
+        tono: 'bad',
+      })
+    },
+  })
+
+  const mutEliminarNunca = useMutation({
+    mutationFn: (dominio: string) => eliminarNuncaDnsIds(dominio),
+    onSuccess: () => {
+      setNuncaEliminar(null)
+      recargar()
+      setAviso({
+        titulo: 'Dominio quitado',
+        mensaje: 'El dominio dejó de estar excluido y la zona se está regenerando.',
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setNuncaEliminar(null)
+      setAviso({
+        titulo: 'No se pudo quitar el dominio',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al quitar el dominio excluido.',
+        tono: 'bad',
+      })
+    },
+  })
+
   if (!permitido) {
     return <SinPermisoAjuste permiso="ajustes.dnsids" />
   }
@@ -180,6 +231,7 @@ export function AjusteDnsIds() {
   const datos = consulta.data
   const puntos = datos?.puntos ?? []
   const fuentes = datos?.fuentes ?? []
+  const nunca = datos?.nunca ?? []
   const zona = datos?.zona
   const encendidos = puntos.filter((p) => p.dns).length
 
@@ -200,6 +252,29 @@ export function AjusteDnsIds() {
       return
     }
     mutAgregar.mutate({ nombre, url })
+  }
+
+  const alEnviarNunca = (e: React.FormEvent) => {
+    e.preventDefault()
+    const dominio = dominioNunca.trim().toLowerCase().replace(/\.+$/, '')
+    const nota = notaNunca.trim()
+    if (!dominio || /\s|\*/.test(dominio) || !dominio.includes('.')) {
+      setAviso({
+        titulo: 'Dominio no válido',
+        mensaje: 'Escribe un dominio válido sin comodines (ej. servicio.example.com).',
+        tono: 'bad',
+      })
+      return
+    }
+    if (nota.length > 200) {
+      setAviso({
+        titulo: 'Nota demasiado larga',
+        mensaje: 'La nota no puede superar los 200 caracteres.',
+        tono: 'bad',
+      })
+      return
+    }
+    mutAgregarNunca.mutate({ dominio, nota })
   }
 
   return (
@@ -368,6 +443,88 @@ export function AjusteDnsIds() {
             )}
           </Tarjeta>
 
+          <Tarjeta className="overflow-hidden">
+            <TarjetaCabecera>
+              <div>
+                <TarjetaTitulo>Dominios que nunca se bloquean</TarjetaTitulo>
+                <p className="mt-0.5 text-xs text-ink-2">
+                  Excluye el dominio y sus subdominios del DNS del IDS y de las víctimas de phishing.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Chip variante="default">{nunca.length} en lista</Chip>
+                <Boton type="button" tamano="sm" onClick={() => setModalNunca(true)}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  Agregar dominio
+                </Boton>
+              </div>
+            </TarjetaCabecera>
+
+            {nunca.length === 0 ? (
+              <TarjetaCuerpo>
+                <EstadoVacio titulo="No hay dominios excluidos" />
+              </TarjetaCuerpo>
+            ) : (
+              <Tabla id="ajustes-dnsids-nunca" aria-label="Dominios que nunca se bloquean">
+                <thead>
+                  <tr>
+                    <Th peso={1.8}>Dominio</Th>
+                    <Th peso={0.8}>Origen</Th>
+                    <Th peso={1.1}>Agregado</Th>
+                    <Th peso={0.8}>Por</Th>
+                    <Th peso={1.6} encoge>
+                      Nota
+                    </Th>
+                    <Th peso={0.7} sinOrden>
+                      Acciones
+                    </Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {nunca.map((n) => (
+                    <tr key={n.dominio}>
+                      <Td valor={n.dominio}>
+                        <Copiar texto={n.dominio} flotante className="font-mono font-semibold text-ink" />
+                      </Td>
+                      <Td valor={n.de_serie ? 'De serie' : 'Agregado'}>
+                        <Chip variante={n.de_serie ? 'muted' : 'nodo'}>
+                          {n.de_serie ? 'De serie' : 'Agregado'}
+                        </Chip>
+                      </Td>
+                      <Td valor={n.agregado ?? 0} className="font-mono text-xs text-ink-2">
+                        {n.agregado ? formatearFechaHoraCorta(n.agregado) : '—'}
+                      </Td>
+                      <Td valor={n.por || ''} className="text-xs text-ink-2">
+                        {n.por || '—'}
+                      </Td>
+                      <Td encoge valor={n.nota || ''} title={n.nota || undefined} className="text-xs text-ink-2">
+                        {n.nota || '—'}
+                      </Td>
+                      <Td>
+                        {!n.de_serie ? (
+                          <AccionesFila
+                            sujeto={n.dominio}
+                            acciones={[
+                              {
+                                texto: 'Quitar',
+                                icono: Trash2,
+                                peligro: true,
+                                deshabilitada: mutEliminarNunca.isPending,
+                                onSelect: () => setNuncaEliminar(n),
+                              },
+                            ]}
+                          />
+                        ) : (
+                          <span className="text-xs text-ink-3">—</span>
+                        )}
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Tabla>
+            )}
+          </Tarjeta>
+
           <Tarjeta>
             <TarjetaCabecera>
               <div>
@@ -465,6 +622,68 @@ export function AjusteDnsIds() {
         textoConfirmar="Quitar"
         peligro
         ocupado={mutEliminar.isPending}
+      />
+
+      <Modal
+        abierto={modalNunca}
+        onCerrar={() => setModalNunca(false)}
+        titulo="Agregar dominio que nunca se bloquea"
+        descripcion="Excluye el dominio y sus subdominios del DNS del IDS y de las víctimas de phishing."
+        tamano="md"
+        pie={
+          <>
+            <Boton variante="contorno" onClick={() => setModalNunca(false)} disabled={mutAgregarNunca.isPending}>
+              Cancelar
+            </Boton>
+            <Boton type="submit" form="form-agregar-nunca-dns" disabled={mutAgregarNunca.isPending}>
+              {mutAgregarNunca.isPending ? 'Agregando…' : 'Agregar'}
+            </Boton>
+          </>
+        }
+      >
+        <form id="form-agregar-nunca-dns" onSubmit={alEnviarNunca} className="space-y-3">
+          <div className="space-y-1">
+            <label htmlFor="nunca-dominio" className="block text-xs font-semibold text-ink-2">
+              Dominio
+            </label>
+            <input
+              id="nunca-dominio"
+              type="text"
+              required
+              value={dominioNunca}
+              onChange={(e) => setDominioNunca(e.target.value)}
+              placeholder="Ej. servicio.example.com"
+              className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 font-mono text-sm text-ink placeholder:font-sans placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+            />
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="nunca-nota" className="block text-xs font-semibold text-ink-2">
+              Nota (opcional, máx. 200 caracteres)
+            </label>
+            <input
+              id="nunca-nota"
+              type="text"
+              maxLength={200}
+              value={notaNunca}
+              onChange={(e) => setNotaNunca(e.target.value)}
+              placeholder="Ej. Servicio de TV del cliente"
+              className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+            />
+          </div>
+        </form>
+      </Modal>
+
+      <Confirmar
+        abierto={nuncaEliminar !== null}
+        onCerrar={() => setNuncaEliminar(null)}
+        onConfirmar={() => {
+          if (nuncaEliminar) mutEliminarNunca.mutate(nuncaEliminar.dominio)
+        }}
+        titulo="Quitar dominio excluido"
+        mensaje={`Se quitará «${nuncaEliminar?.dominio ?? ''}» de la lista de dominios que nunca se bloquean y se regenerará la zona.`}
+        textoConfirmar="Quitar"
+        peligro
+        ocupado={mutEliminarNunca.isPending}
       />
 
       <Confirmar

@@ -43,6 +43,41 @@
       "_cat": "botnet"
     }
   ],
+  "victimas_phishing": [
+    {
+      "pid": "p001",
+      "ip": "192.0.2.10",
+      "cliente": "Cliente Ejemplo",
+      "dominios": [
+        ["ejemplo-phish.test", 3],
+        ["login-falso.example.com", 2]
+      ],
+      "visitas": 5,
+      "primera": 1766510000,
+      "ultima": 1766518000,
+      "origen": ["firma", "dns"]
+    },
+    {
+      "pid": "p002",
+      "ip": "198.51.100.25",
+      "cliente": "Comercial Demo",
+      "dominios": [["banco-falso.test", 2]],
+      "visitas": 2,
+      "primera": 1766514000,
+      "ultima": 1766517500,
+      "origen": ["dns"]
+    },
+    {
+      "pid": "p001",
+      "ip": "192.0.2.99",
+      "cliente": "",
+      "dominios": [["soporte-phish.test", 1]],
+      "visitas": 1,
+      "primera": 1766516000,
+      "ultima": 1766516000,
+      "origen": ["firma"]
+    }
+  ],
   "total": 1,
   "pagina": 1,
   "paginas": 1,

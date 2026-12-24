@@ -336,6 +336,17 @@ export interface FirmaRuidosa {
   nivel: 'alto' | 'medio'
 }
 
+export interface VictimaPhishing {
+  pid: string
+  ip: string
+  cliente: string
+  dominios: [string, number][]
+  visitas: number
+  primera: number
+  ultima: number
+  origen: ('firma' | 'dns' | string)[]
+}
+
 export type ConductaRespuesta =
   | { ok: true; pendiente: true }
   | {
@@ -350,6 +361,7 @@ export type ConductaRespuesta =
       graves: number
       firmas_ruidosas: FirmaRuidosa[]
       actividad: ConductaFila[]
+      victimas_phishing?: VictimaPhishing[]
       total: number
       pagina: number
       paginas: number

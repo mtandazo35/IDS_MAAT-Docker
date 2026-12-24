@@ -216,6 +216,17 @@ describe('Ajustes', () => {
             error: '',
           },
           {
+            id: 'phishing',
+            tipo: 'feeds',
+            nombre: 'Feeds de phishing',
+            detalle: 'openphish, phishing-army',
+            activa: true,
+            dominios: 12500,
+            actualizada: 1798041000,
+            estado: 'ok',
+            error: '',
+          },
+          {
             id: 'hagezi-tif-medium',
             tipo: 'lista',
             nombre: 'HaGeZi Threat Intelligence (medium)',
@@ -249,6 +260,16 @@ describe('Ajustes', () => {
         puntos: [
           { pid: 'p001', nombre: 'Punto Norte', sensor: '100.64.1.1', dns: true, cambio: '', fallo: '' },
           { pid: 'p002', nombre: 'Punto Sur', sensor: '100.64.2.1', dns: false, cambio: '', fallo: '' },
+        ],
+        nunca: [
+          { dominio: 'lgtvsdp.com', de_serie: true, agregado: null, por: '', nota: 'Smart TV' },
+          {
+            dominio: 'cliente-tv.example.com',
+            de_serie: false,
+            agregado: 1797955200,
+            por: 'admin',
+            nota: 'App del cliente',
+          },
         ],
       })
     })
@@ -286,6 +307,47 @@ describe('Ajustes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Encender el DNS de Punto Sur' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Encender' }))
     await waitFor(() => expect(enviados.at(-1)).toEqual(['PUT /propio', { activo: true, pid: 'p002' }]))
+
+    // Feeds de phishing: sin botón quitar, con interruptor
+    expect(screen.getByText('Feeds de phishing')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Quitar: Feeds de phishing' })).not.toBeInTheDocument()
+
+    // Dominios que nunca se bloquean: de serie sin quitar, propio con quitar y alta en modal
+    expect(screen.getByText('lgtvsdp.com')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Quitar: lgtvsdp.com' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar dominio' }))
+    fireEvent.change(await screen.findByLabelText('Dominio'), { target: { value: 'nuevo.example.com' } })
+    fireEvent.change(screen.getByLabelText(/Nota/), { target: { value: 'Falso positivo' } })
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Agregar' }))
+    await waitFor(() =>
+      expect(enviados).toContainEqual(['POST /nunca', { dominio: 'nuevo.example.com', nota: 'Falso positivo' }]),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar: cliente-tv.example.com' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Quitar' }))
+    await waitFor(() => expect(enviados).toContainEqual(['DELETE /nunca/cliente-tv.example.com', {}]))
+  })
+
+  it('Telegram: interruptor avisar víctimas de phishing encendido por defecto y guarda cambios', async () => {
+    const enviados: unknown[] = []
+    montar('/ajustes/telegram', sesion('admin', ['ajustes.telegram']), (url, init) => {
+      if (url !== '/api/v1/ajustes/telegram') return undefined
+      if (init?.method === 'PUT') {
+        const body = init.body ? JSON.parse(String(init.body)) : {}
+        enviados.push(body)
+        return crearRespuesta({ ok: true, mensaje: 'Preferencia guardada.' })
+      }
+      return crearRespuesta({ ok: true, tiene_clave: true, chat: '-1001234567890' })
+    })
+
+    const sw = await screen.findByRole('switch', { name: 'Avisar víctimas de phishing' })
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(sw)
+
+    await waitFor(() => expect(enviados).toContainEqual({ avisar_phishing: false }))
+    expect(await screen.findByText('Avisos de phishing desactivados')).toBeInTheDocument()
   })
 
   it('Usuarios: lista las cuentas y borra con confirmación', async () => {
