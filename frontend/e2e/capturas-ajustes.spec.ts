@@ -122,6 +122,19 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await capturar(page, 'ajustes-usuarios-confirmar-eliminar', false)
   await page.keyboard.press('Escape')
 
+  // claves de los feeds: cambiar (ventana con el campo) y eliminar (confirmación)
+  await page.goto('/ajustes/feeds')
+  await expect(page.getByRole('heading', { level: 2, name: 'Feeds y reputación', exact: true })).toBeVisible()
+  await page.locator('#feed-aidb').getByRole('button', { name: 'Cambiar' }).click()
+  await expect(page.getByRole('dialog').getByLabel('Clave de AbuseIPDB')).toBeVisible()
+  await capturar(page, 'ajustes-feeds-modal-cambiar', false)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.locator('#feed-aidb').getByRole('button', { name: 'Eliminar' }).click()
+  await expect(page.getByRole('dialog').getByText(/Consultar IP dejará de funcionar/)).toBeVisible()
+  await capturar(page, 'ajustes-feeds-confirmar-eliminar', false)
+  await page.keyboard.press('Escape')
+
   // reglas RouterOS en bloque monoespaciado con Copiar
   await page.goto('/ajustes/mikrotik')
   await expect(page.getByRole('heading', { level: 2, name: 'MikroTik — cuarentena, reglas y listas' })).toBeVisible()

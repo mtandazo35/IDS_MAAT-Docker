@@ -570,7 +570,7 @@ export function AjusteFeeds() {
                       Abre <EnlaceServicio href={FEEDS_ENLACES.abusech_perfil}>tu perfil</EnlaceServicio> y
                       guarda tus datos.
                     </li>
-                    <li>Crea la <strong className="text-ink">Auth-Key</strong> en el apartado Optional y pégala abajo.</li>
+                    <li>Crea la <strong className="text-ink">Auth-Key</strong> en el apartado Optional y agrégala abajo.</li>
                   </ol>
                 </div>
 
