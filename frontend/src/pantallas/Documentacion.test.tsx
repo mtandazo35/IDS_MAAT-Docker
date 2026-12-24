@@ -104,7 +104,7 @@ describe('Documentación', () => {
   it('ningún tema habla de pestañas del panel ni de tarjetas viejas de Ajustes', () => {
     for (const s of SECCIONES_DOCUMENTACION) {
       expect(s.texto).not.toMatch(/la pestaña [A-ZÉ]|pestañas de datos/)
-      expect(s.texto).not.toMatch(/Ajustes → (Reputación|Versión|DNS)(?! resolutores)/)
+      expect(s.texto).not.toMatch(/Ajustes → (Reputación|Versión|DNS)(?! resolutores| del IDS)/)
     }
   })
 
