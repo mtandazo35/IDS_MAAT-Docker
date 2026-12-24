@@ -204,6 +204,8 @@ export function Conducta() {
   }, [sesion?.puntos])
 
   const data = consulta.data
+  const esTodos = !nodoActivo || nodoActivo === '_todos'
+  const victimasPhishing = data && !data.pendiente ? (data.victimas_phishing ?? []) : []
   const maxActividad = React.useMemo(() => {
     if (!data || data.pendiente || data.actividad.length === 0) return 1
     return Math.max(1, ...data.actividad.map((f) => f.alertas))
@@ -579,6 +581,102 @@ export function Conducta() {
               tamanos={OPCIONES_POR_PAGINA}
               unidad="abonados"
             />
+          </Tarjeta>
+
+          <Tarjeta id="victimas-phishing" className="overflow-hidden">
+            <TarjetaCabecera>
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <TarjetaTitulo>Víctimas de phishing</TarjetaTitulo>
+                  <Chip variante={victimasPhishing.length > 0 ? 'warn' : 'muted'}>
+                    {victimasPhishing.length.toLocaleString('es-EC')}
+                  </Chip>
+                </div>
+                <p className="text-xs text-ink-2">
+                  Visitaron un sitio de phishing: son víctimas, no infectados. No cuentan para cuarentena; conviene avisar al cliente.
+                </p>
+              </div>
+            </TarjetaCabecera>
+
+            {victimasPhishing.length === 0 ? (
+              <TarjetaCuerpo>
+                <EstadoVacio titulo="Sin víctimas de phishing en la ventana del reporte" />
+              </TarjetaCuerpo>
+            ) : (
+              <Tabla pareja id="conducta-victimas-phishing" aria-label="Víctimas de phishing">
+                <thead>
+                  <tr>
+                    {esTodos && <Th peso={1.3}>Punto</Th>}
+                    <Th peso={1.2}>IP</Th>
+                    <Th peso={1.4} encoge>
+                      Cliente
+                    </Th>
+                    <Th peso={1.8} encoge>
+                      Dominios
+                    </Th>
+                    <Th peso={0.7}>Visitas</Th>
+                    <Th peso={1.1}>Primera</Th>
+                    <Th peso={1.1}>Última</Th>
+                    <Th peso={1.0} sinOrden>
+                      Origen
+                    </Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {victimasPhishing.map((v, idx) => {
+                    const primerDominio = v.dominios[0]?.[0] ?? '—'
+                    const extraDominios = v.dominios.length > 1 ? v.dominios.length - 1 : 0
+                    const todosDominios = v.dominios
+                      .map(([d, n]) => `${d} (${n.toLocaleString('es-EC')})`)
+                      .join(', ')
+                    return (
+                      <tr key={`${v.pid}-${v.ip}-${idx}`}>
+                        {esTodos && (
+                          <Td valor={v.pid}>
+                            <Chip variante="nodo">{nombresPuntos.get(v.pid) ?? v.pid}</Chip>
+                          </Td>
+                        )}
+                        <Td valor={v.ip}>
+                          <Copiar texto={v.ip} flotante />
+                        </Td>
+                        <Td encoge valor={v.cliente || ''} title={v.cliente || undefined} className="text-ink-2">
+                          {v.cliente || '—'}
+                        </Td>
+                        <Td encoge valor={primerDominio} title={todosDominios || undefined}>
+                          <span className="inline-flex max-w-full items-center gap-1.5">
+                            <span className="truncate font-mono text-xs text-ink">{primerDominio}</span>
+                            {extraDominios > 0 && (
+                              <Chip variante="muted">+{extraDominios}</Chip>
+                            )}
+                          </span>
+                        </Td>
+                        <Td className="font-mono font-semibold" valor={v.visitas}>
+                          {v.visitas.toLocaleString('es-EC')}
+                        </Td>
+                        <Td className="font-mono text-xs text-ink-2" valor={v.primera}>
+                          {formatearFechaHora(v.primera)}
+                        </Td>
+                        <Td className="font-mono text-xs text-ink-2" valor={v.ultima}>
+                          {formatearFechaHora(v.ultima)}
+                        </Td>
+                        <Td>
+                          <div className="flex flex-wrap items-center justify-center gap-1">
+                            {v.origen.map((orig) => (
+                              <Chip
+                                key={orig}
+                                variante={orig === 'firma' ? 'warn' : 'nodo'}
+                              >
+                                {orig === 'firma' ? 'Firma' : orig === 'dns' ? 'DNS' : orig}
+                              </Chip>
+                            ))}
+                          </div>
+                        </Td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </Tabla>
+            )}
           </Tarjeta>
         </>
       )}

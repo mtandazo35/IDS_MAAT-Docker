@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ExternalLink, Loader2, Search, Send } from 'lucide-react'
 import {
   FEEDS_ENLACES,
+  cambiarAvisoPhishingTelegram,
   detectarChatsTelegram,
   guardarTelegram,
   probarClaveFeed,
@@ -151,11 +152,35 @@ export function AjusteTelegram() {
     },
   })
 
+  const mutAvisoPhishing = useMutation({
+    mutationFn: (activo: boolean) => cambiarAvisoPhishingTelegram(activo),
+    onSuccess: (res, activo) => {
+      void queryClient.invalidateQueries({ queryKey: ['ajustes-telegram'] })
+      setAviso({
+        titulo: activo ? 'Avisos de phishing activados' : 'Avisos de phishing desactivados',
+        mensaje:
+          res.mensaje ||
+          (activo
+            ? 'Se avisará por Telegram cuando un abonado visite un sitio de phishing.'
+            : 'No se enviarán avisos de víctimas de phishing por Telegram.'),
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setAviso({
+        titulo: 'No se pudo cambiar el aviso de phishing',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al actualizar el ajuste.',
+        tono: 'bad',
+      })
+    },
+  })
+
   if (!permitido) {
     return <SinPermisoAjuste permiso="ajustes.telegram" />
   }
 
   const configurado = Boolean(consulta.data?.tiene_clave && consulta.data?.chat)
+  const avisarPhishing = consulta.data?.avisar_phishing ?? true
 
   return (
     <div className="space-y-5">
@@ -173,7 +198,8 @@ export function AjusteTelegram() {
           </TarjetaCuerpo>
         </Tarjeta>
       ) : (
-        <Tarjeta className="max-w-3xl">
+        <>
+          <Tarjeta className="max-w-3xl">
           <TarjetaCabecera>
             <TarjetaTitulo>Bot y chat global</TarjetaTitulo>
             <Chip variante={configurado ? 'ok' : 'warn'}>
@@ -341,6 +367,44 @@ export function AjusteTelegram() {
             </form>
           </TarjetaCuerpo>
         </Tarjeta>
+
+        <Tarjeta className="max-w-3xl">
+          <TarjetaCabecera>
+            <div>
+              <TarjetaTitulo>Avisos de phishing</TarjetaTitulo>
+              <p className="mt-0.5 text-xs text-ink-2">
+                Notifica cuando un abonado visita un sitio de phishing (máx. 1 vez cada 24 h por equipo).
+              </p>
+            </div>
+          </TarjetaCabecera>
+          <TarjetaCuerpo className="flex items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-ink">Avisar víctimas de phishing</p>
+              <p className="text-xs text-ink-2">
+                Envía el aviso al chat global y al chat propio del punto afectado.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={avisarPhishing}
+              aria-label="Avisar víctimas de phishing"
+              disabled={mutAvisoPhishing.isPending}
+              onClick={() => mutAvisoPhishing.mutate(!avisarPhishing)}
+              className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:opacity-50 ${
+                avisarPhishing ? 'border-brand bg-brand' : 'border-line bg-surface-2'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`inline-block size-3.5 rounded-full bg-white shadow transition-transform ${
+                  avisarPhishing ? 'translate-x-4' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </TarjetaCuerpo>
+        </Tarjeta>
+        </>
       )}
 
       <Aviso
