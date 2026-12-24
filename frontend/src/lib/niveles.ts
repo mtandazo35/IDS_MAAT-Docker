@@ -39,12 +39,13 @@ export function nivelMapa(alertas: number, cortes: CortesMapa): Nivel {
 
 /** Valores de las líneas guía de un eje que empieza en 0: enteros redondos (1, 2 o 5 por potencia de 10). */
 export function marcasEje(maximo: number, lineas = 4): number[] {
-  const bruto = Math.max(1, maximo) / lineas
+  const tope = Math.max(1, maximo)
+  const bruto = tope / lineas
   const base = Math.pow(10, Math.floor(Math.log10(bruto)))
   const paso = Math.max(1, [1, 2, 5, 10].map((m) => m * base).find((p) => p >= bruto - 1e-9) ?? 10 * base)
   const marcas: number[] = []
   for (let v = 0; ; v += paso) {
     marcas.push(v)
-    if (v >= maximo) return marcas
+    if (v >= tope) return marcas
   }
 }
