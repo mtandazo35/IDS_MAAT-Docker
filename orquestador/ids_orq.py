@@ -28,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import statistics
 import shutil
 import sqlite3
 import stat
@@ -94,6 +95,8 @@ MAX_LOG_OP = 100                     # líneas del log de una orden (log_tail), 
 LINEAS_LOG_FALLO = 40                # de `docker logs` por contenedor cuando falla la salud
 INTERVALO_SONDEO_S = 2.0
 INTERVALO_ESTADO_S = 15
+DNS_QPS_MIN = 500
+DNS_FACTOR = 5
 INTERVALO_NETNS_S = 30
 ESPERAS_REINICIO_S = (30, 120, 600)
 MAX_REINICIOS_HORA = 3
@@ -2659,6 +2662,68 @@ def huella_api(pid):
 # Orquestador
 # --------------------------------------------------------------------------------------------
 
+def dns_parsear_stats(texto):
+    """Lee los contadores numéricos publicados por stats_noreset."""
+    datos = {}
+    for linea in texto.splitlines():
+        clave, separador, valor = linea.partition("=")
+        if separador:
+            try:
+                datos[clave] = float(valor)
+            except ValueError:
+                continue
+    return datos
+
+
+def dns_muestra(anterior, actual, t):
+    """Calcula una muestra completa, o ninguna tras un reinicio de contadores."""
+    if not anterior or t <= anterior["ts"]:
+        return None
+    prev = anterior["contadores"]
+    claves = {k for k in actual if k.startswith("num.") or k.startswith("total.num.")
+              or k in ("total.requestlist.exceeded", "total.requestlist.overwritten")}
+    if (actual.get("time.up", 0) < prev.get("time.up", 0)
+            or any(actual[k] < prev.get(k, 0) for k in claves)):
+        return None
+    delta = {k: actual[k] - prev.get(k, 0) for k in claves}
+    consultas = delta.get("total.num.queries", 0)
+    segundos = t - anterior["ts"]
+    cache = 100 * delta.get("total.num.cachehits", 0) / consultas if consultas else 0
+    return {"ts": int(t), "qps": consultas / segundos,
+            # acciones RPZ de Unbound (extended-statistics): num.rpz.action.nxdomain, .nodata, .drop...;
+            # passthru y disabled no bloquean
+            "bloqueadas": sum(v for k, v in delta.items() if k.startswith("num.rpz.action.")
+                              and k not in ("num.rpz.action.passthru", "num.rpz.action.disabled")),
+            "nxdomain": delta.get("num.answer.rcode.NXDOMAIN", 0),
+            "consultas": consultas, "cache": cache,
+            "hits": delta.get("total.num.cachehits", 0), "segundos": segundos,
+            "descartadas": delta.get("total.requestlist.exceeded", 0) + delta.get("total.requestlist.overwritten", 0),
+            "tipos": {k[15:]: int(v) for k, v in delta.items() if k.startswith("num.query.type.")}}
+
+
+def dns_actualizar(registro, contadores, t):
+    muestra = dns_muestra(registro.get("ultima"), contadores, t)
+    registro["ultima"] = {"ts": int(t), "contadores": contadores}
+    historial = [x for x in registro.get("muestras", []) if x["ts"] > t - 86400]
+    if muestra:
+        base = [x["qps"] for x in historial if x["ts"] > t - 3600]
+        umbral = max(DNS_QPS_MIN, DNS_FACTOR * statistics.median(base)) if base else DNS_QPS_MIN
+        alto = muestra["qps"] >= umbral
+        registro["consecutivas"] = registro.get("consecutivas", 0) + 1 if alto else 0
+        motivo = "Consultas por segundo elevadas" if registro["consecutivas"] >= 3 else ""
+        if muestra["descartadas"]:
+            motivo = "Solicitudes descartadas por saturación"
+        ataque = registro.get("ataque") or {}
+        registro["ataque"] = {"activo": bool(motivo), "desde": (ataque.get("desde") or int(t)) if motivo else None,
+                              "motivo": motivo}
+        historial.append(muestra)
+    else:
+        registro["consecutivas"] = 0
+        registro["ataque"] = {"activo": False, "desde": None, "motivo": ""}
+    registro["muestras"] = historial[-1440:]
+    registro["estado"] = "encendido"
+
+
 class Orquestador:
     def __init__(self):
         self.db = abrir_db()
@@ -2684,6 +2749,9 @@ class Orquestador:
         self._alertas_lock = threading.Lock()    # estado.json se arma desde varios hilos
         self._actualizando = None        # desde cuándo (t) corre ids-actualizar: la cola espera
         self._actualizando_visto = 0.0   # última vez que se preguntó a systemd por la unidad
+        self._dns_ultimo = 0.0
+        self._dns_hilo = None
+        self._dns_stats = None
 
     # ---- base de datos -----------------------------------------------------------------------
     def q(self, sql, args=()):
@@ -3243,6 +3311,8 @@ class Orquestador:
             avisos.append("RETENCION-REDUCIDA")
         if pid in self._threshold_fallido:
             avisos.append("THRESHOLD-FALLIDO")
+        if ((getattr(self, "_dns_stats", None) or {}).get(pid, {}).get("ataque") or {}).get("activo"):
+            avisos.append("DNS-ATAQUE")
         # alertas_24h solo con un stats del Suricata vivo: tras un reinicio, stats.json guarda el
         # último del anterior hasta el primero del nuevo (minutos, mientras carga reglas) y contarlo
         # como «instancia nueva» sumaría otra vez todo lo de la vieja
@@ -3603,6 +3673,11 @@ class Orquestador:
     def tick(self, t=None):
         t = t if t is not None else time.time()
         self.medir_disco(t)
+        hilo = getattr(self, "_dns_hilo", None)
+        if t - getattr(self, "_dns_ultimo", 0) >= 60 and (hilo is None or not hilo.is_alive()):
+            self._dns_ultimo = t
+            self._dns_hilo = threading.Thread(target=self._recoger_dns, args=(int(t),), daemon=True)
+            self._dns_hilo.start()
         for (pid, parte), cuando in list(self._programados.items()):
             if cuando <= t:
                 del self._programados[(pid, parte)]
@@ -3635,6 +3710,36 @@ class Orquestador:
         except Exception as e:  # noqa: BLE001 - nunca para la supervisión
             log("reabrir logs: %r" % e)
         return est
+
+    def _recoger_dns(self, t):
+        archivo = ruta("/srv/ids/estado/dns-stats.json")
+        if self._dns_stats is None:
+            try:
+                self._dns_stats = json.loads(archivo.read_text(encoding="utf-8")).get("puntos", {})
+            except (OSError, ValueError, AttributeError):
+                self._dns_stats = {}
+        registros = self._dns_stats
+        puntos = self.puntos()
+        for p in puntos:
+            pid = p["pid"]
+            registro = registros.setdefault(pid, {})
+            if es_directo(p) or not estado_dns(pid) or p["deseado"] != "activo":
+                registro["estado"] = "apagado"
+                registro["ultima"] = None
+                registro["ataque"] = {"activo": False, "desde": None, "motivo": ""}
+                continue
+            resultado = ejecutar(["docker", "exec", "ids-%s-dns" % pid, "unbound-control", "stats_noreset"], timeout=5)
+            datos = dns_parsear_stats(resultado.out)
+            if resultado.rc or "total.num.queries" not in datos:
+                registro["estado"] = "error"
+                continue
+            dns_actualizar(registro, datos, t)
+        registros = {p["pid"]: registros[p["pid"]] for p in puntos}
+        self._dns_stats = registros
+        contenido = json.dumps({"generado": t, "puntos": registros}, ensure_ascii=False) + "\n"
+        escribir_atomico(archivo, contenido, modo=0o640, uid=0, gid=GID_PANEL)
+        destino = asegurar_dir(ruta("/srv/ids/run"), 0o750, 0, GID_PANEL)
+        escribir_atomico(destino / "dns-stats.json", contenido, modo=0o640, uid=0, gid=GID_PANEL)
 
     def _reabrir_logs_perdidos(self, est, t):
         """Un Suricata sano sin su eve.json o su dns.json sigue escribiendo en el rotado: el

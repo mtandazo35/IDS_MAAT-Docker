@@ -28,7 +28,7 @@ class Catalogo(unittest.TestCase):
         """Cada permiso sale una vez y pertenece a un grupo; activos() cuenta por grupo."""
         self.assertEqual(len(permisos.TODOS), len(set(permisos.TODOS)))
         grupos = [g for g, _t, _ps in permisos.CATALOGO]
-        self.assertEqual(grupos, ["resumen", "cuarentena", "reputacion", "puntos", "usuarios", "ajustes"])
+        self.assertEqual(grupos, ["resumen", "dns", "cuarentena", "reputacion", "puntos", "usuarios", "ajustes"])
         for g, _t, ps in permisos.CATALOGO:
             for p, _e, _gl in ps:
                 self.assertTrue(p.startswith(g + "."), p)
