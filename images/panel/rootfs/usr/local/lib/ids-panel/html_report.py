@@ -120,7 +120,7 @@ UMBRAL_INFECTADO = 3
 # Se detecta una firma que hable de DNS y ademas de contexto malicioso. Un CPE que
 # consulta esos dominios probablemente esta infectado -> lista aparte en el MikroTik.
 DNS_MAL = ("malware", "trojan", "botnet", "c2 ", "cnc", "command and control", "dga",
-           "sinkhole", "hostile", "phishing", "stealer", "ransom", "known bad",
+           "sinkhole", "hostile", "stealer", "ransom", "known bad",
            "observed", "suspicious domain")
 UMBRAL_DNS = 3
 # La regla propia de los feeds (local.rules.tmpl): el dominio de su alerta esta en las listas de
@@ -560,6 +560,7 @@ def excluido(src, dst, dport, sid=None):
     return False
 
 _TRAD = [
+    (("phishing",), "Visita a sitio de phishing"),
     (("poor reputation", "cins", "compromised ip", "dshield", "spamhaus", "abuse.ch", "known attacker", "cinsscore"), "Mala reputacion"),
     (("tor exit", "tor node", "tor "), "Red Tor"),
     (("katana",), "Botnet Katana"),
@@ -851,6 +852,38 @@ except (OSError, ValueError, TypeError):
 # --- Camino B: dominios malos (feeds URLhaus/ThreatFox) para cruzar con las consultas DNS.
 # DEBE definirse ANTES del bucle: el parseo de dns.json usa DOM_OK/dominio_malo. ---
 FEEDS_DIR = nodos.FEEDS
+try:
+    from dns_ids import excluido as dominio_excluido
+except ImportError:
+    dominio_excluido = lambda dominio: False
+DOM_PHISHING = set()
+try:
+    with open(os.path.join(FEEDS_DIR, "phishing.lst"), encoding="utf-8") as _f:
+        DOM_PHISHING = {linea.split("\t", 1)[0].strip().lower().rstrip(".")
+                        for linea in _f if linea.strip() and not linea.startswith(('#', ';'))}
+except OSError:
+    pass
+
+def dominio_phishing(dominio):
+    partes = dominio.split(".")
+    return any(".".join(partes[i:]) in DOM_PHISHING for i in range(len(partes) - 1))
+
+_victimas = {}
+def anotar_phishing(pid, ip, dominio, ts, origen):
+    if not es_mi_cpe(ip, pid) or (dominio and dominio_excluido(dominio)):
+        return
+    clave = clave_cpe(ip, pid)
+    dato = _victimas.setdefault(clave, {"dominios": Counter(), "primera": 0, "ultima": 0,
+                                          "visitas": 0, "origen": set()})
+    if dominio:
+        dato["dominios"][dominio] += 1
+    dato["visitas"] += 1
+    dato["origen"].add(origen)
+    instante = int(ts or 0)
+    if instante:
+        dato["primera"] = min(dato["primera"] or instante, instante)
+        dato["ultima"] = max(dato["ultima"], instante)
+
 DOM_MAL = {}          # dominio -> fuente (procedencia)
 DOM_OK = False
 try:
@@ -934,11 +967,16 @@ for _pid, p in files:
                             _iv = _mm.group(1)
                             ips_vistas.add(clave_cpe(_iv, _pid) if es_mi_cpe(_iv, _pid) else _iv)
             # Camino B: consulta DNS a dominio malo (cruce con feeds de dominios)
-            if DOM_OK and '"event_type":"dns"' in line and '"rrname":"' in line:
+            if (DOM_OK or DOM_PHISHING) and '"event_type":"dns"' in line and '"rrname":"' in line:
                 _qm = _RE["rrname"].search(line); _sm = _RE["src_ip"].search(line)
                 if _qm and _sm:
                     _dom = _qm.group(1).lower().rstrip(".")
-                    if dominio_malo(_dom):
+                    if dominio_phishing(_dom):
+                        _mt = _RE["ts"].search(line)
+                        _tv = parse_ts(_mt.group(1)) if _mt else None
+                        if _tv is None or _tv >= cutoff:
+                            anotar_phishing(_pid, _sm.group(1), _dom, _tv, "dns")
+                    elif DOM_OK and dominio_malo(_dom):
                         _mt = _RE["ts"].search(line)
                         _tv = parse_ts(_mt.group(1)) if _mt else None
                         if _tv is None or _tv >= cutoff:
@@ -964,6 +1002,16 @@ for _pid, p in files:
                 continue
             g = campos(line)
             sig = g("sig"); cat = g("cat")
+            _dom_ph = (g("rrname") or "").lower().rstrip(".")
+            if not _dom_ph:
+                _sni = re.search(r'"sni":"([^"]+)"', line)
+                _dom_ph = _sni.group(1).lower().rstrip(".") if _sni else ""
+            if (g("sid") in ("9000051", "9000052") or "phishing" in sig.lower()
+                    or (g("sid") == SID_FEEDS_DOMINIOS and dominio_phishing(_dom_ph))):
+                _ts_ph = parse_ts(g("ts"))
+                if not _ts_ph or _ts_ph >= cutoff:
+                    anotar_phishing(_pid, g("src_ip"), _dom_ph, _ts_ph, "firma")
+                continue
             if sig.startswith("ET INFO") or "Not Suspicious" in cat or "Misc activity" in cat:
                 continue
             ts = parse_ts(g("ts"))
@@ -2432,6 +2480,7 @@ except Exception:
 
 # --- Cuarentena (Fase A, dry-run): CPEs INFECTADOS CONFIRMADOS (repeticion/contexto).
 # Solo se ESCRIBE la lista de candidatos; NO se toca el MikroTik. El panel la muestra.
+victimas_phishing = []
 try:
     # correlacion de flota: CPEs que comparten un patron (misma firma+puerto) con >=3 CPEs
     correlacionados = set()
@@ -2595,7 +2644,14 @@ try:
         _sc, _bd, _c3, _d3 = riesgo(_s)
         vigiladas.append({"ip": ip_de(_s), "router": rid_de(_s), "ultima": _ultima(_s),
                           "riesgo": _sc, "banda": _bd, "alertas": by_src[_s]})
+    victimas_phishing = sorted(({"pid": rid_de(clave), "ip": ip_de(clave),
+                                 "cliente": cliente_de(clave), "dominios": dato["dominios"].most_common(),
+                                 "visitas": dato["visitas"], "primera": dato["primera"],
+                                 "ultima": dato["ultima"], "origen": sorted(dato["origen"])}
+                                for clave, dato in _victimas.items()),
+                               key=lambda dato: dato["ultima"], reverse=True)[:200]
     _cq = {"generado": int(time.time()), "ventana_min": VENTANA_MIN,
+           "victimas_phishing": victimas_phishing,
            "umbral": UMBRAL_INFECTADO, "umbral_dns": UMBRAL_DNS,
            "candidatos": cand, "dns_candidatos": cand_dns, "top_riesgo": top_r,
            "vigiladas": vigiladas,
@@ -2801,7 +2857,7 @@ try:
     _mapa, _mapa_total, _mapa_detalle = datos_mapa()
     _reporte = {
         "generado": datetime.now(TZ_EC).isoformat(), "ventana_min": VENTANA_MIN, "punto": NODO,
-        "nombre": host, "cobertura": COB,
+        "nombre": host, "cobertura": COB, "victimas_phishing": victimas_phishing,
         "resumen": {"alertas": total, "origenes": len(by_src), "destinos": len(by_dst),
                     "ips_vistas": len(ips_vistas), "ips_vistas_limite": len(ips_vistas) >= MAX_IPS,
                     "puertos": len(by_dport), "intervalos": sorted(by_hour.items()),

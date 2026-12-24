@@ -55,15 +55,16 @@ def duenos(pet):
 
 
 def conducta(pet):
+    victimas = pet.d.victimas_phishing_visibles()
     try:
         pagina = int(pet.q("p", "1"))
     except (ValueError, TypeError):
         pagina = 1
     datos = pet.d.datos_conducta(pet.q("q", ""), pagina, pet.q("n", ""))
     if datos["pendiente"]:
-        return 200, {"ok": True, "pendiente": True}
+        return 200, {"ok": True, "pendiente": True, "victimas_phishing": victimas}
     reporte = {k: v for k, v in datos["reporte"].items() if k != "filas"}
-    return 200, {"ok": True, "pendiente": False, "reporte": reporte, "q": datos["q"],
+    return 200, {"ok": True, "pendiente": False, "victimas_phishing": victimas, "reporte": reporte, "q": datos["q"],
                  "filas": datos["trozo"], "categorias": datos["orden"],
                  "por_categoria": {k: len(v) for k, v in datos["porcat"].items()},
                  "alertas": datos["alertas"], "graves": datos["graves"],

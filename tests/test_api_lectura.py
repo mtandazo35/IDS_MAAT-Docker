@@ -100,7 +100,7 @@ class Lectura(unittest.TestCase):
                  "trozo": [2], "orden": ["otros"], "total_n": 2, "pag": 2,
                  "paginas": 2, "por": 1, "porcat": {"otros": [1, 2]},
                  "alertas": 3, "graves": 0, "firmas_ruidosas": [], "actividad": []}
-        d = SimpleNamespace(datos_conducta=Mock(return_value=datos),
+        d = SimpleNamespace(datos_conducta=Mock(return_value=datos), victimas_phishing_visibles=Mock(return_value=[]),
                             datos_historico=Mock(return_value={"total": 4}),
                             atacantes_router_contexto=Mock(return_value=("p001", [], {}, {})),
                             atacante_en_router=Mock(return_value=None),
@@ -257,6 +257,18 @@ class LogicaPagina(unittest.TestCase):
         self.assertEqual(resultado["total"], 12)
         self.assertEqual(len(resultado["filas"]), 2)
         self.assertEqual(resultado["alertas"], sum(range(1, 13)))
+
+    def test_conducta_devuelve_victimas_del_alcance_visible(self):
+        d = self.d
+        datos = {"p001": [{"pid": "p001", "ip": "192.0.2.1", "ultima": 10}],
+                 "p002": [{"pid": "p002", "ip": "192.0.2.2", "ultima": 20}]}
+        with patch.object(d.nodos, "hay_nodo", return_value=True), \
+             patch.object(d.nodos, "nodo_actual", return_value=d.nodos.TODOS), \
+             patch.object(d.nodos, "pids", return_value=["p001"]), \
+             patch.object(d, "_cargar_cuarentena", side_effect=lambda p: {"victimas_phishing": datos[p]}), \
+             patch.object(d, "datos_conducta", return_value={"pendiente": True}):
+            respuesta = api_lectura.conducta(Lectura.pet(d))[1]
+        self.assertEqual([v["ip"] for v in respuesta["victimas_phishing"]], ["192.0.2.1"])
 
     def test_duenos_no_consulta_ips_fuera_de_las_tablas(self):
         d = self.d
