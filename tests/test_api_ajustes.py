@@ -36,7 +36,8 @@ class PerfilApi(unittest.TestCase):
         revision = "/api/v1/ajustes/dns-ids/revisar-ia"
         respuesta = {"choices": [{"message": {"content": '{"ok": true}'}}]}
         with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(respuesta).encode())), \
-             patch.object(d, "groq_key", return_value="gsk_ejemplo"):
+             patch.object(d, "groq_key", return_value="gsk_ejemplo"), \
+             patch.object(d, "groq_modelo", return_value="llama-3.3-70b-versatile"):
             estado, datos = self.pedir(modelo, {"modelo": "llama-3.3-70b-versatile"}, "POST")
             self.assertEqual((estado, datos["ok"]), (200, True))
         estado, datos = self.pedir("/api/v1/ajustes/feeds", {}, "GET")
@@ -50,9 +51,8 @@ class PerfilApi(unittest.TestCase):
         veredicto = {"veredicto": "dudoso", "motivo": "Sin certeza", "revisado": 1, "modelo": "modelo"}
         with patch.object(d, "ia_activa", return_value=True), patch.object(d, "ia_restantes", return_value=1), \
              patch.object(d, "ia_revisar_dominios", return_value={"ejemplo-phish.test": veredicto}), \
-             patch.object(d.dns_ids, "_leer", return_value={"ejemplo-phish.test"}), \
              patch.object(d.dns_ids, "cargar", return_value={"listas": [{"id": "lista-ejemplo"}]}), \
-             patch.object(d.dns_ids, "_dominios_de", return_value=iter(["ejemplo-phish.test"])), \
+             patch.object(d.dns_ids, "_dominios_de", side_effect=lambda _: iter(["ejemplo-phish.test"])), \
              patch.object(d.dns_ids, "excluido", return_value=False), \
              patch.object(d, "bitacora") as bitacora:
             estado, datos = self.pedir(revision, {"dominio": "ejemplo-phish.test"}, "POST")
@@ -74,6 +74,8 @@ class PerfilApi(unittest.TestCase):
                 self.assertIn("no en JSON", d.groq_probar_modelo("modelo")["msg"])
             with patch.object(d.urllib.request, "urlopen", side_effect=TimeoutError):
                 self.assertFalse(d.groq_probar_modelo("modelo")["ok"])
+            with patch.object(d.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"datos")):
+                self.assertFalse(d.groq_probar_modelo("modelo")["ok"])
             modelos = {"data": [{"id": x} for x in ("llama-3.3-70b-versatile", "prompt-guard", "whisper", "tts")]}
             with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(modelos).encode())):
                 self.assertEqual(d.groq_modelos(), ["llama-3.3-70b-versatile"])
@@ -81,6 +83,58 @@ class PerfilApi(unittest.TestCase):
                 estado, _, detalle = d.groq_modelos_detalle()
                 self.assertTrue(estado)
                 self.assertEqual([m["id"] for m in detalle], ["llama-3.3-70b-versatile"])
+
+    def test_modelo_distinto_no_altera_estado(self):
+        d = self.panel.d
+        with patch.object(d, "groq_key", return_value="gsk_ejemplo"), \
+             patch.object(d, "groq_modelo", return_value="modelo-guardado"), \
+             patch.object(d, "claves_estado_set") as guardar, \
+             patch.object(d.urllib.request, "urlopen", side_effect=TimeoutError):
+            d.groq_probar_modelo("otro-modelo")
+            guardar.assert_not_called()
+            d.groq_probar_modelo("modelo-guardado")
+            self.assertEqual(guardar.call_args.args[:2], ("groq_modelo", "invalida"))
+
+    def test_revision_manual_cache_cuota_y_nunca_de_serie(self):
+        d = self.panel.d
+        ruta = "/api/v1/ajustes/dns-ids/revisar-ia"
+        veredicto = {"veredicto": "dudoso", "motivo": "Sin certeza", "revisado": 1, "modelo": "modelo"}
+        with patch.object(d, "ia_dominios_cache", return_value={"ejemplo.test": veredicto}), \
+             patch.object(d, "ia_activa", return_value=True), patch.object(d, "ia_restantes", return_value=0), \
+             patch.object(d, "ia_revisar_dominios") as revisar:
+            estado, datos = self.pedir(ruta, {"dominio": "ejemplo.test"}, "POST")
+            self.assertEqual((estado, datos["veredicto"]), (200, veredicto))
+            revisar.assert_not_called()
+        with patch.object(d, "ia_activa", return_value=False):
+            estado, datos = self.pedir(ruta, {"dominio": "google.com"}, "POST")
+            self.assertEqual((estado, datos["nunca"], datos["veredicto"], datos["msg"]),
+                             (200, True, None, "Está en nunca bloquear"))
+        def agotar(_dominios, _contexto, cuota_agotada):
+            cuota_agotada.append(True)
+            return {}
+        with patch.object(d, "ia_activa", return_value=True), patch.object(d, "ia_restantes", return_value=1), \
+             patch.object(d, "ia_revisar_dominios", side_effect=agotar):
+            estado, datos = self.pedir(ruta, {"dominio": "ejemplo.test"}, "POST")
+            self.assertEqual((estado, datos["codigo"]), (409, "IA_NO_DISPONIBLE"))
+
+    def test_revision_manual_recorre_fuentes_hasta_encontrar(self):
+        d = self.panel.d
+        ruta = "/api/v1/ajustes/dns-ids/revisar-ia"
+        vistos = []
+        def fuente(nombre):
+            vistos.append((nombre, "primero"))
+            yield "ejemplo.test"
+            vistos.append((nombre, "sobrante"))
+            yield "otro.test"
+        with patch.object(d, "ia_dominios_cache", return_value={"ejemplo.test": {"veredicto": "dudoso"}}), \
+             patch.object(d.dns_ids, "_leer", side_effect=AssertionError("No debe cargar listas")), \
+             patch.object(d.dns_ids, "_dominios_de", side_effect=fuente):
+            estado, datos = self.pedir(ruta, {"dominio": "ejemplo.test"}, "POST")
+            self.assertEqual(estado, 200)
+            self.assertIn("feeds", datos["en_listas"])
+            self.assertIn("phishing", datos["en_listas"])
+            self.assertTrue(vistos)
+            self.assertFalse(any(paso == "sobrante" for _, paso in vistos))
 
     def test_victimas_y_aviso_con_ia(self):
         d = self.panel.d
@@ -119,6 +173,18 @@ class PerfilApi(unittest.TestCase):
             d.ia_revisar_victimas(["p001"])
             cargar.assert_not_called()
             revisar.assert_not_called()
+
+    def test_revision_victimas_omite_intentos_recientes(self):
+        d = self.panel.d
+        dominios = ["ejemplo-%d.test" % i for i in range(45)]
+        reporte = {"victimas_phishing": [{"dominios": [[x, 1] for x in dominios]}]}
+        with patch.object(d, "ia_activa", return_value=True), \
+             patch.object(d, "_cargar_cuarentena", return_value=reporte), \
+             patch.object(d, "ia_dominios_cache", return_value={}), \
+             patch.object(d.ia_dominios, "intentos_recientes", return_value=set(dominios[:40])), \
+             patch.object(d, "ia_revisar_dominios") as revisar:
+            d.ia_revisar_victimas(["p001"])
+            revisar.assert_called_once_with(dominios[40:], "Víctimas de phishing")
 
     def test_red_de_dominios_no_retiene_cerrojo_ia(self):
         d = self.panel.d

@@ -211,21 +211,28 @@ def comprobar_modelo_groq(pet):
 def revisar_ia_dns_ids(pet):
     dominio = _texto(pet, "dominio").strip().lower().removesuffix(".")
     dns = pet.d.dns_ids
-    if not dns.dominio_valido(dominio):
+    nunca_de_serie = dominio in dns.NUNCA_BLOQUEAR
+    if not dns.dominio_valido(dominio) and not nunca_de_serie:
         raise ErrorApi(422, "DATOS_INVALIDOS", "El dominio no es válido.", {"dominio": "Dominio inválido."})
-    if not pet.d.ia_activa() or pet.d.ia_restantes() <= 0:
-        raise ErrorApi(409, "IA_NO_DISPONIBLE", "La IA no está disponible: falta la clave o el modelo, o se agotó la cuota.")
-    veredicto = pet.d.ia_revisar_dominios([dominio], "Revisión manual de DNS del IDS").get(dominio)
+    veredicto = pet.d.ia_dominios_cache([dominio]).get(dominio) if not nunca_de_serie else None
+    if not nunca_de_serie and not veredicto:
+        if not pet.d.ia_activa() or pet.d.ia_restantes() <= 0:
+            raise ErrorApi(409, "IA_NO_DISPONIBLE", "La IA no está disponible: falta la clave o el modelo, o se agotó la cuota.")
+        cuota_agotada = []
+        veredicto = pet.d.ia_revisar_dominios([dominio], "Revisión manual de DNS del IDS", cuota_agotada).get(dominio)
+        if cuota_agotada and not veredicto:
+            raise ErrorApi(409, "IA_NO_DISPONIBLE", "La IA no está disponible: se agotó la cuota.")
     fuentes = []
     for ident, archivo in (("feeds", "domains.lst"), ("phishing", "phishing.lst")):
-        if dominio in dns._leer(pet.d.os.path.join(pet.d.nodos.FEEDS, archivo)):
+        if dominio in dns._dominios_de(pet.d.os.path.join(pet.d.nodos.FEEDS, archivo)):
             fuentes.append(ident)
     for lista in dns.cargar()["listas"]:
         if dominio in dns._dominios_de(dns._ruta_lista(lista["id"])):
             fuentes.append(lista["id"])
     pet.d.bitacora("IA-DOMINIO", dominio + " " + (veredicto["veredicto"] if veredicto else "sin veredicto"))
     return 200, {"ok": True, "dominio": dominio, "veredicto": veredicto, "en_listas": fuentes,
-                 "nunca": dns.excluido(dominio), "msg": "Revisión terminada." if veredicto else "No se obtuvo un veredicto."}
+                 "nunca": dns.excluido(dominio), "msg": ("Está en nunca bloquear" if nunca_de_serie else
+                 "Revisión terminada." if veredicto else "No se obtuvo un veredicto.")}
 
 
 def telegram(pet):

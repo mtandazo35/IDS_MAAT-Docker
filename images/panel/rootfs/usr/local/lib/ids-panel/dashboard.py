@@ -14,6 +14,7 @@ Config: /srv/ids/panel/conf/panel.conf + entorno (IDS_PUERTO, IDS_PROXY, IDS_TZ,
 import base64, glob, hashlib, html, json, os, re, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import contextlib, traceback
+import http.client
 import urllib.request, urllib.parse, urllib.error, ipaddress
 from datetime import datetime, timezone, timedelta
 
@@ -10255,18 +10256,19 @@ def groq_probar_modelo(modelo, key=""):
         except urllib.error.HTTPError as error:
             try:
                 detalle = json.loads(error.read().decode("utf-8")).get("error", {}).get("message", "")
-            except (ValueError, UnicodeError, AttributeError):
+            except (ValueError, UnicodeError, AttributeError, http.client.HTTPException):
                 detalle = ""
             detalle = str(detalle).replace(key or groq_key(), "[oculto]")
             mensaje = "Groq respondió HTTP %s: %s" % (error.code, detalle[:160])
         except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
             mensaje = "El modelo respondió pero no en JSON"
-        except (urllib.error.URLError, TimeoutError, OSError):
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
             mensaje = "No se pudo contactar con Groq o se agotó el tiempo de espera"
     ms = int((time.monotonic() - inicio) * 1000)
     if ok:
         mensaje = "El modelo responde en %d ms" % ms
-    claves_estado_set("groq_modelo", "valida" if ok else "invalida", mensaje)
+    if modelo == groq_modelo():
+        claves_estado_set("groq_modelo", "valida" if ok else "invalida", mensaje)
     return {"ok": ok, "msg": mensaje, "ms": ms}
 
 def groq_modelos_detalle(key=""):
@@ -10397,10 +10399,15 @@ def _ia_reservar_dominio():
         _ia_guardar_estado(estado)
         return True
 
-def ia_revisar_dominios(dominios, contexto):
+def ia_revisar_dominios(dominios, contexto, cuota_agotada=None):
+    def reservar():
+        disponible = _ia_reservar_dominio()
+        if not disponible and cuota_agotada is not None:
+            cuota_agotada.append(True)
+        return disponible
     return ia_dominios.revisar(dominios, contexto, key=groq_key(), modelo=groq_modelo(),
                                 ruta=nodos.ruta("estado", "ia-dominios.json"), url=GROQ_URL,
-                                timeout=IA_TIMEOUT, reservar=_ia_reservar_dominio)
+                                timeout=IA_TIMEOUT, reservar=reservar)
 
 def ia_dominios_cache(dominios):
     return ia_dominios.consultar_cache(dominios, nodos.ruta("estado", "ia-dominios.json"))
@@ -10415,7 +10422,8 @@ def ia_revisar_victimas(pids):
             dominios.extend(d[0] for d in victima.get("dominios", []) if d)
     dominios = list(dict.fromkeys(dominios))
     cache = ia_dominios_cache(dominios)
-    pendientes = [dominio for dominio in dominios if dominio not in cache and dns_ids.dominio_valido(dominio)][:40]
+    recientes = ia_dominios.intentos_recientes(dominios, nodos.ruta("estado", "ia-dominios.json"))
+    pendientes = [dominio for dominio in dominios if dominio not in cache and dominio not in recientes and dns_ids.dominio_valido(dominio)][:40]
     if pendientes:
         ia_revisar_dominios(pendientes, "Víctimas de phishing")
 
@@ -11656,7 +11664,10 @@ def _vuelta_refrescador(estado):
             _t_gen = time.time()
             reportes_nuevos = []
             _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos)
-            ia_revisar_victimas(reportes_nuevos)
+            try:
+                ia_revisar_victimas(reportes_nuevos)
+            except (http.client.HTTPException, OSError, ValueError) as error:
+                sys.stderr.write("ia_revisar_victimas: %s\n" % error)
             try:
                 notificar_phishing(reportes_nuevos)
             except Exception as error:

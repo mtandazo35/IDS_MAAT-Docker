@@ -1,5 +1,6 @@
 """Pruebas de revisión consultiva con Groq simulado."""
 import io
+import http.client
 import json
 import os
 import sys
@@ -95,3 +96,47 @@ class RevisionDominios(unittest.TestCase):
         with tempfile.TemporaryDirectory() as carpeta, patch.object(ia_dominios.urllib.request, "urlopen", side_effect=TimeoutError):
             self.assertEqual(ia_dominios.revisar(["ejemplo.test"], "prueba", key="clave", modelo="modelo",
                 ruta=os.path.join(carpeta, "cache.json"), url="https://example.com", timeout=1, reservar=lambda: True), {})
+
+    def test_fallos_y_respuesta_incompleta_esperan_seis_horas(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = os.path.join(carpeta, "cache.json")
+            cuota = []
+            args = dict(key="clave", modelo="modelo", ruta=ruta, url="https://example.com", timeout=1,
+                        reservar=lambda: cuota.append(1) or True)
+            with patch.object(ia_dominios.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"corto")) as abrir:
+                self.assertEqual(ia_dominios.revisar(["fallo.test"], "prueba", **args), {})
+                self.assertEqual(ia_dominios.revisar(["fallo.test"], "prueba", **args), {})
+                self.assertEqual((len(cuota), abrir.call_count), (1, 1))
+            datos = {"bien.test": {"veredicto": "legitimo", "motivo": "Servicio\n  conocido\t seguro"},
+                     "mal.test": {"veredicto": "desconocido", "motivo": "Sin certeza"}}
+            respuesta = {"choices": [{"message": {"content": json.dumps({"dominios": datos})}}]}
+            with patch.object(ia_dominios.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(respuesta).encode())):
+                resultado = ia_dominios.revisar(["bien.test", "mal.test", "omitido.test"], "prueba", **args)
+            self.assertEqual(resultado["bien.test"]["motivo"], "Servicio conocido seguro")
+            self.assertEqual(set(resultado), {"bien.test"})
+            self.assertEqual(ia_dominios.intentos_recientes(["fallo.test", "mal.test", "omitido.test"], ruta),
+                             {"fallo.test", "mal.test", "omitido.test"})
+            ahora = time.time()
+            with patch.object(ia_dominios.time, "time", return_value=ahora + 6 * 3600):
+                with patch.object(ia_dominios.urllib.request, "urlopen", side_effect=TimeoutError) as abrir:
+                    ia_dominios.revisar(["fallo.test"], "prueba", **args)
+                    self.assertEqual(abrir.call_count, 1)
+            self.assertEqual(len(cuota), 3)
+
+    def test_poda_de_veredictos_e_intentos_al_guardar(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = os.path.join(carpeta, "cache.json")
+            ahora = int(time.time())
+            cache = {"viejo.test": {"veredicto": "dudoso", "revisado": ahora - 7 * 86400},
+                     "intento-viejo.test": {"intento": ahora - 6 * 3600},
+                     "intento-nuevo.test": {"intento": ahora - 10},
+                     "valido.test": {"veredicto": "dudoso", "revisado": ahora - 10, "intento": ahora - 6 * 3600},
+                     "mixto.test": {"veredicto": "dudoso", "revisado": ahora - 7 * 86400, "intento": ahora - 10}}
+            with open(ruta, "w", encoding="utf-8") as archivo:
+                json.dump(cache, archivo)
+            ia_dominios._guardar_cache(ruta, {"nuevo.test": {"intento": ahora}})
+            with open(ruta, encoding="utf-8") as archivo:
+                guardada = json.load(archivo)
+            self.assertEqual(set(guardada), {"intento-nuevo.test", "valido.test", "mixto.test", "nuevo.test"})
+            self.assertNotIn("intento", guardada["valido.test"])
+            self.assertEqual(guardada["mixto.test"], {"intento": ahora - 10})
