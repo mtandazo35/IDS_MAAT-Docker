@@ -1,8 +1,11 @@
 """Listas de dominios que alimentan la zona RPZ del DNS del IDS."""
 import http.client
+import io
+import ipaddress
 import json
 import os
 import re
+import socket
 import tempfile
 import threading
 import time
@@ -18,6 +21,23 @@ URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wi
 TOPE_PUBLICADOS = 350000   # medido (CI dns-memoria): 283.000 dominios = 339 MB en Unbound; mem_limit del dns 512m
 MAX_BYTES = 40 * 1024 * 1024
 REINTENTO_ERROR_S = 3600   # tras una descarga fallida se reintenta a la hora, no a las intervalo_h
+PLAZO_SOCKET_S = 30        # sin datos durante este tiempo, se corta
+PLAZO_TOTAL_S = 120        # una descarga entera no puede durar más (servidor que gotea)
+BLOQUE = 64 * 1024
+MAX_URL = 2048
+MAX_NOMBRE = 80
+MSG_RED_INTERNA = "La URL apunta a una red interna."
+# Nunca se bloquean como entrada: sufijos públicos y plataformas compartidas (bloquear uno de
+# estos tumba a miles de sitios legítimos). Un subdominio concreto (malo.github.io) sí se puede.
+# Ampliar aquí; más adelante la completará la lista editable «nunca bloquear».
+NUNCA_BLOQUEAR = frozenset((
+    "com", "net", "org", "ec", "com.ec", "gob.ec", "edu.ec", "net.ec", "org.ec", "co.uk",
+    "github.io", "pages.dev", "vercel.app", "netlify.app", "workers.dev", "blogspot.com", "web.app",
+    "firebaseapp.com", "herokuapp.com", "azurewebsites.net", "cloudfront.net", "amazonaws.com",
+    "googleusercontent.com", "appspot.com", "wixsite.com", "godaddysites.com", "sharepoint.com",
+    "google.com", "facebook.com", "instagram.com", "whatsapp.net", "apple.com", "microsoft.com",
+    "lgtvsdp.com", "live.com", "office.com"))
+_CGNAT = ipaddress.ip_network("100.64.0.0/10")
 NOMBRE_FEEDS = "Feeds de dominios (URLhaus, ThreatFox)"
 _lock = threading.RLock()
 _descargas = threading.Lock()
@@ -32,12 +52,21 @@ def ruta():
 def dominio_valido(d):
     if not isinstance(d, str) or not d or d != d.lower() or len(d) > 253 or d.endswith("."):
         return False
+    if d in NUNCA_BLOQUEAR:
+        return False
     partes = d.split(".")
     return len(partes) >= 2 and not partes[-1].isdigit() and all(_etiqueta.fullmatch(p) for p in partes)
 
 
 def interpretar_lista(lineas):
     """Lee RPZ, hosts, adblock simple o texto plano; cuenta entradas inválidas."""
+    dominios, invalidos, _ = _interpretar(lineas)
+    return dominios, invalidos
+
+
+def _interpretar(lineas, tope=None):
+    """Como interpretar_lista, pero deja de acumular al llegar a `tope` dominios (memoria).
+    Devuelve (dominios, invalidos, recortada)."""
     dominios, invalidos = set(), 0
     for linea in lineas:
         linea = linea.strip()
@@ -59,11 +88,13 @@ def interpretar_lista(lineas):
             candidatos = [""]
         for candidato in candidatos:
             candidato = candidato.lower()
-            if dominio_valido(candidato):
-                dominios.add(candidato)
-            else:
+            if not dominio_valido(candidato):
                 invalidos += 1
-    return dominios, invalidos
+            elif tope is not None and len(dominios) >= tope and candidato not in dominios:
+                return dominios, invalidos, True
+            else:
+                dominios.add(candidato)
+    return dominios, invalidos, False
 
 
 def _serie():
@@ -157,17 +188,80 @@ def _ruta_lista(identificador):
     return os.path.join(nodos.FEEDS, "src", "rpz-" + identificador + ".lst")
 
 
+class DestinoProhibido(OSError, ValueError):
+    """El host de la URL resuelve a una red interna (o no resuelve). Es OSError para que urllib
+    lo envuelva en URLError al conectar y ValueError para la validación de la API."""
+
+
+def ip_prohibida(ip):
+    """¿La IP es loopback, privada, link-local, CGNAT, multicast, reservada o no especificada?"""
+    ip = ipaddress.ip_address(ip)
+    if ip.version == 6:
+        for v4 in (ip.ipv4_mapped, ip.sixtofour, (ip.teredo or (None, None))[1]):
+            if v4 is not None and ip_prohibida(v4):
+                return True
+    return (not ip.is_global or ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_multicast
+            or ip.is_reserved or ip.is_unspecified or (ip.version == 4 and ip in _CGNAT))
+
+
+def _resolver(host, puerto):
+    """Punto único de resolución (las pruebas lo sustituyen para no salir a Internet)."""
+    return socket.getaddrinfo(host, puerto, type=socket.SOCK_STREAM)
+
+
+def ips_seguras(host, puerto):
+    """IPs a las que resuelve `host`; lanza DestinoProhibido si alguna es interna o no resuelve."""
+    try:
+        literal = ipaddress.ip_address(host.strip("[]").split("%", 1)[0])
+    except ValueError:
+        literal = None
+    if literal is not None:                       # una IP en la URL: se valida sin resolver
+        if ip_prohibida(literal):
+            raise DestinoProhibido(MSG_RED_INTERNA)
+        return [str(literal)]
+    try:
+        infos = _resolver(host, puerto)
+    except (OSError, UnicodeError):
+        raise DestinoProhibido("No se pudo resolver el servidor de la URL.") from None
+    ips = []
+    for info in infos:
+        ip = str(info[4][0]).split("%", 1)[0]
+        try:
+            mala = ip_prohibida(ip)
+        except ValueError:
+            mala = True
+        if mala:
+            raise DestinoProhibido(MSG_RED_INTERNA)
+        if ip not in ips:
+            ips.append(ip)
+    if not ips:
+        raise DestinoProhibido("No se pudo resolver el servidor de la URL.")
+    return ips
+
+
+def validar_url(url):
+    """Comprueba esquema, longitud y que el host no apunte a una red interna. Lanza ValueError."""
+    if not isinstance(url, str) or len(url) > MAX_URL:
+        raise ValueError("La URL es demasiado larga (máximo %d caracteres)." % MAX_URL)
+    try:
+        partes = urllib.parse.urlsplit(url)
+        esquema = partes.scheme.lower()
+        if esquema not in ("http", "https") or not partes.hostname or partes.username or partes.password:
+            raise ValueError()
+        puerto = partes.port or (443 if esquema == "https" else 80)
+    except ValueError:
+        raise ValueError("La URL debe ser HTTP o HTTPS válida.") from None
+    ips_seguras(partes.hostname, puerto)
+    return url
+
+
 def agregar(nombre, url, usuario):
     if not isinstance(nombre, str) or not nombre.strip() or not isinstance(url, str):
         raise ValueError("Indica el nombre y la URL de la lista.")
     nombre, url = nombre.strip(), url.strip()
-    try:
-        partes = urllib.parse.urlsplit(url)
-        if partes.scheme.lower() not in ("http", "https") or not partes.hostname or partes.username or partes.password:
-            raise ValueError()
-        partes.port
-    except ValueError:
-        raise ValueError("La URL debe ser HTTP o HTTPS válida.") from None
+    if len(nombre) > MAX_NOMBRE:
+        raise ValueError("El nombre es demasiado largo (máximo %d caracteres)." % MAX_NOMBRE)
+    validar_url(url)
     with _lock:
         st = cargar()
         if nombre.casefold() in ("feeds de dominios de feeds y reputación", NOMBRE_FEEDS.casefold()) or any(
@@ -216,16 +310,80 @@ def cambiar_lista(ident, activa=None, borrar=False):
 
 
 class _RedirHttp(urllib.request.HTTPRedirectHandler):
-    """Solo sigue redirecciones a http/https (nada de ftp:, file: ni otros esquemas)."""
+    """Solo sigue redirecciones a http/https (nada de ftp:, file: ni otros esquemas) y a hosts
+    que no resuelvan a una red interna."""
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if urllib.parse.urlsplit(newurl).scheme.lower() not in ("http", "https"):
             raise urllib.error.HTTPError(newurl, code, "Redirección a un esquema no permitido.", headers, fp)
+        try:
+            validar_url(newurl)
+        except ValueError as ex:
+            raise urllib.error.HTTPError(newurl, code, "Redirección no permitida: " + str(ex).rstrip("."),
+                                         headers, fp) from None
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _conectar_seguro(direccion, timeout=socket._GLOBAL_DEFAULT_TIMEOUT, source_address=None, **_):
+    """Resuelve, valida y conecta a la IP validada (no se vuelve a resolver: sin DNS rebinding)."""
+    host, puerto = direccion[0], direccion[1]
+    ultimo = None
+    for ip in ips_seguras(host, puerto):
+        try:
+            return socket.create_connection((ip, puerto), timeout, source_address)
+        except OSError as ex:
+            ultimo = ex
+    raise ultimo or DestinoProhibido("No se pudo conectar con el servidor de la URL.")
+
+
+class _ConexionHttp(http.client.HTTPConnection):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _conectar_seguro
+
+
+class _ConexionHttps(http.client.HTTPSConnection):
+    # el TLS (SNI y verificación del certificado) sigue usando el nombre del host
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self._create_connection = _conectar_seguro
+
+
+class _HttpSeguro(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_ConexionHttp, req)
+
+
+class _HttpsSeguro(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_ConexionHttps, req, context=self._context)
+
+
 def _abridor():
-    """Opener propio: HTTP/HTTPS y redirecciones solo a http/https (como feeds_update)."""
-    return urllib.request.build_opener(_RedirHttp).open
+    """Opener propio: solo HTTP/HTTPS, sin proxies del entorno, redirecciones solo a http/https y
+    conexión únicamente a IPs públicas validadas (en la primera petición y en cada redirección)."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _HttpSeguro, _HttpsSeguro,
+                                       _RedirHttp).open
+
+
+def _reloj():
+    return time.monotonic()
+
+
+def _leer_con_plazo(respuesta, inicio):
+    """Lee por bloques comprobando el reloj: plazo TOTAL además del timeout por socket."""
+    leer = getattr(respuesta, "read1", None) or respuesta.read
+    trozos, total = [], 0
+    while True:
+        if _reloj() - inicio > PLAZO_TOTAL_S:
+            raise ValueError("La descarga tardó demasiado.")
+        trozo = leer(BLOQUE)
+        if not trozo:
+            break
+        total += len(trozo)
+        if total > MAX_BYTES:
+            raise ValueError("La lista supera el tamaño máximo.")
+        trozos.append(trozo)
+    return b"".join(trozos)
 
 
 def _toca(lista, ahora):
@@ -238,8 +396,10 @@ def _toca(lista, ahora):
 
 
 def descargar_listas(forzar=False, abrir=None):
-    """Descarga sin solapar ejecuciones; conserva la copia anterior si falla."""
-    _descargas.acquire()
+    """Descarga sin solapar ejecuciones; conserva la copia anterior si falla. Si ya hay una
+    descarga en curso, sale sin esperar y devuelve False."""
+    if not _descargas.acquire(blocking=False):
+        return False
     try:
         abrir = abrir or _abridor()
         for lista in cargar()["listas"]:
@@ -258,16 +418,19 @@ def descargar_listas(forzar=False, abrir=None):
                 actual["intento"] = ahora
                 guardar(st)
             try:
+                inicio = _reloj()
+                validar_url(lista["url"])
                 pet = urllib.request.Request(lista["url"], headers={"User-Agent": "suricata-feeds/2.0",
                                                                   "Accept": "text/plain, application/json"})
-                with abrir(pet, timeout=30) as respuesta:
-                    datos = respuesta.read(MAX_BYTES + 1)
-                    if len(datos) > MAX_BYTES:
-                        raise ValueError("La lista supera el tamaño máximo.")
+                with abrir(pet, timeout=PLAZO_SOCKET_S) as respuesta:
+                    datos = _leer_con_plazo(respuesta, inicio)
                     esperado = respuesta.headers.get("Content-Length")
                     if esperado and esperado.isdigit() and int(esperado) != len(datos):
                         raise ValueError("La descarga está incompleta.")
-                dominios, invalidos = interpretar_lista(datos.decode("utf-8", "replace").splitlines())
+                texto = datos.decode("utf-8", "replace")
+                del datos
+                dominios, invalidos, recortada = _interpretar(io.StringIO(texto), tope=TOPE_PUBLICADOS)
+                del texto
                 with _lock:
                     st = cargar()
                     actual = next((x for x in st["listas"] if x["id"] == ident), None)
@@ -285,7 +448,9 @@ def descargar_listas(forzar=False, abrir=None):
                         if os.path.exists(tmp):
                             os.unlink(tmp)
                     actual.update(dominios=len(dominios), invalidos=invalidos, actualizada=ahora,
-                                  estado="ok" if dominios else "vacia", error="")
+                                  estado="ok" if dominios else "vacia", error="", recortada=recortada,
+                                  aviso=("Recortada a %d dominios (límite de la zona); el resto de la "
+                                         "lista no se usa." % TOPE_PUBLICADOS) if recortada else "")
                     guardar(st)
             except (OSError, ValueError, urllib.error.URLError, http.client.HTTPException) as ex:
                 with _lock:
@@ -293,27 +458,44 @@ def descargar_listas(forzar=False, abrir=None):
                     actual = next((x for x in st["listas"] if x["id"] == ident), None)
                     if (actual is not None and actual.get("url") == lista.get("url")
                             and actual.get("agregada") == lista.get("agregada")):
-                        detalle = ("Error HTTP %s al descargar la lista." % ex.code
-                                   if isinstance(ex, urllib.error.HTTPError) else
-                                   "No se pudo descargar o guardar la lista.")
+                        motivo = ex.reason if isinstance(ex, urllib.error.URLError) else ex
+                        if isinstance(ex, urllib.error.HTTPError):
+                            detalle = ("Error HTTP %s al descargar la lista." % ex.code
+                                       if not str(ex.msg).startswith("Redirección") else str(ex.msg).rstrip(".") + ".")
+                        elif isinstance(motivo, DestinoProhibido):
+                            detalle = str(motivo)
+                        elif isinstance(ex, ValueError) and str(ex) in ("La descarga tardó demasiado.",
+                                                                        "La lista supera el tamaño máximo."):
+                            detalle = str(ex)
+                        else:
+                            detalle = "No se pudo descargar o guardar la lista."
                         actual.update(estado="error", error=detalle)
                         guardar(st)
     finally:
         _descargas.release()
+    return True
 
 
 def _leer(ruta_archivo, feeds=False):
+    return set(_dominios_de(ruta_archivo))
+
+
+def _dominios_de(ruta_archivo):
+    """Dominios válidos de un fichero, uno a uno (sin cargarlo entero)."""
     try:
         with open(ruta_archivo, encoding="utf-8") as f:
-            return {d for linea in f if dominio_valido(d := linea.strip().split("\t", 1)[0].lower())}
+            for linea in f:
+                d = linea.strip().split("\t", 1)[0].lower()
+                if dominio_valido(d):
+                    yield d
     except OSError:
-        return set()
+        return
 
 
 def _fuente_lista(lista):
     campos = ("id", "nombre", "url", "activa", "dominios", "invalidos", "actualizada", "estado", "error",
               "de_serie", "agregada_por", "agregada")
-    return {"tipo": "lista", **{k: lista.get(k) for k in campos}}
+    return {"tipo": "lista", **{k: lista.get(k) for k in campos}, "aviso": lista.get("aviso") or ""}
 
 
 def fuentes(st=None):
@@ -342,15 +524,26 @@ def regenerar(ruta_zona=None):
         st = cargar()
         # primero los feeds; si hay que recortar, se recorta de las listas, nunca de los feeds
         feeds = sorted(_leer(os.path.join(nodos.FEEDS, "domains.lst"))) if st["feeds_activa"] else []
+        recortada = len(feeds) > TOPE_PUBLICADOS
+        feeds = feeds[:TOPE_PUBLICADOS]
+        de_feeds = set(feeds)
+        hueco = TOPE_PUBLICADOS - len(feeds)
         de_listas = set()
+        # se deja de acumular en cuanto se llena el hueco (no se cargan listas enteras de más)
         for lista in st["listas"]:
-            if lista.get("activa"):
-                de_listas.update(_leer(_ruta_lista(lista["id"])))
-        de_listas.difference_update(feeds)
-        extra = sorted(de_listas)
-        hueco = max(0, TOPE_PUBLICADOS - len(feeds))
-        recortada = len(feeds) + len(extra) > TOPE_PUBLICADOS
-        ordenados = sorted(feeds[:TOPE_PUBLICADOS] + extra[:hueco])
+            if recortada:
+                break
+            if not lista.get("activa"):
+                continue
+            for d in _dominios_de(_ruta_lista(lista["id"])):
+                if d in de_feeds or d in de_listas:
+                    continue
+                if len(de_listas) >= hueco:
+                    recortada = True
+                    break
+                de_listas.add(d)
+        del de_feeds
+        ordenados = sorted(feeds + list(de_listas))
         cuerpo = "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in ordenados)
         try:
             try:

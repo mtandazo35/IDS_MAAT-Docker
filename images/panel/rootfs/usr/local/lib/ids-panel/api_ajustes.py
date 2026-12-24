@@ -235,7 +235,7 @@ def listas_dns_ids(pet):
         if pet.metodo == "POST":
             fuente = pet.d.dns_ids.agregar(_texto(pet, "nombre"), _texto(pet, "url"), pet.sesion.get("user", ""))
             pet.d.bitacora("CONFIG-DNS-IDS", "Lista agregada: " + fuente["nombre"])
-            pet.d._dns_ids_recargar()
+            pet.d._dns_ids_recargar_async()     # la zona ya; la recarga del DNS, en otro hilo
             pet.d._dns_ids_descargar_async()
             return 200, {"ok": True, "fuente": fuente}
         borrar = pet.metodo == "DELETE"
@@ -245,14 +245,15 @@ def listas_dns_ids(pet):
         nombre = pet.d.dns_ids.cambiar_lista(pet.params["id"], activa=activa, borrar=borrar)
         pet.d.bitacora("CONFIG-DNS-IDS", ("Lista quitada: " if borrar else
                                          "Lista activada: " if activa else "Lista desactivada: ") + nombre)
-        pet.d._dns_ids_recargar()
+        pet.d._dns_ids_recargar_async()
         if activa and not borrar:
             pet.d._dns_ids_descargar_async()
         return 200, {"ok": True}
     except KeyError:
         raise ErrorApi(404, "NO_EXISTE", "La lista no existe.") from None
-    except ValueError as ex:
-        raise ErrorApi(422, "DATOS_INVALIDOS", str(ex)) from None
+    except ValueError as ex:      # incluye «La URL apunta a una red interna.» (DestinoProhibido)
+        campo = "url" if "URL" in str(ex) else "nombre" if "nombre" in str(ex) else None
+        raise ErrorApi(422, "DATOS_INVALIDOS", str(ex), {campo: str(ex)} if campo else None) from None
     except OSError:
         raise ErrorApi(500, "INTERNO", "No se pudo guardar la configuración de listas del DNS "
                                        "(error al escribir en el disco).") from None
@@ -346,7 +347,14 @@ def resolutores(pet):
     notas = pet.cuerpo.get("notas", {})
     if not isinstance(notas, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in notas.items()):
         raise ErrorApi(422, "DATOS_INVALIDOS", "Las notas deben ser textos por resolutor.")
-    n = pet.d.accion_resolutores(_texto(pet, "resolutores"), notas)
+    largas = [k for k, v in notas.items() if len(v) > pet.d.MAX_NOTA_RESOLUTOR]
+    if largas:
+        mensaje = "La nota es demasiado larga (máximo %d caracteres)." % pet.d.MAX_NOTA_RESOLUTOR
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"notas": mensaje})
+    try:
+        n = pet.d.accion_resolutores(_texto(pet, "resolutores"), notas)
+    except pet.d.NotasResolutoresNoGuardadas as ex:
+        raise ErrorApi(500, "INTERNO", str(ex)) from None
     return 200, {"ok": True, "cantidad": n}
 
 

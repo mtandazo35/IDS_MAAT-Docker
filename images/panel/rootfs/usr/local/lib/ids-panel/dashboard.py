@@ -7855,6 +7855,10 @@ def actualizar_feeds_async():
             proceso = _FEEDS_PROC["p"]
             def al_terminar():
                 proceso.wait()
+                # sin ningun punto con el DNS encendido no se descargan listas ni se escribe la
+                # zona: se hace al encender el primero (ruta /dns-ids/propio)
+                if _dns_ids_alguno_encendido() is False:
+                    return
                 try:
                     _dns_ids_recargar()
                 finally:
@@ -13611,6 +13615,13 @@ def _dns_ids_encendidos():
     cache = getattr(_dns_ids_estado_real, "cache", None)
     return cache[2] if cache else None
 
+def _dns_ids_alguno_encendido():
+    """True si algún punto tiene el DNS encendido, False si ninguno, None si no se sabe."""
+    encendidos = _dns_ids_encendidos()
+    if encendidos is None:
+        return None
+    return bool(encendidos)
+
 _DNS_IDS_RECARGA_LOCK = threading.Lock()
 _DNS_IDS_RECARGA_PENDIENTE = False
 
@@ -13623,7 +13634,26 @@ def _dns_ids_recargar(zona_basta=False):
         return _dns_ids_recargar_bajo_cerrojo(zona_basta)
 
 
-def _dns_ids_recargar_bajo_cerrojo(zona_basta=False):
+def _dns_ids_recargar_async():
+    """Para las acciones de una petición (agregar/quitar/activar listas): escribe la zona ya
+    (rápido) y pide dns.recargar en un hilo aparte, sin hacer esperar a quien pidió el cambio ni
+    tener tomado el cerrojo de las listas. Un fallo de la recarga queda en la bitácora (y
+    pendiente para la próxima). Devuelve si la zona se escribió."""
+    if not _dns_ids_zona():
+        return False
+    def trabajo():
+        try:
+            with _DNS_IDS_RECARGA_LOCK:
+                _dns_ids_enviar_recarga()
+        except Exception as ex:          # hilo: que no muera en silencio
+            bitacora("DNS-IDS-FALLO", "No se pudo recargar la zona: " + str(ex)[:200], quien="panel")
+    threading.Thread(target=trabajo, daemon=True, name="dns-ids-recarga").start()
+    return True
+
+
+def _dns_ids_zona():
+    """Regenera la zona (y anota en la bitácora el fallo o el paso a recortada). Marca la recarga
+    como pendiente si cambió."""
     global _DNS_IDS_RECARGA_PENDIENTE
     try:
         antes_recortada = dns_ids.cargar()["zona"].get("recortada") is True
@@ -13636,6 +13666,18 @@ def _dns_ids_recargar_bajo_cerrojo(zona_basta=False):
     if not antes_recortada and dns_ids.cargar()["zona"]["recortada"]:    # solo al pasar de no a sí
         bitacora("DNS-IDS-FALLO", "La zona alcanzó el límite de dominios", quien="panel")
     _DNS_IDS_RECARGA_PENDIENTE = _DNS_IDS_RECARGA_PENDIENTE or cambio
+    return True
+
+
+def _dns_ids_recargar_bajo_cerrojo(zona_basta=False):
+    if not _dns_ids_zona():
+        return False
+    return _dns_ids_enviar_recarga(zona_basta)
+
+
+def _dns_ids_enviar_recarga(zona_basta=False):
+    """Pide dns.recargar si hay una recarga pendiente y algún DNS encendido (con _DNS_IDS_RECARGA_LOCK)."""
+    global _DNS_IDS_RECARGA_PENDIENTE
     if not _DNS_IDS_RECARGA_PENDIENTE:
         return True
     real = _dns_ids_estado_real()
@@ -13652,14 +13694,37 @@ def _dns_ids_recargar_bajo_cerrojo(zona_basta=False):
     return True
 
 
+_DNS_IDS_DESCARGA = {"hilo": None, "otra": False, "forzar": False}
+_DNS_IDS_DESCARGA_LOCK = threading.Lock()
+
+
 def _dns_ids_descargar_async(forzar=False):
-    def trabajo():
-        try:
-            dns_ids.descargar_listas(forzar=forzar)
-            _dns_ids_recargar()
-        except OSError as ex:
-            bitacora("DNS-IDS-FALLO", "No se pudieron actualizar las listas: " + error_es(ex), quien="panel")
-    threading.Thread(target=trabajo, daemon=True, name="dns-ids-listas").start()
+    """Descarga las listas en UN hilo. Si ya hay uno, no se lanza otro (no se acumulan hilos
+    esperando): se le apunta que dé otra vuelta al terminar. Devuelve True si lanzó el hilo."""
+    with _DNS_IDS_DESCARGA_LOCK:
+        hilo = _DNS_IDS_DESCARGA["hilo"]
+        if hilo is not None and hilo.is_alive():
+            _DNS_IDS_DESCARGA["otra"] = True
+            _DNS_IDS_DESCARGA["forzar"] = _DNS_IDS_DESCARGA["forzar"] or forzar
+            return False
+
+        def trabajo(forzar=forzar):
+            while True:
+                try:
+                    dns_ids.descargar_listas(forzar=forzar)
+                    _dns_ids_recargar()
+                except OSError as ex:
+                    bitacora("DNS-IDS-FALLO", "No se pudieron actualizar las listas: " + error_es(ex), quien="panel")
+                with _DNS_IDS_DESCARGA_LOCK:
+                    if not _DNS_IDS_DESCARGA["otra"]:
+                        _DNS_IDS_DESCARGA["hilo"] = None
+                        return
+                    forzar = _DNS_IDS_DESCARGA["forzar"]
+                    _DNS_IDS_DESCARGA.update(otra=False, forzar=False)
+        hilo = threading.Thread(target=trabajo, daemon=True, name="dns-ids-listas")
+        _DNS_IDS_DESCARGA.update(hilo=hilo, otra=False, forzar=False)
+        hilo.start()
+        return True
 
 
 def _card_dns_ids():
@@ -13680,7 +13745,8 @@ def _card_dns_ids():
                       f"<input type=hidden name=id value='{ident}'><button class=mini>Quitar</button></form>")
         filas.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" %
                      (esc(fuente["nombre"]), "Feeds" if fuente["tipo"] == "feeds" else "Lista",
-                      esc(fuente["dominios"]), esc(fuente["estado"]), boton))
+                      esc(fuente["dominios"]),
+                      esc(fuente["estado"] + (" · " + fuente["aviso"] if fuente.get("aviso") else "")), boton))
     real = _dns_ids_estado_real()
     estado = "desconocido" if real is None else ("encendido" if real else "apagado")
     puntos = []
@@ -15647,7 +15713,12 @@ HaGeZi Threat Intelligence medium viene activada de serie. Puedes agregar listas
 desactivarlas o quitar las propias. Se admiten formatos RPZ, hosts, adblock simple y dominio por línea.
 Las descargas se realizan en segundo plano, normalmente cada 12 horas, y puedes forzarlas con
 «Actualizar listas ahora». Si falla una descarga se conserva la última copia y se reintenta a la hora.
-Los cambios de listas se registran en la bitácora. La zona tiene un límite de seguridad y avisa si se
+Los cambios de listas se registran en la bitácora. Solo se aceptan URL públicas: una URL (o una
+redirección) que apunte a una red interna (localhost, redes privadas, CGNAT, link-local) se rechaza, y
+cada descarga tiene un plazo máximo de 2 minutos. Mientras ningún punto tiene el DNS encendido no se
+descargan listas ni se escribe la zona: se hace al encender el primero. Nunca se bloquean como entrada
+los sufijos públicos (com, com.ec…) ni plataformas compartidas enteras (github.io, google.com…): cuentan
+como entradas inválidas; un subdominio concreto sí se bloquea. La zona tiene un límite de seguridad y avisa si se
 recorta; los dominios de los feeds entran siempre primero y lo que se recorta sale de las listas.
 Con HaGeZi cada DNS encendido usa unos 350 MB de memoria, que cuentan en la capacidad del servidor.
 Los bloqueos no se escriben uno a uno en el registro: los cuenta el apartado <b>DNS</b>, que además
@@ -22040,7 +22111,16 @@ def accion_empresa(nombre, logo):
     return True, "Datos de la empresa guardados."
 
 
+MAX_NOTA_RESOLUTOR = 200
+
+
+class NotasResolutoresNoGuardadas(Exception):
+    """La lista de resolutores quedó guardada pero el fichero de notas (meta) no se pudo escribir."""
+
+
 def accion_resolutores(texto, notas=None):
+    if any(isinstance(v, str) and len(v) > MAX_NOTA_RESOLUTOR for v in (notas or {}).values()):
+        raise ValueError("La nota es demasiado larga (máximo %d caracteres)." % MAX_NOTA_RESOLUTOR)
     anteriores = set(_resolutores_lista(cargar_resolutores()))
     n = guardar_resolutores(texto)
     actuales = set(_resolutores_lista(cargar_resolutores()))
@@ -22056,14 +22136,19 @@ def accion_resolutores(texto, notas=None):
     bitacora("CONFIG-DNS", " ".join(cambios) or "sin cambios en la lista (%d resolutor(es))" % n)
     ruta_meta = os.path.join(os.path.dirname(RESOLUTORES_FILE), "resolutores-meta.json")
     import tempfile
-    fd, tmp = tempfile.mkstemp(prefix=".resolutores-meta-", dir=os.path.dirname(ruta_meta))
+    tmp = None
     try:
+        fd, tmp = tempfile.mkstemp(prefix=".resolutores-meta-", dir=os.path.dirname(ruta_meta))
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             os.fchmod(f.fileno(), 0o600)
             json.dump(meta, f, ensure_ascii=False)
         os.replace(tmp, ruta_meta)
+    except OSError as ex:
+        bitacora("CONFIG-DNS", "notas de resolutores no guardadas: " + error_es(ex))
+        raise NotasResolutoresNoGuardadas(
+            "La lista de resolutores se guardó (%d), pero no sus notas: %s." % (n, error_es(ex))) from None
     finally:
-        if os.path.exists(tmp):
+        if tmp and os.path.exists(tmp):
             os.unlink(tmp)
     return n
 
@@ -22572,6 +22657,9 @@ def accion_post_ajustes(self, ruta, q):
                 if not r.get("ok"):
                     bitacora("DNS-IDS-FALLO", "No se pudo cambiar el DNS: " + str(r.get("codigo") or "error"))
                     return _resultado_ajuste_aviso("No se pudo pedir el cambio del DNS del IDS.", False, "dnsids")
+                if on:
+                    # si no había ningún DNS encendido, las listas no se descargaron: ahora sí
+                    _dns_ids_descargar_async()
                 if pid:
                     _DNS_IDS_FALLOS.pop(pid, None)
                     _DNS_IDS_PEDIDOS[pid] = (op_id, on)
@@ -22591,7 +22679,7 @@ def accion_post_ajustes(self, ruta, q):
             if ruta == "/dns-ids/agregar":
                 fuente = dns_ids.agregar(q.get("nombre", [""])[0], q.get("url", [""])[0], CTX.user or "")
                 bitacora("CONFIG-DNS-IDS", "Lista agregada: " + fuente["nombre"])
-                _dns_ids_recargar()
+                _dns_ids_recargar_async()
                 _dns_ids_descargar_async()
                 return _resultado_perfil("Lista agregada; la descarga se realiza en segundo plano.", ok=True)
             if ruta == "/dns-ids/actualizar":
@@ -22605,7 +22693,7 @@ def accion_post_ajustes(self, ruta, q):
             nombre = dns_ids.cambiar_lista(ident, activa=(valor == "1"), borrar=borrar)
             bitacora("CONFIG-DNS-IDS", ("Lista quitada: " if borrar else
                                         "Lista activada: " if valor == "1" else "Lista desactivada: ") + nombre)
-            _dns_ids_recargar()
+            _dns_ids_recargar_async()
             if not borrar and valor == "1":
                 _dns_ids_descargar_async()
             return _resultado_perfil("Lista actualizada.", ok=True)
@@ -24104,7 +24192,10 @@ class H(BaseHTTPRequestHandler):
         if ruta == "/dns":
             if not self._puede("ajustes.dns"):
                 return self._prohibido()
-            n = accion_resolutores(q.get("resolutores", [""])[0])
+            try:
+                n = accion_resolutores(q.get("resolutores", [""])[0])
+            except NotasResolutoresNoGuardadas as ex:
+                return self._html(perfil_page(str(ex), ok=False))
             return self._html(perfil_page(
                 "Resolutores DNS guardados (%d). Las consultas maliciosas a ellos "
                 "cuentan contra el CPE, no como ataque al DNS; se nota en el próximo reporte." % n,

@@ -147,7 +147,16 @@ jobs:
           print("dominios:", len(doms), "inválidos:", inv)
           PY
           chmod -R a+rX zona
-          lim=$(awk '/ids-maat.parte: "dns"/{f=1} f&&/mem_limit/{gsub(/[^0-9]/,"");print;exit}' orquestador/ids_orq.py)
+          lim=$(sed -n 's/^MEM_DNS_LIMITE_MB = \([0-9][0-9]*\).*/\1/p' orquestador/ids_orq.py)
+          dom_zona=$(awk 'NR>4 && $2=="CNAME" {print $1; exit}' zona/ids.zone)
+          # 50 consultas seguidas (una cada 0,1 s) a un dominio: «rc segundos» por consulta, medidas
+          # dentro del contenedor (sin el coste de docker exec en cada una)
+          consultas() {
+            docker exec dnsm bash -c 'for i in $(seq 1 50); do a=$(date +%s.%N); timeout 5 drill -p 53 "$1" @127.0.0.1 >/dev/null 2>&1; rc=$?; b=$(date +%s.%N); echo "$rc $(awk -v a="$a" -v b="$b" "BEGIN{printf \"%.3f\", b-a}")"; sleep 0.1; done' _ "$1"
+          }
+          resumen() {   # $1 = etiqueta, $2 = fichero de consultas
+            awk -v e="$1" '{n++} $1!=0{f++} $2>1{l++} END{printf "  %s: %d consultas, %d fallaron, %d tardaron > 1 s\n", e, n, f+0, l+0}' "$2"
+          }
           echo "mem_limit del compose: ${lim:-?}m"
           for mem in 0 ${lim:-128}; do
             extra=""; [ "$mem" != 0 ] && extra="--memory ${mem}m --memory-swap ${mem}m"
@@ -164,11 +173,21 @@ jobs:
             docker stats --no-stream --format 'memoria {{.MemUsage}}' dnsm || true
             docker exec dnsm drill -p 53 malo-no-existe.example.com @127.0.0.1 >/dev/null 2>&1 || true
             if [ "$mem" != 0 ] && [ "$ok" = si ]; then
-              # cuánto tarda la recarga de la zona real (el orquestador espera hasta 30 s por punto)
+              # cuánto tarda la recarga de la zona real (el orquestador espera hasta 30 s por punto) y
+              # si las consultas se cortan mientras: en paralelo, 50 a un dominio de la zona (debe dar
+              # NXDOMAIN por la RPZ) y 50 a uno normal (recursión)
+              consultas "$dom_zona" > zona.txt & pz=$!
+              consultas "example.com" > normal.txt & pn=$!
+              sleep 1
               t0=$(date +%s.%N)
               docker exec dnsm unbound-control auth_zone_reload rpz-ids.local || echo "la recarga falló"
               t1=$(date +%s.%N)
               echo "auth_zone_reload rpz-ids.local con ${mem}m: $(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.2f", b-a}') s"
+              wait "$pz" "$pn" || true
+              echo "consultas durante la recarga:"
+              resumen "dominio de la zona ($dom_zona)" zona.txt
+              resumen "dominio normal (example.com)" normal.txt
+              echo "  tras la recarga: corriendo=$(docker inspect -f '{{.State.Running}} oom={{.State.OOMKilled}} reinicios={{.RestartCount}}' dnsm)"
             fi
             docker logs dnsm 2>&1 | tail -5
           done

@@ -19,10 +19,14 @@
 #   4. respaldo verificado en /root/backups (sin la clave maestra) y copia de lo instalado;
 #   5. instala el orquestador de ese commit (plantillas, unidades, logrotate y este script);
 #   6. reinicia ids-orq, solo si el orquestador cambió, y comprueba que contesta;
-#   7. recrea el panel o la web, solo el que cambió, y espera a que estén sanos.
+#   7. recrea el panel o la web, solo el que cambió, y espera a que estén sanos;
+#   8. si se construyó la imagen dns o cambió el orquestador, `ids-orq dns reconciliar`: recrea SOLO
+#      el contenedor dns de los puntos que lo tienen encendido y siguen con la imagen o el límite de
+#      memoria de antes (con 128m, Unbound muere por OOM al recargar la zona grande).
 # Repetir el commit ya instalado (reparar) lo rehace todo.
-# Si 5, 6 o 7 fallan, vuelve a lo que había. Los puntos (vpn y suricata) no se tocan: siguen con
-# su imagen y su configuración hasta un `punto reconfigurar`.
+# Si 5, 6 o 7 fallan, vuelve a lo que había. Si falla 8, queda en el log y en el avance como aviso,
+# pero la actualización NO se deshace (ids-orq lo reintenta al arrancar). Los puntos (vpn y suricata)
+# no se tocan: siguen con su imagen y su configuración hasta un `punto reconfigurar`.
 # El avance queda en /srv/ids/run/actualizacion.json (el panel lo lee), el detalle en
 # /root/ids-maat/actualizar/<ts>.log y el resultado en /srv/ids/estado/orq.jsonl.
 set -uo pipefail     # sin -e: cada paso comprueba lo suyo y decide si hay que volver atrás
@@ -47,14 +51,15 @@ TS=$(date -u +%Y%m%dT%H%M%SZ)
 LOG="$GUARDA/$TS.log"
 
 NOMBRES=("descargar el commit" "validar" "construir las imágenes" "respaldo"
-         "instalar el orquestador" "reiniciar el orquestador" "recrear el panel")
-ESTADOS=(pendiente pendiente pendiente pendiente pendiente pendiente pendiente)
+         "instalar el orquestador" "reiniciar el orquestador" "recrear el panel"
+         "recrear el DNS de los puntos")
+ESTADOS=(pendiente pendiente pendiente pendiente pendiente pendiente pendiente pendiente)
 P=0
 COMMIT="" QUIEN="" ID="" DESDE="" SHA7="" IMG="" IMG_ANTES="" IMG_DNS="" DNS_ANTES="" RESPALDO=""
-IMG_WEB="" WEB_ANTES="" CONSTRUIR=() ORQ_CAMBIA=1
+IMG_WEB="" WEB_ANTES="" CONSTRUIR=() ORQ_CAMBIA=1 AVISO_DNS=""
 INICIO=$(date +%s)
 
-uso() { sed -n '2,25p' "$0"; }
+uso() { sed -n '2,30p' "$0"; }
 
 # QA T-03 (2026-11-14, decisión del dueño: «solo el CI de GitHub»): «Actualizar» instalaba cualquier
 # commit de main sin mirar si el CI estaba en verde. Ahora exige que la última ejecución del
@@ -267,6 +272,15 @@ decidir_partes() {   # fija CONSTRUIR, las referencias que se instalan y los nom
   elif se_construye panel; then NOMBRES[6]="recrear el panel"
   elif se_construye web; then NOMBRES[6]="recrear la web"
   else NOMBRES[6]="comprobar el panel y la web"; fi
+  dns_toca || NOMBRES[7]="DNS de los puntos: sin cambios"
+}
+
+# ¿Hay que recrear el dns de los puntos? Si cambia su imagen o el orquestador (que fija su compose,
+# p. ej. el límite de memoria). Lo que haya que recrear lo decide ids-orq contenedor a contenedor.
+dns_toca() { se_construye dns || [ "$ORQ_CAMBIA" = 1 ]; }
+
+reconciliar_dns() {
+  "$IDS_ORQ" dns reconciliar >>"$LOG" 2>&1
 }
 
 respaldar() {
@@ -507,15 +521,29 @@ empezar 6
 aplicar_panel || revertir "el panel o la web no quedaron sanos"
 hecho
 
+# 8. DNS de los puntos: sin vuelta atrás (el panel y el orquestador nuevos ya están bien) --------
+empezar 7
+if dns_toca && ! reconciliar_dns; then
+  ESTADOS[7]=fallo
+  AVISO_DNS="no se pudo recrear el DNS de algún punto (detalle en $LOG); ids-orq lo reintenta al arrancar o a mano con «ids-orq dns reconciliar»"
+  log "AVISO: $AVISO_DNS"
+else
+  hecho
+fi
+
 podar_imagenes
 log "listo: panel y orquestador en $SHA7"
 PEND=$(host_pendiente || true)
+MSG="Actualizado a $SHA7." DMSG="actualizado a $SHA7"
+if [ -n "$AVISO_DNS" ]; then
+  MSG="$MSG Aviso: $AVISO_DNS."
+  DMSG="$DMSG; $AVISO_DNS"
+fi
 if [ -n "$PEND" ]; then
   log "AVISO: host sin actualizar ($PEND): este botón no lo toca; vuelve a ejecutar install.sh"
-  escribir_avance ok "Actualizado a $SHA7. Aviso: host sin actualizar ($PEND): vuelve a ejecutar install.sh."
-  diario OK "actualizado a $SHA7; host sin actualizar ($PEND): vuelve a ejecutar install.sh"
-else
-  escribir_avance ok "Actualizado a $SHA7."
-  diario OK "actualizado a $SHA7"
+  MSG="$MSG Aviso: host sin actualizar ($PEND): vuelve a ejecutar install.sh."
+  DMSG="$DMSG; host sin actualizar ($PEND): vuelve a ejecutar install.sh"
 fi
+escribir_avance ok "$MSG"
+diario OK "$DMSG"
 exit 0

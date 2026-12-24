@@ -72,6 +72,9 @@ PERFIL_DEFECTO = "reducido"
 MEM_VPN_MB = 192
 DNS_RECARGA_TIMEOUT_S = 30        # unbound-control auth_zone_reload con la zona grande
 MEM_DNS_MB = 350                  # medido (CI dns-memoria): zona HaGeZi de 283k dominios = 339 MB en Unbound
+# mem_limit del contenedor dns (render_compose). Uno creado antes (128m, imagen sin la zona grande)
+# muere por OOM al recargar la zona de HaGeZi: reconciliar_dns y recargar_dns lo recrean antes
+MEM_DNS_LIMITE_MB = 512
 RESERVA_HOST_MB = 1024
 RESERVA_PANEL_MB = 1536            # CONTRATO-F2 §6: panel heredado + generador por nodo (RLIMIT_AS 1 GiB)
 MARGEN_DISPONIBLE_MB = 512
@@ -99,6 +102,9 @@ INTERVALO_SONDEO_S = 2.0
 INTERVALO_ESTADO_S = 15
 DNS_QPS_MIN = 500
 DNS_FACTOR = 5
+# solicitudes descartadas (requestlist exceeded/overwritten) por muestra de 60 s que cuentan como
+# saturación; como con las qps, hacen falta 3 muestras seguidas para el aviso DNS-ATAQUE
+DNS_DESCARTADAS_MIN = 50
 # una muestra de la serie de dns-stats.json (lista, no dict: 1440 por punto): lo que usa api_dns y
 # `alto` (superó el umbral: no entra en la mediana base, o un ataque sostenido se «apagaría» solo)
 DNS_CAMPOS = ("ts", "qps", "bloqueadas", "nxdomain", "consultas", "hits", "segundos", "descartadas", "alto")
@@ -156,7 +162,7 @@ ORDENES_LECTURA = {"punto.estado", "punto.logs", "punto.comandos", "punto.api.hu
                    "op.estado"}
 # Cambian algo pero no esperan a la cola (un alta de minutos no debe retrasar un desbaneo): se
 # ejecutan al recibirlas y quedan en orq.jsonl con quién las pidió. En el panel, solo para admin.
-ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar"}
+ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar", "dns.reconciliar"}
 JAULA_VPN = "ids-vpn"
 ORDENES_RESERVADAS = {"acceso.aplicar", "acceso.confirmar",
                       "sistema.buscar_actualizacion", "sistema.revertir",
@@ -779,7 +785,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     volumes:
       - @@RAIZ@@/srv/ids/dns:/dns:ro
     logging: { driver: journald, options: { tag: ids-dns } }
-    mem_limit: 512m
+    mem_limit: @@MEM_DNS@@
     mem_reservation: 256m
     pids_limit: 32
     healthcheck: { test: ["CMD", "/usr/local/bin/salud-dns"], interval: 30s, timeout: 10s, retries: 3, start_period: 30s, start_interval: 5s }'''
@@ -792,6 +798,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
         "MEM_SURICATA": "%dm" % PERFILES[p["perfil"]]["reserva_mb"], "MEM_VPN": "%dm" % MEM_VPN_MB,
         "SUBRED": p["subred"],
         "IMAGEN_DNS": imgs.get("dns") or "",
+        "MEM_DNS": "%dm" % MEM_DNS_LIMITE_MB,
     }
     # un punto directo no lleva túnel: publica su puerto UDP del espejo en vez del de OpenVPN, no
     # necesita /dev/net/tun y le dice al contenedor el modo y la IP del MikroTik en la LAN
@@ -1148,7 +1155,9 @@ def _epoch_rfc3339(txt):
 
 
 def docker_inspect(nombres):
-    """{nombre: {estado, salud, inicio, imagen, pid, id}}; los que no existen no aparecen."""
+    """{nombre: {estado, salud, inicio, imagen, ref, memoria, pid, id}}; los que no existen no
+    aparecen. `imagen` es el id de la imagen; `ref`, la referencia con que se creó (la del compose) y
+    `memoria`, HostConfig.Memory en bytes (0 = sin límite)."""
     if not nombres:
         return {}
     r = ejecutar(["docker", "inspect", "--type", "container"] + list(nombres), timeout=60)
@@ -1163,6 +1172,8 @@ def docker_inspect(nombres):
         salud = ((st.get("Health") or {}).get("Status")) or "none"
         out[nombre] = {"estado": st.get("Status", "?"), "salud": salud,
                        "inicio": _epoch_rfc3339(st.get("StartedAt")), "imagen": obj.get("Image", ""),
+                       "ref": (obj.get("Config") or {}).get("Image"),
+                       "memoria": (obj.get("HostConfig") or {}).get("Memory"),
                        "pid": st.get("Pid") or 0, "id": obj.get("Id", ""),
                        "reinicios": obj.get("RestartCount") or 0}
     return out
@@ -1171,6 +1182,23 @@ def docker_inspect(nombres):
 def compose_args(pid, *resto):
     return ["docker", "compose", "-p", "ids-%s" % pid, "-f",
             str(ruta("/srv/ids/puntos/%s/compose.yml" % pid))] + list(resto)
+
+
+def dns_desfase(info, imagen):
+    """Por qué el contenedor dns de un punto no es el que daría render_compose ("" si lo es): no
+    existe, tiene otra imagen o menos de MEM_DNS_LIMITE_MB. `info`: su entrada de docker_inspect (o
+    None); `imagen`: la de imagenes.json (None = no se compara). Un dato que el inspect no trae no
+    cuenta como diferencia."""
+    if not info:
+        return "no existe"
+    ref = info.get("ref")
+    if imagen and ref and ref != imagen:
+        return "imagen %s (la instalada es %s)" % (ref, imagen)
+    memoria = info.get("memoria")
+    if isinstance(memoria, int) and memoria < MEM_DNS_LIMITE_MB * 1024 * 1024:
+        return ("sin límite de memoria" if memoria <= 0
+                else "límite de %d MiB (hacen falta %d)" % (memoria // (1024 * 1024), MEM_DNS_LIMITE_MB))
+    return ""
 
 
 def core_compose_args(*resto):
@@ -2553,7 +2581,8 @@ def validar_params(orden, params, cfg_fn):
             raise _inv("activo debe ser booleano")
         # con pid, solo ese punto; sin él, todos los de túnel
         return dict({"activo": params["activo"]}, **({"pid": _pid(params["pid"])} if "pid" in params else {}))
-    if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad", "dns.recargar"):
+    if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad", "dns.recargar",
+                 "dns.reconciliar"):
         _solo(params, set())
         return {}
     if orden == "sistema.actualizar":
@@ -2774,7 +2803,11 @@ def dns_actualizar(registro, contadores, t):
         muestra["alto"] = alto
         registro["consecutivas"] = registro.get("consecutivas", 0) + 1 if alto else 0
         motivo = "Consultas por segundo elevadas" if registro["consecutivas"] >= 3 else ""
-        if muestra["descartadas"]:
+        # unas pocas descartadas sueltas (un pico de un segundo) no son un ataque: como las qps,
+        # cuentan con DNS_DESCARTADAS_MIN o más en 3 muestras seguidas
+        saturada = muestra["descartadas"] >= DNS_DESCARTADAS_MIN
+        registro["descartes_seguidos"] = registro.get("descartes_seguidos", 0) + 1 if saturada else 0
+        if registro["descartes_seguidos"] >= 3:
             motivo = "Solicitudes descartadas por saturación"
         ataque = registro.get("ataque") or {}
         registro["ataque"] = {"activo": bool(motivo), "desde": (ataque.get("desde") or int(t)) if motivo else None,
@@ -2783,6 +2816,7 @@ def dns_actualizar(registro, contadores, t):
         historial.append(dns_compactar(muestra))
     else:
         registro["consecutivas"] = 0
+        registro["descartes_seguidos"] = 0
         registro["ataque"] = {"activo": False, "desde": None, "motivo": ""}
     registro["muestras"] = historial[-1440:]
     registro["estado"] = "encendido"
@@ -2816,6 +2850,7 @@ class Orquestador:
         self._dns_ultimo = 0.0
         self._dns_hilo = None
         self._dns_stats = None
+        self._dns_lock = threading.RLock()   # o_dns, reconciliar_dns y recargar_dns: un compose dns a la vez
 
     # ---- base de datos -----------------------------------------------------------------------
     def q(self, sql, args=()):
@@ -2936,6 +2971,12 @@ class Orquestador:
                 datos = {"ip": params["ip"], "desbaneada": hecho, "jaula": JAULA_VPN}
             elif orden == "dns.recargar":
                 datos = self.recargar_dns()
+            elif orden == "dns.reconciliar":
+                datos = self.reconciliar_dns()
+                if datos["fallos"]:
+                    codigo = "FALLO"
+                    mensaje = "no se pudo recrear el DNS de %s" % ", ".join(
+                        "%s (%s)" % kv for kv in sorted(datos["fallos"].items()))
             else:
                 raise ErrorOrden("INVALIDO", "orden desconocida")
         except ErrorOrden as e:
@@ -3108,13 +3149,46 @@ class Orquestador:
             "sistema.reconciliar": self.o_reconciliar,
             "sistema.actualizar": self.o_actualizar,
             "sistema.dns": self.o_dns,
+            "dns.reconciliar": self.o_dns_reconciliar,     # solo encolada por el propio orquestador
         }
         r = manejadores[orden](ctx, params)
         if isinstance(r, tuple):
             return r
         return r, None
 
+    def _cerrojo_dns(self):
+        """El cerrojo de los compose dns (las pruebas crean el Orquestador sin __init__)."""
+        if getattr(self, "_dns_lock", None) is None:
+            self._dns_lock = threading.RLock()
+        return self._dns_lock
+
+    def _comprobar_memoria_dns(self, nuevos):
+        """Rechaza encender el DNS en `nuevos` (pid que aún no lo tienen) si no cabe: cuenta
+        MEM_DNS_MB por punto en la memoria comprometida (como cabe/caben) y, de los que están
+        arrancados, exige ese tanto libre de verdad más MARGEN_DISPONIBLE_MB."""
+        if not nuevos:
+            return
+        todos = self.puntos()
+        vivos = [(x["perfil"], x["hilos"], (estado_dns(x["pid"]) or x["pid"] in nuevos) and not es_directo(x))
+                 for x in todos]
+        mem = meminfo()
+        comprometida = memoria_comprometida(vivos)
+        arrancan = [x["pid"] for x in todos if x["pid"] in nuevos and x.get("deseado") == "activo"]
+        hace_falta = len(arrancan) * MEM_DNS_MB + MARGEN_DISPONIBLE_MB if arrancan else 0
+        if comprometida > mem["total"] or mem["disponible"] < hace_falta:
+            raise ErrorOrden("CONFLICTO", (
+                "no hay memoria para encender el DNS en %s: cada DNS reserva %d MB (zona de bloqueo grande); "
+                "comprometida con él %d MB de %d MB, disponible %d MB (hacen falta %d MB). Libera memoria "
+                "(apaga el DNS o baja el perfil de otro punto) o amplía la RAM del servidor")
+                % (", ".join(sorted(nuevos)), MEM_DNS_MB, comprometida, mem["total"], mem["disponible"],
+                   hace_falta), {"mem_total_mb": mem["total"], "mem_comprometida_mb": comprometida,
+                                 "mem_disponible_mb": mem["disponible"]})
+
     def o_dns(self, ctx, params):
+        with self._cerrojo_dns():
+            return self._o_dns(ctx, params)
+
+    def _o_dns(self, ctx, params):
         activo, pid = params["activo"], params.get("pid")
         imgs = imagenes()
         if activo and not imgs.get("dns"):
@@ -3135,6 +3209,7 @@ class Orquestador:
                 raise ErrorOrden("FALLO", "la imagen vpn de %s no trae las reglas del DNS (etiqueta ids-maat.dns): "
                                  "pásalos a la imagen nueva con «ids-orq punto reconfigurar <pid>» y vuelve a "
                                  "encenderlo" % ", ".join(viejos))
+            self._comprobar_memoria_dns({p["pid"] for p in puntos if not estado_dns(p["pid"])})
         cfg = config()
         ctx.total = 3 + len(puntos)
         with ctx.paso("generar composes DNS"):
@@ -3177,11 +3252,93 @@ class Orquestador:
             raise
         return dict({"activo": activo}, **({"pid": pid} if pid is not None else {}))
 
+    def _recrear_dns(self, p, imgs, cfg):
+        """Re-renderiza el compose de un punto con su DNS encendido y recrea SOLO el contenedor dns
+        (`--no-deps`: vpn y suricata no se tocan). El nuevo carga la zona al arrancar."""
+        propias = dict(imgs, vpn=p.get("imagen_vpn") or imgs["vpn"],
+                       suricata=p.get("imagen_suricata") or imgs["suricata"])
+        texto = render_compose(p, propias, cfg.version, ncpu(), raiz_host=raiz(), dns_activo=True)
+        escribir_atomico(ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]), texto, modo=0o600)
+        ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--no-deps", "--force-recreate", "dns"),
+                    timeout=300)
+
+    def _dns_a_reconciliar(self, p):
+        """¿Debe tener este punto su contenedor dns? DNS encendido, deseado activo, con túnel, ni
+        creándose ni dándose de baja, y sin una orden suya en curso (la cola es de quien la lleva)."""
+        return (not es_directo(p) and p.get("deseado") == "activo"
+                and p.get("estado") not in ("creando", "borrando")
+                and (getattr(self, "_en_curso", None) or {}).get("pid") != p["pid"]
+                and estado_dns(p["pid"]))
+
+    def reconciliar_dns(self, registrar=None):
+        """Tras «Actualizar» (imagen dns nueva o límite de memoria nuevo) los contenedores dns ya
+        creados siguen con su compose viejo: con 128m, Unbound muere por OOM al recargar la zona
+        grande y los puntos se quedan sin DNS. Para cada punto que debe tenerlo, compara el
+        contenedor (imagen y HostConfig.Memory) con lo que daría render_compose y, si difiere, lo
+        recrea (solo el dns, en paralelo). Devuelve {recreados, al_dia, fallos}."""
+        registrar = registrar or log
+        with self._cerrojo_dns():
+            puntos = [p for p in self.puntos() if self._dns_a_reconciliar(p)]
+            if not puntos:
+                return {"recreados": [], "al_dia": [], "fallos": {}}
+            imgs = imagenes()
+            if not imgs.get("dns"):
+                raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
+            cfg = config()
+            info = docker_inspect(["ids-%s-dns" % p["pid"] for p in puntos])
+            recreados, al_dia, fallos = [], [], {}
+
+            def recrear(p, motivo):
+                try:
+                    self._recrear_dns(p, imgs, cfg)
+                    recreados.append(p["pid"])
+                    registrar("%s: DNS recreado (%s)" % (p["pid"], motivo))
+                except Exception as e:  # noqa: BLE001 - un punto no para a los demás
+                    fallos[p["pid"]] = str(getattr(e, "mensaje", e))[:200]
+                    registrar("%s: no se pudo recrear el DNS (%s): %s" % (p["pid"], motivo, fallos[p["pid"]]))
+
+            hilos = []
+            for p in puntos:
+                motivo = dns_desfase(info.get("ids-%s-dns" % p["pid"]), imgs["dns"])
+                if not motivo:
+                    al_dia.append(p["pid"])
+                    continue
+                hilos.append(threading.Thread(target=recrear, args=(p, motivo), daemon=True))
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join(330)
+            return {"recreados": sorted(recreados), "al_dia": sorted(al_dia), "fallos": dict(sorted(fallos.items()))}
+
+    def o_dns_reconciliar(self, ctx, prm):
+        """dns.reconciliar encolada por el propio orquestador al arrancar (en la cola, para no
+        pisarse con un alta o un reconfigurar; sin bloquear el arranque)."""
+        ctx.total = 1
+        with ctx.paso("reconciliar DNS"):
+            datos = self.reconciliar_dns(registrar=ctx.registrar)
+        if datos["fallos"]:
+            raise ErrorOrden("FALLO", "no se pudo recrear el DNS de %s" % ", ".join(sorted(datos["fallos"])), datos)
+        ctx.mensaje = "DNS recreado en %d punto(s), %d al día" % (len(datos["recreados"]), len(datos["al_dia"]))
+        return datos
+
     def recargar_dns(self):
+        """dns.recargar (el panel, tras regenerar la zona). Un contenedor dns viejo (menos de
+        MEM_DNS_LIMITE_MB o con otra imagen) NO se recarga: moriría por OOM con la zona grande y
+        Docker lo relanzaría en bucle. Se recrea como en reconciliar_dns y carga la zona al arrancar."""
+        cerrojo = self._cerrojo_dns()
+        if not cerrojo.acquire(timeout=DNS_RECARGA_TIMEOUT_S):
+            raise ErrorOrden("CONFLICTO", "se está aplicando un cambio en el DNS de los puntos; reintenta en un momento")
+        try:
+            return self._recargar_dns()
+        finally:
+            cerrojo.release()
+
+    def _recargar_dns(self):
         puntos = [p for p in self.puntos() if not es_directo(p)]
         nombres = ["ids-%s-dns" % p["pid"] for p in puntos]
         info = docker_inspect(nombres)
         resultados = {}
+        previo = {}                    # imagenes() y config(), una vez y solo si hay que recrear
 
         def recargar(pid, nombre):
             # 30 s: con la zona de HaGeZi (~283k dominios) la recarga tarda varios segundos
@@ -3190,14 +3347,46 @@ class Orquestador:
                          timeout=DNS_RECARGA_TIMEOUT_S)
             resultados[pid] = "ok" if r.rc == 0 else (r.err.strip() or r.out.strip() or "falló la recarga")[:200]
 
-        hilos = [threading.Thread(target=recargar, args=(p["pid"], nombre), daemon=True)
-                 for p, nombre in zip(puntos, nombres) if (info.get(nombre) or {}).get("estado") == "running"]
+        def recrear(p, motivo):
+            try:
+                self._recrear_dns(p, previo["imgs"], previo["cfg"])
+                resultados[p["pid"]] = "recreado"
+                log("%s: DNS recreado en vez de recargado (%s)" % (p["pid"], motivo))
+            except Exception as e:  # noqa: BLE001
+                resultados[p["pid"]] = ("no se pudo recrear (%s): %s" % (motivo, getattr(e, "mensaje", e)))[:200]
+                log("%s: %s" % (p["pid"], resultados[p["pid"]]))
+
+        hilos, lanzados = [], []
+        for p, nombre in zip(puntos, nombres):
+            i = info.get(nombre)
+            if not i:
+                continue
+            if self._dns_a_reconciliar(p):
+                if "imgs" not in previo:
+                    try:
+                        previo["imgs"], previo["cfg"] = imagenes(), config()
+                    except ErrorOrden as e:
+                        previo["imgs"], previo["error"] = {}, e.mensaje
+                motivo = dns_desfase(i, previo["imgs"].get("dns"))
+                if motivo:
+                    if previo.get("error") or not previo["imgs"].get("dns"):
+                        resultados[p["pid"]] = ("contenedor viejo (%s) y no se puede recrear: %s"
+                                                % (motivo, previo.get("error") or "imagenes.json sin dns"))[:200]
+                        continue
+                    hilos.append(threading.Thread(target=recrear, args=(p, motivo), daemon=True))
+                    lanzados.append(p["pid"])
+                    continue
+            if i.get("estado") == "running":
+                hilos.append(threading.Thread(target=recargar, args=(p["pid"], nombre), daemon=True))
+                lanzados.append(p["pid"])
         for h in hilos:
             h.start()
         for h in hilos:
             h.join(DNS_RECARGA_TIMEOUT_S + 5)
+        for pid in lanzados:
+            resultados.setdefault(pid, "sin terminar tras %d s" % (DNS_RECARGA_TIMEOUT_S + 5))
         resultados = {pid: resultados[pid] for pid in sorted(resultados)}
-        return {"ok": all(x == "ok" for x in resultados.values()), "puntos": resultados}
+        return {"ok": all(x in ("ok", "recreado") for x in resultados.values()), "puntos": resultados}
 
     # ---- lecturas -----------------------------------------------------------------------------
     def leer(self, orden, params):
@@ -3596,9 +3785,15 @@ class Orquestador:
             uso = shutil.disk_usage(ruta("/srv/ids"))
             self._medicion_disco = {"srv_ids_libre_pct": round(100.0 * uso.free / uso.total, 1) if uso.total else None,
                                     "total": uso.total, "usado": uso.used, "libre": uso.free}
-        except OSError as e:
-            log("medición de disco: %s" % e)
+        except Exception as e:  # noqa: BLE001
+            log("medición de disco: %r" % e)
             self._medicion_disco = None
+        try:
+            self._medir_puntos(t)
+        except Exception as e:  # noqa: BLE001 - la medición nunca tumba el tick
+            log("medición de los puntos: %r" % e)
+
+    def _medir_puntos(self, t):
         medidas = {}
         for p in self.puntos():
             pid = p["pid"]
@@ -3621,7 +3816,7 @@ class Orquestador:
                             except FileNotFoundError:
                                 continue
                 medidas[pid] = {"bytes": total, "medido": int(t)}
-            except OSError as e:
+            except Exception as e:  # noqa: BLE001 - un punto ilegible no deja sin medir al resto
                 log("medición de %s: %s" % (pid, e))
                 medidas[pid] = {"bytes": None, "medido": None}
         self._medicion_puntos = medidas
@@ -3746,7 +3941,10 @@ class Orquestador:
 
     def tick(self, t=None):
         t = t if t is not None else time.time()
-        self.medir_disco(t)
+        try:
+            self.medir_disco(t)
+        except Exception as e:  # noqa: BLE001 - el disco se vuelve a medir en 10 min
+            log("medición de disco: %r" % e)
         hilo = getattr(self, "_dns_hilo", None)
         if t - getattr(self, "_dns_ultimo", 0) >= 60 and (hilo is None or not hilo.is_alive()):
             self._dns_ultimo = t
@@ -3955,6 +4153,9 @@ class Orquestador:
         if unidad_en_marcha(ACTUALIZAR_UNIDAD):
             self._actualizando = ahora() - ACTUALIZAR_ARRANQUE_S
         self.encolar_interno("sistema.reconciliar", {}, "orq:arranque")
+        # detrás de la reconciliación: recrea los dns que se quedaron con el compose de antes
+        # (imagen vieja, 128m) tras una actualización; en la cola, así no bloquea el arranque
+        self.encolar_interno("dns.reconciliar", {}, "orq:arranque")
 
     # ---- piezas comunes -----------------------------------------------------------------------
     def regenerar_fw(self, excluir=None):
@@ -5499,7 +5700,7 @@ def construir_parser():
     vd.add_argument("ip")
     dns = sub.add_parser("dns", help="DNS de los puntos")
     dns_sub = dns.add_subparsers(dest="sub", required=True)
-    for nombre in ("activar", "desactivar", "recargar", "estado"):
+    for nombre in ("activar", "desactivar", "recargar", "reconciliar", "estado"):
         ds = dns_sub.add_parser(nombre, parents=[comun])
         if nombre in ("activar", "desactivar"):
             ds.add_argument("pid", nargs="?", help="solo ese punto (sin él, todos los de túnel)")
@@ -5585,7 +5786,9 @@ def orden_desde_args(a):
     if a.cmd == "dns":
         if a.sub in ("activar", "desactivar"):
             return "sistema.dns", dict({"activo": a.sub == "activar"}, **({"pid": a.pid} if a.pid else {}))
-        return ("dns.recargar" if a.sub == "recargar" else "sistema.estado"), {}
+        if a.sub in ("recargar", "reconciliar"):
+            return "dns." + a.sub, {}
+        return "sistema.estado", {}
     if a.cmd == "reconciliar":
         return "sistema.reconciliar", {}
     if a.cmd == "actualizar":

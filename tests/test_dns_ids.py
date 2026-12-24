@@ -30,6 +30,22 @@ class DnsIds(unittest.TestCase):
         self.d = importlib.reload(dns_ids)
         os.makedirs(self.n.CONF, exist_ok=True)
         os.makedirs(os.path.join(self.n.FEEDS, "src"), exist_ok=True)
+        # ninguna prueba resuelve nombres de verdad: todo nombre es una IP pública de ejemplo,
+        # salvo los de self.resuelve
+        self.resuelve = {}
+        resolver = mock.patch.object(self.d.socket, "getaddrinfo", side_effect=self._getaddrinfo)
+        resolver.start()
+        self.addCleanup(resolver.stop)
+
+    def _getaddrinfo(self, host, puerto, *a, **k):
+        import ipaddress
+        import socket
+        try:
+            ips = [str(ipaddress.ip_address(host.strip("[]")))]
+        except ValueError:
+            ips = self.resuelve.get(host, ["93.184.215.14"])
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, puerto))
+                for ip in ips]
 
     def escribir(self, ruta, contenido):
         with open(ruta, "w", encoding="utf-8") as f:
@@ -169,6 +185,143 @@ class DnsIds(unittest.TestCase):
         fuente = self.d.fuentes()[0]
         self.assertEqual((fuente["estado"], fuente["dominios"], fuente["actualizada"]), ("error", 1, 123))
         self.assertIn("urlhaus", fuente["error"])
+
+    # --- SSRF ------------------------------------------------------------------------------
+    def test_agregar_rechaza_redes_internas(self):
+        self.resuelve.update({"local.example": ["127.0.0.1"], "privada.example": ["10.1.2.3"],
+                              "cgnat.example": ["100.64.5.6"], "mixta.example": ["8.8.8.8", "192.168.1.1"],
+                              "v6local.example": ["::1"], "v6enlace.example": ["fe80::1"],
+                              "mapeada.example": ["::ffff:10.0.0.1"], "multi.example": ["224.0.0.251"],
+                              "cero.example": ["0.0.0.0"]})
+        urls = ["http://%s/lista" % h for h in self.resuelve] + [
+            "http://169.254.169.254/latest/meta-data", "http://127.0.0.1:8080/x", "https://[::1]/x",
+            "http://100.100.100.100/x", "http://172.16.0.1/x", "http://240.0.0.1/x"]
+        for url in urls:
+            with self.assertRaises(ValueError, msg=url) as ctx:
+                self.d.agregar("Lista " + url[-20:], url, "ana")
+            self.assertEqual(str(ctx.exception), "La URL apunta a una red interna.", url)
+        self.assertEqual(len(self.d.cargar()["listas"]), 1)          # no se guardó ninguna
+        self.assertEqual(self.d.agregar("Pública", "https://lista.example/l.txt", "ana")["estado"], "pendiente")
+
+    def test_agregar_host_que_no_resuelve_y_limites(self):
+        import socket
+        with mock.patch.object(self.d.socket, "getaddrinfo", side_effect=socket.gaierror("no existe")):
+            with self.assertRaisesRegex(ValueError, "resolver"):
+                self.d.agregar("No existe", "https://no-existe.example/l", "ana")
+        with self.assertRaisesRegex(ValueError, "demasiado larga"):
+            self.d.agregar("Larga", "https://lista.example/" + "a" * 2048, "ana")
+        with self.assertRaisesRegex(ValueError, "nombre es demasiado largo"):
+            self.d.agregar("n" * 81, "https://lista.example/l", "ana")
+        self.assertEqual(self.d.agregar("n" * 80, "https://lista.example/l", "ana")["nombre"], "n" * 80)
+
+    def test_descarga_revalida_el_host(self):
+        """Una lista guardada cuyo host pasa a resolver a una red interna no se descarga."""
+        self.d.agregar("Cambiante", "https://cambia.example/l", "ana")
+        self.resuelve["cambia.example"] = ["10.0.0.7"]
+        abrir = mock.Mock(side_effect=OSError("sin red"))
+        self.d.descargar_listas(abrir=abrir)
+        fuente = next(f for f in self.d.fuentes() if f["id"] == "cambiante")
+        self.assertEqual((fuente["estado"], fuente["error"]), ("error", "La URL apunta a una red interna."))
+        self.assertTrue(all("cambia.example" not in c.args[0].full_url for c in abrir.call_args_list))
+
+    def test_redireccion_a_red_interna(self):
+        import urllib.error
+        import urllib.request
+        self.resuelve["interna.example"] = ["100.64.0.1"]
+        manejador = self.d._RedirHttp()
+        pet = urllib.request.Request("https://example.com/lista")
+        for url in ("http://interna.example/x", "http://127.0.0.1/x", "http://[fd00::1]/x"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                manejador.redirect_request(pet, None, 302, "Found", {}, url)
+            self.assertIn("red interna", ctx.exception.msg)
+
+    def test_conexion_a_la_ip_validada(self):
+        """Se conecta a la IP que se validó (no se vuelve a resolver: sin DNS rebinding)."""
+        self.resuelve.update({"bien.example": ["93.184.215.14"], "mal.example": ["10.9.9.9"]})
+        with mock.patch.object(self.d.socket, "create_connection", return_value="sock") as conectar:
+            self.assertEqual(self.d._conectar_seguro(("bien.example", 443), 5), "sock")
+            conectar.assert_called_once_with(("93.184.215.14", 443), 5, None)
+            with self.assertRaises(self.d.DestinoProhibido):
+                self.d._conectar_seguro(("mal.example", 80), 5)
+            self.assertEqual(conectar.call_count, 1)
+        # el opener entero: la conexión a una IP interna acaba en URLError sin abrir el socket
+        import urllib.error
+        import urllib.request
+        with mock.patch.object(self.d.socket, "create_connection") as conectar:
+            with self.assertRaises(urllib.error.URLError) as ctx:
+                self.d._abridor()(urllib.request.Request("http://mal.example/l"), timeout=1)
+            conectar.assert_not_called()
+        self.assertIsInstance(ctx.exception.reason, self.d.DestinoProhibido)
+
+    # --- descarga lenta, solapada o enorme ----------------------------------------------------
+    def test_plazo_total_de_la_descarga(self):
+        class Goteo:
+            headers = {}
+            def read1(self, n):
+                return b"uno.example\n"
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+        t = [0.0]
+        def reloj():
+            t[0] += 30
+            return t[0]
+        with mock.patch.object(self.d, "_reloj", side_effect=reloj):
+            self.d.descargar_listas(abrir=mock.Mock(return_value=Goteo()))
+        fuente = self.d.fuentes()[1]
+        self.assertEqual((fuente["estado"], fuente["error"]), ("error", "La descarga tardó demasiado."))
+        self.assertLessEqual(t[0], (self.d.PLAZO_TOTAL_S + 60))
+
+    def test_descarga_en_curso_no_espera(self):
+        abrir = mock.Mock()
+        self.assertTrue(self.d._descargas.acquire(blocking=False))
+        try:
+            self.assertFalse(self.d.descargar_listas(forzar=True, abrir=abrir))
+        finally:
+            self.d._descargas.release()
+        abrir.assert_not_called()
+
+    def test_tope_de_dominios_por_lista(self):
+        respuesta = io.BytesIO(b"a.example\nb.example\nc.example\nd.example\n")
+        respuesta.headers = {}
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
+            self.d.descargar_listas(abrir=mock.Mock(return_value=respuesta))
+        fuente = self.d.fuentes()[1]
+        self.assertEqual((fuente["estado"], fuente["dominios"]), ("ok", 2))
+        self.assertIn("Recortada", fuente["aviso"])
+        self.assertEqual(len(self.d._leer(self.d._ruta_lista("hagezi-tif-medium"))), 2)
+        respuesta = io.BytesIO(b"a.example\n")
+        respuesta.headers = {}
+        self.d.descargar_listas(forzar=True, abrir=mock.Mock(return_value=respuesta))
+        self.assertEqual(self.d.fuentes()[1]["aviso"], "")
+
+    def test_regenerar_deja_de_leer_al_llegar_al_tope(self):
+        self.escribir(self.d._ruta_lista("hagezi-tif-medium"), "".join("d%d.example\n" % i for i in range(50)))
+        leidos = []
+        original = self.d._dominios_de
+
+        def contar(ruta):
+            for d in original(ruta):
+                leidos.append(d)
+                yield d
+        zona = os.path.join(self.tmp, "ids.zone")
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 3), mock.patch.object(self.d, "_dominios_de", contar):
+            self.assertEqual(self.d.regenerar(zona)[0], True)
+        self.assertEqual(self.d.cargar()["zona"]["dominios"], 3)
+        self.assertTrue(self.d.cargar()["zona"]["recortada"])
+        self.assertEqual(len(leidos), 4)
+
+    def test_no_se_bloquean_sufijos_publicos_ni_plataformas(self):
+        for d in ("com", "com.ec", "gob.ec", "co.uk", "github.io", "pages.dev", "google.com",
+                  "facebook.com", "amazonaws.com", "lgtvsdp.com"):
+            self.assertFalse(self.d.dominio_valido(d), d)
+            self.assertIn(d, self.d.NUNCA_BLOQUEAR)
+        for d in ("malo.github.io", "phishing.pages.dev", "x.example.com.ec"):
+            self.assertTrue(self.d.dominio_valido(d), d)
+        dominios, invalidos = self.d.interpretar_lista(["github.io", "0.0.0.0 google.com", "||com.ec^",
+                                                        "malo.github.io"])
+        self.assertEqual((dominios, invalidos), ({"malo.github.io"}, 3))
 
 
 if __name__ == "__main__":
