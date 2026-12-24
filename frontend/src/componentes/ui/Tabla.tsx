@@ -266,6 +266,8 @@ export interface PropsTabla extends React.TableHTMLAttributes<HTMLTableElement> 
   ordenLocal?: boolean
   tramo?: [number, number]
   ocultas?: number[]
+  /** Cabeceras y celdas centradas en todas las columnas. */
+  centrada?: boolean
 }
 
 /** Tabla interactiva con columnas reordenables, redimensionables, ocultables y ordenables. */
@@ -274,6 +276,7 @@ export function Tabla({
   ordenLocal = true,
   tramo,
   ocultas,
+  centrada = false,
   className,
   children,
   ...props
@@ -604,6 +607,7 @@ export function Tabla({
         <table
           className={cn(
             'w-full caption-bottom text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-surface-2',
+            centrada && '[&_td]:text-center [&_th]:text-center',
             className,
           )}
           {...props}

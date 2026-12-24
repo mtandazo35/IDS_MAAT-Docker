@@ -72,6 +72,21 @@ def conducta(pet):
                  "paginas": datos["paginas"], "por_pagina": datos["por"]}
 
 
+def puntos_atacados(d, nodo):
+    """{ip: [{"pid", "alertas"}]}: a qué puntos atacó cada IP, de más a menos alertas. Sale del
+    entrantes.json de cada punto que se mira; `pids()` ya deja fuera los que el usuario no ve."""
+    nodos = d.nodos
+    out = {}
+    for pid in (list(nodos.pids()) if nodos.es_todos(nodo) else [nodo]):
+        with nodos.contexto(pid):
+            origenes = d.cargar_entrantes()
+        for ip, x in origenes.items():
+            out.setdefault(ip, []).append({"pid": pid, "alertas": int(x.get("alertas") or 0)})
+    for lista in out.values():
+        lista.sort(key=lambda p: (-p["alertas"], p["pid"]))
+    return out
+
+
 def historico(pet):
     try:
         dias = int(pet.q("d", "7"))
@@ -85,8 +100,10 @@ def historico(pet):
     # la columna «En el router», la explicación de cada feed debajo de la tabla y el modo de los
     # puntos que se miran: lo mismo que pinta la página vieja (atacantes_router_contexto)
     atacantes = datos.get("atacantes") or []
-    _nodo, activos, enviados, va = d.atacantes_router_contexto()
-    salida["atacantes"] = [dict(x, en_router=d.atacante_en_router(x["ip"], activos, enviados, va))
+    nodo, activos, enviados, va = d.atacantes_router_contexto()
+    atacados = puntos_atacados(d, nodo) if atacantes else {}
+    salida["atacantes"] = [dict(x, en_router=d.atacante_en_router(x["ip"], activos, enviados, va),
+                                puntos=atacados.get(x["ip"], []))
                            for x in atacantes]
     meta = d.cargar_feeds_meta().get("sources") or {}
     usados = list(dict.fromkeys(k for x in atacantes

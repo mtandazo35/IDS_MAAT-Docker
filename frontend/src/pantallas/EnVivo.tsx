@@ -230,13 +230,13 @@ function TablaRanking({
         </TarjetaCuerpo>
       ) : (
         // las preferencias de columnas se guardan por número de columna: con y sin Punto son tablas distintas
-        <Tabla id={`envivo-${id}${conPunto ? '-punto' : ''}`} aria-label={titulo}>
+        <Tabla id={`envivo-${id}${conPunto ? '-punto' : ''}`} centrada aria-label={titulo}>
           <thead>
             <tr>
               <Th encoge={!esIp}>{columna}</Th>
               {conPunto && <Th>Punto</Th>}
               {conPuerto && <Th>Puerto</Th>}
-              <Th className="text-right">Alertas</Th>
+              <Th>Alertas</Th>
               <Th>Nivel</Th>
             </tr>
           </thead>
@@ -244,7 +244,7 @@ function TablaRanking({
             {filas.map((f, i) => (
               <tr key={`${f.principal}-${f.punto}-${f.puerto}-${i}`}>
                 <Td encoge={!esIp} title={f.principal}>
-                  {esIp ? <Copiar texto={f.principal} className="text-brand-ink" /> : f.principal}
+                  {esIp ? <Copiar texto={f.principal} flotante className="text-brand-ink" /> : f.principal}
                 </Td>
                 {conPunto && <Td>{f.punto || '—'}</Td>}
                 {conPuerto && (
@@ -257,11 +257,11 @@ function TablaRanking({
                     )}
                   </Td>
                 )}
-                <Td valor={f.valor} className="text-right font-mono font-semibold">
+                <Td valor={f.valor} className="font-mono font-semibold">
                   {f.valor.toLocaleString('es-EC')}
                 </Td>
                 <Td valor={f.valor}>
-                  <div className="h-2 w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+                  <div className="mx-auto h-2 w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
                     <div
                       className="h-full rounded-full"
                       style={{

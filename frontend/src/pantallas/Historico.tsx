@@ -53,6 +53,26 @@ function hostDe(url: string): string {
   }
 }
 
+/** A qué clientes (puntos) atacó la IP: el más atacado y «+N» con el resto al pasar el ratón. */
+function CeldaClientes({
+  puntos,
+  nombre,
+}: {
+  puntos: { pid: string; alertas: number }[]
+  nombre: (pid: string) => string
+}) {
+  if (puntos.length === 0) return <span className="text-ink-3">—</span>
+  const detalle = puntos
+    .map((p) => `${nombre(p.pid)}: ${p.alertas.toLocaleString('es-EC')} alertas`)
+    .join('\n')
+  return (
+    <span className="inline-flex items-center gap-1" title={detalle}>
+      <Chip variante="nodo">{nombre(puntos[0].pid)}</Chip>
+      {puntos.length > 1 && <Chip variante="muted">+{puntos.length - 1}</Chip>}
+    </span>
+  )
+}
+
 function valorEnRouter(estado: EnRouterAtacante | null | undefined): number {
   if (!estado) return 0
   if (estado.estado === 'no_va') return 1
@@ -218,7 +238,8 @@ function textoTendencia(
 
 /** Pantalla «Histórico»: evolución diaria del abuso saliente y atacantes externos. */
 export function Historico() {
-  const { nodoActivo, puede } = useSesion()
+  const { nodoActivo, puede, sesion } = useSesion()
+  const nombrePunto = (pid: string) => sesion?.puntos.find((p) => p.id === pid)?.nombre || pid
   const [searchParams, setSearchParams] = useSearchParams()
   const dias = parsearPeriodo(searchParams.get('d'))
 
@@ -535,17 +556,18 @@ export function Historico() {
                 )}
               </TarjetaCabecera>
 
-              <Tabla id="historico-atacantes" tramo={tramoAtac}>
+              <Tabla id="historico-atacantes-v2" centrada tramo={tramoAtac}>
                 <thead>
                   <tr>
                     <Th>IP</Th>
                     <Th>Dueño</Th>
                     <Th>País</Th>
                     <Th>Qué hizo</Th>
-                    <Th className="text-right">Alertas</Th>
-                    <Th className="text-right">Destinos</Th>
+                    <Th>Alertas</Th>
+                    <Th>Destinos</Th>
                     <Th>Última vez</Th>
                     <Th>Feed</Th>
+                    <Th>Cliente</Th>
                     <Th>En el router</Th>
                   </tr>
                 </thead>
@@ -559,7 +581,7 @@ export function Historico() {
                     return (
                       <tr key={x.ip}>
                         <Td valor={x.ip}>
-                          <Copiar texto={x.ip} />
+                          <Copiar texto={x.ip} flotante />
                         </Td>
                         <Td valor={dueno?.org ?? ''}>
                           {dueno && dueno.org && dueno.org !== '-' ? (
@@ -572,10 +594,10 @@ export function Historico() {
                         <Td encoge title={`${x.firma || ''} ${puertosTxt}`.trim()}>
                           {x.firma || puertosTxt || '—'}
                         </Td>
-                        <Td className="text-right font-mono font-semibold" valor={x.alertas}>
+                        <Td className="font-mono font-semibold" valor={x.alertas}>
                           {x.alertas.toLocaleString('es-EC')}
                         </Td>
-                        <Td className="text-right font-mono" valor={x.destinos}>
+                        <Td className="font-mono" valor={x.destinos}>
                           {x.destinos.toLocaleString('es-EC')}
                         </Td>
                         <Td className="text-xs text-ink-2" valor={x.ultima ?? 0}>
@@ -583,7 +605,7 @@ export function Historico() {
                         </Td>
                         <Td>
                           {fuentes.length > 0 ? (
-                            <span className="inline-flex flex-wrap gap-1">
+                            <span className="inline-flex flex-wrap justify-center gap-1">
                               {fuentes.map((f) => {
                                 const info = feeds.get(f)
                                 return (
@@ -605,6 +627,9 @@ export function Historico() {
                               ninguno
                             </Chip>
                           )}
+                        </Td>
+                        <Td valor={(x.puntos ?? []).map((p) => nombrePunto(p.pid)).join(', ')}>
+                          <CeldaClientes puntos={x.puntos ?? []} nombre={nombrePunto} />
                         </Td>
                         <Td valor={valorEnRouter(x.en_router)}>
                           <CeldaEnRouter estado={x.en_router} lista={data?.cortar?.lista} />

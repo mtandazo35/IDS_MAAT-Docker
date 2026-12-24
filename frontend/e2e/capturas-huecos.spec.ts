@@ -125,6 +125,7 @@ test('Histórico: «En el router» y qué es cada feed', async ({ page }) => {
     ...historicoBase,
     atacantes: atacantes.map((a, i) => ({
       ...a,
+      puntos: i === 0 ? [{ pid: 'p001', alertas: 9 }, { pid: 'p002', alertas: 2 }] : [{ pid: 'p002', alertas: 4 }],
       en_router:
         i === 0
           ? { estado: 'en_router', ts: Math.floor(Date.now() / 1000) - 600, hasta: Math.floor(Date.now() / 1000) + 80000, en: 1, va: 2 }

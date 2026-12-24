@@ -115,7 +115,7 @@ describe('Historico', () => {
     const conRouter = {
       ...historicoEjemplo,
       atacantes: [
-        { ...historicoEjemplo.atacantes[0], en_router: { estado: 'en_router', ts: 1766518200, hasta: 1766604600, en: 1, va: 2 } },
+        { ...historicoEjemplo.atacantes[0], puntos: [{ pid: 'p003', alertas: 9 }, { pid: 'p004', alertas: 2 }], en_router: { estado: 'en_router', ts: 1766518200, hasta: 1766604600, en: 1, va: 2 } },
         { ip: '198.51.100.9', pais: 'US', fuente: '', alertas: 25, destinos: 3, en_router: { estado: 'pendiente' } },
       ],
       cortar: {
@@ -145,6 +145,9 @@ describe('Historico', () => {
     )
     expect(await screen.findByText('En el router')).toBeInTheDocument()
     expect(screen.getByText('pendiente')).toBeInTheDocument()
+    expect(screen.getByText('Cliente')).toBeInTheDocument()
+    expect(screen.getByText('p003')).toBeInTheDocument()
+    expect(screen.getByText('+1')).toBeInTheDocument()
     expect(screen.getByText(/\(1\/2\)/)).toBeInTheDocument()
     const leyenda = screen.getByRole('list', { name: 'Qué es cada feed de la tabla' })
     expect(leyenda).toHaveTextContent('CINS Army: IPs que la red de sensores de CINS ha visto atacando')

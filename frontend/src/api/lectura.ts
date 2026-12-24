@@ -242,6 +242,8 @@ export interface AtacanteBorde {
   alertas: number
   destinos: number
   ultima?: number
+  /** A qué puntos atacó, el que más alertas tiene primero. */
+  puntos?: { pid: string; alertas: number }[]
   /** «En el router»: null si ningún punto de los que se miran tiene «Cortar atacantes» activado. */
   en_router?: EnRouterAtacante | null
 }

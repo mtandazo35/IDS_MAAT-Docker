@@ -284,7 +284,7 @@ Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica 
 **Conducta e Histórico**
 - `GET /api/v1/conducta?q,p,n`, `GET /api/v1/conducta.csv` (resumen.conducta);
   `POST /api/v1/conducta/regenerar` (resumen.conducta_generar); `GET /api/v1/informe.pdf?dias` (resumen.informe)
-- `GET /api/v1/historico?d=7|30|90|365` (resumen.historico); `POST /api/v1/atacantes/enviar` (puntos.atacantes)
+- `GET /api/v1/historico?d=7|30|90|365` (resumen.historico; cada atacante lleva `puntos: [{pid, alertas}]`, a quién atacó); `POST /api/v1/atacantes/enviar` (puntos.atacantes)
 
 **Exclusiones**
 - `GET /api/v1/exclusiones`, `POST /api/v1/exclusiones`, `PUT|DELETE /api/v1/exclusiones/{id}`,

@@ -50,9 +50,6 @@ function formatearFechaHora(epochS?: number): string {
   return formatearFechaHoraCorta(epochS)
 }
 
-/** Todas las columnas de las tablas de Cuarentena van centradas (cabecera y celdas). */
-const TABLA_CENTRADA = '[&_th]:text-center [&_td]:text-center'
-
 /** Casilla de la cabecera de «Enviados manualmente»: marca o desmarca todas (indeterminada con algunas). */
 function CasillaTodas({
   tokens,
@@ -392,7 +389,7 @@ export function Cuarentena() {
             <EstadoVacio titulo={vacio} />
           ) : (
             <>
-              <Tabla id={`${id}-v2`} tramo={tramo} className={TABLA_CENTRADA}>
+              <Tabla id={`${id}-v2`} tramo={tramo} centrada>
                 <thead>
                   <tr>
                     <Th>CPE (IP origen)</Th>
@@ -730,7 +727,7 @@ export function Cuarentena() {
               <TarjetaCuerpo className="p-0">
                 <Tabla
                   id="cuarentena-destinos"
-                  className={TABLA_CENTRADA}
+                  centrada
                   tramo={
                     tamDst > 0
                       ? [(pagSeguraDst - 1) * tamDst, pagSeguraDst * tamDst]
@@ -875,7 +872,7 @@ export function Cuarentena() {
               <TarjetaCuerpo className="p-0">
                 <Tabla
                   id="cuarentena-manuales"
-                  className={TABLA_CENTRADA}
+                  centrada
                   tramo={
                     tamMan > 0
                       ? [(pagSeguraMan - 1) * tamMan, pagSeguraMan * tamMan]

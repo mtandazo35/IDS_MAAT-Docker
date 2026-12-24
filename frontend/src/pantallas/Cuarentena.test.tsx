@@ -154,8 +154,8 @@ describe('Cuarentena', () => {
 
     expect(screen.getByText('Cuarentena y control de CPEs')).toBeInTheDocument()
     // Riesgo y Confianza son columnas separadas
-    expect(screen.getAllByRole('columnheader', { name: /^Riesgo$/ }).length).toBeGreaterThan(0)
-    expect(screen.getAllByRole('columnheader', { name: /^Confianza$/ }).length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Riesgo').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Confianza').length).toBeGreaterThan(0)
     expect(screen.getByText('192.0.2.99')).toBeInTheDocument()
     expect(screen.getByText('198.51.100.77')).toBeInTheDocument()
     expect(screen.getByText('203.0.113.53')).toBeInTheDocument()

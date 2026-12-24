@@ -138,9 +138,30 @@ class Lectura(unittest.TestCase):
              patch.object(d, "cargar_feeds_meta", return_value={"sources": {"cins": {"count": 5}}}):
             _, respuesta = api_lectura.historico(self.pet(d, {"d": ["7"]}))
         self.assertEqual(respuesta["atacantes"][0]["en_router"]["estado"], "en_router")
+        self.assertEqual(respuesta["atacantes"][0]["puntos"], [])     # sin entrantes.json: vacío, no un error
         self.assertEqual((respuesta["cortar"]["activos"], respuesta["cortar"]["auto"]), (1, 1))
         self.assertEqual([f["id"] for f in respuesta["cortar"]["feeds"]], ["cins"])
         self.assertEqual(respuesta["cortar"]["feeds"][0]["ips"], 5)
+
+    def test_a_que_puntos_ataco_cada_ip(self):
+        """Solo los puntos que se miran, el más atacado primero."""
+        import contextlib
+        datos = {"p001": {"198.51.100.7": {"alertas": 2}},
+                 "p003": {"198.51.100.7": {"alertas": 9}, "198.51.100.8": {"alertas": 1}}}
+        actual = []
+
+        @contextlib.contextmanager
+        def contexto(pid):
+            actual.append(pid)
+            yield
+            actual.pop()
+        d = SimpleNamespace(cargar_entrantes=lambda: datos[actual[-1]],
+                            nodos=SimpleNamespace(pids=lambda: ["p001", "p003"], contexto=contexto,
+                                                  es_todos=lambda n: n == "_todos"))
+        todos = api_lectura.puntos_atacados(d, "_todos")
+        self.assertEqual([p["pid"] for p in todos["198.51.100.7"]], ["p003", "p001"])
+        self.assertEqual(todos["198.51.100.8"], [{"pid": "p003", "alertas": 1}])
+        self.assertEqual(api_lectura.puntos_atacados(d, "p001"), {"198.51.100.7": [{"pid": "p001", "alertas": 2}]})
 
     def test_registro_cursor_y_filtros(self):
         filas = [{"tipo": "accesos", "origen": "accesos", "que": str(i)} for i in range(51)]
