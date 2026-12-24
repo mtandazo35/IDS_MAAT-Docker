@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -40,6 +41,8 @@ class Servidor(http.server.BaseHTTPRequestHandler):
     """Fuentes falsas: cada ruta devuelve una lista; guarda las cabeceras recibidas."""
     vistas = []
     caidas = set()
+    cuota = {}          # ruta -> X-RateLimit-Reset (epoch): responde 429 como AbuseIPDB
+    cuerpos_extra = {}  # ruta -> cuerpo (pisa al de siempre)
 
     def log_message(self, *a):
         pass
@@ -48,6 +51,14 @@ class Servidor(http.server.BaseHTTPRequestHandler):
         Servidor.vistas.append((self.path, dict(self.headers)))
         if self.path in Servidor.caidas:
             self.send_response(500)
+            self.end_headers()
+            return
+        if self.path in Servidor.cuota:
+            self.send_response(429)
+            self.send_header("X-RateLimit-Limit", "5")
+            self.send_header("X-RateLimit-Remaining", "0")
+            self.send_header("X-RateLimit-Reset", str(Servidor.cuota[self.path]))
+            self.send_header("Content-Length", "0")
             self.end_headers()
             return
         cuerpos = {
@@ -74,6 +85,7 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             "/urlhaus": "127.0.0.1 malo.example.com\n",
             "/threatfox": "127.0.0.1 c2.example.net\n",
         }
+        cuerpos.update(Servidor.cuerpos_extra)
         cuerpo = cuerpos.get(self.path.split("?")[0], "").encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json" if self.path.startswith(("/tfx", "/urlhaus-api"))
@@ -107,6 +119,8 @@ class Feeds(unittest.TestCase):
     def setUp(self):
         Servidor.vistas = []
         Servidor.caidas = set()
+        Servidor.cuota = {}
+        Servidor.cuerpos_extra = {}
         self.dir = Path(tempfile.mkdtemp(prefix="ids-feeds-"))
         self.panel = self.dir / "panel"
         (self.panel / "conf").mkdir(parents=True)
@@ -174,6 +188,104 @@ class Feeds(unittest.TestCase):
         # threatfox-c2 sigue igual con la misma respuesta: solo el ip:port
         self.assertEqual((self.panel / "feeds" / "c2ports.lst").read_text(encoding="utf-8"),
                          "192.0.2.60:4444\tthreatfox-c2\n")
+
+    def pedidas(self, ruta):
+        return sum(1 for r, _h in Servidor.vistas if r.split("?")[0] == ruta)
+
+    def test_cuota_agotada_no_es_error_ni_se_repite(self):
+        """2026-12-24 (.149): AbuseIPDB da 5 descargas al día de la blacklist. La fuente nunca había
+        bajado bien, así que cada vuelta de 15 min la volvía a pedir, gastaba la cuota y quedaba en
+        «error» con «Configurar», aunque la clave era válida. Ahora un 429 deja «cuota», guarda la
+        hora de reinicio que manda el proveedor y no se pide hasta entonces."""
+        reinicio = int(time.time()) + 5 * 3600
+        Servidor.cuota = {"/aidb": reinicio}
+        self.assertEqual(self.correr().returncode, 0)
+        s = self.meta()["sources"]["abuseipdb"]
+        self.assertEqual((s["estado"], s["reintento"], s["vigente"]), ("cuota", reinicio, False))
+        self.assertEqual(self.pedidas("/aidb"), 1)
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.pedidas("/aidb"), 1)                 # la segunda vuelta no la pide
+        self.assertEqual(self.meta()["sources"]["abuseipdb"]["estado"], "cuota")
+        # pasada la hora de reinicio, se vuelve a pedir y baja
+        m = self.meta()
+        m["sources"]["abuseipdb"]["reintento"] = int(time.time()) - 1
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+        Servidor.cuota = {}
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.pedidas("/aidb"), 2)
+        s = self.meta()["sources"]["abuseipdb"]
+        self.assertEqual((s["estado"], s["reintento"]), ("valido", 0))
+
+    def test_cuota_con_lista_anterior_la_conserva(self):
+        """Con una descarga válida anterior, un 429 deja el estado de antes y la lista sigue vigente."""
+        self.assertEqual(self.correr().returncode, 0)
+        m = self.meta()
+        m["sources"]["abuseipdb"]["fetched_valid"] -= 7 * 3600     # fuera del intervalo mínimo (6 h)
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+        Servidor.cuota = {"/aidb": int(time.time()) + 3600}
+        self.assertEqual(self.correr().returncode, 0)
+        s = self.meta()["sources"]["abuseipdb"]
+        self.assertEqual((s["estado"], s["vigente"]), ("valido", True))
+        self.assertGreater(s["reintento"], time.time())
+        self.assertIn("192.0.2.30\tabuseipdb",
+                      (self.panel / "feeds" / "reputation.lst").read_text(encoding="utf-8").splitlines())
+
+    def test_nunca_valida_espera_antes_de_reintentar(self):
+        """Una fuente que nunca bajó bien no se repite en cada vuelta: una hora (las de cuota diaria,
+        su intervalo entero: AbuseIPDB 6 h)."""
+        Servidor.caidas = {"/cins", "/aidb"}
+        antes = time.time()
+        self.assertEqual(self.correr().returncode, 0)
+        src = self.meta()["sources"]
+        self.assertEqual(src["cins"]["estado"], "error")
+        self.assertAlmostEqual(src["cins"]["reintento"] - antes, 3600, delta=120)
+        self.assertAlmostEqual(src["abuseipdb"]["reintento"] - antes, 6 * 3600, delta=120)
+        Servidor.caidas = set()
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual((self.pedidas("/cins"), self.pedidas("/aidb")), (1, 1))
+
+    def test_sin_clave_no_espera(self):
+        """Sin clave no se pide nada ni se pone espera: al guardar la clave, la siguiente vuelta baja."""
+        self.assertEqual(self.correr(clave=False).returncode, 0)
+        self.assertEqual(self.meta()["sources"]["abuseipdb"]["reintento"], 0)
+
+    def test_urlhaus_acumula_siete_dias(self):
+        """La API de URLhaus solo da las 1000 últimas URLs (menos de una hora; el 24/12 casi todas en
+        raw.githubusercontent.com, que no se marca): se acumulan los dominios de 7 días."""
+        conf = self.panel / "conf" / "feeds.conf"
+        conf.write_text(conf.read_text(encoding="utf-8").replace(
+            "URLHAUS_URL=%s/urlhaus\n" % self.base, "URLHAUS_URL=%s/urlhaus-api\n" % self.base), encoding="utf-8")
+
+        def api(*hosts):
+            return json.dumps({"query_status": "ok", "urls": [
+                {"url_status": "online", "host": h, "url": "http://%s/x" % h} for h in hosts]})
+        Servidor.cuerpos_extra = {"/urlhaus-api": api("uno.example.com", "raw.githubusercontent.com")}
+        self.assertEqual(self.correr().returncode, 0)
+        acum = self.panel / "feeds" / "src" / "urlhaus.acum.json"
+        visto = json.loads(acum.read_text(encoding="utf-8"))
+        visto["viejo.example.com"] = int(time.time()) - 8 * 86400       # fuera de la ventana
+        acum.write_text(json.dumps(visto), encoding="utf-8")
+        m = self.meta()
+        m["sources"]["urlhaus"]["fetched_valid"] -= 3600                  # fuera del intervalo (30 min)
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+        # la siguiente solo trae lo compartido: el de antes sigue, el de hace 8 días no
+        Servidor.cuerpos_extra = {"/urlhaus-api": api("dos.example.com", "raw.githubusercontent.com")}
+        self.assertEqual(self.correr().returncode, 0)
+        s = self.meta()["sources"]["urlhaus"]
+        self.assertEqual((s["estado"], s["count"]), ("valido", 2))
+        dom = (self.panel / "feeds" / "domains.lst").read_text(encoding="utf-8").splitlines()
+        self.assertIn("uno.example.com\turlhaus", dom)
+        self.assertIn("dos.example.com\turlhaus", dom)
+        self.assertNotIn("viejo.example.com\turlhaus", dom)
+
+    def test_urlhaus_con_error_de_la_api_no_pasa_por_valida(self):
+        """Si la API responde con un error (clave, consulta), no se da por buena lo acumulado."""
+        conf = self.panel / "conf" / "feeds.conf"
+        conf.write_text(conf.read_text(encoding="utf-8").replace(
+            "URLHAUS_URL=%s/urlhaus\n" % self.base, "URLHAUS_URL=%s/urlhaus-api\n" % self.base), encoding="utf-8")
+        Servidor.cuerpos_extra = {"/urlhaus-api": json.dumps({"query_status": "unknown_auth_key"})}
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.meta()["sources"]["urlhaus"]["estado"], "error")
 
     def test_sin_fuentes_vigentes_vacia_domains_lst(self):
         self.assertEqual(self.correr().returncode, 0)

@@ -2,7 +2,7 @@
 """Baja feeds de reputacion (IPs y dominios) CON PROCEDENCIA y CADUCIDAD POR FUENTE.
 Cada fuente se guarda por separado en src/<fuente>.lst (indicador por linea); si una
 descarga falla o no es valida, se CONSERVA la ultima version valida de esa fuente y se
-marca su estado (valido/vacio/error/sin-clave). reputation.lst/domains.lst se rearman
+marca su estado (valido/vacio/error/sin-clave/cuota). reputation.lst/domains.lst se rearman
 uniendo solo las fuentes NO caducadas, con la fuente en cada linea (indicador<TAB>fuente).
 Auth-Key de abuse.ch (URLhaus/ThreatFox) opcional en conf/feeds.conf del panel.
 
@@ -115,7 +115,7 @@ TFX_CONFIANZA_MIN = 50   # ThreatFox: confidence_level por debajo no entra (meno
 # misma confianza minima que threatfox-c2. Las dos con la Auth-Key. Si feeds.conf apunta a una
 # lista en texto (hostfile), se sigue leyendo como antes.
 DOMF = [
-    ("urlhaus",   _conf("URLHAUS_URL", "https://urlhaus-api.abuse.ch/v1/urls/recent/"), 24, "dom", "distribucion-malware", "abusech", 60),
+    ("urlhaus",   _conf("URLHAUS_URL", "https://urlhaus-api.abuse.ch/v1/urls/recent/"), 24, "dom", "distribucion-malware", "abusech", 30),
     ("threatfox", _conf("THREATFOX_URL", "https://threatfox-api.abuse.ch/api/v1/"), 24, "dom", "c2-ioc", "abusech", 60,
      {"query": "get_iocs", "days": 7}),
 ]
@@ -301,22 +301,78 @@ src_prev = meta_prev.get("sources", {})
 sources = {}
 now = int(time.time())
 
+# Fuentes con cuota DIARIA pequeña (AbuseIPDB blacklist: 5 descargas al día en el plan gratuito):
+# un intento fallido espera su intervalo mínimo entero antes de repetirse, no una hora.
+CON_CUOTA = {"aidb"}
+# Fuentes cuya API solo da lo más reciente: la de URLhaus devuelve las 1000 últimas URLs, que con
+# el ritmo actual son menos de una hora (medido 2026-12-24: 986 de 1000 en raw.githubusercontent.com,
+# que es compartido y no se marca, y 13 IPs; no quedaba NINGÚN dominio). Se acumulan los dominios
+# vistos en cada descarga durante esta ventana (segundos).
+ACUMULAR = {"urlhaus": 7 * 86400}
+
+
+def _hora_reinicio(e, ahora_):
+    """Cuándo se puede volver a pedir tras un 429: X-RateLimit-Reset (epoch, AbuseIPDB) o
+    Retry-After (segundos); sin ninguna, dentro de una hora. Nunca más de 25 h."""
+    h = getattr(e, "headers", None) or {}
+    for k, base in (("X-RateLimit-Reset", 0), ("Retry-After", ahora_)):
+        try:
+            v = int(float(h.get(k) or ""))
+        except (TypeError, ValueError):
+            continue
+        t = base + v
+        if t > ahora_:
+            return min(t, ahora_ + 25 * 3600)
+    return ahora_ + 3600
+
+
+def _acumular(name, items, ahora_, ventana):
+    """Une los indicadores de esta descarga con los vistos en la ventana (src/<fuente>.acum.json:
+    {indicador: última vez visto}) y devuelve el conjunto vigente."""
+    ruta = os.path.join(SRCDIR, name + ".acum.json")
+    try:
+        visto = json.load(open(ruta, encoding="utf-8"))
+        if not isinstance(visto, dict):
+            visto = {}
+    except (OSError, ValueError):
+        visto = {}
+    for i in items:
+        visto[i] = ahora_
+    visto = {i: t for i, t in visto.items() if isinstance(t, (int, float)) and ahora_ - t <= ventana}
+    tmp = ruta + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(visto, f, sort_keys=True)
+    os.replace(tmp, ruta)
+    return set(visto)
+
+
 def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     prev = src_prev.get(name, {})
     estado = "error"; n = prev.get("count", 0); fv = prev.get("fetched_valid", 0)
+    reintento = 0                           # 0 = sin espera; si no, no se pide antes de esa hora
     parse = PARSERS_FUENTE.get(name) or PARSERS.get(tipo, _parse_ip)
     if fv and prev.get("estado") == "valido" and (now - fv) < min_min * 60 \
             and os.path.exists(os.path.join(SRCDIR, name + ".lst")):
         estado = "valido"                   # descargado hace poco: no re-bajar (respeta el upstream)
     elif auth and not _clave_de(auth):
         estado = "sin-clave"                # necesita clave y no hay -> se conserva lo viejo
+    elif now < int(prev.get("reintento") or 0):
+        # cuota agotada o un intento fallido reciente: no se pide hasta entonces (2026-12-24: cada
+        # vuelta de 15 min repetía la descarga de AbuseIPDB y gastaba sus 5 diarias)
+        estado = prev.get("estado", "error"); reintento = int(prev["reintento"])
     else:
         try:
             body, ctype = _fetch(url, auth, post)
+            d_api = _json_o_none(body) if name in ACUMULAR else None
             if "text/html" in ctype or _es_html(body):
                 estado = "error"            # respuesta HTML (login/portal/error), NO una lista
+            elif d_api is not None and d_api.get("query_status") not in ("ok", "no_results"):
+                estado = "error"            # la API respondió, pero con un error (clave, consulta)
+                sys.stderr.write("%s: query_status=%s\n" % (name, str(d_api.get("query_status"))[:60]))
             else:
                 items = parse(body)
+                if name in ACUMULAR:
+                    items = _acumular(name, items, now, ACUMULAR[name])
                 if not items:
                     estado = "vacio"        # descarga OK pero sin entradas validas
                 else:
@@ -327,19 +383,27 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         except urllib.error.HTTPError as e:
             if e.code in (401, 403) and auth:
                 estado = "sin-clave"
-            elif e.code == 429 and fv:
-                estado = prev.get("estado", "valido")   # cuota diaria agotada: lo de ayer vale
+            elif e.code == 429:
+                # cuota agotada: con una descarga válida anterior, lo de antes vale; sin ninguna,
+                # «cuota» (no «error»: la clave está bien). No se repite hasta que se reinicie.
+                estado = prev.get("estado", "valido") if fv else "cuota"
+                reintento = _hora_reinicio(e, now)
             else:
                 estado = "error"
             sys.stderr.write(f"{name}: HTTP {e.code}\n")
         except Exception as e:
             estado = "error"; sys.stderr.write(f"{name}: {e}\n")
+        if estado in ("error", "vacio") and not fv and not reintento:
+            # nunca bajó bien: no reintentar en cada vuelta de 15 min (una hora, o el intervalo
+            # entero si la fuente tiene cuota diaria). Tras arreglar una clave (401/403 =
+            # sin-clave) no hay espera.
+            reintento = now + (min_min if auth in CON_CUOTA else min(min_min, 60)) * 60
     expira = (fv + ttl_h * 3600) if fv else 0
     caducado = fv and now > expira
     sources[name] = {"estado": estado, "count": n, "url": url, "tipo": tipo, "categoria": cat,
                      "ttl_horas": ttl_h, "fetched_valid": fv, "expira": expira,
                      "vigente": bool(fv and not caducado), "requiere_auth": bool(auth),
-                     "auth": auth}
+                     "auth": auth, "reintento": reintento}
 
 for f in IPF + DOMF:
     procesar(*f)

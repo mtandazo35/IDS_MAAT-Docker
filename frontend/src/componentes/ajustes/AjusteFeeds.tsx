@@ -25,6 +25,8 @@ import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './Cabece
 interface FilaFeedTabla {
   fuente: string
   estado: string
+  /** «reintenta 24/12 19:00»: cuota agotada o intento fallido reciente (vacío si no hay espera). */
+  reintento: string
   configurarId: string | null
   vigente: string
   indicadoresTexto: string
@@ -49,6 +51,7 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
       const estado = (spanEstado?.textContent || tds[1].textContent || '?')
         .replace(/Configurar/gi, '')
         .trim()
+      const reintento = (tds[1].querySelector('small')?.textContent || '').trim()
       const requiereCfg = tds[1].querySelector('a') !== null
       const configurarId = requiereCfg
         ? fuente.startsWith('urlhaus') || fuente.startsWith('threatfox')
@@ -65,6 +68,7 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
       salida.push({
         fuente,
         estado,
+        reintento,
         configurarId,
         vigente,
         indicadoresTexto,
@@ -109,7 +113,7 @@ function ChipEstadoClave({ info }: { info?: EstadoClaveFeed }) {
 
 function varianteEstadoFuente(estado: string): VarianteChip {
   if (estado === 'valido') return 'ok'
-  if (estado === 'vacio' || estado === 'sin-clave') return 'warn'
+  if (estado === 'vacio' || estado === 'sin-clave' || estado === 'cuota') return 'warn'
   if (estado === 'error' || estado === 'caducado') return 'bad'
   return 'muted'
 }
@@ -645,6 +649,11 @@ export function AjusteFeeds() {
                             >
                               Configurar
                             </button>
+                          )}
+                          {f.reintento && (
+                            <span className="text-xs text-ink-2" title="No se vuelve a pedir antes de esa hora">
+                              {f.reintento}
+                            </span>
                           )}
                         </div>
                       </Td>

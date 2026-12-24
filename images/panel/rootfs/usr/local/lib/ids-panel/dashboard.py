@@ -7816,7 +7816,7 @@ def feeds_tabla():
     srcs = meta.get("sources", {}) or {}
     def _estb(e):
         c = {"valido": "#1a7f37", "vacio": "#e58a00", "error": "#b52a2a",
-             "sin-clave": "#7a4a12", "caducado": "#b52a2a"}.get(e, "#8a8a86")
+             "sin-clave": "#7a4a12", "caducado": "#b52a2a", "cuota": "#e58a00"}.get(e, "#8a8a86")
         return (f"<span style='background:{c};color:#fff;font-size:10.5px;font-weight:700;"
                 f"padding:2px 8px;border-radius:20px'>{esc(e)}</span>")
     filas = ""
@@ -7831,7 +7831,12 @@ def feeds_tabla():
         _cfg = (f" <a href='#' class=fcfg onclick=\"var e=document.getElementById('{_ir}');"
                 f"if(e)e.scrollIntoView({{behavior:'smooth',block:'center'}});return false\">Configurar</a>"
                 if _ir and s.get("estado") in ("sin-clave", "error", "caducado") else "")
-        filas += (f"<tr><td class=mono>{esc(name)}</td><td>{_estb(s.get('estado', '?'))}{_cfg}</td>"
+        # cuota agotada (429) o intento fallido reciente: hasta cuándo no se vuelve a pedir
+        _rein = int(s.get("reintento") or 0)
+        _rtxt = (f" <small class=frein title='No se vuelve a pedir antes de esa hora'>reintenta "
+                 f"{time.strftime('%d/%m %H:%M', time.localtime(_rein))}</small>"
+                 if _rein > time.time() else "")
+        filas += (f"<tr><td class=mono>{esc(name)}</td><td>{_estb(s.get('estado', '?'))}{_cfg}{_rtxt}</td>"
                   f"<td>{vig}</td><td class=num>{s.get('count', 0):,}</td>"
                   f"<td class=mono>{ult}</td><td class=mono>{exp}</td></tr>")
     if not filas:
@@ -17072,7 +17077,10 @@ vacío, la guardada. Sirve para saber si una clave que ya estaba sigue viva.</li
 </ul>
 <h3>El estado de los feeds</h3>
 <p>Debajo de los bloques, la tabla de fuentes: <b>Fuente</b>, <b>Estado</b> (<code>valido</code>,
-<code>vacio</code>, <code>error</code>, <code>sin-clave</code> o <code>caducado</code>), si está
+<code>vacio</code>, <code>error</code>, <code>sin-clave</code>, <code>caducado</code> o <code>cuota</code>: la cuota
+diaria del proveedor se agotó, la clave está bien; al lado sale <b>reintenta</b> con la hora a la que se vuelve a
+pedir. Una fuente que nunca bajó bien no se repite en cada vuelta de 15 min: espera una hora, y AbuseIPDB,
+con 5 descargas al día, 6 horas. URLhaus acumula los dominios de 7 días, porque su API solo da la última hora), si está
 <b>Vigente</b> (sí/no), cuántos <b>Indicadores</b> trae, la <b>Última válida</b> (última descarga
 buena) y cuándo <b>Caduca</b>. Si a una fuente de abuse.ch o AbuseIPDB le falta la clave o falla, al lado
 del estado sale <b>Configurar</b>, que lleva a su bloque.</p>
