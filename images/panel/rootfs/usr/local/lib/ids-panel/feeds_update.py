@@ -10,7 +10,7 @@ En el contenedor del panel (CONTRATO-F2 §8): escribe en nodos.FEEDS y lee nodos
 las claves van cifradas con la clave maestra (secretos.py). Solo baja las listas que usan la
 pantalla y el generador: el dataset de dominios de Suricata lo genera el orquestador
 (reglas.actualizar), asi que aqui no hay dataset, ni `suricata -T`, ni recarga."""
-import ipaddress, json, os, sys, time, urllib.request, urllib.error
+import ipaddress, json, os, sys, time, urllib.request, urllib.error, urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nodos  # noqa: E402
@@ -115,6 +115,8 @@ TFX_CONFIANZA_MIN = 50   # ThreatFox: confidence_level por debajo no entra (meno
 # misma confianza minima que threatfox-c2. Las dos con la Auth-Key. Si feeds.conf apunta a una
 # lista en texto (hostfile), se sigue leyendo como antes.
 DOMF = [
+    ("openphish", _conf("OPENPHISH_URL", "https://openphish.com/feed.txt"), 24, "dom", "phishing", "", 60),
+    ("phishing-army", _conf("PHISHING_ARMY_URL", "https://phishing.army/download/phishingarmy_blocklist.txt"), 48, "dom", "phishing", "", 720),
     ("urlhaus",   _conf("URLHAUS_URL", "https://urlhaus-api.abuse.ch/v1/urls/recent/"), 24, "dom", "distribucion-malware", "abusech", 30),
     ("threatfox", _conf("THREATFOX_URL", "https://threatfox-api.abuse.ch/api/v1/"), 24, "dom", "c2-ioc", "abusech", 60,
      {"query": "get_iocs", "days": 7}),
@@ -205,6 +207,29 @@ def _parse_dom(body):
             out.add(dom)
     return out
 
+def _parse_openphish(body):
+    out = set()
+    for linea in body.splitlines():
+        try:
+            url = urllib.parse.urlsplit(linea.strip())
+            if url.scheme.lower() not in ("http", "https") or not url.hostname:
+                continue
+            url.port
+            host = url.hostname
+            try:
+                ipaddress.ip_address(host)
+                continue
+            except ValueError:
+                pass
+            dom = _dom_valido(host)
+            if (dom and len(dom) <= 253 and all(c.isascii() and (c.isalnum() or c in ".-") for c in dom)
+                    and all(not etiqueta.startswith("-") and not etiqueta.endswith("-") for etiqueta in dom.split("."))
+                    and not _compartido(dom)):
+                out.add(dom)
+        except ValueError:
+            continue
+    return out
+
 def _json_o_none(body):
     try:
         d = json.loads(body)
@@ -288,7 +313,7 @@ def _parse_ipport(body):
     return out
 
 PARSERS = {"dom": _parse_dom, "ipport": _parse_ipport}
-PARSERS_FUENTE = {"urlhaus": _parse_urlhaus, "threatfox": _parse_tfx_dom}   # las que son una API
+PARSERS_FUENTE = {"urlhaus": _parse_urlhaus, "threatfox": _parse_tfx_dom, "openphish": _parse_openphish}
 
 def _cargar_meta():
     try:
@@ -348,10 +373,14 @@ def _acumular(name, items, ahora_, ventana):
 
 def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     prev = src_prev.get(name, {})
+    intentado = int(prev.get("intentado") or 0)
     estado = "error"; n = prev.get("count", 0); fv = prev.get("fetched_valid", 0)
     reintento = 0                           # 0 = sin espera; si no, no se pide antes de esa hora
     parse = PARSERS_FUENTE.get(name) or PARSERS.get(tipo, _parse_ip)
-    if fv and prev.get("estado") == "valido" and (now - fv) < min_min * 60 \
+    if cat == "phishing" and intentado and now - intentado < min_min * 60:
+        estado = prev.get("estado", "error")
+        reintento = int(prev.get("reintento") or 0)
+    elif fv and prev.get("estado") == "valido" and (now - fv) < min_min * 60 \
             and os.path.exists(os.path.join(SRCDIR, name + ".lst")):
         estado = "valido"                   # descargado hace poco: no re-bajar (respeta el upstream)
     elif auth and not _clave_de(auth):
@@ -361,6 +390,7 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         # vuelta de 15 min repetía la descarga de AbuseIPDB y gastaba sus 5 diarias)
         estado = prev.get("estado", "error"); reintento = int(prev["reintento"])
     else:
+        intentado = now
         try:
             body, ctype = _fetch(url, auth, post)
             d_api = _json_o_none(body) if name in ACUMULAR else None
@@ -403,7 +433,7 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     sources[name] = {"estado": estado, "count": n, "url": url, "tipo": tipo, "categoria": cat,
                      "ttl_horas": ttl_h, "fetched_valid": fv, "expira": expira,
                      "vigente": bool(fv and not caducado), "requiere_auth": bool(auth),
-                     "auth": auth, "reintento": reintento}
+                     "auth": auth, "reintento": reintento, "intentado": intentado}
 
 for f in IPF + DOMF:
     procesar(*f)
@@ -416,13 +446,15 @@ def _leer_src(name):
 
 # rearmar reputation.lst / domains.lst uniendo SOLO fuentes vigentes (no caducadas),
 # con la fuente en cada linea: "indicador<TAB>fuente".
-rep_lines = []; dom_lines = []; port_lines = []; n_ip = 0; n_dom = 0
+rep_lines = []; dom_lines = []; phishing_lines = []; port_lines = []; n_ip = 0; n_dom = 0
 for name, s in sources.items():
     if not s["vigente"]:
         continue
     vistas = set()
     for ind in _leer_src(name):
-        if s["tipo"] == "dom":
+        if s["categoria"] == "phishing":
+            phishing_lines.append(f"{ind}\t{name}")
+        elif s["tipo"] == "dom":
             dom_lines.append(f"{ind}\t{name}"); n_dom += 1
         elif s["tipo"] == "ipport":
             # la IP va a la lista general (casa con el cruce que ya existe); el puerto,
@@ -447,8 +479,11 @@ if rep_lines:
 tmp = os.path.join(DIR, "domains.lst.tmp")
 open(tmp, "w", encoding="utf-8").write("\n".join(dom_lines) + ("\n" if dom_lines else ""))
 os.replace(tmp, os.path.join(DIR, "domains.lst"))
+tmp = os.path.join(DIR, "phishing.lst.tmp")
+open(tmp, "w", encoding="utf-8").write("\n".join(phishing_lines) + ("\n" if phishing_lines else ""))
+os.replace(tmp, os.path.join(DIR, "phishing.lst"))
 
-meta = {"generated": now, "total": n_ip, "total_dominios": n_dom, "sources": sources}
+meta = {"generated": now, "total": n_ip, "total_dominios": n_dom, "total_phishing": len(phishing_lines), "sources": sources}
 tmp = os.path.join(DIR, "reputation.meta.tmp")
 open(tmp, "w", encoding="utf-8").write(json.dumps(meta, indent=2))
 os.replace(tmp, os.path.join(DIR, "reputation.meta"))
@@ -456,5 +491,5 @@ vig = sum(1 for s in sources.values() if s["vigente"])
 print(f"reputation.lst: {n_ip} IPs; domains.lst: {n_dom} dominios; {vig}/{len(sources)} fuentes vigentes")
 for name, s in sources.items():
     print(f"  {name}: {s['estado']} ({s['count']}) vigente={s['vigente']}")
-if not rep_lines and not dom_lines:
+if not rep_lines and not dom_lines and not phishing_lines:
     sys.exit(1)

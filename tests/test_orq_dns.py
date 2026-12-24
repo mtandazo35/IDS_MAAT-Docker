@@ -204,12 +204,12 @@ class DNS(unittest.TestCase):
             self.assertEqual(self.mod.orden_desde_args(parser.parse_args(["dns", accion])), esperado)
         sin_dns = self.mod.memoria_comprometida([("reducido", 1, False)])
         self.assertEqual(self.mod.memoria_comprometida([("reducido", 1, True)]), sin_dns + self.mod.MEM_DNS_MB)
-        self.assertEqual(self.mod.MEM_DNS_MB, 350)
-        # cabe/caben cuentan también los 350 MB del DNS (antes 48: con HaGeZi se quedaban cortos)
+        self.assertEqual(self.mod.MEM_DNS_MB, 520)
+        # cabe/caben cuentan también los 520 MB del DNS.
         base = self.mod.PERFILES["reducido"]["reserva_mb"] + self.mod.MARGEN_DISPONIBLE_MB
         holgado = 100000
-        self.assertTrue(self.mod.cabe([], ("reducido", 1, True), {"total": holgado, "disponible": base + 350}))
-        self.assertFalse(self.mod.cabe([], ("reducido", 1, True), {"total": holgado, "disponible": base + 349}))
+        self.assertTrue(self.mod.cabe([], ("reducido", 1, True), {"total": holgado, "disponible": base + 520}))
+        self.assertFalse(self.mod.cabe([], ("reducido", 1, True), {"total": holgado, "disponible": base + 519}))
         self.assertTrue(self.mod.cabe([], ("reducido", 1, False), {"total": holgado, "disponible": base}))
         mem = {"total": 16000, "disponible": 16000}
         con, sin = self.mod.caben([], mem, dns_activo=True), self.mod.caben([], mem)
@@ -426,7 +426,7 @@ class DNS(unittest.TestCase):
     MIB = 1024 * 1024
 
     def _puntos_reconciliar(self):
-        """p003 con su dns de antes (128m), p004 ya al día (512m), p005 con el DNS apagado y p006
+        """p003 con su dns de antes (128m), p004 ya al día (640m), p005 con el DNS apagado y p006
         parado: solo p003 debe recrearse."""
         orq = object.__new__(self.mod.Orquestador)
         orq._en_curso = None
@@ -442,22 +442,23 @@ class DNS(unittest.TestCase):
         estado.parent.mkdir(parents=True, exist_ok=True)
         estado.write_text('{"v":1,"activo":true,"puntos":["p003","p004","p006"]}\n', encoding="utf-8")
         info = {"ids-p003-dns": {"estado": "restarting", "ref": "dns:vieja", "memoria": 128 * self.MIB},
-                "ids-p004-dns": {"estado": "running", "ref": "dns:prueba", "memoria": 512 * self.MIB},
+                "ids-p004-dns": {"estado": "running", "ref": "dns:prueba", "memoria": 640 * self.MIB},
                 "ids-p005-dns": {"estado": "running", "ref": "dns:vieja", "memoria": 128 * self.MIB}}
         return orq, info
 
     def test_desfase_del_contenedor_dns(self):
         desfase = self.mod.dns_desfase
-        self.assertEqual(desfase({"ref": "dns:prueba", "memoria": 512 * self.MIB}, "dns:prueba"), "")
+        self.assertEqual(desfase({"ref": "dns:prueba", "memoria": 640 * self.MIB}, "dns:prueba"), "")
+        self.assertIn("512 MiB", desfase({"ref": "dns:prueba", "memoria": 512 * self.MIB}, "dns:prueba"))
         self.assertIn("128 MiB", desfase({"ref": "dns:prueba", "memoria": 128 * self.MIB}, "dns:prueba"))
         self.assertIn("dns:vieja", desfase({"ref": "dns:vieja", "memoria": 512 * self.MIB}, "dns:prueba"))
         self.assertTrue(desfase({"ref": "dns:prueba", "memoria": 0}, "dns:prueba"))        # sin límite
         self.assertEqual(desfase(None, "dns:prueba"), "no existe")
         self.assertEqual(desfase({"estado": "running"}, "dns:prueba"), "")   # el inspect no lo dice
-        # el compose dice 512m (el mismo valor que se compara)
+        # el compose dice 640m (el mismo valor que se compara)
         activo = self.mod.render_compose(punto3(self.mod), self.imgs, "0.1.0", 4, dns_activo=True)
         self.assertIn("mem_limit: %dm" % self.mod.MEM_DNS_LIMITE_MB, activo)
-        self.assertEqual(self.mod.MEM_DNS_LIMITE_MB, 512)
+        self.assertEqual(self.mod.MEM_DNS_LIMITE_MB, 640)
 
     def test_docker_inspect_trae_referencia_y_memoria(self):
         salida = json.dumps([{"Name": "/ids-p003-dns", "Id": "x", "Image": "sha256:" + "c" * 64,
@@ -485,7 +486,7 @@ class DNS(unittest.TestCase):
         esperado = self.mod.render_compose(dict(punto3(self.mod), pid="p003"), self.imgs, "0.1.0", 4,
                                            raiz_host=self.mod.raiz(), dns_activo=True)
         self.assertEqual(self._compose("p003"), esperado)
-        self.assertIn("mem_limit: 512m", self._compose("p003"))
+        self.assertIn("mem_limit: 640m", self._compose("p003"))
         for pid in ("p004", "p005", "p006"):
             self.assertEqual(self._compose(pid), "anterior\n")
 
@@ -558,7 +559,7 @@ class DNS(unittest.TestCase):
         recargados = sorted(x[2] for x in execs)
         self.assertNotIn("ids-p003-dns", recargados)               # el viejo no recibe auth_zone_reload
         self.assertIn("ids-p004-dns", recargados)
-        self.assertIn("mem_limit: 512m", self._compose("p003"))
+        self.assertIn("mem_limit: 640m", self._compose("p003"))
 
     def test_recargar_con_imagen_distinta_tambien_recrea(self):
         orq, info = self._puntos_reconciliar()

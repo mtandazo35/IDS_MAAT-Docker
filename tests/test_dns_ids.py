@@ -81,12 +81,12 @@ class DnsIds(unittest.TestCase):
         respuesta.headers = {}
         abrir = mock.Mock(return_value=respuesta)
         self.d.descargar_listas(abrir=abrir)
-        fuente = self.d.fuentes()[1]
+        fuente = self.d.fuentes()[2]
         self.assertEqual((fuente["estado"], fuente["dominios"], fuente["invalidos"]), ("ok", 1, 1))
         self.d.descargar_listas(abrir=abrir)
         self.assertEqual(abrir.call_count, 1)
         self.d.descargar_listas(forzar=True, abrir=mock.Mock(side_effect=OSError("fallo")))
-        self.assertEqual(self.d.fuentes()[1]["estado"], "error")
+        self.assertEqual(self.d.fuentes()[2]["estado"], "error")
         self.assertEqual(self.d._leer(self.d._ruta_lista("hagezi-tif-medium")), {"uno.example"})
 
     def test_zona_fuentes_dedupe_y_tope(self):
@@ -98,6 +98,7 @@ class DnsIds(unittest.TestCase):
             contenido = f.read()
         self.assertEqual(contenido.count("uno.example CNAME ."), 2)
         self.assertEqual(self.d.cargar()["zona"]["dominios"], 3)
+
         with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
             self.assertEqual(self.d.regenerar(zona), (True, True))
             with open(zona, encoding="utf-8") as f:
@@ -113,6 +114,30 @@ class DnsIds(unittest.TestCase):
         self.d.cambiar_lista("feeds", activa=False)
         self.assertEqual(self.d.regenerar(zona), (True, True))
         self.assertEqual(self.d.cargar()["zona"]["dominios"], 2)
+
+    def test_phishing_nunca_y_migracion(self):
+        self.escribir(self.d.ruta(), json.dumps({"activo": True}))
+        self.assertTrue(self.d.cargar()["phishing_activa"])
+        self.assertEqual(self.d.cargar()["nunca"], [])
+        self.d.agregar_nunca("Protegido.Ejemplo.Test.", "nota", "usuario")
+        self.assertTrue(self.d.excluido("sub.protegido.ejemplo.test"))
+        self.assertFalse(self.d.excluido("ejemplo.test"))
+        self.assertFalse(self.d.excluido("ejemplo.com"))
+        self.assertTrue(self.d.excluido("sub.lgtvsdp.com"))
+        self.escribir(os.path.join(self.n.FEEDS, "phishing.lst"),
+                      "ejemplo.com\topenphish\nsub.protegido.ejemplo.test\topenphish\n")
+        zona = os.path.join(self.tmp, "ids.zone")
+        self.d.regenerar(zona)
+        with open(zona, encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertIn("ejemplo.com CNAME .", contenido)
+        self.assertNotIn("protegido.ejemplo.test CNAME .", contenido)
+        self.d.cambiar_lista("phishing", activa=False)
+        self.d.regenerar(zona)
+        with open(zona, encoding="utf-8") as f:
+            self.assertNotIn("ejemplo.com CNAME .", f.read())
+        self.d.borrar_nunca("protegido.ejemplo.test")
+        self.assertFalse(self.d.excluido("sub.protegido.ejemplo.test"))
 
     def test_tope_recorta_listas_no_feeds(self):
         """Corrección: con más dominios de feeds de los que caben en el hueco, las listas ceden
@@ -135,7 +160,7 @@ class DnsIds(unittest.TestCase):
         t = [1_000_000]
         with mock.patch.object(self.d.time, "time", side_effect=lambda: t[0]):
             self.d.descargar_listas(abrir=mock.Mock(side_effect=OSError("fallo")))
-            self.assertEqual(self.d.fuentes()[1]["estado"], "error")
+            self.assertEqual(self.d.fuentes()[2]["estado"], "error")
             abrir = mock.Mock(side_effect=OSError("fallo"))
             t[0] += 1800                                  # media hora: aún no
             self.d.descargar_listas(abrir=abrir)
@@ -146,7 +171,7 @@ class DnsIds(unittest.TestCase):
             abrir = mock.Mock(return_value=respuesta)
             self.d.descargar_listas(abrir=abrir)
             self.assertEqual(abrir.call_count, 1)
-            self.assertEqual(self.d.fuentes()[1]["estado"], "ok")
+            self.assertEqual(self.d.fuentes()[2]["estado"], "ok")
             t[0] += 3600                                  # bien: hasta las 12 h no vuelve
             abrir = mock.Mock()
             self.d.descargar_listas(abrir=abrir)
@@ -269,7 +294,7 @@ class DnsIds(unittest.TestCase):
             return t[0]
         with mock.patch.object(self.d, "_reloj", side_effect=reloj):
             self.d.descargar_listas(abrir=mock.Mock(return_value=Goteo()))
-        fuente = self.d.fuentes()[1]
+        fuente = self.d.fuentes()[2]
         self.assertEqual((fuente["estado"], fuente["error"]), ("error", "La descarga tardó demasiado."))
         self.assertLessEqual(t[0], (self.d.PLAZO_TOTAL_S + 60))
 
@@ -287,14 +312,14 @@ class DnsIds(unittest.TestCase):
         respuesta.headers = {}
         with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
             self.d.descargar_listas(abrir=mock.Mock(return_value=respuesta))
-        fuente = self.d.fuentes()[1]
+        fuente = self.d.fuentes()[2]
         self.assertEqual((fuente["estado"], fuente["dominios"]), ("ok", 2))
         self.assertIn("Recortada", fuente["aviso"])
         self.assertEqual(len(self.d._leer(self.d._ruta_lista("hagezi-tif-medium"))), 2)
         respuesta = io.BytesIO(b"a.example\n")
         respuesta.headers = {}
         self.d.descargar_listas(forzar=True, abrir=mock.Mock(return_value=respuesta))
-        self.assertEqual(self.d.fuentes()[1]["aviso"], "")
+        self.assertEqual(self.d.fuentes()[2]["aviso"], "")
 
     def test_regenerar_deja_de_leer_al_llegar_al_tope(self):
         self.escribir(self.d._ruta_lista("hagezi-tif-medium"), "".join("d%d.example\n" % i for i in range(50)))

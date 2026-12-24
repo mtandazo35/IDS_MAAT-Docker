@@ -71,10 +71,10 @@ PERFILES = {
 PERFIL_DEFECTO = "reducido"
 MEM_VPN_MB = 192
 DNS_RECARGA_TIMEOUT_S = 30        # unbound-control auth_zone_reload con la zona grande
-MEM_DNS_MB = 350                  # medido (CI dns-memoria): zona HaGeZi de 283k dominios = 339 MB en Unbound
+MEM_DNS_MB = 520
 # mem_limit del contenedor dns (render_compose). Uno creado antes (128m, imagen sin la zona grande)
 # muere por OOM al recargar la zona de HaGeZi: reconciliar_dns y recargar_dns lo recrean antes
-MEM_DNS_LIMITE_MB = 512
+MEM_DNS_LIMITE_MB = 640
 RESERVA_HOST_MB = 1024
 RESERVA_PANEL_MB = 1536            # CONTRATO-F2 §6: panel heredado + generador por nodo (RLIMIT_AS 1 GiB)
 MARGEN_DISPONIBLE_MB = 512

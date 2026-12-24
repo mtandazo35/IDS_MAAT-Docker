@@ -213,7 +213,25 @@ def dns_ids(pet):
     return 200, {"ok": True, "activo": estado["activo"],
                  "estado": {"propio": estado["dns_propio"], "propio_real": real},
                  "puntos": pet.d._dns_ids_puntos(), "zona": estado["zona"],
-                 "fuentes": pet.d.dns_ids.fuentes(estado)}
+                 "fuentes": pet.d.dns_ids.fuentes(estado), "nunca": pet.d.dns_ids.nunca(estado)}
+
+
+def nunca_dns_ids(pet):
+    try:
+        if pet.metodo == "POST":
+            dominio = pet.d.dns_ids.agregar_nunca(pet.cuerpo.get("dominio"), pet.cuerpo.get("nota", ""),
+                                                  pet.sesion.get("user", ""))
+            signo = "+"
+        else:
+            dominio = pet.d.dns_ids.borrar_nunca(pet.params["dominio"])
+            signo = "-"
+        pet.d.bitacora("CONFIG-DNS-IDS", "nunca " + signo + dominio)
+        pet.d._dns_ids_recargar_async()
+        return 200, {"ok": True}
+    except KeyError:
+        raise ErrorApi(404, "NO_EXISTE", "El dominio no existe.") from None
+    except ValueError as ex:
+        raise ErrorApi(422, "DATOS_INVALIDOS", str(ex)) from None
 
 
 def accion_dns_ids(pet):
@@ -419,6 +437,8 @@ RUTAS = [
     Ruta("POST", "/api/v1/ajustes/telegram/detectar", "ajustes.telegram", telegram_detectar),
     Ruta("POST", "/api/v1/ajustes/telegram/prueba", "ajustes.telegram", telegram_prueba),
     Ruta("GET", "/api/v1/ajustes/dns-ids", "ajustes.dnsids", dns_ids),
+    Ruta("POST", "/api/v1/ajustes/dns-ids/nunca", "ajustes.dnsids", nunca_dns_ids),
+    Ruta("DELETE", "/api/v1/ajustes/dns-ids/nunca/{dominio}", "ajustes.dnsids", nunca_dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/activo", "ajustes.dnsids", accion_dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/propio", "ajustes.dnsids", accion_dns_ids),
     Ruta("POST", "/api/v1/ajustes/dns-ids/listas", "ajustes.dnsids", listas_dns_ids),
