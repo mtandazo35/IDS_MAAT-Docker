@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ExternalLink, Loader2, RefreshCw, Rss } from 'lucide-react'
+import { CheckCircle2, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Rss, Trash2 } from 'lucide-react'
 import {
   FEEDS_ENLACES,
   actualizarFeedsAhora,
@@ -17,7 +17,9 @@ import { useSesion } from '../../contexto/SesionContexto'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
 import { Chip, type VarianteChip } from '../ui/Chip'
+import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
+import { Modal } from '../ui/Modal'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
@@ -118,6 +120,229 @@ function varianteEstadoFuente(estado: string): VarianteChip {
   return 'muted'
 }
 
+const claseCampo =
+  'h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25'
+
+interface PropsGestionClave {
+  id: string
+  /** «Auth-Key de abuse.ch» */
+  etiqueta: string
+  /** «Auth-Key» o «clave»: va en los botones y en los títulos */
+  nombre: string
+  marcador: string
+  info?: EstadoClaveFeed
+  guardando: boolean
+  probando: boolean
+  /** Qué deja de funcionar al eliminarla (texto de la confirmación). */
+  aviso: string
+  onGuardar: (clave: string, listo: () => void) => void
+  onEliminar: (listo: () => void) => void
+  onProbar: (clave: string) => void
+  /** Campos de más dentro de la ventana de agregar/cambiar (Groq: el modelo). */
+  extraModal?: React.ReactNode
+  children?: React.ReactNode
+}
+
+/**
+ * La clave de un servicio: sin campo en la tarjeta. Agregar / Cambiar abren una ventana con el campo
+ * (la clave nunca se vuelve a mostrar), Comprobar prueba la guardada y Eliminar pide confirmación
+ * (2026-12-24: el user no quería los campos con «dejar vacío para conservar» ni escribir BORRAR).
+ */
+function GestionClave(p: PropsGestionClave) {
+  const [ventana, setVentana] = React.useState<'clave' | 'eliminar' | null>(null)
+  const [clave, setClave] = React.useState('')
+  const tiene = Boolean(p.info?.tiene_clave)
+  const cerrar = () => {
+    setVentana(null)
+    setClave('')
+  }
+  const guardar = () => {
+    const v = clave.trim()
+    if (v) p.onGuardar(v, cerrar)
+  }
+  const titulo = tiene ? `Cambiar ${p.nombre}` : `Agregar ${p.nombre}`
+  return (
+    <div className="space-y-2.5 border-t border-line-2 pt-3">
+      <div>
+        <p className="text-xs font-semibold text-ink-2">{p.etiqueta}</p>
+        <p className="text-xs text-ink-3">
+          {tiene ? 'Guardada y cifrada en el servidor.' : 'Sin configurar.'}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {tiene ? (
+          <>
+            <Boton tamano="sm" variante="contorno" onClick={() => setVentana('clave')}>
+              <Pencil className="size-3.5" aria-hidden="true" />
+              Cambiar
+            </Boton>
+            <Boton
+              tamano="sm"
+              variante="contorno"
+              disabled={p.probando}
+              onClick={() => p.onProbar('')}
+            >
+              <CheckCircle2 className="size-3.5" aria-hidden="true" />
+              Comprobar
+            </Boton>
+            <Boton tamano="sm" variante="contorno" onClick={() => setVentana('eliminar')}>
+              <Trash2 className="size-3.5 text-bad" aria-hidden="true" />
+              Eliminar
+            </Boton>
+          </>
+        ) : (
+          <Boton tamano="sm" onClick={() => setVentana('clave')}>
+            <Plus className="size-3.5" aria-hidden="true" />
+            Agregar {p.nombre}
+          </Boton>
+        )}
+      </div>
+      {p.children}
+
+      <Modal
+        abierto={ventana === 'clave'}
+        onCerrar={cerrar}
+        titulo={titulo}
+        descripcion="Se comprueba contra el servicio antes de guardarse y queda cifrada en el servidor; no se vuelve a mostrar."
+        pie={
+          <>
+            <Boton variante="contorno" onClick={cerrar} disabled={p.guardando}>
+              Cancelar
+            </Boton>
+            <Boton
+              variante="contorno"
+              disabled={!clave.trim() || p.probando}
+              onClick={() => p.onProbar(clave.trim())}
+            >
+              <CheckCircle2 className="size-4" aria-hidden="true" />
+              Comprobar
+            </Boton>
+            <Boton disabled={!clave.trim() || p.guardando} onClick={guardar}>
+              {p.guardando ? 'Guardando…' : 'Guardar'}
+            </Boton>
+          </>
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            guardar()
+          }}
+          className="space-y-3"
+        >
+          <div>
+            <label htmlFor={p.id} className="mb-1 block text-xs font-semibold text-ink-2">
+              {p.etiqueta}
+            </label>
+            <input
+              id={p.id}
+              type="password"
+              autoComplete="new-password"
+              autoFocus
+              value={clave}
+              onChange={(e) => setClave(e.target.value)}
+              placeholder={p.marcador}
+              className={claseCampo}
+            />
+          </div>
+          {p.extraModal}
+        </form>
+      </Modal>
+
+      <Confirmar
+        abierto={ventana === 'eliminar'}
+        onCerrar={cerrar}
+        onConfirmar={() => p.onEliminar(cerrar)}
+        titulo={`Eliminar ${p.etiqueta}`}
+        mensaje={`Se borra la ${p.nombre} guardada. ${p.aviso}`}
+        textoConfirmar="Eliminar"
+        peligro
+        ocupado={p.guardando}
+      />
+    </div>
+  )
+}
+
+function CampoModeloGroq({ valor, onCambiar }: { valor: string; onCambiar: (v: string) => void }) {
+  return (
+    <div>
+      <label htmlFor="modelo-groq" className="mb-1 block text-xs font-semibold text-ink-2">
+        Modelo
+      </label>
+      <input
+        id="modelo-groq"
+        type="text"
+        value={valor}
+        onChange={(e) => onCambiar(e.target.value)}
+        placeholder="ej. llama-3.3-70b-versatile"
+        className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
+      />
+    </div>
+  )
+}
+
+/** El modelo de Groq se ve y se cambia aparte, sin tocar la clave. */
+function ModeloGroq({
+  actual,
+  guardando,
+  onGuardar,
+}: {
+  actual: string
+  guardando: boolean
+  onGuardar: (modelo: string, listo: () => void) => void
+}) {
+  const [abierto, setAbierto] = React.useState(false)
+  const [valor, setValor] = React.useState(actual)
+  const guardar = () => {
+    const v = valor.trim()
+    if (v) onGuardar(v, () => setAbierto(false))
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
+      <span>
+        Modelo:{' '}
+        <code className="font-mono text-ink">{actual || 'sin elegir'}</code>
+      </span>
+      <Boton
+        tamano="sm"
+        variante="fantasma"
+        onClick={() => {
+          setValor(actual)
+          setAbierto(true)
+        }}
+      >
+        <Pencil className="size-3.5" aria-hidden="true" />
+        Cambiar modelo
+      </Boton>
+      <Modal
+        abierto={abierto}
+        onCerrar={() => setAbierto(false)}
+        titulo="Modelo de Groq"
+        tamano="sm"
+        pie={
+          <>
+            <Boton variante="contorno" onClick={() => setAbierto(false)} disabled={guardando}>
+              Cancelar
+            </Boton>
+            <Boton disabled={!valor.trim() || guardando} onClick={guardar}>
+              {guardando ? 'Guardando…' : 'Guardar'}
+            </Boton>
+          </>
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            guardar()
+          }}
+        >
+          <CampoModeloGroq valor={valor} onCambiar={setValor} />
+        </form>
+      </Modal>
+    </div>
+  )
+}
+
 /** Sub-ruta `/ajustes/feeds`: claves cifradas (nunca mostradas), comprobación y estado/sondeo de feeds. */
 export function AjusteFeeds() {
   const { puede } = useSesion()
@@ -127,10 +352,7 @@ export function AjusteFeeds() {
   const [sondeoReciente, setSondeoReciente] = React.useState(false)
   const consulta = useFeeds(permitido, sondeoReciente)
 
-  const [claveAbuseCh, setClaveAbuseCh] = React.useState('')
-  const [claveAidb, setClaveAidb] = React.useState('')
   const [reportarAidb, setReportarAidb] = React.useState(false)
-  const [claveGroq, setClaveGroq] = React.useState('')
   const [modeloGroq, setModeloGroq] = React.useState('')
   const [inicializado, setInicializado] = React.useState(false)
 
@@ -174,9 +396,8 @@ export function AjusteFeeds() {
   }
 
   const mutAbuseCh = useMutation({
-    mutationFn: () => guardarClaveAbuseCh(claveAbuseCh),
+    mutationFn: (clave: string) => guardarClaveAbuseCh(clave),
     onSuccess: (res) => {
-      setClaveAbuseCh('')
       recargar()
       setAviso({
         titulo: 'abuse.ch actualizado',
@@ -194,9 +415,8 @@ export function AjusteFeeds() {
   })
 
   const mutAidb = useMutation({
-    mutationFn: () => guardarClaveAidb(claveAidb),
+    mutationFn: (clave: string) => guardarClaveAidb(clave),
     onSuccess: (res) => {
-      setClaveAidb('')
       recargar()
       setAviso({
         titulo: 'AbuseIPDB actualizado',
@@ -233,9 +453,8 @@ export function AjusteFeeds() {
   })
 
   const mutGroq = useMutation({
-    mutationFn: () => guardarClaveGroq(claveGroq, modeloGroq.trim()),
+    mutationFn: ({ clave, modelo }: { clave: string; modelo: string }) => guardarClaveGroq(clave, modelo),
     onSuccess: (res) => {
-      setClaveGroq('')
       recargar()
       setAviso({
         titulo: 'Groq actualizado',
@@ -316,7 +535,7 @@ export function AjusteFeeds() {
       <CabeceraAjuste
         titulo="Feeds y reputación"
         icono={Rss}
-        descripcion="Cada clave se comprueba contra su servicio antes de guardarse, permanece cifrada en el servidor y nunca se vuelve a mostrar. «Comprobar» valida la clave escrita sin guardarla (o la guardada si dejas el campo vacío). Para borrar una clave, escribe BORRAR y guarda."
+        descripcion="Cada clave se comprueba contra su servicio antes de guardarse, queda cifrada en el servidor y nunca se vuelve a mostrar. Se agrega, cambia o elimina con sus botones; «Comprobar» prueba la guardada."
       />
 
       {consulta.isLoading ? (
@@ -355,45 +574,19 @@ export function AjusteFeeds() {
                   </ol>
                 </div>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    mutAbuseCh.mutate()
-                  }}
-                  className="space-y-2.5 border-t border-line-2 pt-3"
-                >
-                  <label htmlFor="clave-abusech" className="block text-xs font-semibold text-ink-2">
-                    Auth-Key de abuse.ch
-                  </label>
-                  <input
-                    id="clave-abusech"
-                    type="password"
-                    autoComplete="new-password"
-                    value={claveAbuseCh}
-                    onChange={(e) => setClaveAbuseCh(e.target.value)}
-                    placeholder={
-                      datos?.abusech.tiene_clave ? 'dejar vacío para conservar' : 'pega tu Auth-Key'
-                    }
-                    className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
-                  />
-                  <div className="flex flex-wrap gap-2">
-                    <Boton type="submit" tamano="sm" disabled={mutAbuseCh.isPending}>
-                      {mutAbuseCh.isPending ? 'Guardando…' : 'Guardar Auth-Key'}
-                    </Boton>
-                    <Boton
-                      type="button"
-                      variante="contorno"
-                      tamano="sm"
-                      disabled={mutProbar.isPending}
-                      onClick={() =>
-                        mutProbar.mutate({ servicio: 'abusech', clave: claveAbuseCh })
-                      }
-                    >
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                      Comprobar
-                    </Boton>
-                  </div>
-                </form>
+                <GestionClave
+                  id="clave-abusech"
+                  etiqueta="Auth-Key de abuse.ch"
+                  nombre="Auth-Key"
+                  marcador="pega tu Auth-Key"
+                  info={datos?.abusech}
+                  guardando={mutAbuseCh.isPending}
+                  probando={mutProbar.isPending}
+                  aviso="URLhaus, ThreatFox y ThreatFox C2 quedarán «sin-clave»."
+                  onGuardar={(clave, listo) => mutAbuseCh.mutate(clave, { onSuccess: listo })}
+                  onEliminar={(listo) => mutAbuseCh.mutate('BORRAR', { onSuccess: listo })}
+                  onProbar={(clave) => mutProbar.mutate({ servicio: 'abusech', clave })}
+                />
               </TarjetaCuerpo>
             </Tarjeta>
 
@@ -423,46 +616,20 @@ export function AjusteFeeds() {
                   </ol>
                 </div>
 
-                <div className="space-y-3 border-t border-line-2 pt-3">
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault()
-                      mutAidb.mutate()
-                    }}
-                    className="space-y-2.5"
-                  >
-                    <label htmlFor="clave-aidb" className="block text-xs font-semibold text-ink-2">
-                      Clave de AbuseIPDB
-                    </label>
-                    <input
-                      id="clave-aidb"
-                      type="password"
-                      autoComplete="new-password"
-                      value={claveAidb}
-                      onChange={(e) => setClaveAidb(e.target.value)}
-                      placeholder={
-                        datos?.aidb.tiene_clave
-                          ? 'dejar vacío para conservar'
-                          : 'pega tu clave de AbuseIPDB'
-                      }
-                      className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
-                    />
-                    <div className="flex flex-wrap gap-2">
-                      <Boton type="submit" tamano="sm" disabled={mutAidb.isPending}>
-                        {mutAidb.isPending ? 'Guardando…' : 'Guardar clave'}
-                      </Boton>
-                      <Boton
-                        type="button"
-                        variante="contorno"
-                        tamano="sm"
-                        disabled={mutProbar.isPending}
-                        onClick={() => mutProbar.mutate({ servicio: 'aidb', clave: claveAidb })}
-                      >
-                        <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                        Comprobar
-                      </Boton>
-                    </div>
-                  </form>
+                <div className="space-y-3">
+                  <GestionClave
+                    id="clave-aidb"
+                    etiqueta="Clave de AbuseIPDB"
+                    nombre="clave"
+                    marcador="pega tu clave de AbuseIPDB"
+                    info={datos?.aidb}
+                    guardando={mutAidb.isPending}
+                    probando={mutProbar.isPending}
+                    aviso="La fuente abuseipdb quedará «sin-clave» y Consultar IP dejará de funcionar."
+                    onGuardar={(clave, listo) => mutAidb.mutate(clave, { onSuccess: listo })}
+                    onEliminar={(listo) => mutAidb.mutate('BORRAR', { onSuccess: listo })}
+                    onProbar={(clave) => mutProbar.mutate({ servicio: 'aidb', clave })}
+                  />
 
                   <div className="rounded-[8px] border border-line-2 bg-surface-2 p-2.5">
                     <label className="flex cursor-pointer items-start gap-2 text-xs text-ink">
@@ -518,60 +685,37 @@ export function AjusteFeeds() {
                   </ol>
                 </div>
 
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    mutGroq.mutate()
-                  }}
-                  className="space-y-2.5 border-t border-line-2 pt-3"
+                <GestionClave
+                  id="clave-groq"
+                  etiqueta="Clave de Groq"
+                  nombre="clave"
+                  marcador="pega tu clave de Groq (gsk_…)"
+                  info={datos?.groq}
+                  guardando={mutGroq.isPending}
+                  probando={mutProbar.isPending}
+                  aviso="El análisis con IA se apaga y el modelo elegido se borra."
+                  onGuardar={(clave, listo) =>
+                    mutGroq.mutate({ clave, modelo: modeloGroq.trim() }, { onSuccess: listo })
+                  }
+                  onEliminar={(listo) =>
+                    mutGroq.mutate({ clave: 'BORRAR', modelo: '' }, { onSuccess: listo })
+                  }
+                  onProbar={(clave) => mutProbar.mutate({ servicio: 'groq', clave })}
+                  extraModal={
+                    <CampoModeloGroq valor={modeloGroq} onCambiar={setModeloGroq} />
+                  }
                 >
-                  <div>
-                    <label htmlFor="clave-groq" className="mb-1 block text-xs font-semibold text-ink-2">
-                      Clave de Groq
-                    </label>
-                    <input
-                      id="clave-groq"
-                      type="password"
-                      autoComplete="new-password"
-                      value={claveGroq}
-                      onChange={(e) => setClaveGroq(e.target.value)}
-                      placeholder={
-                        datos?.groq.tiene_clave
-                          ? 'dejar vacío para conservar'
-                          : 'pega tu clave de Groq (gsk_…)'
-                      }
-                      className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                  {datos?.groq.tiene_clave && (
+                    <ModeloGroq
+                      actual={datos.groq.modelo}
+                      guardando={mutGroq.isPending}
+                      onGuardar={(modelo, listo) => {
+                        setModeloGroq(modelo)
+                        mutGroq.mutate({ clave: '', modelo }, { onSuccess: listo })
+                      }}
                     />
-                  </div>
-                  <div>
-                    <label htmlFor="modelo-groq" className="mb-1 block text-xs font-semibold text-ink-2">
-                      Modelo
-                    </label>
-                    <input
-                      id="modelo-groq"
-                      type="text"
-                      value={modeloGroq}
-                      onChange={(e) => setModeloGroq(e.target.value)}
-                      placeholder="ej. llama-3.3-70b-versatile"
-                      className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 font-mono text-xs text-ink placeholder:font-sans placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
-                    />
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Boton type="submit" tamano="sm" disabled={mutGroq.isPending}>
-                      {mutGroq.isPending ? 'Guardando…' : 'Guardar Groq'}
-                    </Boton>
-                    <Boton
-                      type="button"
-                      variante="contorno"
-                      tamano="sm"
-                      disabled={mutProbar.isPending}
-                      onClick={() => mutProbar.mutate({ servicio: 'groq', clave: claveGroq })}
-                    >
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                      Comprobar
-                    </Boton>
-                  </div>
-                </form>
+                  )}
+                </GestionClave>
               </TarjetaCuerpo>
             </Tarjeta>
           </div>

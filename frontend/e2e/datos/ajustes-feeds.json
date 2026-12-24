@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "tabla": "<tr><td class=mono>urlhaus</td><td><span style='background:#1a7f37'>valido</span></td><td>si</td><td class=num>1,204</td><td class=mono>23/12 09:30</td><td class=mono>24/12 09:30</td></tr><tr><td class=mono>threatfox</td><td><span style='background:#1a7f37'>valido</span></td><td>si</td><td class=num>842</td><td class=mono>23/12 09:30</td><td class=mono>24/12 09:30</td></tr><tr><td class=mono>abuseipdb</td><td><span style='background:#1a7f37'>sin-clave</span> <a href='#' class=fcfg>Configurar</a></td><td>no</td><td class=num>0</td><td class=mono>&mdash;</td><td class=mono>&mdash;</td></tr>",
+  "tabla": "<tr><td class=mono>urlhaus</td><td><span style='background:#1a7f37'>valido</span></td><td>si</td><td class=num>1,204</td><td class=mono>23/12 09:30</td><td class=mono>24/12 09:30</td></tr><tr><td class=mono>threatfox</td><td><span style='background:#1a7f37'>valido</span></td><td>si</td><td class=num>842</td><td class=mono>23/12 09:30</td><td class=mono>24/12 09:30</td></tr><tr><td class=mono>abuseipdb</td><td><span style='background:#e58a00'>cuota</span> <small class=frein>reintenta 24/12 19:00</small></td><td>no</td><td class=num>0</td><td class=mono>&mdash;</td><td class=mono>&mdash;</td></tr>",
   "generado": "2026-12-23T09:30:00-05:00",
   "generado_texto": "23/12 09:30",
   "corriendo": false,
@@ -10,7 +10,7 @@
     "comprobada": "2026-12-23T09:30:05-05:00"
   },
   "aidb": {
-    "tiene_clave": false,
+    "tiene_clave": true,
     "reportar": false,
     "estado": null,
     "comprobada": null
