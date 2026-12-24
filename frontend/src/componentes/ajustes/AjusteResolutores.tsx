@@ -217,13 +217,13 @@ export function AjusteDns() {
               <thead>
                 <tr>
                   <Th peso={1.2}>Servidor</Th>
-                  <Th peso={1.1}>Proveedor</Th>
-                  <Th peso={0.6} className={SOLO_ANCHA}>Tipo</Th>
+                  <Th peso={1.9}>Proveedor</Th>
+                  <Th peso={0.5} className={SOLO_ANCHA}>Tipo</Th>
                   <Th peso={0.8}>Origen</Th>
                   <Th peso={1.0} className={SOLO_ANCHA}>Agregado</Th>
                   <Th peso={0.8} className={SOLO_ANCHA}>Por</Th>
                   <Th peso={0.9} className={SOLO_ANCHA}>Consultas 24 h</Th>
-                  <Th peso={1.4} encoge className={SOLO_ANCHA}>
+                  <Th peso={1.1} encoge className={SOLO_ANCHA}>
                     Nota
                   </Th>
                   <Th peso={0.8} sinOrden>
