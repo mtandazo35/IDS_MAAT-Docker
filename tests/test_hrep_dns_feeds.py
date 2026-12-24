@@ -93,6 +93,14 @@ class ConListaDeDominios(Entorno):
 
 
 class VictimasPhishing(Entorno):
+    def test_alerta_phishing_entrante_identifica_al_destinatario(self):
+        self.eventos("p001", "eve.json", [alerta("198.51.100.4", "10.0.0.5",
+                     sig="ET PHISHING ejemplo", sid=2010001, rrname="ejemplo-phish.test", hace_s=30)])
+        self.ok("60", "--nodo", "p001")
+        reporte = self.salida("p001", "cuarentena.json")
+        self.assertEqual([v["ip"] for v in reporte["victimas_phishing"]], ["10.0.0.5"])
+        for campo in ("candidatos", "dns_candidatos", "top_riesgo"):
+            self.assertEqual(reporte[campo], [])
     def test_exclusiones_respetan_sufijos_y_plataformas(self):
         self.global_("conf/dns-ids.json", {"nunca": [{"dominio": "seguro.example", "nota": "", "por": "", "agregado": 1}]})
         self.global_("feeds/phishing.lst", "seguro.example\tf\nsub.github.io\tf\nlgtvsdp.com\tf\n")

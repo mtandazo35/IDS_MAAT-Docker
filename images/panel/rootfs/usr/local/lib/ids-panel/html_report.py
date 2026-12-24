@@ -697,6 +697,7 @@ CATS_NO_ABUSO = {
     "BitTorrent / P2P", "STUN (video)", "Chequeo de conectividad", "Anomalia QUIC",
     "Anomalia TLS/SSL", "Anomalia HTTP", "Anomalia TCP", "Cliente HTTP Go",
     "User-Agent raro", "User-Agent falso", "DNS dinamico", "Acceso denegado (403)",
+    "Visita a sitio de phishing",
 }
 
 METRICAS_FILE = os.path.join(OUTDIR, "metricas.json")
@@ -1010,7 +1011,10 @@ for _pid, p in files:
                     or (g("sid") == SID_FEEDS_DOMINIOS and dominio_phishing(_dom_ph))):
                 _ts_ph = parse_ts(g("ts"))
                 if not _ts_ph or _ts_ph >= cutoff:
-                    anotar_phishing(_pid, g("src_ip"), _dom_ph, _ts_ph, "firma")
+                    _origen_ph = g("src_ip")
+                    _destino_ph = g("dest_ip")
+                    _ip_ph = _origen_ph if es_mi_cpe(_origen_ph, _pid) else _destino_ph
+                    anotar_phishing(_pid, _ip_ph, _dom_ph, _ts_ph, "firma")
                 continue
             if sig.startswith("ET INFO") or "Not Suspicious" in cat or "Misc activity" in cat:
                 continue

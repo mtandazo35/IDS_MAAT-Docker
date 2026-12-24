@@ -613,6 +613,7 @@ _RE = {k: re.compile(p) for k, p in {
     "dest_ip": r'"dest_ip":"([^"]+)"', "src_port": r'"src_port":(\d+)',
     "dest_port": r'"dest_port":(\d+)', "proto": r'"proto":"([^"]+)"',
     "sig": r'"signature":"((?:[^"\\]|\\.)*)"', "sid": r'"signature_id":(\d+)',
+    "rrname": r'"rrname":"([^"]+)"',
 }.items()}
 # De que MikroTik vino una alerta ya no lo dice in_iface (dentro del contenedor es la misma
 # interfaz en todos los puntos): lo dice el DIRECTORIO del fichero, datos/<pid>/eve.json.
@@ -6062,19 +6063,25 @@ def notificar_phishing(pids):
         victimas.extend(v for v in reporte.get("victimas_phishing_todas", reporte.get("victimas_phishing", []))
                         if v.get("pid") == pid and v.get("ip"))
     ahora = time.time()
+    envios = []
     with _NOTIF_LOCK:
         try:
             with open(NOTIF_PHISHING_FILE, encoding="utf-8") as f:
                 estado = json.load(f)
         except (OSError, ValueError):
             estado = {}
-        registrados = set()
         canales = [("", victimas, enviar_telegram)]
         canales.extend(("|tg", [v for v in victimas if v["pid"] == pid],
                         lambda texto, pid=pid: enviar_telegram_punto(pid, texto)) for pid in pids)
         for sufijo, candidatas, enviar in canales:
-            pendientes = [v for v in candidatas
-                          if ahora - estado.get(v["pid"] + "|" + v["ip"] + sufijo, 0) >= 86400]
+            pendientes = []
+            for v in candidatas:
+                clave = v["pid"] + "|" + v["ip"] + sufijo
+                enviado = estado.get(clave, 0)
+                intento = estado.get(clave + "|intento", 0)
+                if (ahora - enviado >= 86400 and ahora - intento >= 3600
+                        and v.get("ultima", 0) > enviado):
+                    pendientes.append(v)
             if not pendientes:
                 continue
             lineas = []
@@ -6087,19 +6094,43 @@ def notificar_phishing(pids):
                 lineas.append("y %d más" % (len(pendientes) - 10))
             texto = ("🎣 Posibles víctimas de phishing:\n%s\n"
                      "No es una infección: conviene avisar al cliente." % "\n".join(lineas))
-            if enviar(texto):
-                for v in pendientes:
-                    clave = v["pid"] + "|" + v["ip"]
-                    estado[clave + sufijo] = int(ahora)
-                    dominio = v["dominios"][0][0] if v.get("dominios") else ""
-                    if clave not in registrados:
-                        mk_log("PHISHING-AVISO", clave, "sistema", dominio, pid=v["pid"])
-                        registrados.add(clave)
+            for v in pendientes:
+                clave = v["pid"] + "|" + v["ip"] + sufijo
+                estado[clave + "|intento"] = int(ahora)
+            envios.append((sufijo, pendientes, enviar, texto))
         estado = {k: v for k, v in estado.items() if ahora - v < 7 * 86400}
         tmp = "%s.%d.tmp" % (NOTIF_PHISHING_FILE, os.getpid())
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(estado, f)
         os.replace(tmp, NOTIF_PHISHING_FILE)
+    registrados = set()
+    for sufijo, pendientes, enviar, texto in envios:
+        try:
+            enviado = enviar(texto)
+        except Exception as error:
+            sys.stderr.write("notificar_phishing: fallo de envío: %s\n" % error)
+            continue
+        if not enviado:
+            continue
+        with _NOTIF_LOCK:
+            try:
+                with open(NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+                    estado = json.load(f)
+            except (OSError, ValueError):
+                estado = {}
+            for v in pendientes:
+                clave = v["pid"] + "|" + v["ip"]
+                estado[clave + sufijo] = int(ahora)
+            tmp = "%s.%d.tmp" % (NOTIF_PHISHING_FILE, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(estado, f)
+            os.replace(tmp, NOTIF_PHISHING_FILE)
+        for v in pendientes:
+            clave = v["pid"] + "|" + v["ip"]
+            if clave not in registrados:
+                dominio = v["dominios"][0][0] if v.get("dominios") else ""
+                mk_log("PHISHING-AVISO", clave, "sistema", dominio, pid=v["pid"])
+                registrados.add(clave)
 
 def notificar_cuarentena(clave, tipo, lista, quien=""):
     """Aviso ACCIONABLE (Telegram) cuando un CPE va a cuarentena: cliente/abonado, confianza,
@@ -11491,7 +11522,7 @@ def _vuelta_refrescador(estado):
             _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos)
             try:
                 notificar_phishing(reportes_nuevos)
-            except OSError as error:
+            except Exception as error:
                 sys.stderr.write("notificar_phishing: %s\n" % error)
             if not _PARAR.is_set():
                 generar_reporte(nodos.TODOS, vmin)   # la vista acumulada, al final y sola
@@ -19131,7 +19162,7 @@ CONDUCTA_GUIA = {
 CD_NO_CUENTA = frozenset({"STUN (video)", "Chequeo de conectividad", "Anomalia QUIC",
                           "Anomalia TLS/SSL", "Anomalia HTTP", "Anomalia TCP", "Cliente HTTP Go",
                           "User-Agent raro", "User-Agent falso", "DNS dinamico",
-                          "Acceso denegado (403)"})
+                          "Acceso denegado (403)", "Visita a sitio de phishing"})
 
 def cd_es_ruido(firma):
     """True si esa firma no cuenta como actividad sospechosa en el Reporte."""

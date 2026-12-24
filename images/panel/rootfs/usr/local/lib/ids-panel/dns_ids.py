@@ -39,7 +39,8 @@ NUNCA_BLOQUEAR = frozenset((
     "lgtvsdp.com", "live.com", "office.com"))
 NUNCA_ISP = frozenset(("lgtvsdp.com", "lgtvcommon.com", "lgtvonline.lge.com",
     "androidtvchannels-pa.googleapis.com", "tuplgpub.bangcdn.net", "graph.instagram.com",
-    "graph-fallback.instagram.com", "amazonsilk.com", "frontier.tiktokv.com", "we-stats.com"))
+    "graph-fallback.instagram.com", "amazonsilk.com", "frontier.tiktokv.com", "we-stats.com",
+    "notifications.googleapis.com"))
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 NOMBRE_FEEDS = "Feeds de dominios (URLhaus, ThreatFox)"
 _lock = threading.RLock()
@@ -88,8 +89,10 @@ def agregar_nunca(dominio, nota, usuario):
     if not isinstance(dominio, str) or not isinstance(nota, str) or len(nota) > 200:
         raise ValueError("Dominio o nota inválidos.")
     d = dominio.strip().lower().removesuffix(".")
-    if not dominio_valido(d) or d in NUNCA_ISP:
-        raise ValueError("Dominio inválido o de serie.")
+    if d in NUNCA_BLOQUEAR or d in NUNCA_ISP:
+        raise ValueError("El dominio ya está en la lista de serie.")
+    if not dominio_valido(d):
+        raise ValueError("Dominio inválido.")
     with _lock:
         st = cargar()
         if any(x["dominio"] == d for x in st["nunca"]):

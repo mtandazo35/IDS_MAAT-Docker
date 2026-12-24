@@ -127,7 +127,7 @@ def dominio_valido(texto):
     return d
 
 
-def parsear_feed(texto, tipo):
+def parsear_feed(texto, tipo, categoria=""):
     """Conjunto de dominios válidos de un feed. tipo: hosts ("IP dominio") o dominios."""
     if tipo not in TIPOS_FEED:
         raise ErrorReglas("tipo de feed desconocido: %s" % tipo)
@@ -155,7 +155,7 @@ def parsear_feed(texto, tipo):
             candidatos = partes[:1]
         for c in candidatos:
             d = dominio_valido(c)
-            if d and (tipo != "urls" or not any(d == c or d.endswith("." + c) for c in _COMPARTIDOS)):
+            if d and (tipo != "urls" and categoria != "phishing" or not any(d == c or d.endswith("." + c) for c in _COMPARTIDOS)):
                 out.add(d)
     return out
 
@@ -273,7 +273,7 @@ def generar_feeds(cfg, dir_feeds, dir_cache, bajar, ahora):
         fuentes.append({"nombre": fu["nombre"], "url": fu["url"], "sha256": sha})
         if datos is None:
             continue
-        doms = parsear_feed(datos.decode("utf-8", "replace"), fu["tipo"])
+        doms = parsear_feed(datos.decode("utf-8", "replace"), fu["tipo"], fu.get("categoria", ""))
         nuevos = sorted(doms - elegidos)
         hueco = max(0, tope - len(elegidos))
         if len(nuevos) > hueco:

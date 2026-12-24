@@ -157,6 +157,9 @@ class PerfilApi(unittest.TestCase):
     def test_nunca_dns_ids(self):
         ruta = "/api/v1/ajustes/dns-ids/nunca"
         with patch.object(self.panel.d, "_dns_ids_recargar_async"), patch.object(self.panel.d, "bitacora") as bitacora:
+            codigo, datos = self.pedir(ruta, {"dominio": "google.com"}, "POST")
+            self.assertEqual(codigo, 422)
+            self.assertIn("ya está en la lista de serie", json.dumps(datos, ensure_ascii=False))
             self.assertEqual(self.pedir(ruta, {"dominio": "Protegido.Ejemplo.Test.", "nota": "prueba"}, "POST")[0], 200)
             self.assertEqual(self.pedir(ruta, {"dominio": "protegido.ejemplo.test"}, "POST")[0], 422)
             self.assertEqual(self.pedir(ruta, {"dominio": "*.ejemplo.test"}, "POST")[0], 422)

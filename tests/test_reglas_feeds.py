@@ -235,6 +235,11 @@ class FeedsJson(unittest.TestCase):
         with self.assertRaises(R.ErrorReglas):
             R.bajar_url("http://a.example/x")
 
+    def test_phishing_excluye_plataformas_compartidas(self):
+        texto = "notifications.googleapis.com\nx.storage.googleapis.com\nejemplo-phish.test\n"
+        self.assertEqual(R.parsear_feed(texto, "dominios", "phishing"), {"ejemplo-phish.test"})
+        self.assertIn("x.storage.googleapis.com", R.parsear_feed(texto, "dominios"))
+
 
 if __name__ == "__main__":
     unittest.main()

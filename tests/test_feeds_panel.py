@@ -87,7 +87,7 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             "/openphish": ("https://EJEMPLO-PHISH.test:443/ruta\nhttp://otro.ejemplo.test:8080/x\n"
                            "https://192.0.2.1/x\nhttps://[2001:db8::1]/x\nhttps://github.com/x\n"
                            "https://mal.ejemplo.test:puerto/x\n"),
-            "/phishing-army": "# lista\notro-phish.test\n",
+            "/phishing-army": "# lista\notro-phish.test\nnotifications.googleapis.com\nx.storage.googleapis.com\n",
         }
         cuerpos.update(Servidor.cuerpos_extra)
         cuerpo = cuerpos.get(self.path.split("?")[0], "").encode()
@@ -185,6 +185,16 @@ class Feeds(unittest.TestCase):
         self.assertIn("otro-phish.test\tphishing-army", (feeds / "phishing.lst").read_text(encoding="utf-8"))
         self.assertIn("malo.example.com\turlhaus", (feeds / "domains.lst").read_text(encoding="utf-8"))
         self.assertEqual(self.meta()["sources"]["openphish"]["estado"], "error")
+
+    def test_filtra_plataformas_en_cache_anterior(self):
+        self.assertEqual(self.correr().returncode, 0)
+        archivo = self.panel / "feeds" / "src" / "phishing-army.lst"
+        with archivo.open("a", encoding="utf-8") as f:
+            f.write("notifications.googleapis.com\nx.storage.googleapis.com\n")
+        self.assertEqual(self.correr().returncode, 0)
+        salida = (self.panel / "feeds" / "phishing.lst").read_text(encoding="utf-8")
+        self.assertNotIn("googleapis.com", salida)
+        self.assertIn("otro-phish.test", salida)
 
     def test_urlhaus_y_threatfox_por_la_api(self):
         """2026-10-28: abuse.ch quito las descargas hostfile (410 Gone). URLhaus sale de la API

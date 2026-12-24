@@ -116,6 +116,9 @@ class DnsIds(unittest.TestCase):
         self.assertEqual(self.d.cargar()["zona"]["dominios"], 2)
 
     def test_phishing_nunca_y_migracion(self):
+        for dominio in ("google.com", "lgtvsdp.com", "notifications.googleapis.com"):
+            with self.assertRaisesRegex(ValueError, "ya está en la lista de serie"):
+                self.d.agregar_nunca(dominio, "", "usuario")
         self.escribir(self.d.ruta(), json.dumps({"activo": True}))
         self.assertTrue(self.d.cargar()["phishing_activa"])
         self.assertEqual(self.d.cargar()["nunca"], [])

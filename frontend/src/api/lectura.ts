@@ -73,7 +73,7 @@ export interface ResolutorDns {
 }
 
 export type TopCompletoRespuesta =
-  | { ok: true; pendiente: true }
+  | { ok: true; pendiente: true; victimas_phishing?: VictimaPhishing[] }
   | {
       ok: true
       pendiente: false

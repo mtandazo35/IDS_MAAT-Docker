@@ -401,6 +401,8 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
                 sys.stderr.write("%s: query_status=%s\n" % (name, str(d_api.get("query_status"))[:60]))
             else:
                 items = parse(body)
+                if cat == "phishing":
+                    items = {dominio for dominio in items if not _compartido(dominio)}
                 if name in ACUMULAR:
                     items = _acumular(name, items, now, ACUMULAR[name])
                 if not items:
@@ -453,7 +455,8 @@ for name, s in sources.items():
     vistas = set()
     for ind in _leer_src(name):
         if s["categoria"] == "phishing":
-            phishing_lines.append(f"{ind}\t{name}")
+            if not _compartido(ind):
+                phishing_lines.append(f"{ind}\t{name}")
         elif s["tipo"] == "dom":
             dom_lines.append(f"{ind}\t{name}"); n_dom += 1
         elif s["tipo"] == "ipport":

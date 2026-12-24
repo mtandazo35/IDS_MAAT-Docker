@@ -38,6 +38,8 @@ PUNTOS_TG_FILE = os.path.join(nodos.CONF, "telegram-puntos.json")   # {pid: chat
 RE_CHAT = re.compile(r"\A(?:-?[0-9]{1,20}|@[A-Za-z][A-Za-z0-9_]{4,31})\Z")
 HOURS = 24
 MAX_LINES = 20_000_000
+MAX_DNS_LINES = 20_000_000
+_RE_DNS_RRNAME = re.compile(r'"rrname"\s*:\s*"([^"\\]+)"')
 TELEGRAM_MAX = 4000
 ASOC_TOKEN = "report:TELEGRAM_TOKEN"
 RC_TELEGRAM = 4        # el informe se hizo pero Telegram fallo: el panel lo anota como fallo (A-25)
@@ -157,6 +159,7 @@ def analizar(pid, excl, cutoff, umbral):
     n1_sids = defaultdict(set)     # firmas CnC distintas por IP (SID o texto) -> contexto
     total = 0
     seen = 0
+    dns_seen = 0
     try:
         with open(os.path.join(nodos.FEEDS, "phishing.lst"), encoding="utf-8") as f:
             phishing = {l.split("\t", 1)[0].strip().lower().rstrip(".")
@@ -202,9 +205,17 @@ def analizar(pid, excl, cutoff, umbral):
             continue
         try:
             for line in opener(p):
-                seen += 1
-                if seen > MAX_LINES:
-                    break
+                if os.path.basename(p).startswith("dns.json"):
+                    dns_seen += 1
+                    if dns_seen > MAX_DNS_LINES:
+                        break
+                    consulta = _RE_DNS_RRNAME.search(line)
+                    if not consulta or not en_phishing(consulta.group(1).lower().rstrip(".")):
+                        continue
+                else:
+                    seen += 1
+                    if seen > MAX_LINES:
+                        break
                 if '"event_type":"alert"' not in line and '"event_type":"dns"' not in line:
                     continue
                 try:
