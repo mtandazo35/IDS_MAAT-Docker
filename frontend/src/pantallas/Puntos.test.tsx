@@ -154,7 +154,8 @@ describe('Puntos (lista)', () => {
 
     expect(screen.getByText('Puntos registrados')).toBeInTheDocument()
     expect(screen.getByText(/Disco del IDS: 120 GB de 200 GB usados \(40 % libre\)/)).toBeInTheDocument()
-    expect(screen.getByText(/4,2 GB · 2,1 % del disco/)).toBeInTheDocument()
+    expect(screen.getByText('4,2 GB')).toBeInTheDocument()
+    expect(screen.getByText(/2,1 % del disco/)).toBeInTheDocument()
     expect(screen.getByLabelText(/Hubo borrado anticipado por disco/)).toBeInTheDocument()
     // la barra es relativa al punto que más ocupa: norte (el único medido) la llena, en verde (40 % libre)
     const barra = document.querySelector('[data-barra-disco] > span') as HTMLElement

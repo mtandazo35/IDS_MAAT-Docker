@@ -14,7 +14,6 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   accionServicioPunto,
-  AVISOS_PUNTO,
   ESTADOS_PUNTO,
   formatearBytes,
   formatearEdadIso,
@@ -425,7 +424,6 @@ export function Puntos() {
                   const estadoTxt = p.estado ? (ESTADOS_PUNTO[p.estado] ?? p.estado) : '—'
                   const edadEspejo = formatearEdadIso(p.espejo_ultimo)
                   const ret = formatearRetencion(p.retencion)
-                  const textoAvisos = p.avisos.map((a) => AVISOS_PUNTO[a] ?? a).join(' · ')
                   return (
                     <tr key={p.id}>
                       <Td valor={p.nombre}>
@@ -440,14 +438,7 @@ export function Puntos() {
                         </div>
                       </Td>
                       <Td valor={estadoTxt}>
-                        <div className="flex flex-col items-center gap-1">
-                          <span>{estadoTxt}</span>
-                          {p.avisos.length > 0 && (
-                            <Chip variante="warn" title={textoAvisos}>
-                              {p.avisos.length} aviso{p.avisos.length === 1 ? '' : 's'}
-                            </Chip>
-                          )}
-                        </div>
+                        <span>{estadoTxt}</span>
                       </Td>
                       <Td valor={textoSalud(p.salud)}>
                         <div className="flex flex-col items-center gap-1" title={p.salud.nota || undefined}>
@@ -485,10 +476,10 @@ export function Puntos() {
                         </Link>
                       </Td>
                       <Td valor={ret.bytes ?? -1}>
-                        <div className="flex flex-col items-center gap-0.5 text-xs">
+                        <div className="mx-auto grid w-[14.5rem] grid-cols-[4rem_4.25rem_1fr] items-center gap-x-1.5 gap-y-0.5 text-left text-xs">
                           {ret.bytesTexto !== null && ret.pctDisco !== null && (
                             <div
-                              className="inline-flex items-center gap-2 whitespace-nowrap"
+                              className="col-span-3 grid grid-cols-subgrid items-center whitespace-nowrap"
                               title={`Lo que ocupan los datos de este punto. La barra compara con el punto que más ocupa; el color sigue al libre del disco${librePctFila(ret.librePct) !== null ? ` (${Math.round(librePctFila(ret.librePct) ?? 0).toLocaleString('es-EC')} % libre)` : ''}.`}
                             >
                               <span
@@ -501,8 +492,8 @@ export function Puntos() {
                                   style={{ width: `${anchoBarra(ret.bytes)}%` }}
                                 />
                               </span>
-                              <span className="font-semibold tabular-nums text-ink">
-                                {ret.bytesTexto} ·{' '}
+                              <span className="text-right font-semibold tabular-nums text-ink">{ret.bytesTexto}</span>
+                              <span className="tabular-nums text-ink-2">
                                 {ret.pctDisco.toLocaleString('es-EC', {
                                   minimumFractionDigits: 1,
                                   maximumFractionDigits: 1,
@@ -511,7 +502,7 @@ export function Puntos() {
                               </span>
                             </div>
                           )}
-                          <div className="inline-flex items-center gap-1 whitespace-nowrap text-[11px]">
+                          <div className="col-span-3 inline-flex items-center gap-1 whitespace-nowrap text-[11px]">
                             <span className={ret.dias === null ? 'text-ink-3' : 'text-ink-2'}>
                               {ret.texto}
                             </span>
