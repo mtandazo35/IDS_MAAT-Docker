@@ -114,8 +114,8 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   {
     id: 'dns-ids',
     ruta: '/ajustes/dns-ids',
-    titulo: 'Dominios para tu DNS',
-    descripcion: 'Aprobar dominios sospechosos para Unbound (RPZ) y DNS del IDS',
+    titulo: 'DNS del IDS',
+    descripcion: 'Listas RPZ que bloquea el DNS y DNS del IDS por cliente',
     icono: ShieldAlert,
     visible: (puede) => puede('ajustes.dnsids'),
   },

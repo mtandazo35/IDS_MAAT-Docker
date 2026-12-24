@@ -82,6 +82,7 @@ AVISOS = {
     "NETNS-DISTINTO": "VPN y Suricata quedaron en redes distintas (el orquestador lo corrige)",
     "REINICIOS": "3 o más reinicios en la última hora",
     "DISCO": "Queda poco disco libre en el servidor (< 15 %): pueden borrarse eventos antes de 30 días",
+    "DNS-ATAQUE": "Posible ataque al DNS del punto",
 }
 # estados de la salud por etapas (CONTRATO-F2 §10.6). Tras un alta correcta el punto NO es rojo:
 # la VPN sana esperando al MikroTik es ámbar («esperando MikroTik»), mientras se crea o arranca es
@@ -418,17 +419,23 @@ def retencion(pid, punto=None):
         marca = tuple(sorted((n, st.st_mtime, st.st_size, st.st_ino) for n, _r, st in fs))
         cache = _RET.get(pid)
         if cache and cache[0] == marca:
-            return cache[1]
-        viejo = None
-        limite = time.monotonic() + RETENCION_SEGUNDOS
-        for nombre, real, st in sorted(fs, key=lambda x: (x[2].st_mtime, x[0]))[:1]:
-            viejo = _primer_ts(real, st, nombre, limite=limite) or st.st_mtime
-        desde = viejo
+            desde = cache[1]
+        else:
+            viejo = None
+            limite = time.monotonic() + RETENCION_SEGUNDOS
+            for nombre, real, st in sorted(fs, key=lambda x: (x[2].st_mtime, x[0]))[:1]:
+                viejo = _primer_ts(real, st, nombre, limite=limite) or st.st_mtime
+            desde = viejo
+            _RET[pid] = (marca, desde)
         fuente = "ficheros" if desde else ""
-        res = {"desde": desde, "anticipado": anticipado, "fuente": fuente}
-        _RET[pid] = (marca, res)
-        return res
-    return {"desde": desde, "anticipado": anticipado, "fuente": fuente}
+    disco = (nodos.leer_estado() or {}).get("disco") or {}
+    total, libre, cantidad = disco.get("total"), disco.get("libre"), r.get("bytes")
+    ult = _a_epoch(r.get("ultimo_anticipado"))
+    return {"desde": int(desde) if desde else None,
+            "dias": round(max(0, time.time() - desde) / 86400, 1) if desde else None,
+            "anticipado": bool(anticipado), "ultimo_anticipado": int(ult) if ult else None,
+            "fuente": fuente, "bytes": cantidad, "disco_total": total, "disco_libre": libre,
+            "pct_disco": round(cantidad * 100 / total, 1) if cantidad is not None and total else None}
 
 
 def retencion_html(ret, ahora=None):

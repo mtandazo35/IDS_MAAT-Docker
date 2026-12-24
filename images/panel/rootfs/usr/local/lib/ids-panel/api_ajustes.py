@@ -209,34 +209,54 @@ def telegram_prueba(pet):
 
 def dns_ids(pet):
     estado = pet.d.dns_ids.cargar()
-    dominios = pet.d.dns_ids.por_estado(estado)
-    for filas in dominios.values():
-        for _dominio, datos in filas:
-            for campo in ("primera", "ultima", "cuando"):
-                if campo in datos:
-                    datos[campo] = _fecha(datos[campo], pet.d.TZ_EC)
-    return 200, {"ok": True, "activo": estado["activo"], "propio": estado["dns_propio"],
-                 "propio_real": pet.d._dns_ids_estado_real(), "puntos": pet.d._dns_ids_puntos(),
-                 "tiene_token": bool(estado["token_hash"]), "token": pet.d.dns_ids.token_actual(),
-                 "dominios": dominios}
+    real = pet.d._dns_ids_estado_real()
+    return 200, {"ok": True, "activo": estado["activo"],
+                 "estado": {"propio": estado["dns_propio"], "propio_real": real},
+                 "puntos": pet.d._dns_ids_puntos(), "zona": estado["zona"],
+                 "fuentes": pet.d.dns_ids.fuentes(estado)}
 
 
 def accion_dns_ids(pet):
     accion = pet.ruta.rsplit("/", 1)[-1]
-    ruta = {"activo": "/dns-ids/activar", "propio": "/dns-ids/propio",
-            "token": "/dns-ids/token", "decidir": "/dns-ids/decidir"}[accion]
+    ruta = {"activo": "/dns-ids/activar", "propio": "/dns-ids/propio"}[accion]
     form = _formulario(pet.cuerpo)
-    if accion in ("activo", "propio"):
-        valor = pet.cuerpo.get("activo")
-        if not isinstance(valor, bool):
-            raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el estado.", {"activo": "Debe ser verdadero o falso."})
-        form["activo"] = ["1" if valor else "0"]
-    if accion == "decidir" and not form.get("dominio"):
-        raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el dominio.", {"dominio": "Falta el dominio."})
-    estado, datos = _accion_ajustes(pet, ruta, form)
-    if accion == "token":
-        datos["token"] = pet.d.dns_ids.token_actual()
-    return estado, datos
+    valor = pet.cuerpo.get("activo")
+    if not isinstance(valor, bool):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el estado.", {"activo": "Debe ser verdadero o falso."})
+    form["activo"] = ["1" if valor else "0"]
+    return _accion_ajustes(pet, ruta, form)
+
+
+def listas_dns_ids(pet):
+    if pet.metodo == "POST" and pet.ruta.endswith("/actualizar"):
+        pet.d._dns_ids_descargar_async(forzar=True)
+        return 200, {"ok": True, "mensaje": "Actualización de listas iniciada."}
+    try:
+        if pet.metodo == "POST":
+            fuente = pet.d.dns_ids.agregar(_texto(pet, "nombre"), _texto(pet, "url"), pet.sesion.get("user", ""))
+            pet.d.bitacora("CONFIG-DNS-IDS", "Lista agregada: " + fuente["nombre"])
+            pet.d._dns_ids_recargar_async()     # la zona ya; la recarga del DNS, en otro hilo
+            pet.d._dns_ids_descargar_async()
+            return 200, {"ok": True, "fuente": fuente}
+        borrar = pet.metodo == "DELETE"
+        activa = pet.cuerpo.get("activa")
+        if not borrar and not isinstance(activa, bool):
+            raise ValueError("Indica si la lista está activa.")
+        nombre = pet.d.dns_ids.cambiar_lista(pet.params["id"], activa=activa, borrar=borrar)
+        pet.d.bitacora("CONFIG-DNS-IDS", ("Lista quitada: " if borrar else
+                                         "Lista activada: " if activa else "Lista desactivada: ") + nombre)
+        pet.d._dns_ids_recargar_async()
+        if activa and not borrar:
+            pet.d._dns_ids_descargar_async()
+        return 200, {"ok": True}
+    except KeyError:
+        raise ErrorApi(404, "NO_EXISTE", "La lista no existe.") from None
+    except ValueError as ex:      # incluye «La URL apunta a una red interna.» (DestinoProhibido)
+        campo = "url" if "URL" in str(ex) else "nombre" if "nombre" in str(ex) else None
+        raise ErrorApi(422, "DATOS_INVALIDOS", str(ex), {campo: str(ex)} if campo else None) from None
+    except OSError:
+        raise ErrorApi(500, "INTERNO", "No se pudo guardar la configuración de listas del DNS "
+                                       "(error al escribir en el disco).") from None
 
 
 def mikrotik(pet):
@@ -323,8 +343,18 @@ def empresa(pet):
 
 def resolutores(pet):
     if pet.metodo == "GET":
-        return 200, {"ok": True, "resolutores": pet.d.cargar_resolutores()}
-    n = pet.d.accion_resolutores(_texto(pet, "resolutores"))
+        return 200, {"ok": True, "resolutores": pet.d.cargar_resolutores(), "detalle": pet.d.detalle_resolutores()}
+    notas = pet.cuerpo.get("notas", {})
+    if not isinstance(notas, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in notas.items()):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Las notas deben ser textos por resolutor.")
+    largas = [k for k, v in notas.items() if len(v) > pet.d.MAX_NOTA_RESOLUTOR]
+    if largas:
+        mensaje = "La nota es demasiado larga (máximo %d caracteres)." % pet.d.MAX_NOTA_RESOLUTOR
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"notas": mensaje})
+    try:
+        n = pet.d.accion_resolutores(_texto(pet, "resolutores"), notas)
+    except pet.d.NotasResolutoresNoGuardadas as ex:
+        raise ErrorApi(500, "INTERNO", str(ex)) from None
     return 200, {"ok": True, "cantidad": n}
 
 
@@ -391,8 +421,10 @@ RUTAS = [
     Ruta("GET", "/api/v1/ajustes/dns-ids", "ajustes.dnsids", dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/activo", "ajustes.dnsids", accion_dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/propio", "ajustes.dnsids", accion_dns_ids),
-    Ruta("POST", "/api/v1/ajustes/dns-ids/token", "ajustes.dnsids", accion_dns_ids),
-    Ruta("POST", "/api/v1/ajustes/dns-ids/decidir", "ajustes.dnsids", accion_dns_ids),
+    Ruta("POST", "/api/v1/ajustes/dns-ids/listas", "ajustes.dnsids", listas_dns_ids),
+    Ruta("POST", "/api/v1/ajustes/dns-ids/listas/actualizar", "ajustes.dnsids", listas_dns_ids),
+    Ruta("PUT", "/api/v1/ajustes/dns-ids/listas/{id}", "ajustes.dnsids", listas_dns_ids),
+    Ruta("DELETE", "/api/v1/ajustes/dns-ids/listas/{id}", "ajustes.dnsids", listas_dns_ids),
     Ruta("GET", "/api/v1/ajustes/mikrotik", "ajustes.mikrotik", mikrotik),
     Ruta("PUT", "/api/v1/ajustes/mikrotik", "ajustes.mikrotik", mikrotik),
     Ruta("GET", "/api/v1/ajustes/mikrotik/reglas/estado", "ajustes.mikrotik", accion_mikrotik),

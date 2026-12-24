@@ -35,6 +35,19 @@ class Logs(unittest.TestCase):
             quien="panel:usuario", ip="192.0.2.1")
         self.assertEqual(bit.call_args.kwargs["resultado"], "OK")
 
+    def test_retencion_con_disco_y_sin_estado(self):
+        pw = self.api.puntos_web
+        punto = {"retencion": {"desde": 1700000000, "bytes": 250, "anticipado": True,
+                               "ultimo_anticipado": 1700000100}}
+        with patch.object(pw.nodos, "leer_estado", return_value={"disco": {"total": 1000, "libre": 400}}):
+            ret = self.api._retencion("p001", punto)
+        self.assertEqual((ret["desde"], ret["bytes"], ret["pct_disco"]), (1700000000, 250, 25.0))
+        self.assertEqual(ret["ultimo_anticipado"], 1700000100)
+        self.assertIsInstance(ret["ultimo_anticipado"], int)        # epoch int, no float
+        with patch.object(pw.nodos, "leer_estado", return_value={}), patch.object(pw, "_ficheros_seguros", return_value=[]):
+            ret = self.api._retencion("p002", {})
+        self.assertEqual((ret["bytes"], ret["disco_total"], ret["disco_libre"], ret["pct_disco"]), (None,) * 4)
+
     def test_punto_ajeno_no_existe(self):
         with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
              patch.object(self.api.puntos_web.nodos, "existe", return_value=False):
@@ -258,6 +271,22 @@ class Logs(unittest.TestCase):
             ("PUT", "/{pid}/atacantes", "puntos.atacantes"),
         ):
             self.assertEqual(rutas[(metodo, "/api/v1/puntos" + sufijo)], permiso)
+
+    def test_lista_trae_el_disco_del_ids(self):
+        """GET /api/v1/puntos trae arriba el disco de /srv/ids del orquestador (o null)."""
+        admin = self.panel.entrar("ana")
+        r = json.loads(self.panel.pedir("GET", "/api/v1/puntos", cookie=admin).texto)
+        self.assertIsNone(r["disco"])                               # estado sin «disco»
+        ruta = self.panel.tmp.name + "/run/estado.json"
+        with open(ruta, encoding="utf-8") as f:
+            est = json.load(f)
+        est["disco"] = {"srv_ids_libre_pct": 40.0, "total": 200, "usado": 120, "libre": 80}
+        with open(ruta, "w", encoding="utf-8") as f:
+            json.dump(est, f)
+        import os
+        os.utime(ruta, (est["ts"] + 5, est["ts"] + 5))
+        r = json.loads(self.panel.pedir("GET", "/api/v1/puntos", cookie=admin).texto)
+        self.assertEqual(r["disco"], {"total": 200, "usado": 120, "libre": 80, "srv_ids_libre_pct": 40.0})
 
     def test_http_sesion_permiso_y_punto_inexistente(self):
         sin_sesion = self.panel.pedir("GET", "/api/v1/puntos")

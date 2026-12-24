@@ -175,6 +175,16 @@ class Feeds(unittest.TestCase):
         self.assertEqual((self.panel / "feeds" / "c2ports.lst").read_text(encoding="utf-8"),
                          "192.0.2.60:4444\tthreatfox-c2\n")
 
+    def test_sin_fuentes_vigentes_vacia_domains_lst(self):
+        self.assertEqual(self.correr().returncode, 0)
+        meta = self.meta()
+        for nombre in ("urlhaus", "threatfox"):
+            meta["sources"][nombre]["fetched_valid"] = 1
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(meta), encoding="utf-8")
+        Servidor.caidas.update({"/urlhaus", "/threatfox"})
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual((self.panel / "feeds" / "domains.lst").read_text(encoding="utf-8"), "")
+
     def test_por_defecto_apuntan_a_la_api(self):
         """Sin URL en feeds.conf, las dos fuentes de dominios van a la API (los hostfile dan 410)."""
         fuente = SCRIPT.read_text(encoding="utf-8")

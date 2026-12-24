@@ -1,172 +1,39 @@
-"""El IDS alimenta tu DNS (fase 1): la ruta pública con token y la tarjeta de Ajustes.
-
-Tipo: capacidad nueva. Se piden de verdad al servidor del panel (fixture PanelP). Decisiones del user
-(2026-12-22): con revisión (solo lo aprobado se publica) y solo por firma de Suricata.
-Datos: dominios .example, redes RFC 5737.
-"""
-import importlib.util
-import json
-import os
-import sys
+"""Integración del panel heredado con listas DNS."""
+import threading
 import time
 import unittest
 from unittest import mock
-from urllib.parse import quote
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from fixtures.panel2._dash_p import PanelP  # noqa: E402
-
-HAY_CRYPTO = importlib.util.find_spec("cryptography") is not None
-
-RUTA = "/dns/ids-dominios.txt"
+from fixtures.panel2._dash_p import PanelP
 
 
-@unittest.skipUnless(HAY_CRYPTO, "sin el módulo cryptography (el token se guarda cifrado)")
-class DnsIds(unittest.TestCase):
+class PanelDnsIds(unittest.TestCase):
     def setUp(self):
         self.p = PanelP()
         self.addCleanup(self.p.cerrar)
-        self.ana = self.p.entrar("ana")        # administrador
-        self.luis = self.p.entrar("luis")      # lectura
+        self.ana = self.p.entrar("ana")
         self.d = self.p.d
-        self.ids = self.d.dns_ids
         if hasattr(self.d._dns_ids_estado_real, "cache"):
             del self.d._dns_ids_estado_real.cache
         self.d._DNS_IDS_PEDIDOS.clear()
         self.d._DNS_IDS_FALLOS.clear()
-        self.d.LOGIN_FAILS.clear()
-        self.addCleanup(self.d.LOGIN_FAILS.clear)
+        self.d._DNS_IDS_RECARGA_PENDIENTE = False
 
-    def json_punto(self, pid, dominios):
-        p = os.path.join(self.p.nodos.NODOS, pid, "dominios-malos.json")
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump({"generado": int(time.time()), "ventana_min": 1440, "total_dominios": len(dominios),
-                       "dominios": [{"dominio": d, "por": "firma: ET MALWARE DNS Query to C2", "origen": o,
-                                     "sid": s, "consultas": 4, "cpes": 2, "ips": [["10.0.0.5", 4]],
-                                     "resolutores": ["192.0.2.53"]} for d, o, s in dominios]}, f)
-
-    def encender(self):
-        r = self.p.pedir("POST", "/dns-ids/activar", {"activo": "1"}, cookie=self.ana)
-        self.assertEqual(r.status, 200)
-        self.assertTrue(self.ids.activo())
-        return self.ids.token_actual()
-
-    def lista(self, token):
-        return self.p.pedir("GET", RUTA + "?token=" + quote(token))
-
-    def test_apagado_no_existe(self):
-        """Apagado (de serie), la ruta es 404 aunque traiga un token."""
-        self.assertFalse(self.ids.activo())
-        self.assertEqual(self.lista("loquesea").status, 404)
-
-    def test_flujo_completo_con_revision(self):
-        """Encender genera token; lo nuevo queda propuesto y NO sale; aprobado sale; retirado deja de
-        salir. Lo de los feeds no se propone. Cada decisión va a la bitácora."""
-        bita = []
-        real = self.d.bitacora
-        self.d.bitacora = lambda tipo, det="", **k: (bita.append((tipo, det)), real(tipo, det, **k))[1]
-        self.json_punto("p001", [("c2.example", "firma", "2030001"), ("feed.example", "feed", ""),
-                                 ("regla.example", "firma-feed", "9000050")])
-        tok = self.encender()
-        self.assertGreaterEqual(len(tok), 40)
-        self.assertEqual(sorted(self.ids.cargar()["dominios"]), ["c2.example"])
-        r = self.lista(tok)
-        self.assertEqual((r.status, r.texto), (200, ""))                    # propuesto: no se publica
-        self.assertIn("text/plain", r.cab("Content-Type"))
-        self.assertEqual(r.cab("Cache-Control"), "no-store")
-        r = self.p.pedir("POST", "/dns-ids/decidir", {"dominio": "c2.example", "accion": "aprobar"}, cookie=self.ana)
-        self.assertEqual(r.status, 200)
-        self.assertEqual(self.lista(tok).texto, "c2.example\n")
-        self.p.pedir("POST", "/dns-ids/decidir", {"dominio": "c2.example", "accion": "rechazar"}, cookie=self.ana)
-        self.assertEqual(self.lista(tok).texto, "")
-        tipos = [t for t, _d in bita]
-        self.assertIn("CONFIG-DNS-IDS", tipos)
-        self.assertIn(("DNS-IDS-APROBAR", "c2.example"), bita)
-        self.assertIn(("DNS-IDS-RECHAZAR", "c2.example"), bita)
-
-    def test_token_malo_y_bloqueo(self):
-        """Sin token o con uno malo, 403 y cuenta como intento fallido; al llegar al tope la IP queda
-        bloqueada (429) aunque luego traiga el bueno."""
-        tok = self.encender()
-        self.assertEqual(self.p.pedir("GET", RUTA).status, 403)
-        for _ in range(self.d.LOGIN_MAX - 1):
-            self.assertEqual(self.lista("malo").status, 403)
-        r = self.lista(tok)
-        self.assertEqual(r.status, 429)
-        self.assertIn("demasiados intentos", r.texto)
-
-    def test_query_enorme_cuenta_como_fallo_y_no_registra_el_token(self):
-        """Revisión: más de 8 campos en la query no es un error del panel (500 con el token en el
-        registro), es un token malo; y si algo revienta, el registro lleva la ruta sin la query."""
-        import io
-        from unittest import mock
-        tok = self.encender()
-        r = self.p.pedir("GET", RUTA + "?token=" + quote(tok) + "".join("&x%d=1" % i for i in range(10)))
-        self.assertEqual(r.status, 403)
-        err = io.StringIO()
-        with mock.patch.object(self.ids, "publicada", side_effect=RuntimeError("fallo")), \
-                mock.patch("sys.stderr", err):
-            self.assertEqual(self.lista(tok).status, 500)
-        self.assertIn("ERROR en GET " + RUTA, err.getvalue())
-        self.assertNotIn(tok, err.getvalue())
-
-    def test_regenerar_invalida_el_anterior(self):
-        t1 = self.encender()
-        self.p.pedir("POST", "/dns-ids/token", {}, cookie=self.ana)
-        t2 = self.ids.token_actual()
-        self.assertNotEqual(t1, t2)
-        self.assertEqual(self.lista(t1).status, 403)
-        self.assertEqual(self.lista(t2).status, 200)
-
-    def test_sin_ip_de_confianza_solo_esta_ruta(self):
-        """La ruta del DNS no pasa por las IPs de confianza (el DNS no está en la lista); el resto del
-        panel sigue cerrado para esa IP."""
-        tok = self.encender()
-        self.d.guardar_confianza(["192.0.2.0/24"])                         # 127.0.0.1 fuera
-        self.assertEqual(self.lista(tok).status, 200)
-        r = self.p.pedir("GET", "/ajustes", cookie=self.ana)
-        self.assertEqual(r.status, 403)
-        self.assertIn("Acceso restringido", r.texto)
-
-    def test_sin_permiso(self):
-        """Lectura no tiene el permiso: los POST son 403 y no cambian nada; la tarjeta no sale."""
-        for ruta, form in (("/dns-ids/activar", {"activo": "1"}), ("/dns-ids/token", {}),
-                           ("/dns-ids/propio", {"activo": "1"}),
-                           ("/dns-ids/decidir", {"dominio": "c2.example", "accion": "aprobar"})):
-            self.assertEqual(self.p.pedir("POST", ruta, form, cookie=self.luis).status, 403)
-        self.assertFalse(self.ids.activo())
-        self.assertNotIn("m-dnsids", self.p.pedir("GET", "/ajustes", cookie=self.luis).texto)
-
-    def test_dns_propio_y_recarga(self):
-        cliente = mock.Mock()
-        estado = {"activo": False}
-        def pedir(orden, params, **kwargs):
-            if orden == "sistema.estado":
-                return {"ok": True, "datos": {"dns": estado.copy()}}
-            return {"ok": True, "codigo": "ACEPTADA", "datos": {}}
-        cliente.pedir.side_effect = pedir
-        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente), \
-                mock.patch.object(self.ids, "escribir_zona", return_value=True) as escribir:
-            self.p.pedir("POST", "/dns-ids/propio", {"activo": "1"}, cookie=self.ana)
-            self.assertTrue(self.ids.cargar()["dns_propio"])
-            self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": True}))
+    def test_tabla_y_acciones(self):
+        with mock.patch.object(self.d, "_dns_ids_recargar", return_value=True), \
+                mock.patch.object(self.d, "_dns_ids_recargar_async", return_value=True) as recargar, \
+                mock.patch.object(self.d, "_dns_ids_descargar_async"), \
+                mock.patch.object(self.d, "bitacora") as bitacora:
+            r = self.p.pedir("POST", "/dns-ids/agregar", {"nombre": "Lista ejemplo", "url": "https://example.com/lista"}, cookie=self.ana)
+            self.assertEqual(r.status, 200)
             tarjeta = self.d._card_dns_ids()
-            self.assertIn("Estado: <b>apagado</b>", tarjeta)
-            self.assertIn("Cambio en curso", tarjeta)
-            cliente.pedir.assert_any_call("sistema.estado", {})
-            self.assertFalse(self.d._dns_ids_recargar())
-            estado["activo"] = True
-            del self.d._dns_ids_estado_real.cache
-            self.json_punto("p001", [("c2.example.net", "firma", "2030001")])
-            self.ids.actualizar(["p001"])
-            escribir.reset_mock()
-            self.p.pedir("POST", "/dns-ids/decidir", {"dominio": "c2.example.net", "accion": "aprobar"}, cookie=self.ana)
-            escribir.assert_called_once_with()
-            cliente.pedir.assert_called_with("dns.recargar", {})
-            self.p.pedir("POST", "/dns-ids/propio", {"activo": "0"}, cookie=self.ana)
-            self.assertFalse(self.ids.cargar()["dns_propio"])
-            self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": False}))
+            self.assertIn("Lista ejemplo", tarjeta)
+            self.assertIn("HaGeZi", tarjeta)
+            self.assertNotIn("sources.conf", tarjeta)
+            self.p.pedir("POST", "/dns-ids/lista", {"id": "lista-ejemplo", "activa": "0"}, cookie=self.ana)
+            self.p.pedir("POST", "/dns-ids/quitar", {"id": "lista-ejemplo"}, cookie=self.ana)
+            self.assertEqual(len([x for x in bitacora.call_args_list if x.args[0] == "CONFIG-DNS-IDS"]), 3)
+            self.assertEqual(recargar.call_count, 3)      # la recarga del DNS no se espera en la petición
 
     def test_encender_un_solo_punto(self):
         puntos = [{"pid": "p001", "nombre": "norte", "sensor": "100.64.1.1"},
@@ -189,11 +56,11 @@ class DnsIds(unittest.TestCase):
 
         with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente), \
                 mock.patch.object(self.d.nodos, "puntos", return_value=puntos), \
-                mock.patch.object(self.ids, "escribir_zona", return_value=True):
+                mock.patch.object(self.d, "_dns_ids_recargar", return_value=True):
             self.assertEqual(fila(), {"p001": (False, "", ""), "p002": (True, "", "")})
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "1", "pid": "p001"}, cookie=self.ana)
             self.assertEqual([c.args[1] for c in ordenes()], [{"activo": True, "pid": "p001"}])
-            self.assertFalse(self.ids.cargar()["dns_propio"])       # no es el interruptor de todos
+            self.assertFalse(self.d.dns_ids.cargar()["dns_propio"])       # no es el interruptor de todos
             self.assertEqual(fila()["p001"], (False, "encender", ""))
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "0", "pid": "p001"}, cookie=self.ana)
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "1", "pid": "p003"}, cookie=self.ana)
@@ -205,56 +72,182 @@ class DnsIds(unittest.TestCase):
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "0", "pid": "p001"}, cookie=self.ana)
             self.assertEqual(fila()["p001"], (True, "", "sin imagen"))
 
-    def test_decidir_varios(self):
-        self.json_punto("p001", [(d, "firma", "2030001") for d in ("a.example", "b.example", "c.example")])
-        tok = self.encender()
-        r = self.p.pedir("POST", "/dns-ids/decidir",
-                         {"dominio": ["a.example", "b.example", "nada.example"], "accion": "aprobar"}, cookie=self.ana)
-        self.assertEqual(r.status, 200)
-        self.assertIn("Aprobados: 2", r.texto)
-        self.assertEqual(self.lista(tok).texto, "a.example\nb.example\n")
+    def test_recarga_solo_si_cambia(self):
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(True, False)), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente:
+            self.assertTrue(self.d._dns_ids_recargar())
+            cliente.assert_not_called()
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(True, True)), \
+                mock.patch.object(self.d, "_dns_ids_estado_real", return_value=True), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente:
+            cliente.return_value.pedir.return_value = {"ok": True}
+            self.assertTrue(self.d._dns_ids_recargar())
+            cliente.return_value.pedir.assert_called_once_with("dns.recargar", {})
 
-    def test_estado_real_cache_y_orquestador_caido(self):
-        cliente = mock.Mock()
-        cliente.pedir.return_value = {"ok": True, "datos": {"dns": {"activo": True}}}
-        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente):
-            self.assertTrue(self.d._dns_ids_estado_real())
-            self.assertTrue(self.d._dns_ids_estado_real())
-            cliente.pedir.assert_called_once_with("sistema.estado", {})
-            del self.d._dns_ids_estado_real.cache
-            cliente.pedir.return_value = {"ok": False, "codigo": "SIN_SERVICIO", "datos": {}}
-            tarjeta = self.d._card_dns_ids()
-            self.assertIn("Estado: <b>desconocido</b>", tarjeta)
+    def test_reintenta_recarga_fallida(self):
+        with mock.patch.object(self.d.dns_ids, "regenerar", side_effect=[(True, True), (True, False)]), \
+                mock.patch.object(self.d, "_dns_ids_estado_real", return_value=True), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente:
+            cliente.return_value.pedir.side_effect = [{"ok": False}, {"ok": True}]
             self.assertFalse(self.d._dns_ids_recargar())
+            self.assertTrue(self.d._dns_ids_recargar())
+            self.assertEqual(cliente.return_value.pedir.call_count, 2)
 
-    def test_tabla_solo_tuneles(self):
-        puntos = [{"pid": "p001", "nombre": "Punto uno", "sensor": "100.64.1.1"},
-                  {"pid": "p002", "nombre": "Punto dos", "modo": "directo", "sensor": "100.64.2.1"}]
-        with mock.patch.object(self.d.nodos, "puntos", return_value=puntos):
-            tarjeta = self.d._card_dns_ids()
-        self.assertIn("100.64.1.1", tarjeta)
-        self.assertNotIn("100.64.2.1", tarjeta)
-        self.assertNotIn("confirm(", tarjeta)
+    def test_zona_escrita_basta_para_encender(self):
+        """Corrección: al encender un punto basta con que la zona se escriba; si la recarga de los
+        OTROS puntos falla, queda pendiente y en la bitácora, pero no impide encender."""
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(True, True)), \
+                mock.patch.object(self.d, "_dns_ids_estado_real", return_value=True), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente, \
+                mock.patch.object(self.d, "bitacora"):
+            cliente.return_value.pedir.return_value = {"ok": False, "codigo": "TIEMPO"}
+            self.assertTrue(self.d._dns_ids_recargar(zona_basta=True))
+            self.assertFalse(self.d._dns_ids_recargar())
+            self.assertTrue(self.d._DNS_IDS_RECARGA_PENDIENTE)
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(False, False)), \
+                mock.patch.object(self.d, "bitacora"):
+            self.assertFalse(self.d._dns_ids_recargar(zona_basta=True))
 
-    def test_tarjeta_en_ajustes(self):
-        """El administrador ve la tarjeta: estado, token oculto, la línea para el sources.conf y los
-        propuestos con Aprobar/Rechazar, escapados."""
-        self.json_punto("p001", [("c2.example", "firma", "2030001")])
-        tok = self.encender()
-        h = self.p.pedir("GET", "/ajustes", cookie=self.ana).texto
-        self.assertIn("id=m-dnsids", h)
-        self.assertIn("Dominios para tu DNS", h)
-        self.assertIn("id=dnsidstok type=password", h)
-        self.assertIn(tok, h)                                             # en el input oculto, para copiarlo
-        self.assertIn("ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard", h)
-        self.assertIn("c2.example", h)
-        self.assertIn("value='aprobar'", h)
+    def test_aviso_de_limite_solo_al_pasar_a_recortada(self):
+        """La bitácora «La zona alcanzó el límite» solo cuando recortada pasa de False a True."""
+        tras = iter([True, True, False, True])          # recortada después de cada regeneración
+        zona = {"recortada": False}
 
-    def test_aprobar_lo_que_no_existe(self):
-        self.encender()
-        r = self.p.pedir("POST", "/dns-ids/decidir", {"dominio": "nada.example", "accion": "aprobar"},
-                         cookie=self.ana)
-        self.assertIn("No se pudo", r.texto)
+        def regenerar():
+            zona["recortada"] = next(tras)
+            return True, False
+
+        def cargar():
+            return {"zona": dict(zona)}
+        with mock.patch.object(self.d.dns_ids, "regenerar", side_effect=regenerar), \
+                mock.patch.object(self.d.dns_ids, "cargar", side_effect=cargar), \
+                mock.patch.object(self.d, "bitacora") as bitacora:
+            for _ in range(4):
+                self.d._dns_ids_recargar()
+        limite = [c for c in bitacora.call_args_list if "límite" in c.args[1]]
+        self.assertEqual(len(limite), 2)
+
+    def test_al_terminar_feeds_regenera_y_descarga(self):
+        proceso = mock.Mock()
+        proceso.poll.return_value = 0
+        self.d._FEEDS_PROC["p"] = None
+        def iniciar(*args, **kwargs):
+            kwargs["target"]()
+            return mock.Mock()
+        with mock.patch.object(self.d.subprocess, "Popen", return_value=proceso), \
+                mock.patch.object(self.d.threading, "Thread", side_effect=iniciar), \
+                mock.patch.object(self.d, "_dns_ids_alguno_encendido", return_value=True), \
+                mock.patch.object(self.d, "_dns_ids_recargar") as recargar, \
+                mock.patch.object(self.d, "_dns_ids_descargar_async") as descargar:
+            self.assertTrue(self.d.actualizar_feeds_async())
+            proceso.wait.assert_called_once_with()
+            recargar.assert_called_once_with()
+            descargar.assert_called_once_with()
+
+    def test_sin_dns_encendido_no_descarga_ni_escribe_zona(self):
+        proceso = mock.Mock()
+        self.d._FEEDS_PROC["p"] = None
+
+        def iniciar(*args, **kwargs):
+            kwargs["target"]()
+            return mock.Mock()
+        with mock.patch.object(self.d.subprocess, "Popen", return_value=proceso), \
+                mock.patch.object(self.d.threading, "Thread", side_effect=iniciar), \
+                mock.patch.object(self.d, "_dns_ids_encendidos", return_value=frozenset()), \
+                mock.patch.object(self.d.dns_ids, "regenerar") as regenerar, \
+                mock.patch.object(self.d, "_dns_ids_descargar_async") as descargar:
+            self.assertTrue(self.d.actualizar_feeds_async())
+            regenerar.assert_not_called()
+            descargar.assert_not_called()
+
+    def test_encender_un_punto_descarga_las_listas(self):
+        puntos = [{"pid": "p001", "nombre": "norte", "sensor": "100.64.1.1"}]
+        cliente = mock.Mock()
+        cliente.pedir.return_value = {"ok": True, "datos": {"dns": {"activo": False, "puntos": []}}}
+        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente), \
+                mock.patch.object(self.d.nodos, "puntos", return_value=puntos), \
+                mock.patch.object(self.d, "_dns_ids_recargar", return_value=True) as recargar, \
+                mock.patch.object(self.d, "_dns_ids_descargar_async") as descargar:
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "1", "pid": "p001"}, cookie=self.ana)
+            recargar.assert_called_once_with(zona_basta=True)
+            descargar.assert_called_once_with()
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "0"}, cookie=self.ana)
+            descargar.assert_called_once_with()             # apagar no descarga
+
+    def test_recarga_en_hilo_sin_hacer_esperar(self):
+        """La acción escribe la zona ya y la recarga del DNS va en otro hilo; si falla, a la bitácora."""
+        suelta, pedida, hecha = threading.Event(), threading.Event(), threading.Event()
+
+        def pedir(orden, params, **k):
+            pedida.set()
+            suelta.wait(10)
+            hecha.set()
+            return {"ok": False, "mensaje": "tiempo agotado"}
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(True, True)) as regenerar, \
+                mock.patch.object(self.d, "_dns_ids_estado_real", return_value=True), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente, \
+                mock.patch.object(self.d, "bitacora") as bitacora:
+            cliente.return_value.pedir.side_effect = pedir
+            inicio = time.monotonic()
+            self.assertTrue(self.d._dns_ids_recargar_async())
+            self.assertLess(time.monotonic() - inicio, 5)
+            regenerar.assert_called_once_with()
+            self.assertTrue(pedida.wait(5))
+            self.assertFalse(hecha.is_set())                 # aún esperando al orquestador
+            suelta.set()
+            self.assertTrue(hecha.wait(5))
+            for _ in range(100):
+                if any(c.args[0] == "DNS-IDS-FALLO" for c in bitacora.call_args_list):
+                    break
+                time.sleep(0.05)
+            self.assertTrue(any(c.args[0] == "DNS-IDS-FALLO" and "recargar" in c.args[1]
+                                for c in bitacora.call_args_list))
+        with mock.patch.object(self.d.dns_ids, "regenerar", return_value=(False, False)), \
+                mock.patch.object(self.d, "bitacora"), \
+                mock.patch.object(self.d.puntos_web, "cliente") as cliente:
+            self.assertFalse(self.d._dns_ids_recargar_async())
+            cliente.assert_not_called()
+
+    def test_descargas_no_acumulan_hilos(self):
+        descargar = self.d._dns_ids_descargar_async_real
+        suelta = threading.Event()
+        llamadas = []
+
+        def bajar(forzar=False):
+            llamadas.append(forzar)
+            suelta.wait(10)
+            return True
+        with mock.patch.object(self.d.dns_ids, "descargar_listas", side_effect=bajar), \
+                mock.patch.object(self.d, "_dns_ids_recargar", return_value=True):
+            self.assertTrue(descargar())
+            self.assertFalse(descargar(forzar=True))
+            self.assertFalse(descargar())
+            vivos = [t for t in threading.enumerate() if t.name == "dns-ids-listas"]
+            self.assertEqual(len(vivos), 1)
+            suelta.set()
+            vivos[0].join(10)
+            self.assertFalse(vivos[0].is_alive())
+        self.assertEqual(llamadas, [False, True])            # una vuelta más, con lo forzado
+        self.assertIsNone(self.d._DNS_IDS_DESCARGA["hilo"])
+
+    def test_resolutores_notas_no_guardadas(self):
+        import tempfile as _tempfile
+        real = _tempfile.mkstemp
+
+        def mkstemp(*a, **k):
+            if str(k.get("prefix", "")).startswith(".resolutores-meta-"):
+                raise OSError(28, "No queda espacio")
+            return real(*a, **k)
+        with mock.patch.object(_tempfile, "mkstemp", side_effect=mkstemp), \
+                mock.patch.object(self.d, "bitacora"):
+            r = self.p.pedir("POST", "/dns", {"resolutores": "192.0.2.53"}, cookie=self.ana)
+        self.assertEqual(r.status, 200)
+        self.assertIn("pero no sus notas", r.texto)
+
+    def test_publicacion_eliminada_y_permiso(self):
+        self.assertEqual(self.p.pedir("GET", "/dns/ids-dominios.txt", cookie=self.ana).status, 404)
+        lectura = self.p.entrar("luis")
+        self.assertEqual(self.p.pedir("POST", "/dns-ids/actualizar", {}, cookie=lectura).status, 403)
 
 
 if __name__ == "__main__":

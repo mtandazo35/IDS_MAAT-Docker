@@ -1,11 +1,5 @@
-"""dns_ids.py: los dominios que el IDS propone para el DNS de la empresa (fase 1).
-
-Tipo: capacidad nueva (el IDS no publicaba nada para el DNS). Decisiones del user (2026-12-22):
-con revisión (solo se publica lo aprobado) y solo por firma de Suricata (nada de feeds).
-Datos de prueba: dominios .example y redes 10.x / RFC 5737.
-"""
+"""Pruebas del estado, los formatos y la zona RPZ del DNS del IDS."""
 import importlib
-import importlib.util
 import io
 import json
 import os
@@ -17,347 +11,317 @@ from unittest import mock
 
 LIB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                    "images", "panel", "rootfs", "usr", "local", "lib", "ids-panel")
-T0 = 1791700000
-CLAVE_MAESTRA = "11" * 32
-
-HAY_CRYPTO = importlib.util.find_spec("cryptography") is not None
 
 
-def dom(d, origen="firma", sid="2030001", cpes=2, consultas=2, por="firma: ET MALWARE DNS Query to C2"):
-    return {"dominio": d, "por": por, "origen": origen, "sid": sid, "consultas": consultas, "cpes": cpes,
-            "ips": [["10.0.0.5", consultas]], "resolutores": ["192.0.2.53"]}
-
-
-class Base(unittest.TestCase):
+class DnsIds(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="ids-dnsids-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        r = self.tmp
-        for d in ("run", "datos", "panel/conf", "panel/nodos/p001", "panel/nodos/p002"):
-            os.makedirs(os.path.join(r, d))
-        with open(os.path.join(r, "run", "estado.json"), "w", encoding="utf-8") as f:
-            json.dump({"puntos": {"p001": {"nombre": "norte"}, "p002": {"nombre": "sur"}}}, f)
-        with open(os.path.join(r, "master_key"), "w", encoding="ascii") as f:
-            f.write(CLAVE_MAESTRA + "\n")
-        claves = ("IDS_PANEL_DIR", "IDS_DATOS", "IDS_RUN", "IDS_MASTER_KEY")
-        viejo = {k: os.environ.get(k) for k in claves}
-        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
-                                 for k, v in viejo.items()])
-        os.environ.update({"IDS_PANEL_DIR": os.path.join(r, "panel"), "IDS_DATOS": os.path.join(r, "datos"),
-                           "IDS_RUN": os.path.join(r, "run"), "IDS_MASTER_KEY": os.path.join(r, "master_key")})
+        env = mock.patch.dict(os.environ, {"IDS_PANEL_DIR": os.path.join(self.tmp, "panel"),
+                                          "IDS_DATOS": os.path.join(self.tmp, "datos"),
+                                          "IDS_RUN": os.path.join(self.tmp, "run")})
+        env.start()
+        self.addCleanup(env.stop)
         if LIB not in sys.path:
             sys.path.insert(0, LIB)
         import nodos
-        import secretos
-        importlib.reload(nodos)
-        importlib.reload(secretos)
         import dns_ids
+        self.n = importlib.reload(nodos)
         self.d = importlib.reload(dns_ids)
+        os.makedirs(self.n.CONF, exist_ok=True)
+        os.makedirs(os.path.join(self.n.FEEDS, "src"), exist_ok=True)
+        # ninguna prueba resuelve nombres de verdad: todo nombre es una IP pública de ejemplo,
+        # salvo los de self.resuelve
+        self.resuelve = {}
+        resolver = mock.patch.object(self.d.socket, "getaddrinfo", side_effect=self._getaddrinfo)
+        resolver.start()
+        self.addCleanup(resolver.stop)
 
-    def json_punto(self, pid, dominios, generado=T0):
-        p = os.path.join(self.tmp, "panel", "nodos", pid, "dominios-malos.json")
-        with open(p, "w", encoding="utf-8") as f:
-            json.dump({"generado": generado, "ventana_min": 1440, "total_dominios": len(dominios),
-                       "dominios": dominios}, f)
+    def _getaddrinfo(self, host, puerto, *a, **k):
+        import ipaddress
+        import socket
+        try:
+            ips = [str(ipaddress.ip_address(host.strip("[]")))]
+        except ValueError:
+            ips = self.resuelve.get(host, ["93.184.215.14"])
+        return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, puerto))
+                for ip in ips]
 
-    def estado(self, d):
-        return self.d.cargar()["dominios"].get(d, {}).get("estado")
+    def escribir(self, ruta, contenido):
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write(contenido)
 
+    def test_migracion(self):
+        self.escribir(self.d.ruta(), json.dumps({"activo": True, "dns_propio": True,
+                                                "token_hash": "anterior", "dominios": {"a.example": {}}}))
+        estado = self.d.cargar()
+        self.assertTrue(estado["activo"] and estado["dns_propio"])
+        self.assertEqual(estado["listas"][0]["id"], "hagezi-tif-medium")
+        self.assertTrue(estado["listas"][0]["activa"])
+        with open(self.d.ruta(), encoding="utf-8") as f:
+            guardado = json.load(f)
+        self.assertNotIn("token_hash", guardado)
+        self.assertNotIn("dominios", guardado)
+        self.assertTrue(guardado["dns_propio"])
+        self.d.poner_activo(False)
 
-class ZonaPropia(Base):
-    def test_estado_y_formato(self):
-        self.assertFalse(self.d.cargar()["dns_propio"])
-        self.d.poner_propio(True)
-        self.assertTrue(self.d.cargar()["dns_propio"])
-        st = self.d.cargar()
-        st["dominios"] = {"z.example.net": {"estado": "aprobado"}, "a.example.net": {"estado": "aprobado"},
-                          "propuesto.example.net": {"estado": "propuesto"},
-                          "malo\n.example.net": {"estado": "aprobado"}}
-        self.d.guardar(st)
-        cabecera = ("$ORIGIN rpz-ids.local.\n$TTL 60\n"
-                    "@ SOA localhost. root.localhost. ( 123 3600 1200 604800 60 )\n@ NS localhost.\n")
-        self.assertEqual(self.d.zona_texto(123), cabecera + "a.example.net CNAME .\n*.a.example.net CNAME .\n"
-                         "z.example.net CNAME .\n*.z.example.net CNAME .\n")
-        st["dominios"] = {}
-        self.d.guardar(st)
-        self.assertEqual(self.d.zona_texto(123), cabecera)
+    def test_formatos_y_entradas_invalidas(self):
+        lineas = ["# comentario", "$ORIGIN rpz.example.", "uno.example CNAME .",
+                  "*.uno.example CNAME .", "dos.example. 60 IN CNAME .",
+                  "0.0.0.0 tres.example cuatro.example # comentario", "::1 cinco.example",
+                  "||seis.example^", "SIETE.EXAMPLE", "*.siete.example", "invalido.example.",
+                  "||rota.example^$script", "a..example", "x" * 64 + ".example"]
+        dominios, invalidos = self.d.interpretar_lista(lineas)
+        self.assertEqual(dominios, {"uno.example", "dos.example", "tres.example", "cuatro.example",
+                                    "cinco.example", "seis.example", "siete.example"})
+        self.assertEqual(invalidos, 4)
 
-    def test_escritura_atomica(self):
-        destino = os.path.join(self.tmp, "ids.zone")
-        with mock.patch.object(self.d.os, "replace", wraps=self.d.os.replace) as reemplazar:
-            self.assertTrue(self.d.escribir_zona(destino))
-        origen, final = reemplazar.call_args.args
-        self.assertEqual(final, destino)
-        self.assertEqual(os.path.dirname(origen), self.tmp)
-        self.assertFalse(os.path.exists(origen))
-        self.assertEqual(os.stat(destino).st_mode & 0o777, 0o644)
-        with open(destino, encoding="utf-8") as f:
-            anterior = f.read()
-        with mock.patch.object(self.d.os, "replace", side_effect=OSError("fallo")):
-            self.assertFalse(self.d.escribir_zona(destino))
-        with open(destino, encoding="utf-8") as f:
-            self.assertEqual(f.read(), anterior)
-        self.assertFalse(self.d.escribir_zona(os.path.join(self.tmp, "ausente", "ids.zone")))
+    def test_descarga_intervalo_y_error_conserva_copia(self):
+        respuesta = io.BytesIO(b"||uno.example^\ninvalido..example\n")
+        respuesta.headers = {}
+        abrir = mock.Mock(return_value=respuesta)
+        self.d.descargar_listas(abrir=abrir)
+        fuente = self.d.fuentes()[1]
+        self.assertEqual((fuente["estado"], fuente["dominios"], fuente["invalidos"]), ("ok", 1, 1))
+        self.d.descargar_listas(abrir=abrir)
+        self.assertEqual(abrir.call_count, 1)
+        self.d.descargar_listas(forzar=True, abrir=mock.Mock(side_effect=OSError("fallo")))
+        self.assertEqual(self.d.fuentes()[1]["estado"], "error")
+        self.assertEqual(self.d._leer(self.d._ruta_lista("hagezi-tif-medium")), {"uno.example"})
 
+    def test_zona_fuentes_dedupe_y_tope(self):
+        self.escribir(os.path.join(self.n.FEEDS, "domains.lst"), "dos.example\turlhaus\nuno.example\tthreatfox\n")
+        self.escribir(self.d._ruta_lista("hagezi-tif-medium"), "uno.example\ntres.example\n")
+        zona = os.path.join(self.tmp, "ids.zone")
+        self.assertEqual(self.d.regenerar(zona), (True, True))
+        with open(zona, encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertEqual(contenido.count("uno.example CNAME ."), 2)
+        self.assertEqual(self.d.cargar()["zona"]["dominios"], 3)
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
+            self.assertEqual(self.d.regenerar(zona), (True, True))
+            with open(zona, encoding="utf-8") as f:
+                contenido = f.read()
+            # primero los feeds: lo que se recorta sale de las listas, nunca de los feeds
+            self.assertIn("dos.example CNAME .", contenido)
+            self.assertIn("uno.example CNAME .", contenido)
+            self.assertNotIn("tres.example CNAME .", contenido)
+            self.assertTrue(self.d.cargar()["zona"]["recortada"])
+            with mock.patch.object(self.d.os, "replace", wraps=self.d.os.replace) as reemplazar:
+                self.assertEqual(self.d.regenerar(zona), (True, False))
+                reemplazar.assert_not_called()
+        self.d.cambiar_lista("feeds", activa=False)
+        self.assertEqual(self.d.regenerar(zona), (True, True))
+        self.assertEqual(self.d.cargar()["zona"]["dominios"], 2)
 
-class Filtros(Base):
-    def test_solo_firma_de_suricata(self):
-        """Decisión 2: lo de los feeds (Camino B y la regla SID 9000050) no se propone nunca."""
-        self.json_punto("p001", [dom("c2.example"), dom("feed.example", origen="feed", sid=""),
-                                 dom("regla.example", origen="firma-feed", sid="9000050")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual(sorted(self.d.cargar()["dominios"]), ["c2.example"])
+    def test_tope_recorta_listas_no_feeds(self):
+        """Corrección: con más dominios de feeds de los que caben en el hueco, las listas ceden
+        su sitio aunque vayan antes por orden alfabético."""
+        self.escribir(os.path.join(self.n.FEEDS, "domains.lst"), "zz-feed.example\turlhaus\n")
+        self.escribir(self.d._ruta_lista("hagezi-tif-medium"), "aa.example\nbb.example\n")
+        zona = os.path.join(self.tmp, "ids.zone")
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
+            self.assertEqual(self.d.regenerar(zona)[0], True)
+        with open(zona, encoding="utf-8") as f:
+            contenido = f.read()
+        self.assertIn("zz-feed.example CNAME .", contenido)
+        self.assertIn("aa.example CNAME .", contenido)
+        self.assertNotIn("bb.example CNAME .", contenido)
+        self.assertEqual(self.d.cargar()["zona"], dict(self.d.cargar()["zona"], dominios=2, recortada=True))
 
-    def test_evidencia_minima(self):
-        """2 abonados distintos, o 3 consultas; con menos no se propone. Los abonados de dos puntos
-        se suman."""
-        self.json_punto("p001", [dom("dos.example", cpes=2, consultas=2), dom("tres.example", cpes=1, consultas=3),
-                                 dom("poco.example", cpes=1, consultas=2), dom("suma.example", cpes=1, consultas=1)])
-        self.json_punto("p002", [dom("suma.example", cpes=1, consultas=1)])
-        self.d.actualizar(["p001", "p002"], ahora=T0)
-        doms = self.d.cargar()["dominios"]
-        self.assertEqual(sorted(doms), ["dos.example", "suma.example", "tres.example"])
-        self.assertEqual(doms["suma.example"]["puntos"], ["p001", "p002"])
+    def test_reintento_a_la_hora_tras_error(self):
+        """Corrección: si la última descarga quedó en error se reintenta a la hora, no a las 12 h;
+        si fue bien, se espera el intervalo."""
+        t = [1_000_000]
+        with mock.patch.object(self.d.time, "time", side_effect=lambda: t[0]):
+            self.d.descargar_listas(abrir=mock.Mock(side_effect=OSError("fallo")))
+            self.assertEqual(self.d.fuentes()[1]["estado"], "error")
+            abrir = mock.Mock(side_effect=OSError("fallo"))
+            t[0] += 1800                                  # media hora: aún no
+            self.d.descargar_listas(abrir=abrir)
+            self.assertEqual(abrir.call_count, 0)
+            t[0] += 1800                                  # a la hora: reintenta
+            respuesta = io.BytesIO(b"uno.example\n")
+            respuesta.headers = {}
+            abrir = mock.Mock(return_value=respuesta)
+            self.d.descargar_listas(abrir=abrir)
+            self.assertEqual(abrir.call_count, 1)
+            self.assertEqual(self.d.fuentes()[1]["estado"], "ok")
+            t[0] += 3600                                  # bien: hasta las 12 h no vuelve
+            abrir = mock.Mock()
+            self.d.descargar_listas(abrir=abrir)
+            abrir.assert_not_called()
 
-    def test_sid_excluido(self):
-        """Las exclusiones del IDS por SID quitan sus dominios (las decide quien llama, por punto)."""
-        self.json_punto("p001", [dom("a.example", sid="2030001"), dom("b.example", sid="2030002")])
-        self.d.actualizar(["p001"], sid_excluido=lambda pid, sid: (pid, sid) == ("p001", "2030002"), ahora=T0)
-        self.assertEqual(sorted(self.d.cargar()["dominios"]), ["a.example"])
+    def test_redirecciones_solo_http(self):
+        """El opener de las listas solo sigue redirecciones a http/https."""
+        import urllib.error
+        import urllib.request
+        manejador = self.d._RedirHttp()
+        pet = urllib.request.Request("https://example.com/lista")
+        for url in ("ftp://example.com/x", "file:///etc/passwd"):
+            with self.assertRaises(urllib.error.HTTPError):
+                manejador.redirect_request(pet, None, 302, "Found", {}, url)
+        nueva = manejador.redirect_request(pet, None, 302, "Found", {}, "https://example.org/lista")
+        self.assertEqual(nueva.full_url, "https://example.org/lista")
+        self.assertTrue(callable(self.d._abridor()))
 
-    def test_nombres_no_validos(self):
-        """Una IP, una etiqueta de más de 63, un comodín o una sola etiqueta no entran en la zona."""
-        malos = ["192.0.2.7", "a" * 64 + ".example", "*.example", "localhost", "-a.example",
-                 "com\n.x.example", "a\n.example", "a.example\n", "a\t.example",
-                 "a..example", "x" * 250 + ".example", "con espacio.example"]
-        self.json_punto("p001", [dom(m) for m in malos] + [dom("Bueno.Example.")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual(sorted(self.d.cargar()["dominios"]), ["bueno.example"])
+    def test_migracion_sin_poder_escribir_sigue(self):
+        """Corrección: si la migración no puede guardar (disco de solo lectura, lleno) se sigue
+        con lo leído en vez de un 500."""
+        self.escribir(self.d.ruta(), json.dumps({"activo": True, "token_hash": "anterior"}))
+        with mock.patch.object(self.d, "guardar", side_effect=OSError("solo lectura")):
+            self.assertTrue(self.d.cargar()["activo"])
 
-    def test_solo_cuenta_lo_que_vio_la_firma(self):
-        """Revisión: si el dominio también estaba en un feed, solo cuentan las consultas y abonados que
-        vio la firma, y su «por» es el de la firma."""
-        x = dom("mixto.example", cpes=3, consultas=5, por="feed: urlhaus")
-        x.update(consultas_firma=1, cpes_firma=1, por_firma="firma: ET MALWARE DNS Query to C2")
-        y = dom("fuerte.example", cpes=1, consultas=1, por="feed: urlhaus")
-        y.update(consultas_firma=3, cpes_firma=1, por_firma="firma: ET MALWARE DNS Query to C2")
-        self.json_punto("p001", [x, y])
-        self.d.actualizar(["p001"], ahora=T0)
-        doms = self.d.cargar()["dominios"]
-        self.assertEqual(sorted(doms), ["fuerte.example"])
-        self.assertEqual((doms["fuerte.example"]["por"], doms["fuerte.example"]["consultas"]),
-                         ("firma: ET MALWARE DNS Query to C2", 3))
+    def test_nombre_de_la_fuente_feeds(self):
+        self.assertEqual(self.d.fuentes()[0]["nombre"], "Feeds de dominios (URLhaus, ThreatFox)")
+        with self.assertRaises(ValueError):
+            self.d.agregar("Feeds de dominios (URLhaus, ThreatFox)", "https://example.com/l", "ana")
 
-    def test_estado_manipulado_no_se_publica(self):
-        """Lo guardado se vuelve a validar: una clave con salto de línea o mayúsculas no sale en la lista."""
-        with open(self.d.ruta(), "w", encoding="utf-8") as f:
-            json.dump({"activo": True, "dominios": {
-                "com\n.x.example": {"estado": "aprobado"}, "MAYUS.example": {"estado": "aprobado"},
-                "bien.example": {"estado": "aprobado"}}}, f)
-        self.assertEqual(self.d.publicada(), "bien.example\n")
+    def test_estado_de_feeds_refleja_error_con_copia_vigente(self):
+        self.escribir(os.path.join(self.n.FEEDS, "domains.lst"), "uno.example\turlhaus\n")
+        meta = {"generated": 123, "sources": {"urlhaus": {"estado": "error"},
+                                              "threatfox": {"estado": "valido"}}}
+        self.escribir(os.path.join(self.n.FEEDS, "reputation.meta"), json.dumps(meta))
+        fuente = self.d.fuentes()[0]
+        self.assertEqual((fuente["estado"], fuente["dominios"], fuente["actualizada"]), ("error", 1, 123))
+        self.assertIn("urlhaus", fuente["error"])
 
-    def test_json_viejo_no_cuenta(self):
-        """El generador no reescribe el JSON si en su pasada no hay dominios: uno de hace más de
-        FRESCO no puede pasar por visto ahora."""
-        self.json_punto("p001", [dom("viejo.example")], generado=T0 - self.d.FRESCO - 1)
-        self.json_punto("p002", [dom("nuevo.example")], generado=T0 - 60)
-        self.d.actualizar(["p001", "p002"], ahora=T0)
-        self.assertEqual(sorted(self.d.cargar()["dominios"]), ["nuevo.example"])
+    # --- SSRF ------------------------------------------------------------------------------
+    def test_agregar_rechaza_redes_internas(self):
+        self.resuelve.update({"local.example": ["127.0.0.1"], "privada.example": ["10.1.2.3"],
+                              "cgnat.example": ["100.64.5.6"], "mixta.example": ["8.8.8.8", "192.168.1.1"],
+                              "v6local.example": ["::1"], "v6enlace.example": ["fe80::1"],
+                              "mapeada.example": ["::ffff:10.0.0.1"], "multi.example": ["224.0.0.251"],
+                              "cero.example": ["0.0.0.0"]})
+        urls = ["http://%s/lista" % h for h in self.resuelve] + [
+            "http://169.254.169.254/latest/meta-data", "http://127.0.0.1:8080/x", "https://[::1]/x",
+            "http://100.100.100.100/x", "http://172.16.0.1/x", "http://240.0.0.1/x"]
+        for url in urls:
+            with self.assertRaises(ValueError, msg=url) as ctx:
+                self.d.agregar("Lista " + url[-20:], url, "ana")
+            self.assertEqual(str(ctx.exception), "La URL apunta a una red interna.", url)
+        self.assertEqual(len(self.d.cargar()["listas"]), 1)          # no se guardó ninguna
+        self.assertEqual(self.d.agregar("Pública", "https://lista.example/l.txt", "ana")["estado"], "pendiente")
 
-    def test_punto_raro_o_json_roto(self):
-        """Un pid que no es de formato válido no se lee; un JSON roto no rompe el resto."""
-        with open(os.path.join(self.tmp, "panel", "nodos", "p002", "dominios-malos.json"), "w") as f:
-            f.write("{roto")
-        self.json_punto("p001", [dom("c2.example")])
-        self.d.actualizar(["../conf", "p002", "p001"], ahora=T0)
-        self.assertEqual(sorted(self.d.cargar()["dominios"]), ["c2.example"])
+    def test_agregar_host_que_no_resuelve_y_limites(self):
+        import socket
+        with mock.patch.object(self.d.socket, "getaddrinfo", side_effect=socket.gaierror("no existe")):
+            with self.assertRaisesRegex(ValueError, "resolver"):
+                self.d.agregar("No existe", "https://no-existe.example/l", "ana")
+        with self.assertRaisesRegex(ValueError, "demasiado larga"):
+            self.d.agregar("Larga", "https://lista.example/" + "a" * 2048, "ana")
+        with self.assertRaisesRegex(ValueError, "nombre es demasiado largo"):
+            self.d.agregar("n" * 81, "https://lista.example/l", "ana")
+        self.assertEqual(self.d.agregar("n" * 80, "https://lista.example/l", "ana")["nombre"], "n" * 80)
 
+    def test_descarga_revalida_el_host(self):
+        """Una lista guardada cuyo host pasa a resolver a una red interna no se descarga."""
+        self.d.agregar("Cambiante", "https://cambia.example/l", "ana")
+        self.resuelve["cambia.example"] = ["10.0.0.7"]
+        abrir = mock.Mock(side_effect=OSError("sin red"))
+        self.d.descargar_listas(abrir=abrir)
+        fuente = next(f for f in self.d.fuentes() if f["id"] == "cambiante")
+        self.assertEqual((fuente["estado"], fuente["error"]), ("error", "La URL apunta a una red interna."))
+        self.assertTrue(all("cambia.example" not in c.args[0].full_url for c in abrir.call_args_list))
 
-class Revision(Base):
-    def test_propuesto_aprobado_publicado(self):
-        """Decisión 1: lo nuevo queda propuesto y no se publica; solo lo aprobado sale en la lista."""
-        self.json_punto("p001", [dom("c2.example"), dom("otro.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual(self.estado("c2.example"), "propuesto")
-        self.assertEqual(self.d.publicada(), "")
-        self.assertEqual(self.d.decidir("c2.example", "aprobar", "ana", ahora=T0), "")
-        self.assertEqual(self.d.publicada(), "c2.example\n")
-        v = self.d.cargar()["dominios"]["c2.example"]
-        self.assertEqual((v["quien"], v["cuando"]), ("ana", T0))
+    def test_redireccion_a_red_interna(self):
+        import urllib.error
+        import urllib.request
+        self.resuelve["interna.example"] = ["100.64.0.1"]
+        manejador = self.d._RedirHttp()
+        pet = urllib.request.Request("https://example.com/lista")
+        for url in ("http://interna.example/x", "http://127.0.0.1/x", "http://[fd00::1]/x"):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                manejador.redirect_request(pet, None, 302, "Found", {}, url)
+            self.assertIn("red interna", ctx.exception.msg)
 
-    def test_rechazado_no_vuelve(self):
-        """Un rechazado (o un aprobado retirado) sigue rechazado aunque se vuelva a ver."""
-        self.json_punto("p001", [dom("a.example"), dom("b.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.d.decidir("a.example", "rechazar", "ana", ahora=T0)
-        self.d.decidir("b.example", "aprobar", "ana", ahora=T0)
-        self.d.decidir("b.example", "rechazar", "ana", ahora=T0)     # retirar
-        self.json_punto("p001", [dom("a.example"), dom("b.example")], generado=T0 + 300)
-        self.d.actualizar(["p001"], ahora=T0 + 300)
-        self.assertEqual((self.estado("a.example"), self.estado("b.example")), ("rechazado", "rechazado"))
-        self.assertEqual(self.d.publicada(), "")
+    def test_conexion_a_la_ip_validada(self):
+        """Se conecta a la IP que se validó (no se vuelve a resolver: sin DNS rebinding)."""
+        self.resuelve.update({"bien.example": ["93.184.215.14"], "mal.example": ["10.9.9.9"]})
+        with mock.patch.object(self.d.socket, "create_connection", return_value="sock") as conectar:
+            self.assertEqual(self.d._conectar_seguro(("bien.example", 443), 5), "sock")
+            conectar.assert_called_once_with(("93.184.215.14", 443), 5, None)
+            with self.assertRaises(self.d.DestinoProhibido):
+                self.d._conectar_seguro(("mal.example", 80), 5)
+            self.assertEqual(conectar.call_count, 1)
+        # el opener entero: la conexión a una IP interna acaba en URLError sin abrir el socket
+        import urllib.error
+        import urllib.request
+        with mock.patch.object(self.d.socket, "create_connection") as conectar:
+            with self.assertRaises(urllib.error.URLError) as ctx:
+                self.d._abridor()(urllib.request.Request("http://mal.example/l"), timeout=1)
+            conectar.assert_not_called()
+        self.assertIsInstance(ctx.exception.reason, self.d.DestinoProhibido)
 
-    def test_decisiones_no_validas(self):
-        self.json_punto("p001", [dom("a.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.assertIn("ya no está", self.d.decidir("nada.example", "aprobar", "ana"))
-        self.assertIn("desconocida", self.d.decidir("a.example", "borrar", "ana"))
-        self.d.decidir("a.example", "rechazar", "ana")
-        self.assertIn("solo se aprueba", self.d.decidir("a.example", "aprobar", "ana"))
+    # --- descarga lenta, solapada o enorme ----------------------------------------------------
+    def test_plazo_total_de_la_descarga(self):
+        class Goteo:
+            headers = {}
+            def read1(self, n):
+                return b"uno.example\n"
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+        t = [0.0]
+        def reloj():
+            t[0] += 30
+            return t[0]
+        with mock.patch.object(self.d, "_reloj", side_effect=reloj):
+            self.d.descargar_listas(abrir=mock.Mock(return_value=Goteo()))
+        fuente = self.d.fuentes()[1]
+        self.assertEqual((fuente["estado"], fuente["error"]), ("error", "La descarga tardó demasiado."))
+        self.assertLessEqual(t[0], (self.d.PLAZO_TOTAL_S + 60))
 
-    def test_caduca_sin_verse(self):
-        """Propuestos y aprobados que no se ven en 7 días salen; los rechazados se recuerdan."""
-        self.json_punto("p001", [dom("p.example"), dom("a.example"), dom("r.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.d.decidir("a.example", "aprobar", "ana")
-        self.d.decidir("r.example", "rechazar", "ana")
-        self.d.actualizar(["p001"], ahora=T0 + self.d.CADUCA - 10)      # JSON viejo: nada visto
-        self.assertEqual(len(self.d.cargar()["dominios"]), 3)
-        self.d.actualizar(["p001"], ahora=T0 + self.d.CADUCA + 10)
-        self.assertEqual(sorted(self.d.cargar()["dominios"]), ["r.example"])
+    def test_descarga_en_curso_no_espera(self):
+        abrir = mock.Mock()
+        self.assertTrue(self.d._descargas.acquire(blocking=False))
+        try:
+            self.assertFalse(self.d.descargar_listas(forzar=True, abrir=abrir))
+        finally:
+            self.d._descargas.release()
+        abrir.assert_not_called()
 
-    def test_tope_de_publicados(self):
-        self.json_punto("p001", [dom("a.example"), dom("b.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 1):
-            self.assertEqual(self.d.decidir("a.example", "aprobar", "ana"), "")
-            self.assertIn("máximo", self.d.decidir("b.example", "aprobar", "ana"))
-        self.assertEqual(self.estado("b.example"), "propuesto")
+    def test_tope_de_dominios_por_lista(self):
+        respuesta = io.BytesIO(b"a.example\nb.example\nc.example\nd.example\n")
+        respuesta.headers = {}
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
+            self.d.descargar_listas(abrir=mock.Mock(return_value=respuesta))
+        fuente = self.d.fuentes()[1]
+        self.assertEqual((fuente["estado"], fuente["dominios"]), ("ok", 2))
+        self.assertIn("Recortada", fuente["aviso"])
+        self.assertEqual(len(self.d._leer(self.d._ruta_lista("hagezi-tif-medium"))), 2)
+        respuesta = io.BytesIO(b"a.example\n")
+        respuesta.headers = {}
+        self.d.descargar_listas(forzar=True, abrir=mock.Mock(return_value=respuesta))
+        self.assertEqual(self.d.fuentes()[1]["aviso"], "")
 
-    def test_escritura_fallida_deja_lo_de_antes(self):
-        """Si no se puede escribir, el estado de disco no cambia y no quedan temporales."""
-        self.json_punto("p001", [dom("a.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        antes = open(self.d.ruta(), encoding="utf-8").read()
-        with mock.patch("json.dump", side_effect=OSError("disco lleno")):
-            with self.assertRaises(OSError):
-                self.d.decidir("a.example", "aprobar", "ana")
-        self.assertEqual(open(self.d.ruta(), encoding="utf-8").read(), antes)
-        conf = os.path.join(self.tmp, "panel", "conf")
-        self.assertEqual([n for n in os.listdir(conf) if n.endswith(".tmp")], [])
+    def test_regenerar_deja_de_leer_al_llegar_al_tope(self):
+        self.escribir(self.d._ruta_lista("hagezi-tif-medium"), "".join("d%d.example\n" % i for i in range(50)))
+        leidos = []
+        original = self.d._dominios_de
 
-    @unittest.skipUnless(os.name == "posix", "permisos POSIX")
-    def test_archivo_0600(self):
-        self.d.poner_activo(True)
-        self.assertEqual(os.stat(self.d.ruta()).st_mode & 0o777, 0o600)
+        def contar(ruta):
+            for d in original(ruta):
+                leidos.append(d)
+                yield d
+        zona = os.path.join(self.tmp, "ids.zone")
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 3), mock.patch.object(self.d, "_dominios_de", contar):
+            self.assertEqual(self.d.regenerar(zona)[0], True)
+        self.assertEqual(self.d.cargar()["zona"]["dominios"], 3)
+        self.assertTrue(self.d.cargar()["zona"]["recortada"])
+        self.assertEqual(len(leidos), 4)
 
-
-class ListaDeAmenazas(Base):
-    """Orden del user (2026-12-23): lo que una lista de amenazas ya da por malo se aprueba solo."""
-
-    def lista(self, *dominios, t=T0):
-        p = self.d.ruta_conocidos()
-        os.makedirs(os.path.dirname(p), exist_ok=True)
-        with open(p, "w", encoding="utf-8") as f:
-            f.write("\n".join(dominios) + "\n")
-        os.utime(p, (t, t))
-
-    def test_aprueba_el_dominio_y_los_que_cuelgan_de_el(self):
-        self.lista("malo.example", "c2.otro.example", "ejemplo.example")
-        self.json_punto("p001", [dom("malo.example"), dom("cdn.malo.example"), dom("otro.example"),
-                                 dom("noejemplo.example")])
-        antes = self.d.cargar()
-        despues = self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual(self.d.publicada(), "cdn.malo.example\nmalo.example\n")
-        self.assertEqual((self.estado("otro.example"), self.estado("noejemplo.example")), ("propuesto",) * 2)
-        v = self.d.cargar()["dominios"]["cdn.malo.example"]
-        self.assertEqual((v["quien"], v["cuando"], v["lista"]), (self.d.AUTOR_LISTA, T0, "malo.example"))
-        self.assertEqual(self.d.aprobados_por_lista(antes, despues), ["cdn.malo.example", "malo.example"])
-        self.assertEqual(self.d.aprobados_por_lista(despues, despues), [])
-
-    def test_lo_retirado_por_una_persona_manda(self):
-        self.lista("malo.example")
-        self.json_punto("p001", [dom("malo.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual(self.d.decidir("malo.example", "rechazar", "ana", ahora=T0), "")
-        self.d.actualizar(["p001"], ahora=T0 + 300)
-        self.assertEqual(self.estado("malo.example"), "rechazado")
-
-    def test_sin_lista_o_vieja_no_aprueba(self):
-        self.json_punto("p001", [dom("malo.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        self.lista("malo.example", t=T0 - self.d.CONOCIDOS_VIGENTE - 1)
-        self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual(self.estado("malo.example"), "propuesto")
-
-    def test_respeta_el_tope(self):
-        self.lista("a.example", "b.example")
-        self.json_punto("p001", [dom("a.example"), dom("b.example")])
-        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 1):
-            self.d.actualizar(["p001"], ahora=T0)
-        self.assertEqual((self.estado("a.example"), self.estado("b.example")), ("aprobado", "propuesto"))
-
-    def bajar(self, cuerpo, ahora, largo=None):
-        class Respuesta(io.BytesIO):
-            headers = {"Content-Length": str(len(cuerpo) if largo is None else largo)}
-        abrir = mock.Mock(side_effect=lambda pet, timeout: Respuesta(cuerpo))
-        with mock.patch("sys.stderr", io.StringIO()):
-            return self.d.bajar_conocidos(ahora=ahora, abrir=abrir), abrir.call_count
-
-    def test_descarga(self):
-        bueno = b"# cabecera\n" + b"".join(b"d%d.example\n" % i for i in range(5)) + b"no valido!\n"
-        with mock.patch.object(self.d, "CONOCIDOS_MIN", 5):
-            self.assertEqual(self.bajar(bueno, T0), (True, 1))
-            with open(self.d.ruta_conocidos(), encoding="utf-8") as f:
-                self.assertEqual(f.read().split(), ["d%d.example" % i for i in range(5)])
-            self.assertEqual(self.bajar(bueno, T0 + 60), (False, 0))              # aún vigente: ni pregunta
-            tarde = T0 + self.d.CONOCIDOS_CADA + 1
-            self.assertEqual(self.bajar(b"d1.example\n", tarde), (False, 1))      # corta: se queda la de antes
-            self.assertEqual(self.bajar(bueno, tarde + 60), (False, 0))           # no insiste antes de 1 h
-            tarde += self.d.CONOCIDOS_REINTENTO + 1
-            self.assertEqual(self.bajar(bueno, tarde, largo=len(bueno) + 9), (False, 1))   # cortada
-        with open(self.d.ruta_conocidos(), encoding="utf-8") as f:
-            self.assertEqual(len(f.read().split()), 5)
-        carpeta = os.path.dirname(self.d.ruta_conocidos())
-        self.assertEqual([n for n in os.listdir(carpeta) if n.endswith(".tmp")], [])
-
-
-class DecidirVarios(Base):
-    def test_uno_que_falla_no_frena_a_los_demas(self):
-        self.json_punto("p001", [dom("a.example"), dom("b.example"), dom("c.example")])
-        self.d.actualizar(["p001"], ahora=T0)
-        hechos, fallos = self.d.decidir_varios(["a.example", "nada.example", "B.example.", "a.example"],
-                                               "aprobar", "ana", ahora=T0)
-        self.assertEqual(hechos, ["a.example", "b.example"])
-        self.assertEqual(list(fallos), ["nada.example"])
-        self.assertEqual(self.d.publicada(), "a.example\nb.example\n")
-        hechos, fallos = self.d.decidir_varios(["a.example", "c.example"], "rechazar", "ana")
-        self.assertEqual((hechos, fallos), (["a.example", "c.example"], {}))
-        self.assertEqual(self.d.publicada(), "b.example\n")
-
-    def test_accion_desconocida_no_escribe(self):
-        hechos, fallos = self.d.decidir_varios(["a.example", "b.example"], "borrar", "ana")
-        self.assertEqual((hechos, sorted(fallos)), ([], ["a.example", "b.example"]))
-        self.assertFalse(os.path.exists(self.d.ruta()))
-
-
-@unittest.skipUnless(HAY_CRYPTO, "sin el módulo cryptography")
-class Token(Base):
-    def test_token_valido_y_regenerado(self):
-        t1 = self.d.token_nuevo()
-        self.assertGreaterEqual(len(t1), 40)
-        self.assertTrue(self.d.token_ok(t1))
-        self.assertEqual(self.d.token_actual(), t1)
-        crudo = open(self.d.ruta(), encoding="utf-8").read()
-        self.assertNotIn(t1, crudo)                                   # en disco: hash y cifrado
-        t2 = self.d.token_nuevo()
-        self.assertFalse(self.d.token_ok(t1))                         # el viejo deja de valer
-        self.assertTrue(self.d.token_ok(t2))
-
-    def test_token_malo(self):
-        self.assertFalse(self.d.token_ok("x"))                        # sin token configurado
-        self.d.token_nuevo()
-        for malo in ("", None, "x", "a" * 500, 123):
-            self.assertFalse(self.d.token_ok(malo))
-
-    def test_sin_clave_maestra_no_se_guarda_en_claro(self):
-        os.environ["IDS_MASTER_KEY"] = os.path.join(self.tmp, "no-existe")
-        import secretos
-        importlib.reload(secretos)
-        self.d = importlib.reload(self.d)
-        with self.assertRaises(secretos.SecretoNoDisponible):
-            self.d.token_nuevo()
-        self.assertFalse(os.path.exists(self.d.ruta()))
+    def test_no_se_bloquean_sufijos_publicos_ni_plataformas(self):
+        for d in ("com", "com.ec", "gob.ec", "co.uk", "github.io", "pages.dev", "google.com",
+                  "facebook.com", "amazonaws.com", "lgtvsdp.com"):
+            self.assertFalse(self.d.dominio_valido(d), d)
+            self.assertIn(d, self.d.NUNCA_BLOQUEAR)
+        for d in ("malo.github.io", "phishing.pages.dev", "x.example.com.ec"):
+            self.assertTrue(self.d.dominio_valido(d), d)
+        dominios, invalidos = self.d.interpretar_lista(["github.io", "0.0.0.0 google.com", "||com.ec^",
+                                                        "malo.github.io"])
+        self.assertEqual((dominios, invalidos), ({"malo.github.io"}, 3))
 
 
 if __name__ == "__main__":

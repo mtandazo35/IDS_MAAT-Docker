@@ -335,7 +335,9 @@ class Workflows(unittest.TestCase):
         la suite completa sigue sin correr en GitHub."""
         ci = self.leer("ci.yml")
         self.assertEqual(re.findall(r"(?m)^  ([\w-]+):\n", ci.split("\njobs:\n", 1)[1]),
-                         ["lint", "pruebas-separacion", "frontend", "imagenes-panel-web"])
+                         ["lint", "pruebas-separacion", "frontend", "dns-memoria", "imagenes-panel-web"])
+        # v22: dns-memoria mide la memoria de Unbound y el tiempo de recarga con la zona real
+        self.assertIn("auth_zone_reload rpz-ids.local", ci)
         self.assertNotIn("bash tests/run.sh", ci)          # ningún paso corre la suite
         self.assertNotIn("windows-latest", ci)
         for paso in ("pyflakes", "shellcheck", "test_ci_eol.py", "test_f3_ci.YamlReal", "nft -c"):

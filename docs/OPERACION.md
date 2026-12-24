@@ -729,39 +729,25 @@ la lista global de destinos de confianza y denunciar a AbuseIPDB.
 - la baja de un punto lo quita de la lista `puntos` de cada usuario; quien se queda sin ninguno ve
   «Sin puntos asignados» hasta que el admin le asigne otro.
 
-## 7. El IDS alimenta tu DNS
+## 7. DNS del IDS
 
-En **Ajustes → Dominios para tu DNS** (apagado de serie; permiso «Dominios para tu DNS», global) el
-panel propone los dominios de malware, C2, botnet o phishing que **una firma de Suricata** vio consultar
-a los abonados, con evidencia (2 abonados distintos, o 3 consultas en la ventana del resumen). Solo lo
-que el técnico del ISP **aprueba** se publica; lo rechazado o retirado no vuelve a proponerse; lo que no
-se ve en 7 días caduca. Lo de URLhaus y ThreatFox no se propone: el DNS ya carga esas listas.
+En **Ajustes → DNS del IDS** se administran los dominios bloqueados por el resolutor de cada punto
+con túnel. La zona combina los dominios vigentes de URLhaus y ThreatFox con las listas activas.
+HaGeZi Threat Intelligence medium viene activada de serie. Es posible agregar listas HTTP o HTTPS,
+activarlas o desactivarlas y quitar las propias; se admiten formatos RPZ, hosts, adblock simple y
+dominios por línea.
 
-- **La lista:** `GET /dns/ids-dominios.txt?token=<token>`, `text/plain`, un dominio por línea
-  (`plain-list`). Sin sesión y sin pasar por las IPs de confianza, pero solo con el token vigente; un
-  token malo cuenta como intento fallido de la IP (8 en 10 minutos la bloquean). Apagado: 404.
-- **El token** se genera en la tarjeta (se guarda como hash, y cifrado con la clave maestra para
-  enseñarlo). **Regenerar** invalida el anterior.
-- **En el Unbound** (repo `unbound-malware-blocklist`, fase 2), una línea en `sources.conf`:
+Las listas se descargan en segundo plano, normalmente cada 12 horas. El botón **Actualizar listas
+ahora** adelanta la descarga. Ante un error se conserva la última copia y se reintenta a la hora; el
+panel muestra el estado, los dominios y los inválidos. La zona elimina duplicados, tiene un límite de
+seguridad (los dominios de los feeds entran primero; lo que se recorta sale de las listas) y se recarga
+solo cuando cambia. Cada cambio de lista queda en la bitácora.
 
-  ```
-  ids|https://<panel>/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard
-  ```
+Con HaGeZi, cada DNS encendido usa unos 350 MB (medido: 283.000 dominios = 339 MB en Unbound); el
+orquestador lo cuenta en la capacidad (`MEM_DNS_MB`) y el contenedor reserva 256 MB con límite de
+512 MB. Unbound no escribe cada bloqueo en el registro (`rpz-log: no`): las estadísticas del apartado
+**DNS** (`/srv/ids/run/dns-stats.json`, cada 60 s) ya los cuentan.
 
-  `live` la refresca cada 15 minutos sin esperar a la actualización diaria; `wildcard` bloquea también
-  los subdominios (`*.dominio`), igual que el DNS propio del IDS. La lista blanca del DNS (`00-whitelist`) manda siempre sobre esta zona.
-- **Confirmados por la lista de amenazas:** un propuesto que figura (él o un dominio superior) en la lista
-  TIF medium de HaGeZi (malware, C2 y phishing) se aprueba solo, con «lista de amenazas» como autor. El
-  panel la baja cada 12 horas a `feeds/src/dominios-amenazas.lst`; una copia de más de 7 días ya no aprueba
-  nada. Lo rechazado o retirado por una persona no se toca.
-- **El resto, uno a uno o varios de golpe:** en la tabla se marcan varios (o todos) y se aprueban o rechazan.
-- **DNS del IDS por punto:** cada cliente tiene su botón, y encender uno no toca a los demás. En consola,
-  `ids-orq dns activar|desactivar <pid>`; sin `<pid>`, todos los de túnel. `/srv/ids/estado/dns.json` guarda
-  los encendidos en `puntos`; sin ese campo (versiones anteriores) vale para todos.
-- **Estado:** `conf/dns-ids.json` (0600). Cada aprobación, rechazo y cambio va a la bitácora.
-- **Ojo con la IP del DNS:** el bloqueo por token malo es el mismo que el de la entrada al panel. Si el
-  DNS sale por la misma IP pública que los administradores (misma NAT), tras **Regenerar** el DNS con el
-  token viejo bloquea esa IP 10 minutos, también para entrar al panel: pon el token nuevo en el DNS
-  enseguida, o que el DNS salga por otra IP.
-- **Revisa antes de aprobar:** algunas firmas de DNS sospechoso marcan también servicios legítimos (DNS
-  dinámico, almacenamiento en la nube). Lo aprobado se bloquea en el DNS de todos los abonados.
+Cada punto tiene su propio interruptor. Configura en su MikroTik la dirección del sensor y un DNS
+secundario de respaldo; antes de apagarlo, retira la dirección del sensor del MikroTik. El estado de
+listas se guarda en `conf/dns-ids.json` y las descargas en `feeds/src/rpz-<id>.lst`.

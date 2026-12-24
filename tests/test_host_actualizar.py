@@ -44,6 +44,7 @@ echo "ids-orq $*" >> "$LLAMADAS"
 if [ "$1 $2" = "panel aplicar" ] && [ -s "$FALLOS_PANEL" ]; then
   n=$(cat "$FALLOS_PANEL"); [ "$n" -gt 0 ] && { echo $((n - 1)) > "$FALLOS_PANEL"; exit 1; }
 fi
+if [ "$1 $2" = "dns reconciliar" ] && [ "${FALLA_DNS:-0}" = 1 ]; then echo "FALLO no se pudo recrear"; exit 1; fi
 exit 0
 """
 
@@ -135,8 +136,9 @@ class Actualizador(unittest.TestCase):
             (R / d).mkdir(parents=True, exist_ok=True)
         (R / "srv/ids/panel/conf/usuarios.json").write_text("[]", encoding="utf-8")
 
-    def correr(self, *args, etiqueta="", ci="completed/success", sin_ci=None):
+    def correr(self, *args, etiqueta="", ci="completed/success", sin_ci=None, falla_dns=False):
         entorno = dict(os.environ, IDS_RAIZ=str(self.R), IDS_REPO_URL=str(self.repo), CI_FALSO=ci,
+                       FALLA_DNS="1" if falla_dns else "0",
                        IDS_ORQ_BIN=str(self.falsos / "ids-orq"), IDS_ESPERA_ORQ_S="2",
                        PATH="%s:%s" % (self.falsos, os.environ.get("PATH", "")),
                        LLAMADAS=str(self.llamadas), FALLOS_PANEL=str(self.fallos_panel),
@@ -177,6 +179,9 @@ class Actualizador(unittest.TestCase):
         self.assertIn("systemctl restart ids-orq", ll)
         self.assertIn("ids-orq estado", ll)
         self.assertIn("ids-orq panel aplicar", ll)
+        self.assertIn("ids-orq dns reconciliar", ll)              # dns nuevo y orquestador nuevo
+        self.assertLess(ll.index("ids-orq panel aplicar"), ll.index("ids-orq dns reconciliar"))
+        self.assertIn("recrear el DNS de los puntos", [p["nombre"] for p in av["pasos"]])
         self.assertIn("docker image rm ids-maat-panel:main-aaaaaaa", ll)       # la vieja, fuera
         self.assertNotIn("docker image rm ids-maat-panel:main-%s" % sha7, ll)
         tars = list((self.R / "root/backups").glob("ids-maat-actualizar-*.tar.gz"))
@@ -297,11 +302,47 @@ class Actualizador(unittest.TestCase):
 
     def test_solo_dns(self):
         self._instalado_por_partes()
-        self._parcial(self._commit("images/dns/rootfs/x"), {"dns"}, False)
+        pasos = self._parcial(self._commit("images/dns/rootfs/x"), {"dns"}, False)
+        # imagen dns nueva: se recrea el dns de los puntos que lo tienen encendido (sin reiniciar ids-orq)
+        self.assertIn("ids-orq dns reconciliar", self.llamadas.read_text(encoding="utf-8"))
+        self.assertIn("recrear el DNS de los puntos", pasos)
 
     def test_solo_orquestador_no_construye_nada(self):
         self._instalado_por_partes()
         self._parcial(self._commit("orquestador/ids_orq.py"), set(), True)
+        # el orquestador fija el compose del dns (p. ej. su mem_limit): también se reconcilia
+        self.assertIn("ids-orq dns reconciliar", self.llamadas.read_text(encoding="utf-8"))
+
+    def test_sin_dns_ni_orquestador_no_reconcilia(self):
+        self._instalado_por_partes()
+        pasos = self._parcial(self._commit("images/panel/rootfs/x.py"), {"panel"}, False)
+        self.assertNotIn("dns reconciliar", self.llamadas.read_text(encoding="utf-8"))
+        self.assertIn("DNS de los puntos: sin cambios", pasos)
+
+    def test_fallo_al_recrear_el_dns_avisa_pero_no_revierte(self):
+        """Capacidad nueva (v22): si `ids-orq dns reconciliar` falla, la actualización del panel y
+        del orquestador se queda (no se vuelve atrás); el fallo queda en el paso, el avance, el log
+        y orq.jsonl."""
+        sha7 = self.c2[:7]
+        r = self.correr(sha7, "ana", etiqueta="main-" + sha7, falla_dns=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        av = self.avance()
+        self.assertEqual(av["estado"], "ok")
+        estados = {p["nombre"]: p["estado"] for p in av["pasos"]}
+        self.assertEqual(estados["recrear el DNS de los puntos"], "fallo")
+        self.assertEqual(estados["instalar el orquestador"], "ok")              # no revertido
+        self.assertIn("no se pudo recrear el DNS", av["mensaje"])
+        self.assertIn("ids-orq dns reconciliar", av["mensaje"])
+        img = json.loads(self.leer("etc/ids-maat/imagenes.json"))
+        self.assertEqual(img["commit"], self.c2)
+        ll = self.llamadas.read_text(encoding="utf-8")
+        self.assertEqual(ll.count("ids-orq panel aplicar"), 1)
+        self.assertEqual(ll.count("systemctl restart ids-orq"), 1)
+        linea = json.loads(self.leer("srv/ids/estado/orq.jsonl").splitlines()[-1])
+        self.assertEqual(linea["codigo"], "OK")
+        self.assertIn("no se pudo recrear el DNS", linea["mensaje"])
+        logs = sorted((self.R / "root/ids-maat/actualizar").glob("*.log"))
+        self.assertIn("FALLO no se pudo recrear", logs[-1].read_text(encoding="utf-8"))
 
     def test_plantilla_del_orquestador_lo_reinicia(self):
         self._instalado_por_partes()

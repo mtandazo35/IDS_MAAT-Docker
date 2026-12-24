@@ -128,6 +128,38 @@ def entorno(arbol, **extra):
     os.environ.update({k: str(v) for k, v in extra.items()})
 
 
+def _abrir_sin_red(*_a, **_k):
+    import urllib.error
+    raise urllib.error.URLError("las pruebas no salen a Internet")
+
+
+def _resolver_sin_red(host, puerto):
+    """Resolución falsa para dns_ids (validación SSRF): una IP literal se devuelve tal cual; un
+    nombre, una IP pública de ejemplo. Sin consultas DNS reales."""
+    import ipaddress
+    import socket
+    try:
+        ip = str(ipaddress.ip_address(host.strip("[]")))
+    except ValueError:
+        ip = "93.184.215.14"
+    familia = socket.AF_INET6 if ":" in ip else socket.AF_INET
+    return [(familia, socket.SOCK_STREAM, 6, "", (ip, puerto))]
+
+
+def sin_red(mod):
+    """Ninguna prueba sale a Internet: las rutas /dns-ids/actualizar y /dns-ids/agregar (y la API
+    de listas) lanzan la descarga de HaGeZi en segundo plano; aquí queda anulada, y el `abrir` por
+    defecto de dns_ids.descargar_listas falla sin red (las pruebas que lo usan pasan el suyo)."""
+    if not hasattr(mod, "_dns_ids_descargar_async_real"):
+        mod._dns_ids_descargar_async_real = getattr(mod, "_dns_ids_descargar_async", None)
+    mod._dns_ids_descargar_async = lambda forzar=False: None
+    dns = sys.modules.get("dns_ids") or getattr(mod, "dns_ids", None)
+    if dns is not None:
+        dns._abridor = lambda: _abrir_sin_red
+        dns._resolver = _resolver_sin_red
+    return mod
+
+
 def cargar(arbol, **extra):
     """Importa nodos, secretos y dashboard desde cero sobre el arbol. Devuelve el modulo."""
     entorno(arbol, **extra)
@@ -140,6 +172,7 @@ def cargar(arbol, **extra):
     mod = importlib.util.module_from_spec(spec)
     sys.modules["dashboard"] = mod
     spec.loader.exec_module(mod)
+    sin_red(mod)
     nodos.quitar_nodo()
     return mod
 

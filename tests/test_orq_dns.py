@@ -21,9 +21,158 @@ class DNS(unittest.TestCase):
         admite.start()
         self.addCleanup(admite.stop)
 
+    def ultima(self, r):
+        return dict(zip(self.mod.DNS_CAMPOS, r["muestras"][-1]))
+
     def contexto(self, orq):
         orq._progreso = lambda ctx: None
         return self.mod.Contexto(orq, "prueba", "sistema.dns")
+
+    def test_estadisticas_y_reinicio(self):
+        parsear = self.mod.dns_parsear_stats
+        self.assertEqual(parsear("total.num.queries=120\nnum.query.type.A=30\nmal=x\n"),
+                         {"total.num.queries": 120, "num.query.type.A": 30})
+        r = {}
+        self.mod.dns_actualizar(r, {"total.num.queries": 100, "time.up": 100}, 100)
+        self.mod.dns_actualizar(r, {"total.num.queries": 220, "total.num.cachehits": 60,
+                                    "num.query.type.A": 120, "time.up": 160}, 160)
+        m = self.ultima(r)
+        self.assertEqual((m["qps"], m["consultas"], m["hits"], m["segundos"]), (2, 120, 60, 60))
+        # tipos agregados por hora, aparte (no en cada muestra)
+        self.assertEqual(r["tipos"], {"0": {"A": 120}})
+        self.assertEqual(len(r["muestras"][-1]), len(self.mod.DNS_CAMPOS))
+        self.mod.dns_actualizar(r, {"total.num.queries": 10, "time.up": 10}, 220)
+        self.assertEqual(len(r["muestras"]), 1)
+
+    def test_recolector_publica_y_tolera_fallo(self):
+        orq = object.__new__(self.mod.Orquestador)
+        orq._dns_stats = None
+        orq.puntos = lambda: [dict(punto3(self.mod), deseado="activo")]
+        self.entorno.ruta("/srv/ids/estado").mkdir(parents=True)
+        resultado = self.mod.Resultado(0, "total.num.queries=120\ntime.up=60\n", "")
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", return_value=resultado) as ejecutar:
+            orq._recoger_dns(100)
+            ejecutar.assert_called_once_with(["docker", "exec", "ids-p003-dns", "unbound-control", "stats_noreset"], timeout=5)
+        archivo = self.entorno.ruta("/srv/ids/estado/dns-stats.json")
+        copia = self.entorno.ruta("/srv/ids/run/dns-stats.json")
+        self.assertFalse(archivo.exists())                 # solo en run/ (v22)
+        self.assertEqual(copia.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(json.loads(copia.read_text())["puntos"]["p003"]["estado"], "encendido")
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(124, "", "tiempo agotado")):
+            orq._recoger_dns(160)
+        self.assertEqual(json.loads(copia.read_text())["puntos"]["p003"]["estado"], "error")
+
+    def test_migra_copia_vieja_de_estado(self):
+        """Conservación: al arrancar lee la copia vieja de estado/ (muestras en dict, con tipos
+        dentro), la pasa al formato compacto, escribe en run/ y borra la de estado/."""
+        orq = object.__new__(self.mod.Orquestador)
+        orq._dns_stats = None
+        orq.puntos = lambda: [dict(punto3(self.mod), deseado="activo")]
+        vieja = self.entorno.ruta("/srv/ids/estado/dns-stats.json")
+        vieja.parent.mkdir(parents=True)
+        m = {"ts": 3600, "qps": 2, "bloqueadas": 6, "nxdomain": 3, "consultas": 120, "hits": 60, "segundos": 60,
+             "cache": 50, "descartadas": 0, "tipos": {"A": 100}}
+        vieja.write_text(json.dumps({"generado": 3600, "puntos": {"p003": {
+            "estado": "encendido", "muestras": [m],
+            "ultima": {"ts": 3600, "contadores": {"total.num.queries": 120, "time.up": 60, "thread0.num.queries": 1}}}}}))
+        resultado = self.mod.Resultado(0, "total.num.queries=240\ntime.up=120\nthread0.num.queries=9\n", "")
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", return_value=resultado):
+            orq._recoger_dns(3660)
+        self.assertFalse(vieja.exists())
+        r = json.loads(self.entorno.ruta("/srv/ids/run/dns-stats.json").read_text())["puntos"]["p003"]
+        self.assertEqual(r["muestras"][0], [3600, 2, 6, 3, 120, 60, 60, 0, 0])
+        self.assertEqual(len(r["muestras"]), 2)
+        self.assertEqual(r["tipos"], {"3600": {"A": 100}})
+        self.assertNotIn("thread0.num.queries", r["ultima"]["contadores"])
+
+    def test_recolector_no_muere(self):
+        """Corrección: una excepción en un punto (o al escribir) no mata el hilo: se anota y sigue."""
+        orq = object.__new__(self.mod.Orquestador)
+        orq._dns_stats = None
+        orq.puntos = lambda: [dict(punto3(self.mod), deseado="activo"),
+                              dict(punto3(self.mod), pid="p004", deseado="activo")]
+        resultado = self.mod.Resultado(0, "total.num.queries=120\ntime.up=60\n", "")
+
+        def ejecutar(args, entrada=None, timeout=600):
+            if "ids-p003-dns" in args:
+                raise RuntimeError("roto")
+            return resultado
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", ejecutar), patch.object(self.mod, "log") as log:
+            orq._recoger_dns(100)
+        r = json.loads(self.entorno.ruta("/srv/ids/run/dns-stats.json").read_text())["puntos"]
+        self.assertEqual((r["p003"]["estado"], r["p004"]["estado"]), ("error", "encendido"))
+        self.assertTrue(log.called)
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", return_value=resultado), \
+             patch.object(self.mod, "escribir_atomico", side_effect=OSError("disco lleno")), \
+             patch.object(self.mod, "log") as log:
+            orq._recoger_dns(160)                                 # no lanza
+        self.assertIn("dns-stats.json", log.call_args.args[0])
+
+    def test_ataque_sostenido_60_min_no_se_apaga(self):
+        """Corrección: la mediana base excluye las muestras que superaron el umbral; con un ataque
+        de 60 min sigue activo de principio a fin (antes, al llenarse la hora de muestras altas,
+        la mediana subía y el aviso se apagaba solo)."""
+        r = {}
+        actualizar = self.mod.dns_actualizar
+        q, t = 0, 1
+        actualizar(r, {"total.num.queries": q}, t)
+        for _ in range(120):                                   # 2 h normales: 10 qps
+            q, t = q + 600, t + 60
+            actualizar(r, {"total.num.queries": q}, t)
+        self.assertFalse(r["ataque"]["activo"])
+        activos = []
+        for _ in range(60):                                    # 60 min de ataque: 2000 qps
+            q, t = q + 120000, t + 60
+            actualizar(r, {"total.num.queries": q}, t)
+            activos.append(r["ataque"]["activo"])
+        self.assertEqual(activos[:2], [False, False])
+        self.assertTrue(all(activos[2:]), activos.index(False, 2) if False in activos[2:] else None)
+        q, t = q + 600, t + 60                                  # vuelve a lo normal
+        actualizar(r, {"total.num.queries": q}, t)
+        self.assertFalse(r["ataque"]["activo"])
+
+    def test_ataque_y_limite_serie(self):
+        r = {}
+        actualizar = self.mod.dns_actualizar
+        actualizar(r, {"total.num.queries": 0}, 1)
+        for i in range(1, 1442):
+            actualizar(r, {"total.num.queries": i * 60}, 1 + i * 60)
+        self.assertEqual(len(r["muestras"]), 1440)
+        self.assertFalse(r["ataque"]["activo"])
+        base = 1441 * 60
+        for i in range(1, 4):
+            actualizar(r, {"total.num.queries": base + i * 60000}, 1 + (1441 + i) * 60)
+            self.assertEqual(r["ataque"]["activo"], i == 3)
+        actualizar(r, {"total.num.queries": base + 180060}, 1 + 1445 * 60)
+        self.assertFalse(r["ataque"]["activo"])
+        # una sola descartada ya no es un ataque (antes saltaba): hace falta saturación sostenida
+        actualizar(r, {"total.num.queries": base + 180120, "total.requestlist.exceeded": 1}, 1 + 1446 * 60)
+        self.assertFalse(r["ataque"]["activo"])
+
+    def test_descartadas_cuentan_con_umbral_y_tres_muestras(self):
+        """Corrección: el aviso DNS-ATAQUE por solicitudes descartadas salta solo con
+        DNS_DESCARTADAS_MIN (50) o más en 3 muestras seguidas, como el criterio de las qps."""
+        self.assertEqual(self.mod.DNS_DESCARTADAS_MIN, 50)
+        actualizar = self.mod.dns_actualizar
+        r, q, d, t = {}, 0, 0, 1
+        actualizar(r, {"total.num.queries": q, "total.requestlist.exceeded": d}, t)
+
+        def muestra(descartadas):
+            nonlocal q, d, t
+            q, d, t = q + 600, d + descartadas, t + 60
+            actualizar(r, {"total.num.queries": q, "total.requestlist.exceeded": d}, t)
+            return r["ataque"]["activo"]
+
+        self.assertEqual([muestra(49) for _ in range(5)], [False] * 5)      # por debajo del umbral
+        self.assertEqual([muestra(50), muestra(80), muestra(0)], [False, False, False])   # se corta
+        self.assertEqual([muestra(50), muestra(60), muestra(70), muestra(55)], [False, False, True, True])
+        self.assertEqual(r["ataque"]["motivo"], "Solicitudes descartadas por saturación")
+        self.assertFalse(muestra(10))
 
     def test_render_y_directo(self):
         p = punto3(self.mod)
@@ -54,7 +203,18 @@ class DNS(unittest.TestCase):
                                  ("estado", ("sistema.estado", {}))):
             self.assertEqual(self.mod.orden_desde_args(parser.parse_args(["dns", accion])), esperado)
         sin_dns = self.mod.memoria_comprometida([("reducido", 1, False)])
-        self.assertEqual(self.mod.memoria_comprometida([("reducido", 1, True)]), sin_dns + 48)
+        self.assertEqual(self.mod.memoria_comprometida([("reducido", 1, True)]), sin_dns + self.mod.MEM_DNS_MB)
+        self.assertEqual(self.mod.MEM_DNS_MB, 350)
+        # cabe/caben cuentan también los 350 MB del DNS (antes 48: con HaGeZi se quedaban cortos)
+        base = self.mod.PERFILES["reducido"]["reserva_mb"] + self.mod.MARGEN_DISPONIBLE_MB
+        holgado = 100000
+        self.assertTrue(self.mod.cabe([], ("reducido", 1, True), {"total": holgado, "disponible": base + 350}))
+        self.assertFalse(self.mod.cabe([], ("reducido", 1, True), {"total": holgado, "disponible": base + 349}))
+        self.assertTrue(self.mod.cabe([], ("reducido", 1, False), {"total": holgado, "disponible": base}))
+        mem = {"total": 16000, "disponible": 16000}
+        con, sin = self.mod.caben([], mem, dns_activo=True), self.mod.caben([], mem)
+        self.assertTrue(all(con[pf] <= sin[pf] for pf in sin))
+        self.assertLess(con["reducido"], sin["reducido"])
 
     def test_estado_zona_y_referencia_ausente(self):
         orq = object.__new__(self.mod.Orquestador)
@@ -262,6 +422,227 @@ class DNS(unittest.TestCase):
         self.assertEqual(len(llamadas), 4)
         self.assertTrue(all("ids-" + p["pid"] in cmd for p, cmd in zip(puntos, llamadas[2:])))
 
+    # ---- contenedores dns viejos tras «Actualizar» (128m, imagen sin la zona grande) -------------
+    MIB = 1024 * 1024
+
+    def _puntos_reconciliar(self):
+        """p003 con su dns de antes (128m), p004 ya al día (512m), p005 con el DNS apagado y p006
+        parado: solo p003 debe recrearse."""
+        orq = object.__new__(self.mod.Orquestador)
+        orq._en_curso = None
+        puntos = [dict(punto3(self.mod), pid=pid, deseado="activo", estado="activo")
+                  for pid in ("p003", "p004", "p005")]
+        puntos.append(dict(punto3(self.mod), pid="p006", deseado="parado", estado="parado"))
+        orq.puntos = lambda: puntos
+        for p in puntos:
+            path = self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
+            path.parent.mkdir(parents=True)
+            path.write_text("anterior\n", encoding="utf-8")
+        estado = self.entorno.ruta("/srv/ids/estado/dns.json")
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        estado.write_text('{"v":1,"activo":true,"puntos":["p003","p004","p006"]}\n', encoding="utf-8")
+        info = {"ids-p003-dns": {"estado": "restarting", "ref": "dns:vieja", "memoria": 128 * self.MIB},
+                "ids-p004-dns": {"estado": "running", "ref": "dns:prueba", "memoria": 512 * self.MIB},
+                "ids-p005-dns": {"estado": "running", "ref": "dns:vieja", "memoria": 128 * self.MIB}}
+        return orq, info
+
+    def test_desfase_del_contenedor_dns(self):
+        desfase = self.mod.dns_desfase
+        self.assertEqual(desfase({"ref": "dns:prueba", "memoria": 512 * self.MIB}, "dns:prueba"), "")
+        self.assertIn("128 MiB", desfase({"ref": "dns:prueba", "memoria": 128 * self.MIB}, "dns:prueba"))
+        self.assertIn("dns:vieja", desfase({"ref": "dns:vieja", "memoria": 512 * self.MIB}, "dns:prueba"))
+        self.assertTrue(desfase({"ref": "dns:prueba", "memoria": 0}, "dns:prueba"))        # sin límite
+        self.assertEqual(desfase(None, "dns:prueba"), "no existe")
+        self.assertEqual(desfase({"estado": "running"}, "dns:prueba"), "")   # el inspect no lo dice
+        # el compose dice 512m (el mismo valor que se compara)
+        activo = self.mod.render_compose(punto3(self.mod), self.imgs, "0.1.0", 4, dns_activo=True)
+        self.assertIn("mem_limit: %dm" % self.mod.MEM_DNS_LIMITE_MB, activo)
+        self.assertEqual(self.mod.MEM_DNS_LIMITE_MB, 512)
+
+    def test_docker_inspect_trae_referencia_y_memoria(self):
+        salida = json.dumps([{"Name": "/ids-p003-dns", "Id": "x", "Image": "sha256:" + "c" * 64,
+                              "Config": {"Image": "dns:vieja"}, "HostConfig": {"Memory": 134217728},
+                              "State": {"Status": "running", "Pid": 9, "StartedAt": "", "Health": {"Status": "healthy"}}}])
+        with patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(0, salida, "")):
+            i = self.mod.docker_inspect(["ids-p003-dns"])["ids-p003-dns"]
+        self.assertEqual((i["ref"], i["memoria"]), ("dns:vieja", 134217728))
+
+    def test_reconciliar_recrea_solo_el_dns_viejo(self):
+        orq, info = self._puntos_reconciliar()
+        llamadas = []
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ncpu", return_value=4), \
+             patch.object(self.mod, "docker_inspect", return_value=info) as inspect, \
+             patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: llamadas.append(args)):
+            r = orq.reconciliar_dns()
+        self.assertEqual(r, {"recreados": ["p003"], "al_dia": ["p004"], "fallos": {}})
+        # ni el apagado (p005) ni el parado (p006) se miran
+        self.assertEqual(sorted(inspect.call_args.args[0]), ["ids-p003-dns", "ids-p004-dns"])
+        self.assertEqual(len(llamadas), 1)
+        cmd = llamadas[0]
+        self.assertIn("ids-p003", cmd)
+        self.assertEqual(cmd[cmd.index("up"):], ["up", "-d", "--pull", "never", "--no-deps", "--force-recreate", "dns"])
+        esperado = self.mod.render_compose(dict(punto3(self.mod), pid="p003"), self.imgs, "0.1.0", 4,
+                                           raiz_host=self.mod.raiz(), dns_activo=True)
+        self.assertEqual(self._compose("p003"), esperado)
+        self.assertIn("mem_limit: 512m", self._compose("p003"))
+        for pid in ("p004", "p005", "p006"):
+            self.assertEqual(self._compose(pid), "anterior\n")
+
+    def test_reconciliar_sin_dns_encendido_no_toca_nada(self):
+        orq, info = self._puntos_reconciliar()
+        self.entorno.ruta("/srv/ids/estado/dns.json").write_text('{"v":1,"activo":false}\n', encoding="utf-8")
+        with patch.object(self.mod, "docker_inspect", return_value=info) as inspect, \
+             patch.object(self.mod, "ejecutar_ok") as ejecutar:
+            self.assertEqual(orq.reconciliar_dns(), {"recreados": [], "al_dia": [], "fallos": {}})
+        inspect.assert_not_called()
+        ejecutar.assert_not_called()
+
+    def test_reconciliar_un_fallo_no_para_a_los_demas_y_la_orden_lo_dice(self):
+        orq, info = self._puntos_reconciliar()
+        info["ids-p004-dns"]["memoria"] = 128 * self.MIB
+
+        def ejecutar(args, timeout):
+            if "ids-p003" in args:
+                raise self.mod.ErrorOrden("FALLO", "imagen dns ausente")
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "docker_inspect", return_value=info), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=ejecutar):
+            r = orq.reconciliar_dns()
+            self.assertEqual((r["recreados"], list(r["fallos"])), (["p004"], ["p003"]))
+            orq._diario_linea = lambda linea: None
+            resp = orq.inmediata("op", "dns.reconciliar", {}, "prueba",
+                                 lambda c, m, d=None: {"codigo": c, "mensaje": m, "datos": d})
+        self.assertEqual(resp["codigo"], "FALLO")
+        self.assertIn("p003 (imagen dns ausente)", resp["mensaje"])
+
+    def test_orden_reconciliar_y_arranque(self):
+        """dns.reconciliar: orden inmediata (la llama ids-actualizar.sh), por la CLI y encolada por
+        el propio orquestador al arrancar, detrás de sistema.reconciliar."""
+        self.assertIn("dns.reconciliar", self.mod.ORDENES_INMEDIATAS)
+        self.assertEqual(self.mod.validar_params("dns.reconciliar", {}, None), {})
+        with self.assertRaises(self.mod.ErrorOrden):
+            self.mod.validar_params("dns.reconciliar", {"pid": "p003"}, None)
+        args = self.mod.construir_parser().parse_args(["dns", "reconciliar"])
+        self.assertEqual(self.mod.orden_desde_args(args), ("dns.reconciliar", {}))
+        mod, entorno, _s, orq = A.preparar()
+        self.addCleanup(A.cerrar, orq, entorno)
+        orq.arrancar()
+        self.assertEqual([f[0] for f in orq.q("SELECT orden FROM op WHERE estado='pendiente' ORDER BY seq")],
+                         ["sistema.reconciliar", "dns.reconciliar"])
+        while orq.procesar_una():
+            pass
+        f = orq.q1("SELECT codigo, mensaje FROM op WHERE orden='dns.reconciliar'")
+        self.assertEqual(f[0], "OK", f[1])
+
+    def test_recargar_recrea_el_contenedor_viejo_en_vez_de_recargarlo(self):
+        """Corrección: con 128m, auth_zone_reload de la zona grande mata a Unbound por OOM y Docker
+        lo relanza en bucle. recargar_dns recrea el viejo (carga la zona al arrancar) y recarga el
+        que ya está al día."""
+        orq, info = self._puntos_reconciliar()
+        compose, execs = [], []
+
+        def docker(args, entrada=None, timeout=600):
+            execs.append(args)
+            return self.mod.Resultado(0)
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "docker_inspect", return_value=info), \
+             patch.object(self.mod, "ejecutar", docker), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: compose.append(args)):
+            r = orq.recargar_dns()
+        self.assertEqual(r["puntos"]["p003"], "recreado")
+        self.assertEqual(r["puntos"]["p004"], "ok")
+        self.assertTrue(r["ok"])
+        self.assertEqual([c[-1] for c in compose], ["dns"])
+        self.assertIn("ids-p003", compose[0])
+        recargados = sorted(x[2] for x in execs)
+        self.assertNotIn("ids-p003-dns", recargados)               # el viejo no recibe auth_zone_reload
+        self.assertIn("ids-p004-dns", recargados)
+        self.assertIn("mem_limit: 512m", self._compose("p003"))
+
+    def test_recargar_con_imagen_distinta_tambien_recrea(self):
+        orq, info = self._puntos_reconciliar()
+        info["ids-p003-dns"] = {"estado": "running", "ref": "dns:vieja", "memoria": 512 * self.MIB}
+        compose = []
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "docker_inspect", return_value=info), \
+             patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(0)), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: compose.append(args)):
+            self.assertEqual(orq.recargar_dns()["puntos"]["p003"], "recreado")
+        self.assertEqual(len(compose), 1)
+
+    def test_encender_sin_memoria_rechaza(self):
+        """o_dns comprueba la capacidad (MEM_DNS_MB por punto) antes de tocar nada."""
+        orq = self._tres_puntos()
+        self.entorno.escribir_meminfo(16000, 700)          # libres 700 MB: no caben 350 + margen 512
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ejecutar_ok") as ejecutar:
+            with self.assertRaises(self.mod.ErrorOrden) as e:
+                orq.o_dns(self.contexto(orq), {"activo": True, "pid": "p003"})
+            self.assertEqual(e.exception.codigo, "CONFLICTO")
+            self.assertIn("no hay memoria para encender el DNS en p003", e.exception.mensaje)
+            self.entorno.escribir_meminfo(4000, 4000)      # comprometida > total con 2 DNS
+            with self.assertRaises(self.mod.ErrorOrden) as e:
+                orq.o_dns(self.contexto(orq), {"activo": True})
+            self.assertIn("p003, p004", e.exception.mensaje)
+            ejecutar.assert_not_called()
+            self.assertEqual(self._compose("p003"), "anterior\n")
+            self.assertFalse(self.mod.estado_dns())
+            orq.o_dns(self.contexto(orq), {"activo": False})        # apagar no lo exige
+            self.entorno.escribir_meminfo(16000, 16000)
+            orq.o_dns(self.contexto(orq), {"activo": True, "pid": "p003"})
+        self.assertTrue(self.mod.estado_dns("p003"))
+
+    def test_medir_disco_no_tumba_el_tick(self):
+        orq = object.__new__(self.mod.Orquestador)
+        orq._ultima_medicion = None
+        orq._medicion_puntos = {"p003": {"bytes": 1, "medido": 1}}
+
+        def roto():
+            raise RuntimeError("base de datos bloqueada")
+        orq.puntos = roto
+        with patch.object(self.mod, "log") as log:
+            orq.medir_disco(1000)                                   # no lanza
+        self.assertIn("base de datos bloqueada", log.call_args.args[0])
+        self.assertEqual(orq._medicion_puntos, {"p003": {"bytes": 1, "medido": 1}})
+        orq._ultima_medicion = None
+        with patch.object(self.mod.shutil, "disk_usage", side_effect=ValueError("raro")), \
+             patch.object(self.mod, "log"):
+            orq.medir_disco(2000)
+        self.assertIsNone(orq._medicion_disco)
+        # y en el tick: una medición que revienta no impide el resto de la supervisión
+        mod, entorno, _s, viva = A.preparar()
+        self.addCleanup(A.cerrar, viva, entorno)
+        with patch.object(viva, "medir_disco", side_effect=RuntimeError("roto")), patch.object(mod, "log"):
+            est = viva.tick(5000)
+        self.assertIn("puntos", est)
+
+    def test_cli_da_mas_plazo_a_dns_reconciliar(self):
+        """Corrección de defecto (revisión cruzada v22): la CLI de «Actualizar» no corta a los 60 s la
+        reconciliación del DNS de varios puntos."""
+        self.assertGreaterEqual(self.mod.PLAZOS_CLI["dns.reconciliar"], 360)
+        vistos = []
+        real = self.mod.llamar
+        try:
+            self.mod.llamar = lambda pet, ruta_sock=None, timeout=60: vistos.append((pet["orden"], timeout)) or {}
+            c = self.mod.Cliente(transporte=self.mod.llamar)
+            c.token = "t"
+            c.pedir("dns.reconciliar", {})
+            c.pedir("op.estado", {"op_id": "x"})
+        finally:
+            self.mod.llamar = real
+        self.assertEqual(vistos, [("dns.reconciliar", self.mod.PLAZOS_CLI["dns.reconciliar"]), ("op.estado", 60)])
+
+    def test_bloqueadas_son_las_acciones_rpz_de_unbound(self):
+        """Capacidad nueva: «bloqueadas» suma num.rpz.action.* de Unbound (salvo passthru y disabled)."""
+        r = {}
+        base = {"total.num.queries": 100, "time.up": 100, "num.rpz.action.nxdomain": 10,
+                "num.rpz.action.passthru": 5}
+        self.mod.dns_actualizar(r, dict(base), 100)
+        self.mod.dns_actualizar(r, dict(base, **{"total.num.queries": 160, "num.rpz.action.nxdomain": 22,
+                                                 "num.rpz.action.nodata": 3, "num.rpz.action.passthru": 9}), 160)
+        self.assertEqual(self.ultima(r)["bloqueadas"], 15)
+
     def test_recarga_continua_tras_error(self):
         orq = object.__new__(self.mod.Orquestador)
         orq.puntos = lambda: [{"pid": "p001"}, {"pid": "p002"}, {"pid": "p003"}]
@@ -275,5 +656,6 @@ class DNS(unittest.TestCase):
         with patch.object(self.mod, "docker_inspect", return_value=info), patch.object(self.mod, "ejecutar", docker):
             resultado = orq.recargar_dns()
         self.assertEqual(resultado, {"ok": False, "puntos": {"p001": "fallo", "p002": "ok"}})
-        self.assertEqual([x[1] for x in llamadas], [5, 5])
+        self.assertEqual([x[1] for x in llamadas], [30, 30])       # la zona de HaGeZi tarda en recargar
+        self.assertEqual(sorted(x[0][2] for x in llamadas), ["ids-p001-dns", "ids-p002-dns"])
         self.assertEqual(llamadas[1][0][3:], ["unbound-control", "auth_zone_reload", "rpz-ids.local"])

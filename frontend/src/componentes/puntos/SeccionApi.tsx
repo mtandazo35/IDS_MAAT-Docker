@@ -360,7 +360,7 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
                         suplantación (alguien en medio) o que se cambió el certificado del router. El panel{' '}
                         <b>no le manda la clave</b> de <code className="font-mono">ids-api</code> hasta que lo revises.
                       </p>
-                      <p className="font-mono text-ink">
+                      <p className="font-mono break-all text-ink">
                         Confirmada: {formatearHuellaBloques(huella.fijada).join(' ')}
                       </p>
                     </div>
@@ -370,7 +370,7 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
                         <b>Fijada automáticamente</b> en la primera conexión, antes de que el panel pidiera
                         confirmarla. Se sigue exigiendo; conviene revisarla.
                       </p>
-                      <div className="font-mono text-ink">
+                      <div className="font-mono break-all text-ink">
                         <div>{formatearHuellaBloques(huella.fijada)[0]}</div>
                         <div>{formatearHuellaBloques(huella.fijada)[1]}</div>
                       </div>
@@ -424,20 +424,20 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
                         : 'No se pudo leer la huella del router.'}
                     </p>
                   ) : esSha256 ? (
-                    <div className="space-y-2 rounded-[10px] border border-line bg-surface-2 p-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0 space-y-2 rounded-[10px] border border-line bg-surface-2 p-3">
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                         <span className="text-xs font-semibold text-ink">
                           Huella que presenta el router:
                         </span>
-                        <Copiar texto={textoHuella} className="text-xs text-brand-ink" />
+                        <Copiar truncar texto={textoHuella} className="text-xs text-brand-ink" />
                       </div>
-                      <div className="font-mono text-xs leading-relaxed text-ink">
+                      <div className="font-mono text-xs leading-relaxed break-all text-ink">
                         <div>{formatearHuellaBloques(textoHuella)[0]}</div>
                         <div>{formatearHuellaBloques(textoHuella)[1]}</div>
                       </div>
                       <p className="text-xs text-ink-2">
-                        Compárala en el router con <Copiar texto={CMD_SERVICIO_API} className="text-xs" /> y{' '}
-                        <Copiar texto={CMD_HUELLA_ROUTER} className="text-xs" />.
+                        Compárala en el router con <Copiar truncar texto={CMD_SERVICIO_API} className="text-xs" /> y{' '}
+                        <Copiar truncar texto={CMD_HUELLA_ROUTER} className="text-xs" />.
                       </p>
                       <div className="flex flex-wrap gap-2 pt-1">
                         <Boton tamano="sm" onClick={() => setConfirmarHuella(textoHuella)}>
@@ -460,7 +460,7 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
                     <div className="space-y-2">
                       <p className="text-xs text-ink-2">
                         Huella presentada:{' '}
-                        <span className="font-mono text-ink">
+                        <span className="font-mono break-all text-ink">
                           {textoHuella ||
                             (vpnConectada
                               ? 'Pulsa «Comprobar huella» para leerla.'

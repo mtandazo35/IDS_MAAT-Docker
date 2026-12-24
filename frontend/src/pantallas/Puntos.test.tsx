@@ -36,6 +36,12 @@ const sesionAdmin = {
 
 const listaPuntos = {
   ok: true,
+  disco: {
+    srv_ids_libre_pct: 40.0,
+    total: 214748364800,
+    usado: 128849018880,
+    libre: 85899345920,
+  },
   puntos: [
     {
       id: 'p001',
@@ -53,7 +59,17 @@ const listaPuntos = {
       vpn: { clave: 'conectada', texto: 'conectado', motivo: 'MikroTik conectado desde 198.51.100.10' },
       espejo_pps: 140,
       espejo_ultimo: new Date().toISOString(),
-      retencion: { desde: '2026-12-01T00:00:00-05:00', anticipado: false, fuente: 'orquestador' },
+      retencion: {
+        desde: 1796101200,
+        dias: 22.1,
+        anticipado: true,
+        ultimo_anticipado: 1798038000,
+        fuente: 'orquestador',
+        bytes: 4509715660,
+        disco_total: 214748364800,
+        disco_libre: 85899345920,
+        pct_disco: 2.1,
+      },
       suricata: 'sano',
       alertas_24h: 32,
     },
@@ -66,7 +82,17 @@ const listaPuntos = {
       vpn: { clave: 'parada', texto: 'parada', motivo: 'punto parado' },
       espejo_pps: null,
       espejo_ultimo: null,
-      retencion: { desde: null, anticipado: null, fuente: '' },
+      retencion: {
+        desde: null,
+        dias: null,
+        anticipado: false,
+        ultimo_anticipado: null,
+        fuente: '',
+        bytes: null,
+        disco_total: 214748364800,
+        disco_libre: 85899345920,
+        pct_disco: null,
+      },
       suricata: 'exited',
       alertas_24h: 0,
     },
@@ -127,6 +153,14 @@ describe('Puntos (lista)', () => {
     })
 
     expect(screen.getByText('Puntos registrados')).toBeInTheDocument()
+    expect(screen.getByText(/Disco del IDS: 120 GB de 200 GB usados \(40 % libre\)/)).toBeInTheDocument()
+    expect(screen.getByText(/4,2 GB · 2,1 % del disco/)).toBeInTheDocument()
+    expect(screen.getByLabelText(/Hubo borrado anticipado por disco/)).toBeInTheDocument()
+    // la barra es relativa al punto que más ocupa: norte (el único medido) la llena, en verde (40 % libre)
+    const barra = document.querySelector('[data-barra-disco] > span') as HTMLElement
+    expect(barra.style.width).toBe('100%')
+    expect(barra.className).toContain('bg-ok')
+    expect(screen.queryByText('Borrado anticipado')).not.toBeInTheDocument()
     expect(screen.getByText(/Cola del orquestador: libre/)).toBeInTheDocument()
     expect(screen.getByText('sur')).toBeInTheDocument()
 

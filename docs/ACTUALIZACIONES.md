@@ -155,7 +155,7 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
       |---|---|
       | `images/panel/` | construir y recrear el panel |
       | `frontend/`, `images/web/` | construir y recrear la web |
-      | `images/dns/` | construir la imagen DNS (los puntos la toman al reconfigurarlos) |
+      | `images/dns/` | construir la imagen DNS y recrear el contenedor dns de los puntos que lo tienen encendido (paso 8) |
       | `orquestador/ids_orq.py`, sus plantillas o su unidad | reiniciar `ids-orq` |
       | `images/base.env`, `images/build.sh` | construir las tres |
       | solo `docs/` o `tests/` | nada que construir ni reiniciar |
@@ -172,7 +172,18 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
       unidades y `logrotate.conf`. Después `imagenes.json` queda con `dev: true`,
       `version: main-<sha7>`, `commit` y las imágenes nuevas (las demás no cambian);
    6. **reiniciar `ids-orq`**, solo si cambió, y esperar a que `ids-orq estado` conteste;
-   7. **recrear** el panel o la web, solo lo que cambió (`ids-orq panel aplicar` y `web aplicar`, que esperan a sano).
+   7. **recrear** el panel o la web, solo lo que cambió (`ids-orq panel aplicar` y `web aplicar`, que esperan a sano);
+   8. **recrear el DNS de los puntos**, si se construyó la imagen DNS o cambió el orquestador
+      (`ids-orq dns reconciliar`, orden inmediata `dns.reconciliar`). Para cada punto con el DNS
+      encendido, deseado activo y con túnel, el orquestador compara su contenedor `ids-<pid>-dns`
+      (`docker inspect`: la imagen con que se creó y `HostConfig.Memory`) con lo que daría su compose
+      (la imagen DNS de `imagenes.json` y `mem_limit` de 512 MiB). Si difiere, re-renderiza el compose
+      del punto y recrea **solo el dns** (`compose up -d --no-deps --force-recreate dns`); vpn y
+      suricata no se tocan y el resto de puntos tampoco. Hace falta porque un dns creado antes
+      (128m, imagen sin `extended-statistics`) muere por OOM en cuanto el panel recarga la zona grande
+      (HaGeZi, ~283.000 dominios, ~339 MB) y se queda reiniciando en bucle, con el punto sin DNS.
+      Si este paso falla, queda en el log y en el avance como aviso, pero la actualización **no** se
+      deshace: el panel y el orquestador nuevos ya están sanos.
 5. Si falla un paso antes del respaldo, no se cambia nada. Si fallan 5, 6 o 7, se restaura
    `anterior`, se reinicia el orquestador y se recrea el panel: queda «revertida». Las imágenes
    `main-*` que no son la nueva ni la anterior se borran.
@@ -185,7 +196,17 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
      el panel la descarta y vuelve a buscar en cuanto arranca, nunca dos veces en menos de 2 min;
    - el resultado también va a `orq.jsonl` (`sistema.actualizar`).
 7. Los puntos (vpn y suricata) **no se tocan**. Siguen con sus imágenes de `imagenes.json` y su
-   configuración hasta un `ids-orq punto reconfigurar <pid>`.
+   configuración hasta un `ids-orq punto reconfigurar <pid>`. La excepción es el contenedor dns
+   (paso 8): **Actualizar recrea el dns de los puntos que lo tienen encendido cuando cambia su
+   imagen o su límite de memoria**. Hay dos redes más por si el paso 8 no llega a hacerse:
+   - `ids-orq` encola `dns.reconciliar` cada vez que arranca, detrás de `sistema.reconciliar` (en la
+     cola, así no bloquea el arranque ni se pisa con un alta; tras un reinicio de «Actualizar» corre
+     cuando termina la unidad);
+   - `dns.recargar` (lo pide el panel al regenerar la zona) no recarga un dns con menos de 512 MiB o
+     con otra imagen: lo recrea como en el paso 8 y el contenedor nuevo carga la zona al arrancar.
+   Encender el DNS de un punto (`sistema.dns`) comprueba antes la memoria: cuenta 350 MB por DNS en
+   la memoria comprometida y exige ese tanto libre más el margen; si no cabe, lo rechaza con
+   `CONFLICTO` y no toca nada.
 8. El host **tampoco**: fail2ban, journald, sysctl y los módulos del kernel los instala `install.sh`,
    no este botón. Al terminar bien, el script compara esos ficheros del commit con los instalados
    (`host_pendiente`) y, si alguno difiere, la actualización acaba igual en OK pero con el aviso

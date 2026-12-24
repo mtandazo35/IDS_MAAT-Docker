@@ -1,36 +1,25 @@
 import * as React from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Globe, Loader2, Plus, Trash2 } from 'lucide-react'
-import { guardarResolutores, useResolutores } from '../../api/ajustes'
+import { Globe, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { guardarResolutores, useResolutores, type DetalleResolutor } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
+import { formatearFechaHoraCorta } from '../../lib/fechas'
 import { AccionesFila } from '../ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
 import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
+import { Modal } from '../ui/Modal'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 
-/** Los públicos que vienen de serie (RESOLUTORES_DEFECTO del panel) y sus hermanos más usados. */
-const PUBLICOS: Record<string, string> = {
-  '1.1.1.1': 'Cloudflare',
-  '1.0.0.1': 'Cloudflare',
-  '1.1.1.2': 'Cloudflare (bloquea malware)',
-  '1.0.0.2': 'Cloudflare (bloquea malware)',
-  '1.1.1.3': 'Cloudflare (familiar)',
-  '1.0.0.3': 'Cloudflare (familiar)',
-  '8.8.8.8': 'Google',
-  '8.8.4.4': 'Google',
-  '9.9.9.9': 'Quad9',
-  '149.112.112.112': 'Quad9',
-  '208.67.222.222': 'OpenDNS',
-  '208.67.220.220': 'OpenDNS',
-  '208.67.222.123': 'OpenDNS FamilyShield',
-  '208.67.220.123': 'OpenDNS FamilyShield',
-}
+/** El mismo guion en todas las celdas vacías. */
+const VACIO = '—'
+/** Columnas secundarias: en el teléfono se ocultan para que Servidor, Proveedor, Origen y Acciones quepan. */
+const SOLO_ANCHA = 'max-md:hidden'
 
 const sinComentario = (linea: string) => linea.split('#', 1)[0].trim()
 
@@ -52,7 +41,7 @@ function esIpORed(valor: string): boolean {
   return octetos.length === 4 && octetos.every((o) => /^(0|[1-9]\d{0,2})$/.test(o) && Number(o) <= 255)
 }
 
-/** Sub-ruta `/ajustes/dns`: tabla de resolutores DNS conocidos. Añadir y quitar se guardan al momento. */
+/** Sub-ruta `/ajustes/dns`: tabla de resolutores DNS conocidos con origen, consultas y nota editable. */
 export function AjusteDns() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()
@@ -61,6 +50,7 @@ export function AjusteDns() {
   const consulta = useResolutores(permitido)
   const [nuevo, setNuevo] = React.useState('')
   const [quitar, setQuitar] = React.useState<string | null>(null)
+  const [editandoNota, setEditandoNota] = React.useState<{ red: string; nota: string } | null>(null)
   const [aviso, setAviso] = React.useState<{
     titulo: string
     mensaje: string
@@ -81,12 +71,16 @@ export function AjusteDns() {
   }, [consulta.error])
 
   const mutGuardar = useMutation({
-    mutationFn: (cambio: { texto: string; titulo: string; alta: boolean }) =>
-      guardarResolutores(cambio.texto),
+    mutationFn: (cambio: {
+      texto: string
+      notas?: Record<string, string>
+      titulo: string
+      alta: boolean
+    }) => guardarResolutores(cambio.texto, cambio.notas),
     onSuccess: async (res, cambio) => {
-      // la siguiente edición parte de lo que quedó guardado, no de lo que se mandó
       await queryClient.invalidateQueries({ queryKey: ['ajustes-dns'] })
       setQuitar(null)
+      setEditandoNota(null)
       if (cambio.alta) setNuevo('')
       const esperados = cambio.texto.split('\n').filter((l) => sinComentario(l)).length
       const descartados = esperados - res.cantidad
@@ -101,6 +95,7 @@ export function AjusteDns() {
     },
     onError: (err) => {
       setQuitar(null)
+      setEditandoNota(null)
       setAviso({
         titulo: 'No se pudo guardar',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar los resolutores DNS.',
@@ -116,6 +111,23 @@ export function AjusteDns() {
   const texto = consulta.data?.resolutores ?? ''
   const lineas = texto.split(/\r?\n/).filter((l) => l.trim())
   const servidores = servidoresDe(texto)
+
+  const filas: DetalleResolutor[] = consulta.data?.detalle
+    ? consulta.data.detalle
+    : servidores.map((s) => ({
+        red: s,
+        proveedor: '',
+        tipo: s.includes('/') ? 'Rango' : 'IP',
+        origen: 'manual',
+        agregado: null,
+        por: '',
+        nota: '',
+        consultas_24h: 0,
+      }))
+
+  const notasActuales = Object.fromEntries(
+    filas.filter((f) => f.nota).map((f) => [f.red, f.nota]),
+  )
 
   const alAgregar = (e: React.FormEvent) => {
     e.preventDefault()
@@ -142,6 +154,19 @@ export function AjusteDns() {
     })
   }
 
+  const alGuardarNota = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editandoNota) return
+    // vaciar una nota manda la clave con '' (si no se manda, el panel deja la nota que tenía)
+    const notasNuevas = { ...notasActuales, [editandoNota.red]: editandoNota.nota.trim() }
+    mutGuardar.mutate({
+      texto,
+      notas: notasNuevas,
+      titulo: 'Nota guardada',
+      alta: false,
+    })
+  }
+
   return (
     <div className="space-y-5">
       <CabeceraAjuste
@@ -158,10 +183,10 @@ export function AjusteDns() {
           </TarjetaCuerpo>
         </Tarjeta>
       ) : consulta.data ? (
-        <Tarjeta className="max-w-4xl overflow-hidden">
+        <Tarjeta className="overflow-hidden">
           <TarjetaCabecera>
             <TarjetaTitulo>Resolutores conocidos</TarjetaTitulo>
-            <Chip variante="default">{servidores.length} en lista</Chip>
+            <Chip variante="default">{filas.length} en lista</Chip>
           </TarjetaCabecera>
           <TarjetaCuerpo className="space-y-2">
             <form onSubmit={alAgregar} className="flex flex-wrap gap-2.5">
@@ -185,40 +210,82 @@ export function AjusteDns() {
               apareciendo como ataque.
             </p>
           </TarjetaCuerpo>
-          {servidores.length === 0 ? (
+          {filas.length === 0 ? (
             <EstadoVacio titulo="No hay servidores en la lista" />
           ) : (
             <Tabla pareja id="ajustes-resolutores" aria-label="Resolutores conocidos">
               <thead>
                 <tr>
                   <Th peso={1.2}>Servidor</Th>
-                  <Th peso={1.5}>Proveedor</Th>
-                  <Th peso={0.9}>Tipo</Th>
-                  <Th peso={0.9} sinOrden>Acciones</Th>
+                  <Th peso={1.7}>Proveedor</Th>
+                  <Th peso={0.5} className={SOLO_ANCHA}>Tipo</Th>
+                  <Th peso={0.7}>Origen</Th>
+                  <Th peso={1.0} className={SOLO_ANCHA}>Agregado</Th>
+                  <Th peso={0.7} className={SOLO_ANCHA}>Por</Th>
+                  <Th peso={1.3} className={SOLO_ANCHA}>Consultas 24 h</Th>
+                  <Th peso={1.1} encoge className={SOLO_ANCHA}>
+                    Nota
+                  </Th>
+                  <Th peso={0.8} sinOrden>
+                    Acciones
+                  </Th>
                 </tr>
               </thead>
               <tbody>
-                {servidores.map((s) => (
-                  <tr key={s}>
-                    <Td valor={s}>
-                      <Copiar texto={s} flotante className="font-semibold text-ink" />
+                {filas.map((r) => (
+                  <tr key={r.red}>
+                    <Td valor={r.red}>
+                      <Copiar texto={r.red} flotante className="font-semibold text-ink" />
                     </Td>
-                    <Td valor={PUBLICOS[s] ?? 'Añadido por ti'}>
-                      {PUBLICOS[s] ?? <Chip variante="nodo">Añadido por ti</Chip>}
+                    <Td valor={r.proveedor || ''} className="text-ink-2">
+                      {r.proveedor || VACIO}
                     </Td>
-                    <Td valor={s.includes('/') ? 'Rango' : 'IP'} className="text-ink-2">
-                      {s.includes('/') ? 'Rango' : 'IP'}
+                    <Td valor={r.tipo} className={`text-ink-2 ${SOLO_ANCHA}`}>
+                      {r.tipo}
+                    </Td>
+                    <Td valor={r.origen}>
+                      <Chip variante={r.origen === 'serie' ? 'muted' : 'nodo'}>
+                        {r.origen === 'serie' ? 'De serie' : 'Manual'}
+                      </Chip>
+                    </Td>
+                    <Td valor={r.agregado ?? 0} className={`text-xs text-ink-2 ${SOLO_ANCHA}`}>
+                      {r.agregado ? <span className="font-mono">{formatearFechaHoraCorta(r.agregado)}</span> : VACIO}
+                    </Td>
+                    <Td valor={r.por || ''} className={`text-xs text-ink-2 ${SOLO_ANCHA}`}>
+                      {r.por || VACIO}
+                    </Td>
+                    <Td valor={r.consultas_24h} className={`font-mono text-xs font-semibold ${SOLO_ANCHA}`}>
+                      {r.consultas_24h.toLocaleString('es-EC')}
+                    </Td>
+                    <Td
+                      encoge
+                      valor={r.nota || ''}
+                      title={r.nota || undefined}
+                      className={`text-xs text-ink-2 ${SOLO_ANCHA}`}
+                    >
+                      {r.nota || VACIO}
                     </Td>
                     <Td>
                       <AccionesFila
-                        sujeto={s}
+                        sujeto={r.red}
                         acciones={[
+                          // las de serie no llevan nota (el panel no guarda datos de ellas)
+                          ...(r.origen === 'serie'
+                            ? []
+                            : [
+                                {
+                                  texto: 'Editar nota',
+                                  icono: Pencil,
+                                  deshabilitada: mutGuardar.isPending,
+                                  onSelect: () => setEditandoNota({ red: r.red, nota: r.nota || '' }),
+                                },
+                              ]),
                           {
                             texto: 'Quitar',
                             icono: Trash2,
                             peligro: true,
                             deshabilitada: mutGuardar.isPending,
-                            onSelect: () => setQuitar(s),
+                            onSelect: () => setQuitar(r.red),
                           },
                         ]}
                       />
@@ -230,6 +297,40 @@ export function AjusteDns() {
           )}
         </Tarjeta>
       ) : null}
+
+      <Modal
+        abierto={editandoNota !== null}
+        onCerrar={() => setEditandoNota(null)}
+        titulo="Nota del resolutor"
+        descripcion={editandoNota ? `Servidor: ${editandoNota.red}` : undefined}
+        tamano="sm"
+        pie={
+          <>
+            <Boton variante="contorno" onClick={() => setEditandoNota(null)} disabled={mutGuardar.isPending}>
+              Cancelar
+            </Boton>
+            <Boton type="submit" form="form-nota-resolutor" disabled={mutGuardar.isPending}>
+              {mutGuardar.isPending ? 'Guardando…' : 'Guardar'}
+            </Boton>
+          </>
+        }
+      >
+        <form id="form-nota-resolutor" onSubmit={alGuardarNota} className="space-y-2">
+          <label htmlFor="nota-resolutor-input" className="block text-xs font-semibold text-ink-2">
+            Nota
+          </label>
+          <input
+            id="nota-resolutor-input"
+            type="text"
+            value={editandoNota?.nota ?? ''}
+            onChange={(e) =>
+              setEditandoNota((prev) => (prev ? { ...prev, nota: e.target.value } : null))
+            }
+            placeholder="Ej. DNS interno del nodo norte"
+            className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+          />
+        </form>
+      </Modal>
 
       <Confirmar
         abierto={quitar !== null}

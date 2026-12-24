@@ -14,6 +14,7 @@ import { Puntos } from '../pantallas/Puntos'
 import { Reputacion } from '../pantallas/Reputacion'
 import { Conducta } from '../pantallas/Conducta'
 import { Detalle } from '../pantallas/Detalle'
+import { Dns } from '../pantallas/Dns'
 import { Eventos } from '../pantallas/Eventos'
 import { Historico } from '../pantallas/Historico'
 import { TopOrigenes } from '../pantallas/TopOrigenes'
@@ -122,6 +123,14 @@ export function RutasAplicacion() {
           element={
             <RutaProtegida>
               <Puntos />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/dns"
+          element={
+            <RutaProtegida>
+              <Dns />
             </RutaProtegida>
           }
         />

@@ -24,6 +24,9 @@ CATALOGO = (
         ("resumen.eventos", "Eventos", False),
         ("resumen.todos", "Vista «Todos» (acumulado de los puntos que ve)", False),
     )),
+    ("dns", "DNS", (
+        ("dns.ver", "Estadísticas DNS", False),
+    )),
     ("cuarentena", "Cuarentena", (
         ("cuarentena.ver", "Ver candidatos, enviados y destinos", False),
         ("cuarentena.enviar", "Enviar y quitar de cuarentena", False),
@@ -80,7 +83,7 @@ GLOBALES = frozenset(p for _g, _t, ps in CATALOGO for p, _e, gl in ps if gl)
 
 # Las plantillas reproducen lo que cada rol puede hoy (2026-10-22): un usuario sin lista
 # `permisos` tiene los de su rol.
-_LECTURA = ("resumen.ver", "resumen.historico", "resumen.conducta", "resumen.informe", "resumen.eventos",
+_LECTURA = ("resumen.ver", "dns.ver", "resumen.historico", "resumen.conducta", "resumen.informe", "resumen.eventos",
             "resumen.todos", "cuarentena.ver", "reputacion.ver")
 _OPERADOR = _LECTURA + (
     "resumen.conducta_generar",
@@ -136,7 +139,7 @@ def de_usuario(r):
 
 
 # Secciones que ya deciden por permiso y salen en el acordeón de Usuarios (crece en cada fase).
-EDITABLES = ("resumen", "cuarentena", "reputacion", "puntos", "usuarios", "ajustes")   # todas (fase 6)
+EDITABLES = ("resumen", "dns", "cuarentena", "reputacion", "puntos", "usuarios", "ajustes")   # todas (fase 6)
 
 
 def crudos(r):

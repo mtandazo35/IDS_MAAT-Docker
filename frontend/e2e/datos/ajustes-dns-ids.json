@@ -1,491 +1,54 @@
 {
   "ok": true,
   "activo": true,
-  "propio": false,
-  "tiene_token": true,
-  "token": "tok-ejemplo-0000000000000000",
-  "dominios": {
-    "propuesto": [
-      [
-        "malo.example.com",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T10:10:00-05:00",
-          "por": "feed urlhaus",
-          "sid": "2042001",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 4,
-          "consultas": 128
-        }
-      ],
-      [
-        "c2.example.net",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-23T08:00:00-05:00",
-          "ultima": "2026-12-23T10:30:00-05:00",
-          "por": "firma ET MALWARE",
-          "sid": "2030011",
-          "puntos": [
-            "p001"
-          ],
-          "cpes": 1,
-          "consultas": 37
-        }
-      ],
-      [
-        "xk3j9q0v8m2n7b5c1z4l6p0o9i8u7y6t5r4e3w2q1-largo.sub.example.su",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 1,
-          "consultas": 3
-        }
-      ],
-      [
-        "a01-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 10
-        }
-      ],
-      [
-        "a02-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 3,
-          "consultas": 17
-        }
-      ],
-      [
-        "a03-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 4,
-          "consultas": 24
-        }
-      ],
-      [
-        "a04-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 5,
-          "consultas": 31
-        }
-      ],
-      [
-        "a05-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 6,
-          "consultas": 38
-        }
-      ],
-      [
-        "a06-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 1,
-          "consultas": 45
-        }
-      ],
-      [
-        "a07-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 52
-        }
-      ],
-      [
-        "a08-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 3,
-          "consultas": 59
-        }
-      ],
-      [
-        "a09-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 4,
-          "consultas": 66
-        }
-      ],
-      [
-        "a10-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 5,
-          "consultas": 73
-        }
-      ],
-      [
-        "a11-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 6,
-          "consultas": 80
-        }
-      ],
-      [
-        "a12-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 1,
-          "consultas": 87
-        }
-      ],
-      [
-        "a13-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 94
-        }
-      ],
-      [
-        "a14-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 3,
-          "consultas": 101
-        }
-      ],
-      [
-        "a15-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 4,
-          "consultas": 108
-        }
-      ],
-      [
-        "a16-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 5,
-          "consultas": 115
-        }
-      ],
-      [
-        "a17-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 6,
-          "consultas": 122
-        }
-      ],
-      [
-        "a18-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 1,
-          "consultas": 129
-        }
-      ],
-      [
-        "a19-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 136
-        }
-      ],
-      [
-        "a20-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 3,
-          "consultas": 143
-        }
-      ],
-      [
-        "a21-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 4,
-          "consultas": 150
-        }
-      ],
-      [
-        "a22-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 5,
-          "consultas": 157
-        }
-      ],
-      [
-        "a23-ejemplo.example.top",
-        {
-          "estado": "propuesto",
-          "primera": "2026-12-22T14:00:00-05:00",
-          "ultima": "2026-12-23T21:15:00-05:00",
-          "por": "firma: ET DNS Query for .su TLD (Soviet Union) Often Malware Related",
-          "sid": "2014169",
-          "puntos": [
-            "p001",
-            "p002"
-          ],
-          "cpes": 6,
-          "consultas": 164
-        }
-      ]
-    ],
-    "aprobado": [
-      [
-        "phishing.example.org",
-        {
-          "estado": "aprobado",
-          "primera": "2026-12-20T09:00:00-05:00",
-          "ultima": "2026-12-21T18:00:00-05:00",
-          "por": "feed threatfox",
-          "sid": "2042001",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 54,
-          "quien": "admin",
-          "cuando": "2026-12-21T19:00:00-05:00"
-        }
-      ],
-      [
-        "cdn.malware.example",
-        {
-          "estado": "aprobado",
-          "primera": "2026-12-20T09:00:00-05:00",
-          "ultima": "2026-12-21T18:00:00-05:00",
-          "por": "firma: ET MALWARE Win32/Ejemplo CnC Domain in DNS Lookup",
-          "sid": "2042001",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 54,
-          "quien": "lista de amenazas",
-          "cuando": "2026-12-21T19:00:00-05:00",
-          "lista": "malware.example"
-        }
-      ],
-      [
-        "k3v9x2m7q1.example",
-        {
-          "estado": "aprobado",
-          "primera": "2026-12-20T09:00:00-05:00",
-          "ultima": "2026-12-21T18:00:00-05:00",
-          "por": "firma: ET MALWARE Win32/Ejemplo CnC Domain in DNS Lookup",
-          "sid": "2042001",
-          "puntos": [
-            "p002"
-          ],
-          "cpes": 2,
-          "consultas": 54,
-          "quien": "lista de amenazas",
-          "cuando": "2026-12-21T19:00:00-05:00",
-          "lista": "k3v9x2m7q1.example"
-        }
-      ]
-    ],
-    "rechazado": [
-      [
-        "cdn.example.com",
-        {
-          "estado": "rechazado",
-          "primera": "2026-12-19T10:00:00-05:00",
-          "ultima": "2026-12-19T12:00:00-05:00",
-          "por": "firma ET INFO",
-          "sid": "2013504",
-          "puntos": [
-            "p001"
-          ],
-          "cpes": 12,
-          "consultas": 880,
-          "quien": "admin",
-          "cuando": "2026-12-19T13:00:00-05:00"
-        }
-      ]
-    ]
+  "zona": {
+    "dominios": 148320,
+    "generada": 1798041600,
+    "recortada": false
   },
-  "propio_real": true,
+  "fuentes": [
+    {
+      "id": "feeds",
+      "tipo": "feeds",
+      "nombre": "Feeds de dominios (URLhaus, ThreatFox)",
+      "detalle": "urlhaus, threatfox",
+      "activa": true,
+      "dominios": 42150,
+      "actualizada": 1798041000,
+      "estado": "ok",
+      "error": ""
+    },
+    {
+      "id": "hagezi-tif-medium",
+      "tipo": "lista",
+      "nombre": "HaGeZi Threat Intelligence (medium)",
+      "url": "https://lists.example.com/hagezi-tif-medium.txt",
+      "activa": true,
+      "dominios": 106170,
+      "invalidos": 12,
+      "actualizada": 1798040400,
+      "estado": "ok",
+      "error": "",
+      "de_serie": true,
+      "agregada_por": "",
+      "agregada": null
+    },
+    {
+      "id": "phishing-corporativo",
+      "tipo": "lista",
+      "nombre": "Phishing corporativo",
+      "url": "https://lists.example.com/phishing-rpz.txt",
+      "activa": false,
+      "dominios": 1840,
+      "invalidos": 0,
+      "actualizada": 1797955200,
+      "estado": "ok",
+      "error": "",
+      "de_serie": false,
+      "agregada_por": "admin",
+      "agregada": 1797868800
+    }
+  ],
   "puntos": [
     {
       "pid": "p001",

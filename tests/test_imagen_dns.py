@@ -25,6 +25,8 @@ class ImagenDns(unittest.TestCase):
         self.assertIn("access-control: ${TUN_SENSOR}/32 allow", script)
         self.assertIn("zonefile: /dns/ids.zone", script)
         self.assertIn('module-config: "respip validator iterator"', script)
+        self.assertIn("ln -s /run/unbound/unbound.conf /etc/unbound/unbound.conf", dockerfile)
+        self.assertIn("unbound-control status", (IMAGEN / "rootfs/usr/local/bin/salud-dns").read_text(encoding="utf-8"))
 
     def test_generacion_y_validacion(self):
         with tempfile.TemporaryDirectory() as temporal:
@@ -47,6 +49,13 @@ class ImagenDns(unittest.TestCase):
             for linea in ("interface: 100.64.1.1", "access-control: 100.64.1.2/32 allow",
                           "access-control: 100.64.1.1/32 allow", "name: rpz-ids.local",
                           "zonefile: " + str(raiz / "dns/ids.zone"), "ip-freebind: yes"):
+                self.assertIn(linea, config)
+            # sin log de cada bloqueo: las estadísticas ya los cuentan y con ~283k dominios
+            # llenaría journald
+            self.assertIn("rpz-log: no", config)
+            self.assertNotIn("rpz-log: yes", config)
+            for linea in ("extended-statistics: yes", "statistics-cumulative: yes",
+                          "statistics-interval: 0", "control-interface: " + str(raiz / "run/unbound.ctl")):
                 self.assertIn(linea, config)
             for campo, valor in (("TUN_MK", "256.1.1.1"), ("TUN_SENSOR", "1.2.3"), ("PUNTO", "")):
                 malo = dict(entorno, **{campo: valor})

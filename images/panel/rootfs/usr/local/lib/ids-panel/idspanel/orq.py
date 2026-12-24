@@ -16,6 +16,9 @@ import time
 import uuid
 
 MAX_RESPUESTA = 4 * 1024 * 1024
+# plazo del cliente por orden (s) cuando el orquestador puede tardar más que el timeout normal:
+# dns.recargar espera a unbound-control de cada punto encendido (hasta ~35 s en el orquestador)
+PLAZOS = {"dns.recargar": 60}
 
 # códigos propios del panel (no los manda el orquestador)
 SIN_SERVICIO = "SIN_SERVICIO"
@@ -27,12 +30,12 @@ class ErrorTransporte(Exception):
 
 
 def transporte_unix(ruta_sock, timeout=30):
-    def enviar(pet):
+    def enviar(pet, plazo=None):
         import socket
         if not hasattr(socket, "AF_UNIX"):
             raise ErrorTransporte("AF_UNIX no disponible en esta plataforma")
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        s.settimeout(timeout)
+        s.settimeout(max(timeout, plazo or 0))
         try:
             s.connect(str(ruta_sock))
             s.sendall((json.dumps(pet, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -52,6 +55,7 @@ def transporte_unix(ruta_sock, timeout=30):
             return json.loads(buf.split(b"\n", 1)[0].decode("utf-8"))
         except ValueError:
             raise ErrorTransporte("respuesta ilegible del orquestador")
+    enviar.acepta_plazo = True
     return enviar
 
 
@@ -77,8 +81,12 @@ class ClienteOrq:
                     "mensaje": "no se puede leer el token del orquestador", "datos": {}}
         pet = {"v": 1, "op_id": op_id, "token": token, "orden": orden, "params": params or {},
                "quien": quien, "ip": ip or "", "ts": int(self.reloj())}
+        plazo = PLAZOS.get(orden)
         try:
-            r = self.transporte(pet)
+            if plazo and getattr(self.transporte, "acepta_plazo", False):
+                r = self.transporte(pet, plazo=plazo)
+            else:
+                r = self.transporte(pet)
         except (ErrorTransporte, OSError) as e:
             return {"op_id": op_id, "ok": False, "codigo": SIN_SERVICIO, "mensaje": str(e)[:200], "datos": {}}
         if not isinstance(r, dict):

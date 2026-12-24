@@ -31,6 +31,11 @@ export const CATALOGO_PERMISOS: readonly GrupoPermisosCatalogo[] = [
     ],
   },
   {
+    clave: 'dns',
+    titulo: 'DNS',
+    permisos: [{ id: 'dns.ver', etiqueta: 'Estadísticas DNS', global: false }],
+  },
+  {
     clave: 'cuarentena',
     titulo: 'Cuarentena',
     permisos: [
@@ -89,7 +94,7 @@ export const CATALOGO_PERMISOS: readonly GrupoPermisosCatalogo[] = [
       { id: 'ajustes.feeds', etiqueta: 'Feeds e IA', global: true },
       { id: 'ajustes.telegram', etiqueta: 'Telegram', global: true },
       { id: 'ajustes.dns', etiqueta: 'Resolutores DNS', global: true },
-      { id: 'ajustes.dnsids', etiqueta: 'Dominios para tu DNS (aprobar y publicar)', global: true },
+      { id: 'ajustes.dnsids', etiqueta: 'DNS del IDS (listas RPZ y DNS por cliente)', global: true },
       { id: 'ajustes.exclusiones', etiqueta: 'Exclusiones', global: true },
       { id: 'ajustes.confianza', etiqueta: 'IPs de confianza del panel', global: true },
       { id: 'ajustes.ventana', etiqueta: 'Ventana del resumen', global: true },
@@ -113,6 +118,7 @@ const PLANTILLA_LECTURA: string[] = [
   'resumen.informe',
   'resumen.eventos',
   'resumen.todos',
+  'dns.ver',
   'cuarentena.ver',
   'reputacion.ver',
 ]
@@ -487,17 +493,31 @@ export function useFeeds(habilitado = true, sondear = false) {
 }
 
 // --- DNS resolutores ---
+export interface DetalleResolutor {
+  red: string
+  proveedor: string
+  tipo: 'IP' | 'Rango' | string
+  origen: 'serie' | 'manual' | string
+  agregado: number | null
+  por: string
+  nota: string
+  consultas_24h: number
+}
+
 export interface ResolutoresRespuesta {
   ok: true
   resolutores: string
+  detalle?: DetalleResolutor[]
 }
 
 export function obtenerResolutores() {
   return consultarApi<ResolutoresRespuesta>('/api/v1/ajustes/dns')
 }
 
-export function guardarResolutores(resolutores: string) {
-  return enviarApi<{ ok: boolean; cantidad: number }>('PUT', '/api/v1/ajustes/dns', { resolutores })
+export function guardarResolutores(resolutores: string, notas?: Record<string, string>) {
+  const cuerpo: { resolutores: string; notas?: Record<string, string> } = { resolutores }
+  if (notas !== undefined) cuerpo.notas = notas
+  return enviarApi<{ ok: boolean; cantidad: number }>('PUT', '/api/v1/ajustes/dns', cuerpo)
 }
 
 export function useResolutores(habilitado = true) {
@@ -563,23 +583,31 @@ export function useTelegram(habilitado = true) {
   })
 }
 
-// --- Dominios para tu DNS ---
-export interface DatosDominioDnsIds {
-  estado: 'propuesto' | 'aprobado' | 'rechazado' | string
-  primera: string | null
-  ultima: string | null
-  por: string
-  sid: string
-  puntos: string[]
-  cpes: number
-  consultas: number
-  quien?: string
-  /** Entrada de la lista de amenazas que lo confirma, si se aprobó solo. */
-  lista?: string
-  cuando?: string | null
+// --- DNS del IDS y listas RPZ ---
+export interface ZonaDnsIds {
+  dominios: number
+  generada: number | null
+  recortada: boolean
 }
 
-export type ParDominioDnsIds = [string, DatosDominioDnsIds]
+export interface FuenteDnsIds {
+  id: string
+  tipo: 'feeds' | 'lista' | string
+  nombre: string
+  detalle?: string
+  url?: string
+  activa: boolean
+  dominios: number
+  invalidos?: number
+  actualizada: number | null
+  estado: 'ok' | 'vacia' | 'error' | 'sin-clave' | 'pendiente' | string
+  error: string
+  /** Aviso no grave (p. ej. lista recortada al tope de dominios). */
+  aviso?: string
+  de_serie?: boolean
+  agregada_por?: string
+  agregada?: number | null
+}
 
 export interface PuntoDnsIds {
   pid: string
@@ -596,26 +624,15 @@ export interface PuntoDnsIds {
 export interface DnsIdsRespuesta {
   ok: true
   activo: boolean
-  propio: boolean
-  /** Estado real del orquestador; null si no responde. */
-  propio_real: boolean | null
   /** Puntos de túnel con la IP del IDS dentro del túnel (el DNS de su MikroTik). */
   puntos: PuntoDnsIds[]
-  tiene_token: boolean
-  token: string
-  dominios: {
-    propuesto: ParDominioDnsIds[]
-    aprobado: ParDominioDnsIds[]
-    rechazado: ParDominioDnsIds[]
-  }
+  estado?: Record<string, unknown>
+  zona: ZonaDnsIds
+  fuentes: FuenteDnsIds[]
 }
 
 export function obtenerDnsIds() {
   return consultarApi<DnsIdsRespuesta>('/api/v1/ajustes/dns-ids')
-}
-
-export function cambiarActivoDnsIds(activo: boolean) {
-  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/activo', { activo })
 }
 
 /** Enciende o apaga el DNS del IDS de un solo punto. */
@@ -623,19 +640,30 @@ export function cambiarDnsPunto(pid: string, activo: boolean) {
   return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/propio', { pid, activo })
 }
 
-export function regenerarTokenDnsIds() {
-  return enviarApi<{ ok: boolean; mensaje?: string; token: string }>(
-    'POST',
-    '/api/v1/ajustes/dns-ids/token',
-    {},
+export function agregarListaDnsIds(nombre: string, url: string) {
+  return enviarApi<{ ok: boolean; fuente: FuenteDnsIds }>('POST', '/api/v1/ajustes/dns-ids/listas', {
+    nombre,
+    url,
+  })
+}
+
+export function cambiarListaDnsIds(id: string, activa: boolean) {
+  return enviarApi<RespuestaMensaje>(
+    'PUT',
+    `/api/v1/ajustes/dns-ids/listas/${encodeURIComponent(id)}`,
+    { activa },
   )
 }
 
-export function decidirDominiosDnsIds(dominio: string[], accion: 'aprobar' | 'rechazar') {
-  return enviarApi<RespuestaMensaje>('POST', '/api/v1/ajustes/dns-ids/decidir', {
-    dominio,
-    accion,
-  })
+export function eliminarListaDnsIds(id: string) {
+  return enviarApi<RespuestaMensaje>(
+    'DELETE',
+    `/api/v1/ajustes/dns-ids/listas/${encodeURIComponent(id)}`,
+  )
+}
+
+export function actualizarListasDnsIds() {
+  return enviarApi<{ ok: boolean; mensaje: string }>('POST', '/api/v1/ajustes/dns-ids/listas/actualizar', {})
 }
 
 export function useDnsIds(habilitado = true) {
@@ -643,8 +671,12 @@ export function useDnsIds(habilitado = true) {
     queryKey: ['ajustes-dns-ids'],
     queryFn: obtenerDnsIds,
     enabled: habilitado,
-    // con un cambio en marcha se mira a menudo, hasta que termina
-    refetchInterval: (q) => (q.state.data?.puntos.some((p) => p.cambio) ? 4_000 : false),
+    // con un cambio en marcha o una lista descargando se mira a menudo, hasta que termina
+    refetchInterval: (q) =>
+      q.state.data?.puntos.some((p) => p.cambio) ||
+      q.state.data?.fuentes.some((f) => f.estado === 'pendiente')
+        ? 4_000
+        : false,
   })
 }
 

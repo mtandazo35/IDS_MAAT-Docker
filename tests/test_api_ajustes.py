@@ -2,6 +2,8 @@
 
 import http.client
 import json
+import os
+import tempfile
 import unittest
 from contextlib import nullcontext
 from unittest.mock import patch
@@ -49,6 +51,51 @@ class PerfilApi(unittest.TestCase):
         dns = "/api/v1/ajustes/dns"
         self.assertEqual(self.pedir(dns, {"resolutores": "192.0.2.1\n"})[0], 200)
         self.assertIn("192.0.2.1", self.pedir(dns, {}, "GET")[1]["resolutores"])
+
+    def test_dns_detalle_y_nota(self):
+        ruta = "/api/v1/ajustes/dns"
+        cuerpo = {"resolutores": "1.1.1.1\n203.0.113.53\n", "notas": {"203.0.113.53": "Ejemplo"}}
+        self.assertEqual(self.pedir(ruta, cuerpo)[0], 200)
+        detalle = {x["red"]: x for x in self.pedir(ruta, {}, "GET")[1]["detalle"]}
+        self.assertEqual(detalle["1.1.1.1"]["proveedor"], "Cloudflare")
+        self.assertEqual(detalle["1.1.1.1"]["origen"], "serie")
+        self.assertEqual(detalle["203.0.113.53"]["nota"], "Ejemplo")
+        self.assertEqual(detalle["203.0.113.53"]["por"], "ana")
+        self.assertIsInstance(detalle["203.0.113.53"]["agregado"], int)
+        self.assertEqual(self.pedir(ruta, {"resolutores": "", "notas": []})[0], 422)
+        # nota de más de 200 caracteres: 422 y no se guarda nada
+        estado, datos = self.pedir(ruta, {"resolutores": "1.1.1.1\n203.0.113.54\n",
+                                          "notas": {"203.0.113.54": "n" * 201}})
+        self.assertEqual((estado, datos["codigo"]), (422, "DATOS_INVALIDOS"))
+        self.assertNotIn("203.0.113.54", self.pedir(ruta, {}, "GET")[1]["resolutores"])
+        self.assertEqual(self.pedir(ruta, {"resolutores": "1.1.1.1\n203.0.113.53\n",
+                                           "notas": {"203.0.113.53": "n" * 200}})[0], 200)
+        # el meta no se puede escribir: error controlado que dice que la lista sí se guardó
+        import tempfile as _tempfile
+        real = _tempfile.mkstemp
+
+        def mkstemp(*a, **k):
+            if str(k.get("prefix", "")).startswith(".resolutores-meta-"):
+                raise OSError(28, "No queda espacio")
+            return real(*a, **k)
+        with patch.object(_tempfile, "mkstemp", side_effect=mkstemp):
+            estado, datos = self.pedir(ruta, {"resolutores": "1.1.1.1\n203.0.113.55\n",
+                                              "notas": {"203.0.113.55": "Otra"}})
+        self.assertEqual((estado, datos["codigo"]), (500, "INTERNO"))
+        self.assertIn("se guardó", datos["mensaje"])
+        self.assertIn("pero no sus notas", datos["mensaje"])
+        self.assertIn("203.0.113.55", self.pedir(ruta, {}, "GET")[1]["resolutores"])
+
+    def test_dns_consultas_del_informe_mas_reciente(self):
+        ruta = "/api/v1/ajustes/dns"
+        self.assertEqual(self.pedir(ruta, {"resolutores": "203.0.113.0/24\n"})[0], 200)
+        with tempfile.TemporaryDirectory() as carpeta:
+            for nombre, cantidad in (("report-20260101-0000.json", 2), ("report-20260102-0000.json", 7)):
+                with open(os.path.join(carpeta, nombre), "w", encoding="utf-8") as archivo:
+                    json.dump({"resolutores": [{"ip": "203.0.113.53", "consultas": cantidad}]}, archivo)
+            with patch.object(self.panel.d, "logdir", return_value=carpeta):
+                detalle = self.pedir(ruta, {}, "GET")[1]["detalle"]
+        self.assertEqual(detalle[0]["consultas_24h"], 7)
 
     def test_usuarios_roles_y_confianza(self):
         usuarios = "/api/v1/usuarios"
@@ -111,20 +158,62 @@ class PerfilApi(unittest.TestCase):
                 patch.object(self.panel.d, "_dns_ids_puntos", return_value=[punto]):
             estado, datos = self.pedir(dns, {}, "GET")
         self.assertEqual(estado, 200)
-        self.assertIs(datos["propio_real"], True)
+        self.assertIs(datos["estado"]["propio_real"], True)
         self.assertEqual(datos["puntos"], [punto])
+        self.assertEqual(datos["fuentes"][0]["id"], "feeds")
+        self.assertEqual(datos["fuentes"][1]["id"], "hagezi-tif-medium")
         self.assertEqual(self.pedir(dns + "/activo", {"activo": False})[0], 200)
-        self.assertEqual(self.pedir(dns + "/token", {}, "POST")[0], 200)
         with patch.object(self.panel.d.puntos_web, "cliente") as cliente:
             cliente.return_value.pedir.return_value = {"ok": True}
             self.assertEqual(self.pedir(dns + "/propio", {"activo": False})[0], 200)
-        self.assertEqual(self.pedir(dns + "/decidir", {"dominio": "example.com", "accion": "aprobar"}, "POST")[0], 422)
-        self.assertEqual(self.pedir(dns + "/decidir", {"accion": "aprobar"}, "POST")[0], 422)
-        with patch.object(self.panel.d.dns_ids, "decidir_varios", return_value=(["a.example", "b.example"], {})) as varios:
-            estado, datos = self.pedir(dns + "/decidir", {"dominio": ["a.example", "b.example"], "accion": "aprobar"}, "POST")
-        self.assertEqual(estado, 200)
-        self.assertIn("2 dominios", datos["mensaje"])
-        self.assertEqual(varios.call_args.args[:2], (["a.example", "b.example"], "aprobar"))
+        with patch.object(self.panel.d, "_dns_ids_recargar", return_value=True), \
+                patch.object(self.panel.d, "_dns_ids_recargar_async", return_value=True) as recarga, \
+                patch.object(self.panel.d, "_dns_ids_descargar_async") as descarga, \
+                patch.object(self.panel.d, "bitacora") as bitacora:
+            listas = dns + "/listas"
+            self.assertEqual(self.pedir(listas, {"nombre": "", "url": "https://example.com"}, "POST")[0], 422)
+            self.assertEqual(self.pedir(listas, {"nombre": "Ejemplo", "url": "file:///tmp/lista"}, "POST")[0], 422)
+            estado, datos = self.pedir(listas, {"nombre": "Ejemplo", "url": "https://example.com/lista"}, "POST")
+            self.assertEqual(estado, 200)
+            self.assertEqual(datos["fuente"]["estado"], "pendiente")
+            ident = datos["fuente"]["id"]
+            self.assertEqual(self.pedir(listas, {"nombre": "ejemplo", "url": "https://example.com"}, "POST")[0], 422)
+            self.assertEqual(self.pedir(listas + "/" + ident, {"activa": False})[0], 200)
+            self.assertEqual(self.pedir(listas + "/feeds", {"activa": False})[0], 200)
+            self.assertEqual(self.pedir(listas + "/hagezi-tif-medium", {}, "DELETE")[0], 422)
+            self.assertEqual(self.pedir(listas + "/ausente", {}, "DELETE")[0], 404)
+            self.assertEqual(self.pedir(listas + "/" + ident, {}, "DELETE")[0], 200)
+            self.assertEqual(self.pedir(listas + "/actualizar", {}, "POST")[0], 200)
+            descarga.assert_any_call(forzar=True)
+            self.assertEqual(recarga.call_count, 4)      # alta, 2 cambios y baja: sin esperar al DNS
+            self.assertTrue(any("Ejemplo" in c.args[1] for c in bitacora.call_args_list if c.args[0] == "CONFIG-DNS-IDS"))
+            # disco que no deja guardar: error controlado, no un 500 sin mensaje
+            with patch.object(self.panel.d.dns_ids, "guardar", side_effect=OSError("solo lectura")):
+                estado, datos = self.pedir(listas, {"nombre": "Otra", "url": "https://example.com/otra"}, "POST")
+                self.assertEqual((estado, datos["codigo"]), (500, "INTERNO"))
+                self.assertIn("disco", datos["mensaje"])
+                self.assertEqual(self.pedir(listas + "/feeds", {"activa": True})[0], 500)
+        # SSRF: listas que apuntan a la red interna (la resolución es falsa: sin Internet)
+        internas = {"local.example": "127.0.0.1", "privada.example": "10.20.30.40",
+                    "cgnat.example": "100.64.9.9"}
+
+        def resolver(host, puerto):
+            import socket
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (internas.get(host, "93.184.215.14"), puerto))]
+        with patch.object(self.panel.d, "_dns_ids_recargar_async", return_value=True), \
+                patch.object(self.panel.d, "_dns_ids_descargar_async"), \
+                patch.object(self.panel.d.dns_ids, "_resolver", side_effect=resolver):
+            listas = dns + "/listas"
+            for host in list(internas) + ["169.254.169.254", "[::1]"]:
+                estado, datos = self.pedir(listas, {"nombre": "Int " + host, "url": "http://%s/l" % host}, "POST")
+                self.assertEqual((estado, datos.get("codigo")), (422, "DATOS_INVALIDOS"), (host, datos))
+                self.assertEqual(datos["mensaje"], "La URL apunta a una red interna.")
+            estado, datos = self.pedir(listas, {"nombre": "x" * 81, "url": "https://lista.example/l"}, "POST")
+            self.assertEqual(estado, 422)
+            estado, datos = self.pedir(listas, {"nombre": "Larga", "url": "https://lista.example/" + "a" * 2050}, "POST")
+            self.assertEqual(estado, 422)
+        self.assertEqual(self.pedir(dns + "/token", {}, "POST")[0], 404)
+        self.assertEqual(self.pedir(dns + "/decidir", {}, "POST")[0], 404)
         mk = "/api/v1/ajustes/mikrotik"
         self.assertEqual(self.pedir(mk, {}, "GET")[0], 200)
         self.assertEqual(self.pedir(mk, {"doble": True})[0], 200)

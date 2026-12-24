@@ -28,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import statistics
 import shutil
 import sqlite3
 import stat
@@ -69,6 +70,11 @@ PERFILES = {
 }
 PERFIL_DEFECTO = "reducido"
 MEM_VPN_MB = 192
+DNS_RECARGA_TIMEOUT_S = 30        # unbound-control auth_zone_reload con la zona grande
+MEM_DNS_MB = 350                  # medido (CI dns-memoria): zona HaGeZi de 283k dominios = 339 MB en Unbound
+# mem_limit del contenedor dns (render_compose). Uno creado antes (128m, imagen sin la zona grande)
+# muere por OOM al recargar la zona de HaGeZi: reconciliar_dns y recargar_dns lo recrean antes
+MEM_DNS_LIMITE_MB = 512
 RESERVA_HOST_MB = 1024
 RESERVA_PANEL_MB = 1536            # CONTRATO-F2 §6: panel heredado + generador por nodo (RLIMIT_AS 1 GiB)
 MARGEN_DISPONIBLE_MB = 512
@@ -94,6 +100,14 @@ MAX_LOG_OP = 100                     # líneas del log de una orden (log_tail), 
 LINEAS_LOG_FALLO = 40                # de `docker logs` por contenedor cuando falla la salud
 INTERVALO_SONDEO_S = 2.0
 INTERVALO_ESTADO_S = 15
+DNS_QPS_MIN = 500
+DNS_FACTOR = 5
+# solicitudes descartadas (requestlist exceeded/overwritten) por muestra de 60 s que cuentan como
+# saturación; como con las qps, hacen falta 3 muestras seguidas para el aviso DNS-ATAQUE
+DNS_DESCARTADAS_MIN = 50
+# una muestra de la serie de dns-stats.json (lista, no dict: 1440 por punto): lo que usa api_dns y
+# `alto` (superó el umbral: no entra en la mediana base, o un ataque sostenido se «apagaría» solo)
+DNS_CAMPOS = ("ts", "qps", "bloqueadas", "nxdomain", "consultas", "hits", "segundos", "descartadas", "alto")
 INTERVALO_NETNS_S = 30
 ESPERAS_REINICIO_S = (30, 120, 600)
 MAX_REINICIOS_HORA = 3
@@ -148,7 +162,7 @@ ORDENES_LECTURA = {"punto.estado", "punto.logs", "punto.comandos", "punto.api.hu
                    "op.estado"}
 # Cambian algo pero no esperan a la cola (un alta de minutos no debe retrasar un desbaneo): se
 # ejecutan al recibirlas y quedan en orq.jsonl con quién las pidió. En el panel, solo para admin.
-ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar"}
+ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar", "dns.reconciliar"}
 JAULA_VPN = "ids-vpn"
 ORDENES_RESERVADAS = {"acceso.aplicar", "acceso.confirmar",
                       "sistema.buscar_actualizacion", "sistema.revertir",
@@ -563,7 +577,7 @@ def coste_punto(perfil, hilos):
 
 def memoria_comprometida(puntos):
     """puntos: lista de (perfil, hilos). Fórmula de INSTANCIA §10.3."""
-    total = sum(coste_punto(p[0], p[1]) + (48 if len(p) > 2 and p[2] else 0) for p in puntos)
+    total = sum(coste_punto(p[0], p[1]) + (MEM_DNS_MB if len(p) > 2 and p[2] else 0) for p in puntos)
     reserva_t = max([PERFILES[p[0]]["reserva_mb"] for p in puntos] or [0])
     return total + reserva_t + RESERVA_HOST_MB + RESERVA_PANEL_MB
 
@@ -572,7 +586,7 @@ def cabe(puntos, nuevo, mem):
     pf = nuevo[0]
     if memoria_comprometida(puntos + [nuevo]) > mem["total"]:
         return False
-    return mem["disponible"] >= PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + (48 if len(nuevo) > 2 and nuevo[2] else 0)
+    return mem["disponible"] >= PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + (MEM_DNS_MB if len(nuevo) > 2 and nuevo[2] else 0)
 
 
 def caben(puntos, mem, dns_activo=False):
@@ -584,7 +598,8 @@ def caben(puntos, mem, dns_activo=False):
             nuevo = (pf, 1, dns_activo)
             if memoria_comprometida(lista + [nuevo]) > mem["total"]:
                 break
-            if mem["disponible"] - k * (coste_punto(pf, 1) + 48 * dns_activo) < PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + 48 * dns_activo:
+            dns_mb = MEM_DNS_MB if dns_activo else 0
+            if mem["disponible"] - k * (coste_punto(pf, 1) + dns_mb) < PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + dns_mb:
                 break
             lista.append(nuevo)
             k += 1
@@ -770,8 +785,8 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     volumes:
       - @@RAIZ@@/srv/ids/dns:/dns:ro
     logging: { driver: journald, options: { tag: ids-dns } }
-    mem_limit: 128m
-    mem_reservation: 48m
+    mem_limit: @@MEM_DNS@@
+    mem_reservation: 256m
     pids_limit: 32
     healthcheck: { test: ["CMD", "/usr/local/bin/salud-dns"], interval: 30s, timeout: 10s, retries: 3, start_period: 30s, start_interval: 5s }'''
     valores = {
@@ -783,6 +798,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
         "MEM_SURICATA": "%dm" % PERFILES[p["perfil"]]["reserva_mb"], "MEM_VPN": "%dm" % MEM_VPN_MB,
         "SUBRED": p["subred"],
         "IMAGEN_DNS": imgs.get("dns") or "",
+        "MEM_DNS": "%dm" % MEM_DNS_LIMITE_MB,
     }
     # un punto directo no lleva túnel: publica su puerto UDP del espejo en vez del de OpenVPN, no
     # necesita /dev/net/tun y le dice al contenedor el modo y la IP del MikroTik en la LAN
@@ -1139,7 +1155,9 @@ def _epoch_rfc3339(txt):
 
 
 def docker_inspect(nombres):
-    """{nombre: {estado, salud, inicio, imagen, pid, id}}; los que no existen no aparecen."""
+    """{nombre: {estado, salud, inicio, imagen, ref, memoria, pid, id}}; los que no existen no
+    aparecen. `imagen` es el id de la imagen; `ref`, la referencia con que se creó (la del compose) y
+    `memoria`, HostConfig.Memory en bytes (0 = sin límite)."""
     if not nombres:
         return {}
     r = ejecutar(["docker", "inspect", "--type", "container"] + list(nombres), timeout=60)
@@ -1154,6 +1172,8 @@ def docker_inspect(nombres):
         salud = ((st.get("Health") or {}).get("Status")) or "none"
         out[nombre] = {"estado": st.get("Status", "?"), "salud": salud,
                        "inicio": _epoch_rfc3339(st.get("StartedAt")), "imagen": obj.get("Image", ""),
+                       "ref": (obj.get("Config") or {}).get("Image"),
+                       "memoria": (obj.get("HostConfig") or {}).get("Memory"),
                        "pid": st.get("Pid") or 0, "id": obj.get("Id", ""),
                        "reinicios": obj.get("RestartCount") or 0}
     return out
@@ -1162,6 +1182,23 @@ def docker_inspect(nombres):
 def compose_args(pid, *resto):
     return ["docker", "compose", "-p", "ids-%s" % pid, "-f",
             str(ruta("/srv/ids/puntos/%s/compose.yml" % pid))] + list(resto)
+
+
+def dns_desfase(info, imagen):
+    """Por qué el contenedor dns de un punto no es el que daría render_compose ("" si lo es): no
+    existe, tiene otra imagen o menos de MEM_DNS_LIMITE_MB. `info`: su entrada de docker_inspect (o
+    None); `imagen`: la de imagenes.json (None = no se compara). Un dato que el inspect no trae no
+    cuenta como diferencia."""
+    if not info:
+        return "no existe"
+    ref = info.get("ref")
+    if imagen and ref and ref != imagen:
+        return "imagen %s (la instalada es %s)" % (ref, imagen)
+    memoria = info.get("memoria")
+    if isinstance(memoria, int) and memoria < MEM_DNS_LIMITE_MB * 1024 * 1024:
+        return ("sin límite de memoria" if memoria <= 0
+                else "límite de %d MiB (hacen falta %d)" % (memoria // (1024 * 1024), MEM_DNS_LIMITE_MB))
+    return ""
 
 
 def core_compose_args(*resto):
@@ -2544,7 +2581,8 @@ def validar_params(orden, params, cfg_fn):
             raise _inv("activo debe ser booleano")
         # con pid, solo ese punto; sin él, todos los de túnel
         return dict({"activo": params["activo"]}, **({"pid": _pid(params["pid"])} if "pid" in params else {}))
-    if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad", "dns.recargar"):
+    if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad", "dns.recargar",
+                 "dns.reconciliar"):
         _solo(params, set())
         return {}
     if orden == "sistema.actualizar":
@@ -2659,6 +2697,131 @@ def huella_api(pid):
 # Orquestador
 # --------------------------------------------------------------------------------------------
 
+def dns_parsear_stats(texto):
+    """Lee los contadores numéricos publicados por stats_noreset."""
+    datos = {}
+    for linea in texto.splitlines():
+        clave, separador, valor = linea.partition("=")
+        if separador:
+            try:
+                datos[clave] = float(valor)
+            except ValueError:
+                continue
+    return datos
+
+
+def dns_muestra(anterior, actual, t):
+    """Calcula una muestra completa, o ninguna tras un reinicio de contadores."""
+    if not anterior or t <= anterior["ts"]:
+        return None
+    prev = anterior["contadores"]
+    claves = {k for k in actual if k.startswith("num.") or k.startswith("total.num.")
+              or k in ("total.requestlist.exceeded", "total.requestlist.overwritten")}
+    if (actual.get("time.up", 0) < prev.get("time.up", 0)
+            or any(actual[k] < prev.get(k, 0) for k in claves)):
+        return None
+    delta = {k: actual[k] - prev.get(k, 0) for k in claves}
+    consultas = delta.get("total.num.queries", 0)
+    segundos = t - anterior["ts"]
+    cache = 100 * delta.get("total.num.cachehits", 0) / consultas if consultas else 0
+    return {"ts": int(t), "qps": consultas / segundos,
+            # acciones RPZ de Unbound (extended-statistics): num.rpz.action.nxdomain, .nodata, .drop...;
+            # passthru y disabled no bloquean
+            "bloqueadas": sum(v for k, v in delta.items() if k.startswith("num.rpz.action.")
+                              and k not in ("num.rpz.action.passthru", "num.rpz.action.disabled")),
+            "nxdomain": delta.get("num.answer.rcode.NXDOMAIN", 0),
+            "consultas": consultas, "cache": cache,
+            "hits": delta.get("total.num.cachehits", 0), "segundos": segundos,
+            "descartadas": delta.get("total.requestlist.exceeded", 0) + delta.get("total.requestlist.overwritten", 0),
+            "tipos": {k[15:]: int(v) for k, v in delta.items() if k.startswith("num.query.type.")}}
+
+
+def _dns_contadores_utiles(contadores):
+    """Solo los contadores que se usan (fuera los thread*, histogram.*...): la última lectura de
+    cada punto se guarda entera en dns-stats.json."""
+    return {k: v for k, v in contadores.items()
+            if k == "time.up" or k.startswith("num.") or k.startswith("total.")}
+
+
+def dns_compactar(muestra):
+    """Una muestra en dict (dns_muestra, o del formato viejo) -> lista con DNS_CAMPOS."""
+    return [int(muestra.get("ts", 0)), round(float(muestra.get("qps", 0)), 3),
+            int(muestra.get("bloqueadas", 0)), int(muestra.get("nxdomain", 0)),
+            int(muestra.get("consultas", 0)), int(muestra.get("hits", 0)),
+            round(float(muestra.get("segundos", 0)), 1), int(muestra.get("descartadas", 0)),
+            1 if muestra.get("alto") else 0]
+
+
+def _dns_sumar_tipos(registro, tipos, t):
+    """Tipos de consulta agregados por hora (no por muestra); se quedan las últimas 25 h."""
+    if not tipos:
+        return
+    cubos = registro.setdefault("tipos", {})
+    hora = str(int(t) - int(t) % 3600)
+    cubo = cubos.setdefault(hora, {})
+    for k, v in tipos.items():
+        cubo[k] = cubo.get(k, 0) + int(v)
+    for h in [h for h in cubos if not h.isdigit() or int(h) <= t - 90000]:
+        del cubos[h]
+
+
+def dns_migrar(registro):
+    """Formato viejo (muestras en dict con «tipos» dentro) -> el compacto. Idempotente."""
+    if not isinstance(registro, dict):
+        return {}
+    muestras = []
+    for m in registro.get("muestras") or []:
+        if isinstance(m, dict):
+            _dns_sumar_tipos(registro, m.get("tipos") or {}, m.get("ts", 0))
+            muestras.append(dns_compactar(m))
+        elif isinstance(m, list) and len(m) >= len(DNS_CAMPOS) - 1:
+            muestras.append((list(m) + [0])[:len(DNS_CAMPOS)])
+    registro["muestras"] = muestras
+    if not isinstance(registro.get("tipos"), dict):
+        registro["tipos"] = {}
+    ultima = registro.get("ultima")
+    if isinstance(ultima, dict) and isinstance(ultima.get("contadores"), dict):
+        ultima["contadores"] = _dns_contadores_utiles(ultima["contadores"])
+    return registro
+
+
+def dns_actualizar(registro, contadores, t):
+    if any(isinstance(x, dict) for x in registro.get("muestras") or []):
+        dns_migrar(registro)
+    contadores = _dns_contadores_utiles(contadores)
+    muestra = dns_muestra(registro.get("ultima"), contadores, t)
+    registro["ultima"] = {"ts": int(t), "contadores": contadores}
+    historial = [x for x in registro.get("muestras", []) if x[0] > t - 86400]
+    if muestra:
+        # la mediana base excluye las muestras que ya superaron el umbral: un ataque sostenido
+        # no se convierte en «lo normal»; si la última hora entera fue alta, se mira el día
+        base = [x[1] for x in historial if x[0] > t - 3600 and not x[8]]
+        if not base:
+            base = [x[1] for x in historial if not x[8]]
+        umbral = max(DNS_QPS_MIN, DNS_FACTOR * statistics.median(base)) if base else DNS_QPS_MIN
+        alto = muestra["qps"] >= umbral
+        muestra["alto"] = alto
+        registro["consecutivas"] = registro.get("consecutivas", 0) + 1 if alto else 0
+        motivo = "Consultas por segundo elevadas" if registro["consecutivas"] >= 3 else ""
+        # unas pocas descartadas sueltas (un pico de un segundo) no son un ataque: como las qps,
+        # cuentan con DNS_DESCARTADAS_MIN o más en 3 muestras seguidas
+        saturada = muestra["descartadas"] >= DNS_DESCARTADAS_MIN
+        registro["descartes_seguidos"] = registro.get("descartes_seguidos", 0) + 1 if saturada else 0
+        if registro["descartes_seguidos"] >= 3:
+            motivo = "Solicitudes descartadas por saturación"
+        ataque = registro.get("ataque") or {}
+        registro["ataque"] = {"activo": bool(motivo), "desde": (ataque.get("desde") or int(t)) if motivo else None,
+                              "motivo": motivo}
+        _dns_sumar_tipos(registro, muestra.get("tipos") or {}, t)
+        historial.append(dns_compactar(muestra))
+    else:
+        registro["consecutivas"] = 0
+        registro["descartes_seguidos"] = 0
+        registro["ataque"] = {"activo": False, "desde": None, "motivo": ""}
+    registro["muestras"] = historial[-1440:]
+    registro["estado"] = "encendido"
+
+
 class Orquestador:
     def __init__(self):
         self.db = abrir_db()
@@ -2673,6 +2836,9 @@ class Orquestador:
         self._ultimo_netns = 0.0
         self._en_curso = None
         self._ultima_poda = 0.0
+        self._medicion_disco = None
+        self._medicion_puntos = {}
+        self._ultima_medicion = None
         self._threshold_fallido = {}     # pid -> {"ts", "mensaje"} hasta el siguiente que vaya bien
         self._sano_desde = {}            # pid en `error` -> desde cuándo (tick) tiene todo healthy
         self._reabierto = {}             # pid -> cuándo (tick) se le pidió reabrir por faltarle un log
@@ -2681,6 +2847,10 @@ class Orquestador:
         self._alertas_lock = threading.Lock()    # estado.json se arma desde varios hilos
         self._actualizando = None        # desde cuándo (t) corre ids-actualizar: la cola espera
         self._actualizando_visto = 0.0   # última vez que se preguntó a systemd por la unidad
+        self._dns_ultimo = 0.0
+        self._dns_hilo = None
+        self._dns_stats = None
+        self._dns_lock = threading.RLock()   # o_dns, reconciliar_dns y recargar_dns: un compose dns a la vez
 
     # ---- base de datos -----------------------------------------------------------------------
     def q(self, sql, args=()):
@@ -2801,6 +2971,12 @@ class Orquestador:
                 datos = {"ip": params["ip"], "desbaneada": hecho, "jaula": JAULA_VPN}
             elif orden == "dns.recargar":
                 datos = self.recargar_dns()
+            elif orden == "dns.reconciliar":
+                datos = self.reconciliar_dns()
+                if datos["fallos"]:
+                    codigo = "FALLO"
+                    mensaje = "no se pudo recrear el DNS de %s" % ", ".join(
+                        "%s (%s)" % kv for kv in sorted(datos["fallos"].items()))
             else:
                 raise ErrorOrden("INVALIDO", "orden desconocida")
         except ErrorOrden as e:
@@ -2973,13 +3149,46 @@ class Orquestador:
             "sistema.reconciliar": self.o_reconciliar,
             "sistema.actualizar": self.o_actualizar,
             "sistema.dns": self.o_dns,
+            "dns.reconciliar": self.o_dns_reconciliar,     # solo encolada por el propio orquestador
         }
         r = manejadores[orden](ctx, params)
         if isinstance(r, tuple):
             return r
         return r, None
 
+    def _cerrojo_dns(self):
+        """El cerrojo de los compose dns (las pruebas crean el Orquestador sin __init__)."""
+        if getattr(self, "_dns_lock", None) is None:
+            self._dns_lock = threading.RLock()
+        return self._dns_lock
+
+    def _comprobar_memoria_dns(self, nuevos):
+        """Rechaza encender el DNS en `nuevos` (pid que aún no lo tienen) si no cabe: cuenta
+        MEM_DNS_MB por punto en la memoria comprometida (como cabe/caben) y, de los que están
+        arrancados, exige ese tanto libre de verdad más MARGEN_DISPONIBLE_MB."""
+        if not nuevos:
+            return
+        todos = self.puntos()
+        vivos = [(x["perfil"], x["hilos"], (estado_dns(x["pid"]) or x["pid"] in nuevos) and not es_directo(x))
+                 for x in todos]
+        mem = meminfo()
+        comprometida = memoria_comprometida(vivos)
+        arrancan = [x["pid"] for x in todos if x["pid"] in nuevos and x.get("deseado") == "activo"]
+        hace_falta = len(arrancan) * MEM_DNS_MB + MARGEN_DISPONIBLE_MB if arrancan else 0
+        if comprometida > mem["total"] or mem["disponible"] < hace_falta:
+            raise ErrorOrden("CONFLICTO", (
+                "no hay memoria para encender el DNS en %s: cada DNS reserva %d MB (zona de bloqueo grande); "
+                "comprometida con él %d MB de %d MB, disponible %d MB (hacen falta %d MB). Libera memoria "
+                "(apaga el DNS o baja el perfil de otro punto) o amplía la RAM del servidor")
+                % (", ".join(sorted(nuevos)), MEM_DNS_MB, comprometida, mem["total"], mem["disponible"],
+                   hace_falta), {"mem_total_mb": mem["total"], "mem_comprometida_mb": comprometida,
+                                 "mem_disponible_mb": mem["disponible"]})
+
     def o_dns(self, ctx, params):
+        with self._cerrojo_dns():
+            return self._o_dns(ctx, params)
+
+    def _o_dns(self, ctx, params):
         activo, pid = params["activo"], params.get("pid")
         imgs = imagenes()
         if activo and not imgs.get("dns"):
@@ -3000,6 +3209,7 @@ class Orquestador:
                 raise ErrorOrden("FALLO", "la imagen vpn de %s no trae las reglas del DNS (etiqueta ids-maat.dns): "
                                  "pásalos a la imagen nueva con «ids-orq punto reconfigurar <pid>» y vuelve a "
                                  "encenderlo" % ", ".join(viejos))
+            self._comprobar_memoria_dns({p["pid"] for p in puntos if not estado_dns(p["pid"])})
         cfg = config()
         ctx.total = 3 + len(puntos)
         with ctx.paso("generar composes DNS"):
@@ -3042,17 +3252,141 @@ class Orquestador:
             raise
         return dict({"activo": activo}, **({"pid": pid} if pid is not None else {}))
 
+    def _recrear_dns(self, p, imgs, cfg):
+        """Re-renderiza el compose de un punto con su DNS encendido y recrea SOLO el contenedor dns
+        (`--no-deps`: vpn y suricata no se tocan). El nuevo carga la zona al arrancar."""
+        propias = dict(imgs, vpn=p.get("imagen_vpn") or imgs["vpn"],
+                       suricata=p.get("imagen_suricata") or imgs["suricata"])
+        texto = render_compose(p, propias, cfg.version, ncpu(), raiz_host=raiz(), dns_activo=True)
+        escribir_atomico(ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"]), texto, modo=0o600)
+        ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--no-deps", "--force-recreate", "dns"),
+                    timeout=300)
+
+    def _dns_a_reconciliar(self, p):
+        """¿Debe tener este punto su contenedor dns? DNS encendido, deseado activo, con túnel, ni
+        creándose ni dándose de baja, y sin una orden suya en curso (la cola es de quien la lleva)."""
+        return (not es_directo(p) and p.get("deseado") == "activo"
+                and p.get("estado") not in ("creando", "borrando")
+                and (getattr(self, "_en_curso", None) or {}).get("pid") != p["pid"]
+                and estado_dns(p["pid"]))
+
+    def reconciliar_dns(self, registrar=None):
+        """Tras «Actualizar» (imagen dns nueva o límite de memoria nuevo) los contenedores dns ya
+        creados siguen con su compose viejo: con 128m, Unbound muere por OOM al recargar la zona
+        grande y los puntos se quedan sin DNS. Para cada punto que debe tenerlo, compara el
+        contenedor (imagen y HostConfig.Memory) con lo que daría render_compose y, si difiere, lo
+        recrea (solo el dns, en paralelo). Devuelve {recreados, al_dia, fallos}."""
+        registrar = registrar or log
+        with self._cerrojo_dns():
+            puntos = [p for p in self.puntos() if self._dns_a_reconciliar(p)]
+            if not puntos:
+                return {"recreados": [], "al_dia": [], "fallos": {}}
+            imgs = imagenes()
+            if not imgs.get("dns"):
+                raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
+            cfg = config()
+            info = docker_inspect(["ids-%s-dns" % p["pid"] for p in puntos])
+            recreados, al_dia, fallos = [], [], {}
+
+            def recrear(p, motivo):
+                try:
+                    self._recrear_dns(p, imgs, cfg)
+                    recreados.append(p["pid"])
+                    registrar("%s: DNS recreado (%s)" % (p["pid"], motivo))
+                except Exception as e:  # noqa: BLE001 - un punto no para a los demás
+                    fallos[p["pid"]] = str(getattr(e, "mensaje", e))[:200]
+                    registrar("%s: no se pudo recrear el DNS (%s): %s" % (p["pid"], motivo, fallos[p["pid"]]))
+
+            hilos = []
+            for p in puntos:
+                motivo = dns_desfase(info.get("ids-%s-dns" % p["pid"]), imgs["dns"])
+                if not motivo:
+                    al_dia.append(p["pid"])
+                    continue
+                hilos.append(threading.Thread(target=recrear, args=(p, motivo), daemon=True))
+            for h in hilos:
+                h.start()
+            for h in hilos:
+                h.join(330)
+            return {"recreados": sorted(recreados), "al_dia": sorted(al_dia), "fallos": dict(sorted(fallos.items()))}
+
+    def o_dns_reconciliar(self, ctx, prm):
+        """dns.reconciliar encolada por el propio orquestador al arrancar (en la cola, para no
+        pisarse con un alta o un reconfigurar; sin bloquear el arranque)."""
+        ctx.total = 1
+        with ctx.paso("reconciliar DNS"):
+            datos = self.reconciliar_dns(registrar=ctx.registrar)
+        if datos["fallos"]:
+            raise ErrorOrden("FALLO", "no se pudo recrear el DNS de %s" % ", ".join(sorted(datos["fallos"])), datos)
+        ctx.mensaje = "DNS recreado en %d punto(s), %d al día" % (len(datos["recreados"]), len(datos["al_dia"]))
+        return datos
+
     def recargar_dns(self):
+        """dns.recargar (el panel, tras regenerar la zona). Un contenedor dns viejo (menos de
+        MEM_DNS_LIMITE_MB o con otra imagen) NO se recarga: moriría por OOM con la zona grande y
+        Docker lo relanzaría en bucle. Se recrea como en reconciliar_dns y carga la zona al arrancar."""
+        cerrojo = self._cerrojo_dns()
+        if not cerrojo.acquire(timeout=DNS_RECARGA_TIMEOUT_S):
+            raise ErrorOrden("CONFLICTO", "se está aplicando un cambio en el DNS de los puntos; reintenta en un momento")
+        try:
+            return self._recargar_dns()
+        finally:
+            cerrojo.release()
+
+    def _recargar_dns(self):
         puntos = [p for p in self.puntos() if not es_directo(p)]
         nombres = ["ids-%s-dns" % p["pid"] for p in puntos]
         info = docker_inspect(nombres)
         resultados = {}
+        previo = {}                    # imagenes() y config(), una vez y solo si hay que recrear
+
+        def recargar(pid, nombre):
+            # 30 s: con la zona de HaGeZi (~283k dominios) la recarga tarda varios segundos
+            # (el job dns-memoria del CI lo mide); en paralelo, para no sumar los puntos
+            r = ejecutar(["docker", "exec", nombre, "unbound-control", "auth_zone_reload", "rpz-ids.local"],
+                         timeout=DNS_RECARGA_TIMEOUT_S)
+            resultados[pid] = "ok" if r.rc == 0 else (r.err.strip() or r.out.strip() or "falló la recarga")[:200]
+
+        def recrear(p, motivo):
+            try:
+                self._recrear_dns(p, previo["imgs"], previo["cfg"])
+                resultados[p["pid"]] = "recreado"
+                log("%s: DNS recreado en vez de recargado (%s)" % (p["pid"], motivo))
+            except Exception as e:  # noqa: BLE001
+                resultados[p["pid"]] = ("no se pudo recrear (%s): %s" % (motivo, getattr(e, "mensaje", e)))[:200]
+                log("%s: %s" % (p["pid"], resultados[p["pid"]]))
+
+        hilos, lanzados = [], []
         for p, nombre in zip(puntos, nombres):
-            if (info.get(nombre) or {}).get("estado") != "running":
+            i = info.get(nombre)
+            if not i:
                 continue
-            r = ejecutar(["docker", "exec", nombre, "unbound-control", "auth_zone_reload", "rpz-ids.local"], timeout=5)
-            resultados[p["pid"]] = "ok" if r.rc == 0 else (r.err.strip() or r.out.strip() or "falló la recarga")[:200]
-        return {"ok": all(x == "ok" for x in resultados.values()), "puntos": resultados}
+            if self._dns_a_reconciliar(p):
+                if "imgs" not in previo:
+                    try:
+                        previo["imgs"], previo["cfg"] = imagenes(), config()
+                    except ErrorOrden as e:
+                        previo["imgs"], previo["error"] = {}, e.mensaje
+                motivo = dns_desfase(i, previo["imgs"].get("dns"))
+                if motivo:
+                    if previo.get("error") or not previo["imgs"].get("dns"):
+                        resultados[p["pid"]] = ("contenedor viejo (%s) y no se puede recrear: %s"
+                                                % (motivo, previo.get("error") or "imagenes.json sin dns"))[:200]
+                        continue
+                    hilos.append(threading.Thread(target=recrear, args=(p, motivo), daemon=True))
+                    lanzados.append(p["pid"])
+                    continue
+            if i.get("estado") == "running":
+                hilos.append(threading.Thread(target=recargar, args=(p["pid"], nombre), daemon=True))
+                lanzados.append(p["pid"])
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join(DNS_RECARGA_TIMEOUT_S + 5)
+        for pid in lanzados:
+            resultados.setdefault(pid, "sin terminar tras %d s" % (DNS_RECARGA_TIMEOUT_S + 5))
+        resultados = {pid: resultados[pid] for pid in sorted(resultados)}
+        return {"ok": all(x in ("ok", "recreado") for x in resultados.values()), "puntos": resultados}
 
     # ---- lecturas -----------------------------------------------------------------------------
     def leer(self, orden, params):
@@ -3197,7 +3531,8 @@ class Orquestador:
         est = {"v": 1, "ts": t, "orq_version": ORQ_VERSION, "version": version,
                "dev": bool(imgs.get("dev")), "commit": imgs.get("commit") or "", "tun_base": base,
                "cola": {"en_curso": en_curso, "pendientes": pend}, "capacidad": cap,
-               "reglas": leer_reglas(), "disco": {"srv_ids_libre_pct": libre}, "puntos": {}}
+               "reglas": leer_reglas(), "disco": dict(self._medicion_disco or {"total": None, "usado": None, "libre": None},
+                                                   srv_ids_libre_pct=libre), "puntos": {}}
         if not con_puntos:
             return est
         puntos = self.puntos()
@@ -3239,6 +3574,8 @@ class Orquestador:
             avisos.append("RETENCION-REDUCIDA")
         if pid in self._threshold_fallido:
             avisos.append("THRESHOLD-FALLIDO")
+        if ((getattr(self, "_dns_stats", None) or {}).get(pid, {}).get("ataque") or {}).get("activo"):
+            avisos.append("DNS-ATAQUE")
         # alertas_24h solo con un stats del Suricata vivo: tras un reinicio, stats.json guarda el
         # último del anterior hasta el primero del nuevo (minutos, mientras carga reglas) y contarlo
         # como «instancia nueva» sumaría otra vez todo lo de la vieja
@@ -3437,7 +3774,52 @@ class Orquestador:
         return {"objetivo_dias": RETENCION_DIAS, "desde": desde,
                 "dias": round(max(0, t - desde) / 86400.0, 1) if desde else None,
                 "anticipado": anticipado,
-                "ultimo_anticipado": ult if anticipado else None}
+                "ultimo_anticipado": ult if anticipado else None,
+                **self._medicion_puntos.get(pid, {"bytes": None, "medido": None})}
+
+    def medir_disco(self, t):
+        if self._ultima_medicion is not None and t - self._ultima_medicion < 600:
+            return
+        self._ultima_medicion = t
+        try:
+            uso = shutil.disk_usage(ruta("/srv/ids"))
+            self._medicion_disco = {"srv_ids_libre_pct": round(100.0 * uso.free / uso.total, 1) if uso.total else None,
+                                    "total": uso.total, "usado": uso.used, "libre": uso.free}
+        except Exception as e:  # noqa: BLE001
+            log("medición de disco: %r" % e)
+            self._medicion_disco = None
+        try:
+            self._medir_puntos(t)
+        except Exception as e:  # noqa: BLE001 - la medición nunca tumba el tick
+            log("medición de los puntos: %r" % e)
+
+    def _medir_puntos(self, t):
+        medidas = {}
+        for p in self.puntos():
+            pid = p["pid"]
+            pendientes = [ruta("/srv/ids/datos/%s" % pid)]
+            total = 0
+            try:
+                while pendientes:
+                    directorio = pendientes.pop()
+                    try:
+                        entradas = os.scandir(directorio)
+                    except FileNotFoundError:
+                        continue
+                    with entradas:
+                        for entrada in entradas:
+                            try:
+                                if entrada.is_dir(follow_symlinks=False):
+                                    pendientes.append(entrada.path)
+                                elif entrada.is_file(follow_symlinks=False):
+                                    total += entrada.stat(follow_symlinks=False).st_size
+                            except FileNotFoundError:
+                                continue
+                medidas[pid] = {"bytes": total, "medido": int(t)}
+            except Exception as e:  # noqa: BLE001 - un punto ilegible no deja sin medir al resto
+                log("medición de %s: %s" % (pid, e))
+                medidas[pid] = {"bytes": None, "medido": None}
+        self._medicion_puntos = medidas
 
     def _pids_datos(self):
         d = ruta("/srv/ids/datos")
@@ -3559,6 +3941,15 @@ class Orquestador:
 
     def tick(self, t=None):
         t = t if t is not None else time.time()
+        try:
+            self.medir_disco(t)
+        except Exception as e:  # noqa: BLE001 - el disco se vuelve a medir en 10 min
+            log("medición de disco: %r" % e)
+        hilo = getattr(self, "_dns_hilo", None)
+        if t - getattr(self, "_dns_ultimo", 0) >= 60 and (hilo is None or not hilo.is_alive()):
+            self._dns_ultimo = t
+            self._dns_hilo = threading.Thread(target=self._recoger_dns, args=(int(t),), daemon=True)
+            self._dns_hilo.start()
         for (pid, parte), cuando in list(self._programados.items()):
             if cuando <= t:
                 del self._programados[(pid, parte)]
@@ -3591,6 +3982,62 @@ class Orquestador:
         except Exception as e:  # noqa: BLE001 - nunca para la supervisión
             log("reabrir logs: %r" % e)
         return est
+
+    def _cargar_dns_stats(self):
+        """Lo publicado en /srv/ids/run/dns-stats.json; si no está, la copia vieja de estado/
+        (migración: hasta la v22 se escribía en los dos sitios)."""
+        for archivo in (ruta("/srv/ids/run/dns-stats.json"), ruta("/srv/ids/estado/dns-stats.json")):
+            try:
+                puntos = json.loads(archivo.read_text(encoding="utf-8")).get("puntos", {})
+            except (OSError, ValueError, AttributeError):
+                continue
+            if isinstance(puntos, dict):
+                return {pid: dns_migrar(r) for pid, r in puntos.items() if isinstance(r, dict)}
+        return {}
+
+    def _recoger_dns(self, t):
+        """Hilo de las estadísticas del DNS (cada 60 s). Nunca muere con traceback: un punto que
+        falla queda en «error» y se sigue con el resto; un fallo al escribir se anota y ya."""
+        try:
+            if self._dns_stats is None:
+                self._dns_stats = self._cargar_dns_stats()
+            registros = self._dns_stats
+            puntos = self.puntos()
+        except Exception as e:  # noqa: BLE001 - el hilo de estadísticas no para nada
+            log("estadísticas DNS: %r" % e)
+            return
+        for p in puntos:
+            pid = p.get("pid")
+            try:
+                registro = registros.setdefault(pid, {})
+                if es_directo(p) or not estado_dns(pid) or p["deseado"] != "activo":
+                    registro["estado"] = "apagado"
+                    registro["ultima"] = None
+                    registro["ataque"] = {"activo": False, "desde": None, "motivo": ""}
+                    continue
+                resultado = ejecutar(["docker", "exec", "ids-%s-dns" % pid, "unbound-control", "stats_noreset"],
+                                     timeout=5)
+                datos = dns_parsear_stats(resultado.out)
+                if resultado.rc or "total.num.queries" not in datos:
+                    registro["estado"] = "error"
+                    continue
+                dns_actualizar(registro, datos, t)
+            except Exception as e:  # noqa: BLE001
+                log("estadísticas DNS de %s: %r" % (pid, e))
+                if isinstance(registros.get(pid), dict):
+                    registros[pid]["estado"] = "error"
+        try:
+            registros = {p["pid"]: registros[p["pid"]] for p in puntos if p.get("pid") in registros}
+            self._dns_stats = registros
+            contenido = json.dumps({"generado": t, "puntos": registros}, ensure_ascii=False,
+                                   separators=(",", ":")) + "\n"
+            destino = asegurar_dir(ruta("/srv/ids/run"), 0o750, 0, GID_PANEL)
+            escribir_atomico(destino / "dns-stats.json", contenido, modo=0o640, uid=0, gid=GID_PANEL)
+            vieja = ruta("/srv/ids/estado/dns-stats.json")      # la copia de antes de la v22
+            if vieja.exists():
+                vieja.unlink()
+        except Exception as e:  # noqa: BLE001
+            log("estadísticas DNS: no se pudo escribir dns-stats.json: %r" % e)
 
     def _reabrir_logs_perdidos(self, est, t):
         """Un Suricata sano sin su eve.json o su dns.json sigue escribiendo en el rotado: el
@@ -3706,6 +4153,9 @@ class Orquestador:
         if unidad_en_marcha(ACTUALIZAR_UNIDAD):
             self._actualizando = ahora() - ACTUALIZAR_ARRANQUE_S
         self.encolar_interno("sistema.reconciliar", {}, "orq:arranque")
+        # detrás de la reconciliación: recrea los dns que se quedaron con el compose de antes
+        # (imagen vieja, 128m) tras una actualización; en la cola, así no bloquea el arranque
+        self.encolar_interno("dns.reconciliar", {}, "orq:arranque")
 
     # ---- piezas comunes -----------------------------------------------------------------------
     def regenerar_fw(self, excluir=None):
@@ -5250,7 +5700,7 @@ def construir_parser():
     vd.add_argument("ip")
     dns = sub.add_parser("dns", help="DNS de los puntos")
     dns_sub = dns.add_subparsers(dest="sub", required=True)
-    for nombre in ("activar", "desactivar", "recargar", "estado"):
+    for nombre in ("activar", "desactivar", "recargar", "reconciliar", "estado"):
         ds = dns_sub.add_parser(nombre, parents=[comun])
         if nombre in ("activar", "desactivar"):
             ds.add_argument("pid", nargs="?", help="solo ese punto (sin él, todos los de túnel)")
@@ -5336,7 +5786,9 @@ def orden_desde_args(a):
     if a.cmd == "dns":
         if a.sub in ("activar", "desactivar"):
             return "sistema.dns", dict({"activo": a.sub == "activar"}, **({"pid": a.pid} if a.pid else {}))
-        return ("dns.recargar" if a.sub == "recargar" else "sistema.estado"), {}
+        if a.sub in ("recargar", "reconciliar"):
+            return "dns." + a.sub, {}
+        return "sistema.estado", {}
     if a.cmd == "reconciliar":
         return "sistema.reconciliar", {}
     if a.cmd == "actualizar":
@@ -5346,6 +5798,12 @@ def orden_desde_args(a):
     if a.cmd == "op":
         return "op.estado", {"op_id": a.op_id}
     raise ValueError("orden no reconocida")
+
+
+# Órdenes que pueden tardar más que el plazo por defecto del socket (60 s): dns.reconciliar recrea en
+# paralelo el dns de todos los puntos (docker inspect + compose up) y puede esperar al cerrojo del DNS si la
+# reconciliación del arranque está en curso (revisión cruzada v22).
+PLAZOS_CLI = {"dns.reconciliar": 420}
 
 
 class Cliente:
@@ -5366,6 +5824,9 @@ class Cliente:
             self.token = leer_token()
         pet = {"v": 1, "op_id": op_id or str(uuid.uuid4()), "token": self.token, "orden": orden,
                "params": params, "quien": self.quien, "ip": "", "ts": ahora()}
+        plazo = PLAZOS_CLI.get(orden)
+        if plazo and self.transporte is llamar:
+            return llamar(pet, timeout=plazo)
         return self.transporte(pet)
 
     def seguir(self, op_id, delante=0):

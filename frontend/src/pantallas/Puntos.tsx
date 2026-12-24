@@ -16,6 +16,7 @@ import {
   accionServicioPunto,
   AVISOS_PUNTO,
   ESTADOS_PUNTO,
+  formatearBytes,
   formatearEdadIso,
   formatearRetencion,
   generarTokenOp,
@@ -154,6 +155,57 @@ export function Puntos() {
     return partes.join(' · ')
   }, [datos?.cola, datos?.capacidad])
 
+  const puntos = datos?.puntos ?? []
+
+  const resumenDisco = React.useMemo(() => {
+    let total: number | null = null
+    let libre: number | null = null
+    let usado: number | null = null
+    let librePct: number | null = null
+
+    if (datos?.disco && datos.disco.total > 0) {
+      total = datos.disco.total
+      libre = datos.disco.libre
+      usado = datos.disco.usado
+      librePct =
+        typeof datos.disco.srv_ids_libre_pct === 'number'
+          ? Math.round(datos.disco.srv_ids_libre_pct)
+          : Math.round((libre / total) * 100)
+    } else {
+      const conDisco = puntos.find(
+        (p) =>
+          typeof p.retencion?.disco_total === 'number' &&
+          p.retencion.disco_total > 0 &&
+          typeof p.retencion?.disco_libre === 'number',
+      )
+      if (conDisco?.retencion?.disco_total && conDisco.retencion.disco_libre != null) {
+        total = conDisco.retencion.disco_total
+        libre = conDisco.retencion.disco_libre
+        usado = Math.max(0, total - libre)
+        librePct = Math.round((libre / total) * 100)
+      }
+    }
+
+    if (total === null || usado === null || librePct === null) return null
+    return {
+      texto: `Disco del IDS: ${formatearBytes(usado)} de ${formatearBytes(total)} usados (${librePct.toLocaleString('es-EC')} % libre)`,
+      librePct: datos?.disco && datos.disco.total > 0 ? (datos.disco.libre / datos.disco.total) * 100 : null,
+    }
+  }, [datos?.disco, puntos])
+
+  const librePctDisco =
+    resumenDisco?.librePct ??
+    (typeof datos?.disco?.srv_ids_libre_pct === 'number' ? datos.disco.srv_ids_libre_pct : null)
+
+  const maxBytes = React.useMemo(
+    () =>
+      puntos.reduce(
+        (max, p) => (typeof p.retencion?.bytes === 'number' && p.retencion.bytes > max ? p.retencion.bytes : max),
+        0,
+      ),
+    [puntos],
+  )
+
   if (!puedeVer) {
     return (
       <Tarjeta className="p-6">
@@ -165,7 +217,6 @@ export function Puntos() {
     )
   }
 
-  const puntos = datos?.puntos ?? []
   const q = filtro.trim().toLowerCase()
   const filtrados = q
     ? puntos.filter(
@@ -214,6 +265,17 @@ export function Puntos() {
     }
     return lista
   }
+
+  // Barra de la retención: escala relativa al punto que más ocupa (ese llena la barra); con un relleno
+  // mínimo para que un punto pequeño se vea. El color lo da el libre del disco del IDS (≥ 30 % verde,
+  // 15–30 % ámbar, < 15 % rojo: es lo que dispara el borrado anticipado).
+  const anchoBarra = (bytes: number | null): number => {
+    if (bytes === null || bytes <= 0 || maxBytes <= 0) return 0
+    return Math.min(100, Math.max(8, (bytes / maxBytes) * 100))
+  }
+  const librePctFila = (dePunto: number | null): number | null => librePctDisco ?? dePunto
+  const colorLibre = (libre: number | null): string =>
+    libre === null || libre >= 30 ? 'bg-ok' : libre >= 15 ? 'bg-warn' : 'bg-bad'
 
   return (
     <div className="space-y-5">
@@ -285,6 +347,10 @@ export function Puntos() {
             tono="muted"
           />
         </div>
+      )}
+
+      {resumenDisco && (
+        <p className="text-xs font-medium text-ink-2">{resumenDisco.texto}</p>
       )}
 
       <Tarjeta className="overflow-hidden">
@@ -418,12 +484,47 @@ export function Puntos() {
                           {p.alertas_24h.toLocaleString('es-EC')}
                         </Link>
                       </Td>
-                      <Td valor={ret.dias ?? -1}>
-                        <div className="flex flex-col items-center gap-1 text-xs">
-                          <span className={ret.dias === null ? 'text-ink-3' : 'text-ink'}>{ret.texto}</span>
-                          {ret.avisoAnticipado && (
-                            <Chip variante="warn">Borrado anticipado</Chip>
+                      <Td valor={ret.bytes ?? -1}>
+                        <div className="flex flex-col items-center gap-0.5 text-xs">
+                          {ret.bytesTexto !== null && ret.pctDisco !== null && (
+                            <div
+                              className="inline-flex items-center gap-2 whitespace-nowrap"
+                              title={`Lo que ocupan los datos de este punto. La barra compara con el punto que más ocupa; el color sigue al libre del disco${librePctFila(ret.librePct) !== null ? ` (${Math.round(librePctFila(ret.librePct) ?? 0).toLocaleString('es-EC')} % libre)` : ''}.`}
+                            >
+                              <span
+                                className="relative h-2 w-16 shrink-0 overflow-hidden rounded-full bg-ink-3/30 ring-1 ring-inset ring-ink-3/20"
+                                aria-hidden="true"
+                                data-barra-disco=""
+                              >
+                                <span
+                                  className={`absolute inset-y-0 left-0 rounded-full ${colorLibre(librePctFila(ret.librePct))}`}
+                                  style={{ width: `${anchoBarra(ret.bytes)}%` }}
+                                />
+                              </span>
+                              <span className="font-semibold tabular-nums text-ink">
+                                {ret.bytesTexto} ·{' '}
+                                {ret.pctDisco.toLocaleString('es-EC', {
+                                  minimumFractionDigits: 1,
+                                  maximumFractionDigits: 1,
+                                })}{' '}
+                                % del disco
+                              </span>
+                            </div>
                           )}
+                          <div className="inline-flex items-center gap-1 whitespace-nowrap text-[11px]">
+                            <span className={ret.dias === null ? 'text-ink-3' : 'text-ink-2'}>
+                              {ret.texto}
+                            </span>
+                            {ret.avisoAnticipado && (
+                              <span
+                                role="img"
+                                title={ret.tituloAnticipado}
+                                aria-label={ret.tituloAnticipado}
+                              >
+                                <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden="true" />
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </Td>
                       <Td>

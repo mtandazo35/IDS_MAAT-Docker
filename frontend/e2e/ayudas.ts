@@ -207,11 +207,36 @@ export async function tablasMalAjustadas(page: Page) {
   })
 }
 
+/**
+ * En la captura de página completa (más alta que la ventana) el menú lateral es `fixed` a la altura de la
+ * ventana: Chromium lo pinta solo hasta 900 px y, al ampliar la zona de captura, puede repintarlo a medio
+ * desplegar. En el navegador real no pasa (el menú siempre ocupa la ventana). Durante la captura se pinta
+ * a toda la altura de la página y plegado.
+ */
+const ESTILO_CAPTURA_ESCRITORIO = `
+body { position: relative !important; }
+aside[aria-label="Navegación principal"] {
+  position: absolute !important; top: 0 !important; bottom: 0 !important; height: auto !important;
+  width: 4rem !important; box-shadow: none !important;
+}
+aside[aria-label="Navegación principal"] .md\\:invisible { visibility: hidden !important; opacity: 0 !important; }
+`
+
 /** Captura sin el menú abierto y con las animaciones terminadas. */
 export async function capturar(page: Page, nombre: string, completa = true) {
-  if ((page.viewportSize()?.width ?? 0) > 820) await plegarMenu(page)
+  const escritorio = (page.viewportSize()?.width ?? 0) > 820
+  if (escritorio) {
+    await plegarMenu(page)
+    // el ratón, fuera de tablas y gráficas (si no, sale el asa de una cabecera o el tooltip de una gráfica)
+    const ancho = page.viewportSize()?.width ?? 1440
+    await page.mouse.move(ancho - 2, 2)
+  }
   await esperarAnimaciones(page)
-  await page.screenshot({ path: `capturas/${nombre}.png`, fullPage: completa })
+  await page.screenshot({
+    path: `capturas/${nombre}.png`,
+    fullPage: completa,
+    ...(escritorio ? { style: ESTILO_CAPTURA_ESCRITORIO } : {}),
+  })
   if ((page.viewportSize()?.width ?? 0) >= 1280) {
     expect.soft(await tablasMalAjustadas(page), `tablas en ${nombre}`).toEqual([])
   }

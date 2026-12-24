@@ -73,7 +73,7 @@ class Estado(unittest.TestCase):
         self.assertIsNone(p["suricata"]["alertas"])
         # CONTRATO-F2 §9: retención efectiva (desde el primer evento que queda)
         self.assertEqual(set(p["retencion"]), {"objetivo_dias", "desde", "dias", "anticipado",
-                                               "ultimo_anticipado"})
+                                               "ultimo_anticipado", "bytes", "medido"})
         self.assertEqual((p["retencion"]["objetivo_dias"], p["retencion"]["anticipado"]), (30, False))
         self.assertEqual(p["retencion"]["desde"], t - 14)
         self.assertEqual((p["nombre"], p["n"], p["puerto"], p["tun_net"], p["estado"], p["deseado"]),
