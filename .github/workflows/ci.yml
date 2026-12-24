@@ -78,6 +78,12 @@ jobs:
           # como el .149 (p005: ~10.000 paquetes/s, el 98 % se inyecta) y con mucho recorte
           sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go" 200000 10000 50000
           sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go" 100000 5000 400
+      - name: imagen vpn con el binario de Go dentro y el run que lo elige
+        run: |
+          rm -f images/vpn/tzsp/tzsp-decap-go
+          bash images/build.sh vpn ci
+          docker run --rm --entrypoint /usr/local/bin/tzsp-decap-go ids-maat-vpn:ci --vectores </dev/null; test $? = 2
+          docker run --rm --entrypoint sh ids-maat-vpn:ci -c 'test -x /usr/local/bin/tzsp-decap-go && grep -q tzsp-decap-go /etc/s6-overlay/s6-rc.d/tzsp-decap/run'
 
   pruebas-separacion:
     runs-on: ubuntu-24.04
