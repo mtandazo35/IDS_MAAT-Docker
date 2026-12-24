@@ -315,6 +315,12 @@ table inet ids_host {
 }
 ```
 
+Con SSL propio (`DOMINIO_PANEL` en `ids.conf`, ver OPERACION, sección 4.3) la web publica además el
+443 y el 80, y las dos líneas del panel pasan a conjuntos: `ct original proto-dst { 5637, 443 } ip
+saddr != @proxy … drop` (el 443, como el panel) y `ct original proto-dst != { 5637, 443, 80 } … drop`
+(el 80 queda abierto a todos: Let's Encrypt valida desde IPs que no se conocen, y en él la web solo
+entrega el reto y redirige a https).
+
 Por qué cada pieza:
 
 - **`forward` con política accept que solo descarta.** En nftables, un `drop` es definitivo en

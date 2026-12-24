@@ -38,6 +38,13 @@
 #   --dueno-ip         IP que fail2ban nunca banea
 #   --zona             zona horaria del servidor y de lo que se muestra (panel, informes); por defecto
 #                      America/Guayaquil. Los contenedores trabajan en UTC por dentro
+#   --dominio          SSL propio: nombre DNS del panel (su registro A apuntando a este VPS). El panel
+#                      pasa a https://<dominio>/ con un certificado de Let's Encrypt que se renueva solo
+#                      (certbot); abre el 443 a las mismas redes que el panel y el 80 a todos (Let's
+#                      Encrypt valida desde IPs que no se conocen; en el 80 solo hay el reto y la
+#                      redirección a https). Lo mismo, sin reinstalar: ids-orq tls activar <dominio>
+#   --correo           correo para los avisos de caducidad de Let's Encrypt (opcional)
+#   --sin-dominio      quita el SSL propio: vuelve a HTTP y cierra el 443 y el 80
 #   --solo-validar     valida los argumentos y sale sin tocar nada
 #   --confirmar        desde una sesión SSH NUEVA: confirma el acceso y anula la reversión
 #   --sin-reversion    sin modo seguro (instalación desde la consola del proveedor); con el SSH
@@ -63,7 +70,7 @@ POOL_DOCKER=10.210.0.0/16
 VENTANA_REVERSION=300
 UNIDAD_REVERSION=ids-maat-revertir-acceso
 ZONA_DEFECTO=America/Guayaquil   # zona del servidor y del panel sin --zona (los clientes son ISP de Ecuador)
-VERSION_DEFECTO=v0.1.23          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
+VERSION_DEFECTO=v0.1.24          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
 ABIERTO=0.0.0.0/0                # gestión o panel sin --gestion/--panel/--proxy: cualquier IP
 R="${IDS_RAIZ:-}"            # prefijo de rutas para las pruebas; vacío en producción
 R="${R%/}"
@@ -72,6 +79,7 @@ GESTION_ABIERTA=0 PROXY_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
 VERSION="" NOMBRE="" GESTION="" PROXY="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
 DESDE_REPO="" IMAGENES="" SOLO_VALIDAR=0 CONFIRMAR=0 SIN_REVERSION=0 FORZAR_ACCESO=0
 SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA=""
+DOMINIO="" CORREO="" SIN_DOMINIO=0
 HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" IMG_WEB="" DEV=false TS="" T0_REVERSION="" ZONA=""
 USUARIO_PANEL=admin PANEL_ESTADO="" CLAVE_PANEL="" LOG_INSTALL=""
 PANEL_IP=10.210.255.2      # IP fija del panel en la red ids-core (túnel SSH de emergencia)
@@ -160,8 +168,9 @@ parsear_args() {
       --sin-reversion) SIN_REVERSION=1; shift; continue ;;
       --forzar-acceso) FORZAR_ACCESO=1; shift; continue ;;
       --solo-release) SOLO_RELEASE=1; shift; continue ;;
+      --sin-dominio) SIN_DOMINIO=1; shift; continue ;;
       -h|--help) uso; exit 0 ;;
-      --version|--nombre|--gestion|--proxy|--panel|--tun-base|--dueno-ip|--desde-repo|--imagenes|--zona)
+      --version|--nombre|--gestion|--proxy|--panel|--tun-base|--dueno-ip|--desde-repo|--imagenes|--zona|--dominio|--correo)
         if [ -z "$val" ]; then
           [ $# -ge 2 ] || fallar "falta el valor de $op"
           val="$2"; shift
@@ -180,6 +189,8 @@ parsear_args() {
       --desde-repo) DESDE_REPO="$val" ;;
       --imagenes) IMAGENES="$val" ;;
       --zona) ZONA="$val" ;;
+      --dominio) DOMINIO="$val" ;;
+      --correo) CORREO="$val" ;;
     esac
   done
 }
@@ -246,6 +257,16 @@ validar_args() {
     || fallar "--nombre debe ser el nombre DNS del VPS (p. ej. ids.empresa.example)"
   case "$TUN_BASE" in 100.64|198.18) ;; *) fallar "--tun-base debe ser 100.64 o 198.18" ;; esac
   tun="$TUN_BASE.0.0/16"
+  # SSL propio: lo mismo que acepta ids-orq (RE_DOMINIO, RE_CORREO)
+  if [ -n "$DOMINIO" ] && [ "$SIN_DOMINIO" = 1 ]; then fallar "--dominio y --sin-dominio a la vez"; fi
+  DOMINIO="${DOMINIO,,}"
+  if [ -n "$DOMINIO" ]; then
+    [ ${#DOMINIO} -le 253 ] && [[ "$DOMINIO" =~ ^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$ ]] \
+      || fallar "--dominio debe ser un nombre DNS (p. ej. ids.example.net)"
+  fi
+  if [ -n "$CORREO" ]; then
+    [[ "$CORREO" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$ ]] || fallar "--correo no es un correo válido"
+  fi
   # Sin --gestion ni --proxy (o con 0.0.0.0/0): lo de la instalación anterior y, en una nueva,
   # abierto. El dueño lo pidió así (2026-10-15): instalar sin preguntas y cerrar después volviendo
   # a ejecutarlo con --gestion y --proxy. Una reinstalación sin ellas no reabre lo cerrado.
@@ -681,6 +702,14 @@ PUERTO_PANEL=$PUERTO_PANEL
 POOL_DOCKER=$POOL_DOCKER
 ZONA_HORARIA=$ZONA
 EOF
+  # SSL propio: aquí solo se conserva el que hubiera (un dominio NUEVO lo pone `ids-orq tls activar`
+  # en ssl_propio(), que antes comprueba que el 80 y el 443 estén libres); --sin-dominio lo quita
+  local dom corr
+  dom=$(valor_conf DOMINIO_PANEL) corr=$(valor_conf CORREO_ACME)
+  if [ "$SIN_DOMINIO" = 0 ] && [ -n "$dom" ]; then
+    echo "DOMINIO_PANEL=$dom" >> "$tmp"
+    if [ -n "$corr" ]; then echo "CORREO_ACME=$corr" >> "$tmp"; fi
+  fi
   chmod 0644 "$tmp"
   mv "$tmp" "${R}/etc/ids-maat/ids.conf"
 }
@@ -1176,8 +1205,37 @@ ip_publica() {   # IP de origen de la ruta por defecto (sin enviar nada); vacío
   ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true
 }
 
-sin_proxy_https() {   # sin un proxy de --proxy (el que pone el HTTPS), el panel solo se ve en HTTP plano
+sin_proxy_https() {   # sin un proxy de --proxy (el que pone el HTTPS) ni SSL propio, el panel solo se ve en HTTP plano
+  if tls_activo; then return 1; fi
   [ -z "$PROXY" ] || [ "$PROXY" = "$ABIERTO" ]
+}
+
+tls_activo() {   # SSL propio: dominio en ids.conf y certificado instalado en la web
+  [ -n "$(valor_conf DOMINIO_PANEL)" ] && [ -s "${R}/srv/ids/tls/cert.pem" ]
+}
+
+# SSL propio (--dominio): `ids-orq tls activar` pone el dominio, certbot, el firewall y la web, y saca el
+# certificado. Si falla (el DNS aún no apunta aquí, el 80 ocupado…) no para la instalación: el panel
+# sigue en HTTP y se reintenta con `ids-orq tls activar`. Sin --dominio, renueva el que hubiera.
+ssl_propio() {
+  local dom
+  if [ "$SIN_DOMINIO" = 1 ]; then
+    if [ -s "${R}/srv/ids/tls/cert.pem" ]; then
+      "${R}/usr/local/bin/ids-orq" tls desactivar >/dev/null || aviso "ids-orq tls desactivar falló"
+    fi
+    return 0
+  fi
+  dom="${DOMINIO:-$(valor_conf DOMINIO_PANEL)}"
+  [ -n "$dom" ] || return 0
+  [ -n "$CORREO" ] || CORREO=$(valor_conf CORREO_ACME)
+  log "SSL propio: https://$dom/ (Let's Encrypt)"
+  if [ -n "$DOMINIO" ]; then
+    "${R}/usr/local/bin/ids-orq" tls activar "$DOMINIO" ${CORREO:+--correo "$CORREO"} \
+      || aviso "SSL propio sin terminar: el panel sigue en HTTP. Cuando $DOMINIO apunte a este VPS: ids-orq tls activar $DOMINIO"
+  else
+    "${R}/usr/local/bin/ids-orq" tls emitir \
+      || aviso "no se pudo renovar el certificado de $dom (ids-orq tls emitir; ids-orq tls estado)"
+  fi
 }
 
 resumen_texto() {   # resumen_texto <clave tal como se muestra>
@@ -1213,7 +1271,12 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
   echo
   echo "PANEL"
   [ "$ip" = "$NOMBRE" ] && ip=""
-  echo "  URL               http://$NOMBRE:$PUERTO_PANEL${ip:+   (o http://$ip:$PUERTO_PANEL)}"
+  if tls_activo; then
+    echo "  URL               https://$(valor_conf DOMINIO_PANEL)/   (certificado de Let's Encrypt; se renueva solo)"
+    echo "                    también https://$NOMBRE:$PUERTO_PANEL (el certificado solo vale para el dominio)"
+  else
+    echo "  URL               http://$NOMBRE:$PUERTO_PANEL${ip:+   (o http://$ip:$PUERTO_PANEL)}"
+  fi
   if [ "$PROXY_ABIERTO" = 1 ]; then
     echo "                    abierto a cualquier IP (sin --panel ni --proxy)"
   else
@@ -1233,7 +1296,9 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
   fi
   # F2/F3 del escaneo: el panel solo habla HTTP; el HTTPS lo pone un proxy de fuera. No se cierra
   # nada (el acceso lo decide el cliente): se dice claro para que lo decida sabiendo
-  if sin_proxy_https; then
+  if tls_activo; then
+    echo "  cifrado           HTTPS propio (Let's Encrypt); ids-orq tls estado muestra la caducidad"
+  elif sin_proxy_https; then
     echo "  cifrado           NINGUNO: HTTP plano (la clave y la sesión viajan en claro por la red)"
   else
     echo "  cifrado           HTTPS por el proxy de --proxy; quien entre directo o por túnel, HTTP"
@@ -1253,7 +1318,8 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
   fi
   if sin_proxy_https; then
     echo
-    echo "AVISO: el panel va SIN CIFRAR (HTTP). Para HTTPS, pon delante un proxy inverso con su certificado"
+    echo "AVISO: el panel va SIN CIFRAR (HTTP). Para HTTPS: --dominio <nombre DNS> (certificado propio de"
+    echo "  Let's Encrypt) o un proxy inverso delante con su certificado"
     echo "  (NPM, Caddy…) que reenvíe a http://$NOMBRE:$PUERTO_PANEL y vuelve a ejecutar el instalador con"
     echo "  --proxy <IP del proxy>; o entra solo por un túnel SSH. Ejemplo: docs/OPERACION.md, sección 4.2"
   fi
@@ -1313,6 +1379,7 @@ principal() {
   imagenes                   # 11
   arrancar                   # 12
   panel                      # F1b: núcleo ids-core y primer admin
+  ssl_propio                 # --dominio: HTTPS con Let's Encrypt (o renovar el que ya hubiera)
   al_dia_con_main            # panel y orquestador al último commit de main (como «Actualizar»)
   resumen                   # 13 (URL, usuario y clave del panel)
 }

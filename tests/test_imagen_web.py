@@ -64,16 +64,44 @@ class ImagenWeb(unittest.TestCase):
             script = ENTRADA.read_text(encoding='utf-8').replace('/run/ids-web', str(base / 'run')).replace('/tls/', str(base / 'tls') + '/').replace('/usr/local/share/ids-web/nginx.conf', plantilla)
             # Sustituye solo la ejecución final; se conserva toda la validación real.
             script = script.replace("exec nginx -e stderr -g 'daemon off;' -c", 'cat')
-            def ejecutar(upstream):
+            def ejecutar(upstream, dominio=None):
                 entorno = dict(os.environ, IDS_WEB_UPSTREAM=upstream)
+                entorno.pop('IDS_WEB_DOMINIO', None)
+                if dominio is not None:
+                    entorno['IDS_WEB_DOMINIO'] = dominio
                 return subprocess.run(['bash', '-c', script], env=entorno, capture_output=True, text=True, check=False)
             for valor in ('https://192.0.2.1:80', 'http://example.com:80', 'http://192.0.2.256:80', 'http://192.0.2.1:0', 'http://192.0.2.1:80;evil'):
                 self.assertNotEqual(ejecutar(valor).returncode, 0, valor)
             http = ejecutar('http://192.0.2.1:5637')
             self.assertEqual(http.returncode, 0, http.stderr)
             self.assertIn('listen 8080;', http.stdout)
+            self.assertNotRegex(http.stdout, r'@[A-Z_]+@')
+            self.assertNotIn('Strict-Transport-Security', http.stdout)
+            self.assertNotIn('listen 8081', http.stdout)
+            # sin certificado (detrás de un proxy) se respetan las X-Forwarded-* que él pone
+            self.assertIn('default $http_x_forwarded_proto', http.stdout)
+            # con dominio, aún sin certificado: el 80 ya entrega el reto de Let's Encrypt
+            dom = ejecutar('http://192.0.2.1:5637', 'ids.example.net')
+            self.assertEqual(dom.returncode, 0, dom.stderr)
+            self.assertIn('listen 8081;', dom.stdout)
+            self.assertIn('location ^~ /.well-known/acme-challenge/ { root /acme;', dom.stdout)
+            self.assertIn('return 301 https://ids.example.net$request_uri;', dom.stdout)
+            for malo in ('a.example;evil', 'sin-punto', '.example.net', 'example.net.', 'a..example.net',
+                         'A.example.net', '-a.example.net', 'a-.example.net', 'a.example.net|x', 'a b.example.net'):
+                self.assertEqual(ejecutar('http://192.0.2.1:5637', malo).returncode, 1, malo)
             (base / 'tls/cert.pem').touch()
             (base / 'tls/key.pem').touch()
             tls = ejecutar('http://192.0.2.1:5637')
             self.assertEqual(tls.returncode, 0, tls.stderr)
             self.assertIn('listen 8080 ssl;', tls.stdout)
+            self.assertNotRegex(tls.stdout, r'@[A-Z_]+@')
+            self.assertIn('error_page 497 =301 https://$http_host$request_uri;', tls.stdout)
+            self.assertIn('ssl_protocols TLSv1.2 TLSv1.3;', tls.stdout)
+            # HSTS en el server y en cada location con add_header propio (que anula los del server)
+            hsts = 'add_header Strict-Transport-Security "max-age=15552000" always;'
+            self.assertEqual(tls.stdout.count(hsts), PLANTILLA.read_text(encoding='utf-8').count('@HSTS@'))
+            self.assertNotIn('includeSubDomains', tls.stdout)
+            # TLS aquí: el esquema y el host son los de la conexión, no los que mande el navegador
+            self.assertIn('map $scheme $proto_reenviado { default $scheme; }', tls.stdout)
+            self.assertIn('map $scheme $host_reenviado { default $http_host; }', tls.stdout)
+            self.assertNotIn('$http_x_forwarded_proto', tls.stdout)

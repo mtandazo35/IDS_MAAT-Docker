@@ -523,7 +523,7 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
 
 ### 4.2 HTTPS con un proxy inverso
 
-El panel solo habla HTTP: sin un proxy delante, la clave y la cookie de sesión viajan **en claro**
+Sin SSL propio (sección 4.3) el panel solo habla HTTP: sin un proxy delante, la clave y la cookie de sesión viajan **en claro**
 por la red. Por eso el resumen del instalador dice «cifrado NINGUNO» y la pantalla de entrada avisa
 «Conexión sin cifrar» cuando se abre por `http://` desde fuera (por el túnel SSH, `localhost`, no
 avisa). El IDS no cierra nada por su cuenta: el acceso lo decide quien administra el servidor.
@@ -546,6 +546,45 @@ Después se vuelve a ejecutar el instalador con la IP del proxy (y las redes de 
 solo se abre desde el proxy, el panel se fía de sus cabeceras `X-Forwarded-*` (la IP real del cliente)
 y la cookie de sesión sale con `Secure`. Las redes de `--panel`, si se dan, siguen entrando directo
 en HTTP.
+
+### 4.3 HTTPS propio (Let's Encrypt, sin proxy)
+
+La web del núcleo sirve el certificado ella misma. Requisito: un nombre DNS con su registro A hacia
+el VPS. Después, como root:
+
+```
+ids-orq tls activar ids.empresa.example --correo noc@empresa.example   # el correo es opcional
+```
+
+(o `bash /root/ids-maat-install.sh --dominio ids.empresa.example`). Por orden:
+
+1. Comprueba que el 80 y el 443 del host estén libres (si no, para sin cambiar nada).
+2. Instala `certbot` si falta y deja el gancho `/etc/letsencrypt/renewal-hooks/deploy/ids-maat-web`.
+3. Escribe `DOMINIO_PANEL` (y `CORREO_ACME`) en `/etc/ids-maat/ids.conf`.
+4. Firewall: el 443 entra desde las mismas redes que el 5637 (set `@proxy`); el 80, desde cualquiera.
+5. Recrea la web publicando `443 -> 8080` (TLS) y `80 -> 8081` (solo
+   `/.well-known/acme-challenge/` desde `/srv/ids/acme` y la redirección a `https://<dominio>/`).
+   Si no queda sana, deja `ids.conf`, el firewall y la web como estaban.
+6. Comprueba que el dominio resuelve a una IP del VPS (`--forzar` lo salta, p. ej. tras un NAT) y
+   pide el certificado (`certbot certonly --webroot`). Lo copia a `/srv/ids/tls/cert.pem` y `key.pem`
+   (0640, grupo 10510) y la web pasa a TLS.
+
+Con el certificado, el 5637 también va cifrado (un `http://` a ese puerto se redirige a `https://`),
+la web manda HSTS de 180 días (sin `includeSubDomains`) y no se fía de las `X-Forwarded-*` del
+navegador: el esquema y el host son los de la conexión.
+
+Renovación: el `certbot.timer` del paquete de Debian (dos veces al día) renueva a 30 días de caducar;
+el gancho llama a `ids-orq tls instalar`, que copia el certificado y recarga Nginx (HUP, sin cortar).
+
+| Orden | Qué hace |
+|---|---|
+| `ids-orq tls estado` | dominio, emisor y días que le quedan |
+| `ids-orq tls emitir [--forzar]` | lo pide o lo renueva a mano y lo instala |
+| `ids-orq tls instalar` | copia `/etc/letsencrypt/live/<dominio>/` a la web y la recarga |
+| `ids-orq tls desactivar` | vuelve a HTTP: quita el dominio, cierra 443 y 80 y aparta el certificado en `/srv/ids/tls/retirado-<fecha>/` |
+
+Let's Encrypt limita los fallos (5 por hora y dominio): por eso `emitir` no llama a certbot hasta que
+el DNS apunta aquí.
 
 ## 5. Mantenimiento
 

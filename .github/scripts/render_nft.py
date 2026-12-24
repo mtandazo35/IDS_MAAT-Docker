@@ -57,6 +57,10 @@ def main(argv=None):
                                                [("p003", 1196, "203.0.113.45")])):
                 (destino / nombre).write_text(mod.render_nft(cfg, puertos, origenes), encoding="utf-8")
                 escritos.append(nombre)
+            # SSL propio: el panel también en el 443 y el 80 publicado (conjuntos anónimos en nft)
+            (etc / "ids.conf").write_text(IDS_CONF + "DOMINIO_PANEL=ids.example.net\n", encoding="utf-8")
+            (destino / "ids_host-dominio.nft").write_text(mod.render_nft(mod.config(), [1194], []), encoding="utf-8")
+            escritos.append("ids_host-dominio.nft")
         finally:
             if antes is None:
                 os.environ.pop("IDS_RAIZ", None)

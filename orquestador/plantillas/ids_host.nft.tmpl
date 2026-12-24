@@ -20,9 +20,9 @@ table inet ids_host {
 
   chain forward {
     type filter hook forward priority filter - 10; policy accept;    # SOLO descarta
-    meta l4proto tcp ct direction original ct status dnat ct original proto-dst @@PUERTO_PANEL@@ ip saddr != @proxy counter drop comment "panel solo proxy"
+    meta l4proto tcp ct direction original ct status dnat ct original proto-dst @@PUERTOS_PANEL@@ ip saddr != @proxy counter drop comment "panel solo proxy"
     @@LINEAS_ORIGEN_FIJO@@
     meta l4proto tcp ct direction original ct status dnat ct original proto-dst @puertos_vpn ct state new meter vpn_new { ip saddr limit rate over 10/minute } counter drop comment "freno OpenVPN"
-    meta l4proto { tcp, udp } ct direction original ct status dnat ct original proto-dst != @puertos_vpn ct original proto-dst != @@PUERTO_PANEL@@ counter drop comment "nada publicado fuera de lo previsto"
+    meta l4proto { tcp, udp } ct direction original ct status dnat ct original proto-dst != @puertos_vpn ct original proto-dst != @@PUERTOS_PUBLICADOS@@ counter drop comment "nada publicado fuera de lo previsto"
   }
 }

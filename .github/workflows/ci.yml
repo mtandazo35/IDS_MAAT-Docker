@@ -258,3 +258,42 @@ jobs:
           test "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -d a=1 http://127.0.0.1:8081/login)" = 503
           test "$(curl -s -m 20 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/conducta.csv)" = 503
           docker logs web
+      - name: SSL propio (certificado, HSTS, http al puerto TLS, reto de Let's Encrypt y redirección del 80)
+        run: |
+          d=$(mktemp -d); mkdir -p "$d/tls" "$d/acme/.well-known/acme-challenge"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=ids.example.net \
+            -addext subjectAltName=DNS:ids.example.net -keyout "$d/tls/key.pem" -out "$d/tls/cert.pem" 2>/dev/null
+          chmod -R a+rX "$d"
+          echo reto-ok > "$d/acme/.well-known/acme-challenge/prueba"
+          # un panel que devuelve el esquema y el host que le llegan: el navegador no los elige
+          docker run -d --name eco --network redweb --ip 198.18.0.4 python:3.13-slim python -c "
+          from http.server import BaseHTTPRequestHandler as B, HTTPServer
+          class H(B):
+              def do_GET(s):
+                  s.send_response(200); s.end_headers()
+                  s.wfile.write((s.headers.get('X-Forwarded-Proto','')+' '+s.headers.get('X-Forwarded-Host','')).encode())
+          HTTPServer(('',5637),H).serve_forever()"
+          docker run -d --name web3 --network redweb -e IDS_WEB_UPSTREAM=http://198.18.0.4:5637 \
+            -e IDS_WEB_DOMINIO=ids.example.net -v "$d/tls:/tls:ro" -v "$d/acme:/acme:ro" \
+            -p 8443:8080 -p 8082:8081 ids-maat-web:ci
+          for i in $(seq 1 20); do curl -fsSk https://127.0.0.1:8443/ >/dev/null 2>&1 && break; sleep 1; done
+          docker exec web3 nginx -t -c /run/ids-web/nginx.conf
+          curl -fsS --resolve ids.example.net:8443:127.0.0.1 --cacert "$d/tls/cert.pem" https://ids.example.net:8443/ | grep -q '<div id="root"'
+          curl -sSkI https://127.0.0.1:8443/ | grep -qi '^strict-transport-security: max-age=15552000'
+          curl -sSkI https://127.0.0.1:8443/eventos | grep -qi '^strict-transport-security: max-age=15552000'
+          test -z "$(curl -sSkI https://127.0.0.1:8443/ | grep -i 'includeSubDomains' || true)"
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' http://127.0.0.1:8443/eventos)" = '301 https://127.0.0.1:8443/eventos'
+          test "$(curl -s http://127.0.0.1:8082/.well-known/acme-challenge/prueba)" = reto-ok
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8082/login?x=1')" = '301 https://ids.example.net/login?x=1'
+          for i in $(seq 1 20); do curl -fsSk https://127.0.0.1:8443/api/x >/dev/null 2>&1 && break; sleep 1; done
+          test "$(curl -sk -H 'X-Forwarded-Proto: http' -H 'X-Forwarded-Host: malo.example' https://127.0.0.1:8443/api/x)" = 'https 127.0.0.1:8443'
+          # renovación: HUP recarga sin parar
+          docker kill -s HUP web3 >/dev/null; sleep 2
+          test "$(docker inspect -f '{{.State.Running}}' web3)" = true
+          curl -fsSk https://127.0.0.1:8443/ >/dev/null
+          # un dominio que no es un nombre DNS no llega a Nginx
+          for malo in 'a.example;evil' 'sin-punto' '.example.net' 'a..example.net' 'A.example.net'; do
+            rc=0; timeout 30 docker run --rm -e IDS_WEB_UPSTREAM=http://192.0.2.1:5637 -e IDS_WEB_DOMINIO="$malo" ids-maat-web:ci >/dev/null 2>&1 || rc=$?
+            test "$rc" = 1
+          done
+          docker logs web3

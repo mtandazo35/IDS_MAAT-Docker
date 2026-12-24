@@ -28,11 +28,34 @@ for octeto do
     fi
 done
 
+# SSL propio (IDS_WEB_DOMINIO): solo un nombre DNS en minúsculas, sin nada que Nginx pueda leer
+# como otra directiva
+dominio=${IDS_WEB_DOMINIO:-}
+if [ -n "$dominio" ]; then
+    case "$dominio" in
+        *[!a-z0-9.-]*|.*|*.|*..*|-*|*.-*|*-.*) echo 'IDS_WEB_DOMINIO no válido' >&2; exit 1;;
+    esac
+    case "$dominio" in *.*) ;; *) echo 'IDS_WEB_DOMINIO no válido' >&2; exit 1;; esac
+    if [ ${#dominio} -gt 253 ]; then echo 'IDS_WEB_DOMINIO no válido' >&2; exit 1; fi
+fi
+
 escucha='listen 8080;'
+reenvio="map \$http_x_forwarded_proto \$proto_reenviado { default \$http_x_forwarded_proto; '' \$scheme; } map \$http_x_forwarded_host \$host_reenviado { default \$http_x_forwarded_host; '' \$http_host; }"
+hsts=''
 if [ -f /tls/cert.pem ] && [ -f /tls/key.pem ]; then
-    escucha='listen 8080 ssl; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem;'
+    # http:// al puerto TLS (497): a https en el mismo nombre y puerto que pidió el navegador
+    escucha='listen 8080 ssl; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem; ssl_protocols TLSv1.2 TLSv1.3; ssl_session_cache shared:ids_tls:5m; ssl_session_timeout 1h; error_page 497 =301 https://$http_host$request_uri;'
+    reenvio="map \$scheme \$proto_reenviado { default \$scheme; } map \$scheme \$host_reenviado { default \$http_host; }"
+    # sin includeSubDomains: el resto de subdominios del cliente no tiene por qué ir por HTTPS
+    hsts='add_header Strict-Transport-Security "max-age=15552000" always;'
+fi
+servidor_http=''
+if [ -n "$dominio" ]; then
+    # el 80 (8081 aquí dentro): solo el reto de Let's Encrypt y la redirección a https
+    servidor_http="server { listen 8081; location ^~ /.well-known/acme-challenge/ { root /acme; default_type text/plain; } location / { return 301 https://$dominio\$request_uri; } }"
 fi
 mkdir -p /run/ids-web
-sed -e "s|@UPSTREAM@|$upstream|g" -e "s|@ESCUCHA@|$escucha|g" \
+sed -e "s|@UPSTREAM@|$upstream|g" -e "s|@ESCUCHA@|$escucha|g" -e "s|@REENVIO@|$reenvio|g" \
+    -e "s|@HSTS@|$hsts|g" -e "s|@SERVIDOR_HTTP@|$servidor_http|g" \
     /usr/local/share/ids-web/nginx.conf > /run/ids-web/nginx.conf
 exec nginx -e stderr -g 'daemon off;' -c /run/ids-web/nginx.conf

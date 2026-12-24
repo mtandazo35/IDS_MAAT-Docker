@@ -41,7 +41,7 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
-ORQ_VERSION = "0.1.23"
+ORQ_VERSION = "0.1.24"
 UID_PANEL = 10500
 GID_PANEL = 10500
 REGISTRO = "ghcr.io/mtandazo35"
@@ -138,6 +138,13 @@ PANEL_CONTENEDOR = "ids-core-panel"
 WEB_CONTENEDOR = "ids-core-web"       # Nginx: interfaz estática y proxy hacia el panel
 UID_WEB = 10510
 WEB_IP = "10.210.255.3"
+PUERTO_HTTPS = 443                    # con DOMINIO_PANEL: el panel por https://<dominio>/
+PUERTO_HTTP = 80                      # con DOMINIO_PANEL: reto de Let's Encrypt y redirección a https
+WEB_HTTP_INTERNO = 8081               # el 80 dentro de la web (corre sin root: no abre puertos < 1024)
+TLS_DIR = "/srv/ids/tls"              # cert.pem y key.pem que sirve la web (los lee por grupo 10510)
+ACME_DIR = "/srv/ids/acme"            # webroot de certbot; la web lo monta ro en /acme
+LE_DIR = "/etc/letsencrypt"
+GANCHO_RENOVACION = "/etc/letsencrypt/renewal-hooks/deploy/ids-maat-web"
 PANEL_RED = "10.210.255.0/24"
 PANEL_PUERTA = "10.210.255.1"
 PANEL_IP = "10.210.255.2"
@@ -151,6 +158,10 @@ RE_USUARIO_PANEL = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}\Z")     # el mismo qu
 # lo que no puede ser una IP antes de lanzar un contenedor)
 RE_RED_PANEL = re.compile(r"^[0-9A-Fa-f][0-9A-Fa-f:.]{0,44}(/[0-9]{1,3})?\Z")
 RE_ZONA = re.compile(r"^(UTC|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2})\Z")
+# SSL propio del panel (2026-12-24, el dueño: «vamos a usar con ssl propio ya no proxy»): un nombre
+# DNS de verdad (al menos un punto, sin «_», etiquetas de 1-63) y un correo sencillo para Let's Encrypt
+RE_DOMINIO = re.compile(r"^(?=.{4,253}\Z)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
+RE_CORREO = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}\Z")
 SALIDA_PANEL_YA_EXISTE = 3
 
 PASOS_CREAR = ["validar", "asignar", "admisión de RAM", "directorios", "certificado",
@@ -446,6 +457,14 @@ class Config:
         self.zona = kv.get("ZONA_HORARIA") or "America/Guayaquil"
         if not RE_ZONA.match(self.zona):
             raise ErrorOrden("FALLO", "ids.conf: ZONA_HORARIA inválida")
+        # SSL propio (opcional): con dominio, la web sirve HTTPS en el 443 (y en PUERTO_PANEL) con el
+        # certificado de Let's Encrypt, y el 80 solo valida el certificado y redirige a https
+        self.dominio = (kv.get("DOMINIO_PANEL") or "").strip().lower()
+        if self.dominio and not RE_DOMINIO.match(self.dominio):
+            raise ErrorOrden("FALLO", "ids.conf: DOMINIO_PANEL inválido")
+        self.correo_acme = (kv.get("CORREO_ACME") or "").strip()
+        if self.correo_acme and not RE_CORREO.match(self.correo_acme):
+            raise ErrorOrden("FALLO", "ids.conf: CORREO_ACME inválido")
 
     @property
     def red_tuneles(self):
@@ -868,8 +887,16 @@ def render_nft(cfg, puertos, origenes):
                 'ip saddr != %s counter drop comment "%s %s"'
                 % (proto, puerto, ip, "espejo directo" if proto == "udp" else "origen fijo", pid))
     lineas_origen = "\n".join(_linea(o) for o in sorted(origenes, key=lambda o: tuple(o[:3])))
+    # con dominio (SSL propio) el panel también se publica en el 443, para las mismas redes que el
+    # PUERTO_PANEL; el 80 queda abierto a todos: Let's Encrypt valida desde IPs que no se conocen y
+    # la web en él solo entrega el reto y redirige a https
+    panel = [cfg.puerto_panel] + ([PUERTO_HTTPS] if cfg.dominio else [])
+    publicados = panel + ([PUERTO_HTTP] if cfg.dominio else [])
+    def _conj(xs):
+        return str(xs[0]) if len(xs) == 1 else "{ %s }" % ", ".join(str(x) for x in xs)
     valores = {"GESTION": _elems_ip(cfg.redes_gestion), "PROXY": _elems_ip(cfg.panel_desde),
-               "PUERTOS_VPN": elementos, "PUERTO_PANEL": cfg.puerto_panel}
+               "PUERTOS_VPN": elementos, "PUERTOS_PANEL": _conj(panel),
+               "PUERTOS_PUBLICADOS": _conj(publicados)}
     return renderizar(leer_plantilla("ids_host.nft.tmpl"), valores,
                       {"LINEAS_ORIGEN_FIJO": lineas_origen or None})
 
@@ -926,6 +953,9 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
     texto = renderizar(leer_plantilla("core.yml.tmpl"), valores, {"LINEAS_ENTORNO": entorno})
     if imagen_web:
         texto = texto.replace('    ports: ["%s:%s/tcp"]\n' % (cfg.puerto_panel, PANEL_PUERTO), "")
+        puertos = ["%s:8080" % cfg.puerto_panel]
+        if cfg.dominio:
+            puertos += ["%s:8080" % PUERTO_HTTPS, "%s:%s" % (PUERTO_HTTP, WEB_HTTP_INTERNO)]
         web = '''  web:
     image: %s
     container_name: ids-core-web
@@ -935,13 +965,13 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: ["/tmp:size=64m", "/run/ids-web:size=8m,uid=10510,gid=10510"]
-    ports: ["%s:8080/tcp"]
+    ports: [%s]
     networks:
       core: { ipv4_address: 10.210.255.3 }
     environment:
-      IDS_WEB_UPSTREAM: "http://%s:%s"
+      IDS_WEB_UPSTREAM: "http://%s:%s"%s
     volumes:
-      - %s/srv/ids/tls:/tls:ro
+      - %s/srv/ids/tls:/tls:ro%s
     logging: { driver: journald, options: { tag: ids-web } }
     mem_limit: 128m
     healthcheck:
@@ -950,7 +980,9 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
       timeout: 10s
       retries: 3
       start_period: 30s
-''' % (imagen_web, cfg.puerto_panel, PANEL_IP, PANEL_PUERTO, prefijo)
+''' % (imagen_web, ", ".join('"%s/tcp"' % x for x in puertos), PANEL_IP, PANEL_PUERTO,
+       '\n      IDS_WEB_DOMINIO: "%s"' % cfg.dominio if cfg.dominio else "", prefijo,
+       "\n      - %s%s:/acme:ro" % (prefijo, ACME_DIR) if cfg.dominio else "")
         texto = texto.replace("networks:\n  core:\n", web + "networks:\n  core:\n")
     return texto
 
@@ -5727,6 +5759,17 @@ def construir_parser():
     wbs = wb.add_subparsers(dest="sub", required=True)
     wa = wbs.add_parser("aplicar", help="recrea la web y espera a que esté sana")
     wa.add_argument("--sin-esperar", action="store_true")
+    tl = sub.add_parser("tls", help="núcleo: SSL propio del panel con Let's Encrypt (local, como root)")
+    tls = tl.add_subparsers(dest="sub", required=True)
+    tac = tls.add_parser("activar", help="dominio en ids.conf, firewall 443/80, web y certificado")
+    tac.add_argument("dominio")
+    tac.add_argument("--correo", default="", help="correo para los avisos de Let's Encrypt (opcional)")
+    tac.add_argument("--forzar", action="store_true", help="no comprueba que el dominio apunte a este VPS")
+    tem = tls.add_parser("emitir", help="pide o renueva el certificado y lo instala")
+    tem.add_argument("--forzar", action="store_true", help="no comprueba que el dominio apunte a este VPS")
+    tls.add_parser("instalar", help="copia el certificado a la web y la recarga (gancho de certbot)")
+    tls.add_parser("estado", help="dominio y caducidad del certificado")
+    tls.add_parser("desactivar", help="vuelve a HTTP: quita el dominio y cierra 443/80 (aparta el certificado)")
     pc = pns.add_parser("crear-admin", help="crea el primer usuario e imprime CLAVE=<clave> (3 si ya existe)")
     pc.add_argument("--usuario", default="admin")
     pr = pns.add_parser("restablecer", help="clave nueva para un usuario; imprime CLAVE=<clave>")
@@ -5997,6 +6040,8 @@ def panel_aplicar(esperar=True):
     asegurar_master_key()
     if imgs.get("web"):
         asegurar_dir(ruta("/srv/ids/tls"), 0o750, 0, UID_WEB)
+        if cfg.dominio:
+            asegurar_dir(ruta(ACME_DIR), 0o755)
     texto = render_core(cfg, imgs["panel"], cfg.version, raiz_host=raiz(), imagen_web=imgs.get("web"))
     escribir_atomico(ruta(CORE_COMPOSE), texto, modo=0o600)
     if imgs.get("web"):
@@ -6020,6 +6065,8 @@ def web_aplicar(esperar=True):
         raise ErrorOrden("FALLO", "imagenes.json no trae la imagen web")
     dirs_panel()
     asegurar_dir(ruta("/srv/ids/tls"), 0o750, 0, UID_WEB)
+    if cfg.dominio:
+        asegurar_dir(ruta(ACME_DIR), 0o755)
     texto = render_core(cfg, imgs["panel"], cfg.version, raiz_host=raiz(), imagen_web=imgs["web"])
     escribir_atomico(ruta(CORE_COMPOSE), texto, modo=0o600)
     # el panel solo se recrea si su definición cambió (la primera vez: deja de publicar el puerto antes de
@@ -6029,6 +6076,223 @@ def web_aplicar(esperar=True):
     if esperar:
         esperar_salud([WEB_CONTENEDOR], ESPERA_PANEL_S)
     return texto
+
+
+# --------------------------------------------------------------------------------------------
+# SSL propio del panel (2026-12-24): Let's Encrypt con certbot en el host (webroot servido por la
+# web en el 80) y el certificado copiado a /srv/ids/tls, donde la web lo lee. Renueva el
+# certbot.timer del paquete de Debian; su gancho de despliegue llama a `ids-orq tls instalar`.
+# Órdenes locales de root, como `web aplicar`.
+# --------------------------------------------------------------------------------------------
+
+GANCHO_TEXTO = """#!/bin/sh
+# ids-maat (generado por ids-orq tls activar): tras cada renovación, el certificado nuevo a la web
+exec /usr/local/bin/ids-orq tls instalar
+"""
+
+
+def ids_conf_cambiar(cambios):
+    """Cambia (o quita, con valor None) claves de /etc/ids-maat/ids.conf sin tocar las demás. Devuelve
+    el texto anterior, para poder volver atrás."""
+    p = ruta("/etc/ids-maat/ids.conf")
+    anterior = p.read_text(encoding="utf-8")
+    lineas, vistas = [], set()
+    for linea in anterior.splitlines():
+        k = linea.split("=", 1)[0]
+        if "=" in linea and k in cambios:
+            vistas.add(k)
+            if cambios[k] is not None:
+                lineas.append("%s=%s" % (k, cambios[k]))
+            continue
+        lineas.append(linea)
+    lineas += ["%s=%s" % (k, v) for k, v in cambios.items() if k not in vistas and v is not None]
+    escribir_atomico(p, "\n".join(lineas) + "\n", modo=0o644)
+    return anterior
+
+
+def ips_de(nombre):
+    """IPv4 a las que resuelve un nombre (o la IP misma); vacío si no resuelve."""
+    import socket
+    try:
+        return sorted({x[4][0] for x in socket.getaddrinfo(nombre, None, socket.AF_INET)})
+    except (OSError, UnicodeError):
+        return []
+
+
+def ips_del_vps(cfg):
+    """Las IPv4 por las que se llega a este VPS: las de NOMBRE_DNS (la pública, también detrás de
+    NAT) y las de sus interfaces."""
+    ips = set(ips_de(cfg.nombre_dns))
+    r = ejecutar(["ip", "-4", "-o", "addr", "show"], timeout=15)
+    for m in re.finditer(r"\binet (\d+\.\d+\.\d+\.\d+)/", r.out if r.rc == 0 else ""):
+        ips.add(m.group(1))
+    return ips
+
+
+def puerto_ocupado(puerto):
+    """¿Algo que no es Docker escucha ya en ese puerto TCP del host? (la web no podría publicarlo)."""
+    r = ejecutar(["ss", "-H", "-ltnp", "sport = :%d" % puerto], timeout=15)
+    if r.rc != 0:
+        return False
+    for linea in r.out.splitlines():
+        campos = linea.split()
+        local = next((c for c in campos if re.search(r":\d+\Z", c)), "")
+        if local.endswith(":%d" % puerto) and "docker-proxy" not in linea and "dockerd" not in linea:
+            return True
+    return False
+
+
+def tls_rutas(cfg):
+    vivo = ruta("%s/live/%s" % (LE_DIR, cfg.dominio))
+    return vivo / "fullchain.pem", vivo / "privkey.pem"
+
+
+def tls_instalar():
+    """Copia el certificado de Let's Encrypt del dominio a /srv/ids/tls (cert.pem 0644, key.pem 0640
+    root:10510) y avisa a la web: si ya servía HTTPS, recarga Nginx (HUP, sin cortar); si es la
+    primera vez, la reinicia para que pase a escuchar con TLS."""
+    cfg = config()
+    if not cfg.dominio:
+        raise ErrorOrden("INVALIDO", "sin DOMINIO_PANEL en ids.conf (ids-orq tls activar <dominio>)")
+    cadena, clave = tls_rutas(cfg)
+    if not cadena.is_file() or not clave.is_file():
+        raise ErrorOrden("FALLO", "no hay certificado de %s en %s (ids-orq tls emitir)" % (cfg.dominio, cadena.parent))
+    d = asegurar_dir(ruta(TLS_DIR), 0o750, 0, UID_WEB)
+    ya_habia = (d / "cert.pem").is_file() and (d / "key.pem").is_file()
+    escribir_atomico(d / "key.pem", clave.read_bytes(), modo=0o640, uid=0, gid=UID_WEB)
+    escribir_atomico(d / "cert.pem", cadena.read_bytes(), modo=0o644, uid=0, gid=UID_WEB)
+    estado = (docker_inspect([WEB_CONTENEDOR]).get(WEB_CONTENEDOR) or {}).get("estado")
+    if estado == "running":
+        if ya_habia:
+            ejecutar_ok(["docker", "kill", "-s", "HUP", WEB_CONTENEDOR], timeout=60)
+        else:
+            ejecutar_ok(["docker", "restart", WEB_CONTENEDOR], timeout=120)
+            esperar_salud([WEB_CONTENEDOR], ESPERA_PANEL_S)
+    return d / "cert.pem"
+
+
+def tls_emitir(forzar=False):
+    """Pide (o renueva si le quedan menos de 30 días) el certificado del dominio con certbot por
+    webroot y lo instala. Antes comprueba que el dominio apunta a este VPS: Let's Encrypt limita los
+    fallos (5 por hora) y un DNS sin cambiar los gasta todos."""
+    cfg = config()
+    if not cfg.dominio:
+        raise ErrorOrden("INVALIDO", "sin DOMINIO_PANEL en ids.conf (ids-orq tls activar <dominio>)")
+    if not forzar:
+        del_dominio, propias = ips_de(cfg.dominio), ips_del_vps(cfg)
+        if not del_dominio:
+            raise ErrorOrden("INVALIDO", "%s no resuelve: crea el registro A hacia este VPS" % cfg.dominio)
+        if not set(del_dominio) & propias:
+            raise ErrorOrden("INVALIDO", "%s apunta a %s, no a este VPS (%s): cambia el registro A y vuelve a "
+                             "ejecutarlo (o --forzar si hay un NAT que no se ve desde aquí)"
+                             % (cfg.dominio, ", ".join(del_dominio), ", ".join(sorted(propias)) or "?"))
+    asegurar_dir(ruta(ACME_DIR), 0o755)
+    args = ["certbot", "certonly", "--webroot", "-w", host_str(ACME_DIR), "-d", cfg.dominio,
+            "--cert-name", cfg.dominio, "--non-interactive", "--agree-tos", "--keep-until-expiring"]
+    args += ["-m", cfg.correo_acme] if cfg.correo_acme else ["--register-unsafely-without-email"]
+    r = ejecutar(args, timeout=300)
+    if r.rc != 0:
+        detalle = " ".join((r.err or r.out).split())[-400:]
+        raise ErrorOrden("FALLO", "certbot no consiguió el certificado de %s: %s" % (cfg.dominio, detalle))
+    return tls_instalar()
+
+
+def tls_estado():
+    """Dominio, emisor y caducidad del certificado que sirve la web."""
+    cfg = config()
+    salida = ["dominio %s" % (cfg.dominio or "ninguno (HTTP; ids-orq tls activar <dominio>)")]
+    cert = ruta(TLS_DIR) / "cert.pem"
+    if cert.is_file():
+        try:
+            from cryptography import x509
+            c = x509.load_pem_x509_certificate(cert.read_bytes())
+            fin = getattr(c, "not_valid_after_utc", None) or c.not_valid_after.replace(tzinfo=dt.timezone.utc)
+            dias = (fin - dt.datetime.now(dt.timezone.utc)).days
+            try:
+                nombres = c.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+            except x509.ExtensionNotFound:
+                nombres = []
+            salida.append("certificado %s · emisor %s · caduca %s (%d días)"
+                          % (", ".join(nombres) or "?", c.issuer.rfc4514_string(), fin.strftime("%Y-%m-%d"), dias))
+        except Exception as e:
+            salida.append("certificado ilegible (%s)" % e.__class__.__name__)
+    else:
+        salida.append("certificado ninguno")
+    return "\n".join(salida)
+
+
+def tls_activar(dominio, correo="", forzar=False):
+    """Pone el SSL propio: dominio en ids.conf, certbot y su gancho, firewall (443 a las redes del
+    panel, 80 a todos), web con 443/80 y el certificado. Si la web no queda sana, deja ids.conf, el
+    firewall y la web como estaban."""
+    dominio = (dominio or "").strip().lower()
+    correo = (correo or "").strip()
+    if not RE_DOMINIO.match(dominio):
+        raise ErrorOrden("INVALIDO", "dominio no válido (ej. ids.example.net)")
+    if correo and not RE_CORREO.match(correo):
+        raise ErrorOrden("INVALIDO", "correo no válido")
+    cfg = config()
+    if not imagenes_con_panel().get("web"):
+        raise ErrorOrden("FALLO", "imagenes.json no trae la imagen web: el SSL propio lo sirve la web")
+    if not cfg.dominio:
+        ocupados = [p for p in (PUERTO_HTTP, PUERTO_HTTPS) if puerto_ocupado(p)]
+        if ocupados:
+            raise ErrorOrden("INVALIDO", "el puerto %s ya lo usa otro programa del VPS (ss -ltnp): la web no "
+                             "podría publicarlo" % "/".join(str(p) for p in ocupados))
+    if not shutil.which("certbot") and es_root():
+        ejecutar_ok(["apt-get", "install", "-y", "-qq", "--no-install-recommends", "certbot"], timeout=600)
+    gancho = ruta(GANCHO_RENOVACION)
+    asegurar_dir(gancho.parent, 0o755)
+    escribir_atomico(gancho, GANCHO_TEXTO, modo=0o755)
+    anterior = ids_conf_cambiar({"DOMINIO_PANEL": dominio, "CORREO_ACME": correo or None})
+    try:
+        fw_render(aplicar=True)
+        web_aplicar()
+    except Exception:
+        escribir_atomico(ruta("/etc/ids-maat/ids.conf"), anterior, modo=0o644)
+        for paso in (lambda: fw_render(aplicar=True), web_aplicar):
+            try:
+                paso()
+            except Exception:
+                pass
+        raise
+    return tls_emitir(forzar=forzar)
+
+
+def tls_desactivar():
+    """Vuelta a HTTP: quita el dominio de ids.conf, aparta (no borra) cert.pem y key.pem a
+    /srv/ids/tls/retirado-<fecha>/, cierra el 443 y el 80 y recrea la web. El certificado de
+    Let's Encrypt sigue en /etc/letsencrypt."""
+    cfg = config()
+    d = ruta(TLS_DIR)
+    if (d / "cert.pem").exists() or (d / "key.pem").exists():
+        apartado = asegurar_dir(d / ("retirado-%s" % time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())), 0o750, 0, UID_WEB)
+        for n in ("cert.pem", "key.pem"):
+            if (d / n).exists():
+                os.replace(d / n, apartado / n)
+    if cfg.dominio:
+        ids_conf_cambiar({"DOMINIO_PANEL": None, "CORREO_ACME": None})
+    fw_render(aplicar=True)
+    web_aplicar()
+
+
+def cli_tls(a):
+    try:
+        if a.sub == "activar":
+            print("OK https://%s/ (%s)" % (a.dominio.strip().lower(), tls_activar(a.dominio, a.correo, a.forzar)))
+        elif a.sub == "emitir":
+            print("OK %s" % tls_emitir(a.forzar))
+        elif a.sub == "instalar":
+            print("OK %s" % tls_instalar())
+        elif a.sub == "desactivar":
+            tls_desactivar()
+            print("OK panel por HTTP (sin dominio)")
+        else:
+            print(tls_estado())
+        return 0
+    except ErrorOrden as e:
+        print("%s %s" % (e.codigo, e.mensaje), file=sys.stderr)
+        return CODIGOS_SALIDA.get(e.codigo, 1)
 
 
 def panel_un_uso(orden, usuario):
@@ -6139,6 +6403,8 @@ def main(argv=None, cliente=None):
             return 1
     if a.cmd == "panel":
         return cli_panel(a)
+    if a.cmd == "tls":
+        return cli_tls(a)
     if a.cmd == "web":
         try:
             web_aplicar(esperar=not a.sin_esperar)
