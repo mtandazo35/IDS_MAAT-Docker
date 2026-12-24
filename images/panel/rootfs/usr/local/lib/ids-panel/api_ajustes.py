@@ -160,13 +160,20 @@ def feeds(pet):
     def estado(nombre):
         dato = estados.get(nombre) or {}
         return {"estado": dato.get("estado"), "comprobada": _fecha(dato.get("ts"), pet.d.TZ_EC)}
+    modelo_estado = estados.get("groq_modelo") or {}
+    modelo_guardado = pet.d.groq_modelo()
+    if modelo_guardado and any(x in modelo_guardado.lower() for x in ("guard", "whisper", "tts", "playai", "orpheus", "embed")):
+        modelo_estado = {"estado": "invalida", "msg": "Ese modelo no es de chat", "ts": modelo_estado.get("ts")}
     return 200, {"ok": True, "tabla": filas, "generado": _fecha(generado, pet.d.TZ_EC),
                  "generado_texto": generado_texto,
                  "corriendo": pet.d.feeds_corriendo(),
                  "abusech": {"tiene_clave": pet.d.feeds_auth_configurada(), **estado("abusech")},
                  "aidb": {"tiene_clave": pet.d.aidb_configurada(), "reportar": pet.d.aidb_reportar_activo(),
                           **estado("aidb")},
-                 "groq": {"tiene_clave": pet.d.groq_configurada(), "modelo": pet.d.groq_modelo(),
+                 "groq": {"tiene_clave": pet.d.groq_configurada(), "modelo": modelo_guardado,
+                          "modelo_estado": {"ok": (modelo_estado.get("estado") == "valida") if modelo_estado else None,
+                                            "msg": modelo_estado.get("msg", ""),
+                                            "comprobado": _fecha(modelo_estado.get("ts"), pet.d.TZ_EC)},
                           **estado("groq")}}
 
 
@@ -194,6 +201,31 @@ def modelos_groq(pet):
     estado, mensaje, modelos = pet.d.groq_modelos_detalle(clave)
     return 200, {"ok": estado is True, "msg": mensaje, "modelos": modelos,
                  "actual": pet.d.groq_modelo()}
+
+
+def comprobar_modelo_groq(pet):
+    modelo = _texto(pet, "modelo").strip() if "modelo" in pet.cuerpo else pet.d.groq_modelo()
+    return 200, pet.d.groq_probar_modelo(modelo)
+
+
+def revisar_ia_dns_ids(pet):
+    dominio = _texto(pet, "dominio").strip().lower().removesuffix(".")
+    dns = pet.d.dns_ids
+    if not dns.dominio_valido(dominio):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "El dominio no es válido.", {"dominio": "Dominio inválido."})
+    if not pet.d.ia_activa() or pet.d.ia_restantes() <= 0:
+        raise ErrorApi(409, "IA_NO_DISPONIBLE", "La IA no está disponible: falta la clave o el modelo, o se agotó la cuota.")
+    veredicto = pet.d.ia_revisar_dominios([dominio], "Revisión manual de DNS del IDS").get(dominio)
+    fuentes = []
+    for ident, archivo in (("feeds", "domains.lst"), ("phishing", "phishing.lst")):
+        if dominio in dns._leer(pet.d.os.path.join(pet.d.nodos.FEEDS, archivo)):
+            fuentes.append(ident)
+    for lista in dns.cargar()["listas"]:
+        if dominio in dns._dominios_de(dns._ruta_lista(lista["id"])):
+            fuentes.append(lista["id"])
+    pet.d.bitacora("IA-DOMINIO", dominio + " " + (veredicto["veredicto"] if veredicto else "sin veredicto"))
+    return 200, {"ok": True, "dominio": dominio, "veredicto": veredicto, "en_listas": fuentes,
+                 "nunca": dns.excluido(dominio), "msg": "Revisión terminada." if veredicto else "No se obtuvo un veredicto."}
 
 
 def telegram(pet):
@@ -452,6 +484,8 @@ RUTAS = [
     Ruta("PUT", "/api/v1/ajustes/feeds/aidb", "ajustes.feeds", accion_feeds),
     Ruta("PUT", "/api/v1/ajustes/feeds/groq", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
+    Ruta("GET", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
+    Ruta("POST", "/api/v1/ajustes/feeds/groq/comprobar-modelo", "ajustes.feeds", comprobar_modelo_groq),
     Ruta("PUT", "/api/v1/ajustes/feeds/reportar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/probar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/actualizar", "ajustes.feeds", accion_feeds),
@@ -460,6 +494,7 @@ RUTAS = [
     Ruta("POST", "/api/v1/ajustes/telegram/detectar", "ajustes.telegram", telegram_detectar),
     Ruta("POST", "/api/v1/ajustes/telegram/prueba", "ajustes.telegram", telegram_prueba),
     Ruta("GET", "/api/v1/ajustes/dns-ids", "ajustes.dnsids", dns_ids),
+    Ruta("POST", "/api/v1/ajustes/dns-ids/revisar-ia", "ajustes.dnsids", revisar_ia_dns_ids),
     Ruta("POST", "/api/v1/ajustes/dns-ids/nunca", "ajustes.dnsids", nunca_dns_ids),
     Ruta("DELETE", "/api/v1/ajustes/dns-ids/nunca/{dominio}", "ajustes.dnsids", nunca_dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/activo", "ajustes.dnsids", accion_dns_ids),

@@ -1,10 +1,14 @@
 """Pruebas de los ajustes de perfil con el panel real."""
 
 import http.client
+import io
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
+import urllib.error
 from contextlib import nullcontext
 from unittest.mock import patch
 
@@ -25,6 +29,127 @@ class PerfilApi(unittest.TestCase):
         estado, datos = respuesta.status, json.loads(respuesta.read())
         conexion.close()
         return estado, datos
+
+    def test_modelo_groq_y_revision_manual(self):
+        d = self.panel.d
+        modelo = "/api/v1/ajustes/feeds/groq/comprobar-modelo"
+        revision = "/api/v1/ajustes/dns-ids/revisar-ia"
+        respuesta = {"choices": [{"message": {"content": '{"ok": true}'}}]}
+        with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(respuesta).encode())), \
+             patch.object(d, "groq_key", return_value="gsk_ejemplo"):
+            estado, datos = self.pedir(modelo, {"modelo": "llama-3.3-70b-versatile"}, "POST")
+            self.assertEqual((estado, datos["ok"]), (200, True))
+        estado, datos = self.pedir("/api/v1/ajustes/feeds", {}, "GET")
+        self.assertTrue(datos["groq"]["modelo_estado"]["ok"])
+        self.assertEqual(self.pedir(revision, {"dominio": "192.0.2.1"}, "POST")[0], 422)
+        with patch.object(d, "ia_activa", return_value=False):
+            self.assertEqual(self.pedir(revision, {"dominio": "ejemplo-phish.test"}, "POST")[0], 409)
+        with patch.object(d, "ia_activa", return_value=True), patch.object(d, "ia_restantes", return_value=0):
+            estado, datos = self.pedir(revision, {"dominio": "ejemplo-phish.test"}, "POST")
+            self.assertEqual((estado, datos["codigo"]), (409, "IA_NO_DISPONIBLE"))
+        veredicto = {"veredicto": "dudoso", "motivo": "Sin certeza", "revisado": 1, "modelo": "modelo"}
+        with patch.object(d, "ia_activa", return_value=True), patch.object(d, "ia_restantes", return_value=1), \
+             patch.object(d, "ia_revisar_dominios", return_value={"ejemplo-phish.test": veredicto}), \
+             patch.object(d.dns_ids, "_leer", return_value={"ejemplo-phish.test"}), \
+             patch.object(d.dns_ids, "cargar", return_value={"listas": [{"id": "lista-ejemplo"}]}), \
+             patch.object(d.dns_ids, "_dominios_de", return_value=iter(["ejemplo-phish.test"])), \
+             patch.object(d.dns_ids, "excluido", return_value=False), \
+             patch.object(d, "bitacora") as bitacora:
+            estado, datos = self.pedir(revision, {"dominio": "ejemplo-phish.test"}, "POST")
+            self.assertEqual((estado, datos["veredicto"]), (200, veredicto))
+            self.assertEqual(datos["en_listas"], ["feeds", "phishing", "lista-ejemplo"])
+            bitacora.assert_called_with("IA-DOMINIO", "ejemplo-phish.test dudoso")
+        self.cookie = self.panel.entrar("luis")
+        self.assertEqual(self.pedir(modelo, {"modelo": "modelo"}, "POST")[0], 403)
+        self.assertEqual(self.pedir(revision, {"dominio": "ejemplo-phish.test"}, "POST")[0], 403)
+
+    def test_comprobacion_groq_errores_y_filtro(self):
+        d = self.panel.d
+        with patch.object(d, "groq_key", return_value="gsk_ejemplo"):
+            self.assertFalse(d.groq_probar_modelo("meta/llama-prompt-guard")["ok"])
+            error = urllib.error.HTTPError("https://example.com", 400, "error", {}, io.BytesIO(b'{"error":{"message":"modelo incorrecto"}}'))
+            with patch.object(d.urllib.request, "urlopen", side_effect=error):
+                self.assertIn("HTTP 400: modelo incorrecto", d.groq_probar_modelo("modelo")["msg"])
+            with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(b"no es json")):
+                self.assertIn("no en JSON", d.groq_probar_modelo("modelo")["msg"])
+            with patch.object(d.urllib.request, "urlopen", side_effect=TimeoutError):
+                self.assertFalse(d.groq_probar_modelo("modelo")["ok"])
+            modelos = {"data": [{"id": x} for x in ("llama-3.3-70b-versatile", "prompt-guard", "whisper", "tts")]}
+            with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(modelos).encode())):
+                self.assertEqual(d.groq_modelos(), ["llama-3.3-70b-versatile"])
+            with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(json.dumps(modelos).encode())):
+                estado, _, detalle = d.groq_modelos_detalle()
+                self.assertTrue(estado)
+                self.assertEqual([m["id"] for m in detalle], ["llama-3.3-70b-versatile"])
+
+    def test_victimas_y_aviso_con_ia(self):
+        d = self.panel.d
+        dominio = "ejemplo-phish.test"
+        victima = {"pid": "p001", "ip": "192.0.2.1", "dominios": [[dominio, 1]],
+                   "visitas": 1, "ultima": int(time.time())}
+        veredicto = {"veredicto": "legitimo", "motivo": "Servicio conocido", "revisado": int(time.time()), "modelo": "modelo"}
+        with patch.object(d, "_cargar_cuarentena", return_value={"victimas_phishing": [victima]}), \
+             patch.object(d, "ia_dominios_cache", return_value={dominio: veredicto}), \
+             patch.object(d.nodos, "hay_nodo", return_value=True), patch.object(d.nodos, "nodo_actual", return_value="p001"), \
+             patch.object(d, "datos_conducta", return_value={"pendiente": True}):
+            estado, datos = self.pedir("/api/v1/conducta", {}, "GET")
+            self.assertEqual((estado, datos["victimas_phishing"][0]["ia"]), (200, {dominio: veredicto}))
+        with patch.object(d, "_cargar_cuarentena", return_value={"victimas_phishing": [victima]}), \
+             patch.object(d, "ia_dominios_cache", return_value={dominio: veredicto}), \
+             patch.object(d, "telegram_avisar_phishing", return_value=True), \
+             patch.object(d, "enviar_telegram", return_value=True) as enviar, \
+             patch.object(d, "enviar_telegram_punto", return_value=True), patch.object(d, "mk_log"):
+            d.notificar_phishing(["p001"])
+            self.assertIn("IA: parece legítimo (Servicio conocido)", enviar.call_args.args[0])
+
+    def test_revision_victimas_prioriza_dominios_sin_cache(self):
+        d = self.panel.d
+        dominios = ["ejemplo-%d.test" % i for i in range(85)]
+        reporte = {"victimas_phishing": [{"dominios": [[x, 1] for x in dominios]}]}
+        vigentes = {dominio: {"veredicto": "dudoso"} for dominio in dominios[:45]}
+        with patch.object(d, "ia_activa", return_value=True), \
+             patch.object(d, "_cargar_cuarentena", return_value=reporte), \
+             patch.object(d, "ia_dominios_cache", return_value=vigentes), \
+             patch.object(d, "ia_revisar_dominios") as revisar:
+            d.ia_revisar_victimas(["p001"])
+            revisar.assert_called_once_with(dominios[45:85], "Víctimas de phishing")
+        with patch.object(d, "ia_activa", return_value=False), \
+             patch.object(d, "_cargar_cuarentena") as cargar, \
+             patch.object(d, "ia_revisar_dominios") as revisar:
+            d.ia_revisar_victimas(["p001"])
+            cargar.assert_not_called()
+            revisar.assert_not_called()
+
+    def test_red_de_dominios_no_retiene_cerrojo_ia(self):
+        d = self.panel.d
+        dentro_red = threading.Event()
+        liberar_red = threading.Event()
+        resultado = []
+
+        def abrir(req, timeout):
+            dentro_red.set()
+            if not liberar_red.wait(5):
+                raise TimeoutError("Tiempo de prueba agotado")
+            contenido = {"dominios": {"ejemplo.test": {"veredicto": "dudoso", "motivo": "Sin certeza"}}}
+            return io.BytesIO(json.dumps({"choices": [{"message": {"content": json.dumps(contenido)}}]}).encode())
+
+        with patch.object(d, "groq_key", return_value="gsk_ejemplo"), \
+             patch.object(d, "groq_modelo", return_value="modelo"), \
+             patch.object(d.urllib.request, "urlopen", side_effect=abrir):
+            hilo = threading.Thread(target=lambda: resultado.append(d.ia_revisar_dominios(["ejemplo.test"], "prueba")))
+            hilo.start()
+            try:
+                self.assertTrue(dentro_red.wait(5))
+                adquirido = d._IA_LOCK.acquire(timeout=1)
+                if adquirido:
+                    d._IA_LOCK.release()
+                self.assertTrue(adquirido, "La red mantiene ocupado el cerrojo de IA")
+                self.assertEqual(d.ia_dominios_cache(["ejemplo.test"]), {})
+            finally:
+                liberar_red.set()
+                hilo.join(timeout=5)
+            self.assertFalse(hilo.is_alive())
+            self.assertIn("ejemplo.test", resultado[0])
 
     def test_clave_renueva_sesion_y_rechaza_clave_actual_incorrecta(self):
         datos = {"actual": "incorrecta", "nueva": "otra-clave-de-prueba", "nueva2": "otra-clave-de-prueba"}
