@@ -50,6 +50,9 @@ function formatearFechaHora(epochS?: number): string {
   return formatearFechaHoraCorta(epochS)
 }
 
+/** Todas las columnas de las tablas de Cuarentena van centradas (cabecera y celdas). */
+const TABLA_CENTRADA = '[&_th]:text-center [&_td]:text-center'
+
 /** Casilla de la cabecera de «Enviados manualmente»: marca o desmarca todas (indeterminada con algunas). */
 function CasillaTodas({
   tokens,
@@ -389,12 +392,13 @@ export function Cuarentena() {
             <EstadoVacio titulo={vacio} />
           ) : (
             <>
-              <Tabla id={id} tramo={tramo}>
+              <Tabla id={`${id}-v2`} tramo={tramo} className={TABLA_CENTRADA}>
                 <thead>
                   <tr>
                     <Th>CPE (IP origen)</Th>
                     <Th>Punto</Th>
-                    <Th>Riesgo / confianza</Th>
+                    <Th>Riesgo</Th>
+                    <Th>Confianza</Th>
                     <Th encoge>Motivo y evidencia</Th>
                     <Th>Destinos</Th>
                     <Th>Puertos</Th>
@@ -414,25 +418,27 @@ export function Cuarentena() {
                     return (
                       <tr key={k}>
                         <Td valor={c.ip}>
-                          <Copiar texto={c.ip} className="font-semibold text-ink" />
+                          <Copiar texto={c.ip} flotante className="font-semibold text-ink" />
                         </Td>
                         <Td valor={nombreNodo(c.router || '')}>
                           <Chip variante="nodo">{nombreNodo(c.router || '')}</Chip>
                         </Td>
                         <Td valor={c.riesgo ?? 0}>
-                          <div className="flex items-center gap-1.5">
-                            <Chip variante={varBanda}>
-                              {c.riesgo ?? 0} · {c.banda || 'BAJO'}
+                          <Chip variante={varBanda}>
+                            {c.riesgo ?? 0} · {c.banda || 'BAJO'}
+                          </Chip>
+                        </Td>
+                        {/* ordena por confirmación y, dentro, por número de pruebas */}
+                        <Td valor={c.confianza === 'alta' ? 100 + (c.n_evidencias ?? 0) : c.confianza === 'sospechoso' ? 1 : 0}>
+                          {c.confianza === 'alta' ? (
+                            <Chip variante="bad">
+                              Confirmado{c.n_evidencias ? ` (${c.n_evidencias})` : ''}
                             </Chip>
-                            {c.confianza === 'alta' && (
-                              <Chip variante="bad">
-                                Confirmado{c.n_evidencias ? ` (${c.n_evidencias})` : ''}
-                              </Chip>
-                            )}
-                            {c.confianza === 'sospechoso' && (
-                              <Chip variante="warn">Sin confirmar</Chip>
-                            )}
-                          </div>
+                          ) : c.confianza === 'sospechoso' ? (
+                            <Chip variante="warn">Sin confirmar</Chip>
+                          ) : (
+                            '—'
+                          )}
                         </Td>
                         <Td valor={c.firma || ''} encoge>
                           <span title={c.firma || ''} className="text-ink">
@@ -452,19 +458,22 @@ export function Cuarentena() {
                           <AccionesFila
                             sujeto={c.ip}
                             principal={
-                              enLista ? (
-                                <Chip variante="bad">En lista</Chip>
-                              ) : puedeActuar ? (
-                                <Boton
-                                  variante="peligro"
-                                  tamano="sm"
-                                  onClick={() => confirmarEnviar(c, lista)}
-                                >
-                                  Enviar
-                                </Boton>
-                              ) : (
-                                <Chip variante="default">Sugerencia</Chip>
-                              )
+                              // ancho fijo: los iconos quedan alineados entre filas
+                              <span className="inline-flex w-24 justify-center">
+                                {enLista ? (
+                                  <Chip variante="bad">En lista</Chip>
+                                ) : puedeActuar ? (
+                                  <Boton
+                                    variante="peligro"
+                                    tamano="sm"
+                                    onClick={() => confirmarEnviar(c, lista)}
+                                  >
+                                    Enviar
+                                  </Boton>
+                                ) : (
+                                  <Chip variante="default">Sugerencia</Chip>
+                                )}
+                              </span>
                             }
                             acciones={[
                               {
@@ -721,6 +730,7 @@ export function Cuarentena() {
               <TarjetaCuerpo className="p-0">
                 <Tabla
                   id="cuarentena-destinos"
+                  className={TABLA_CENTRADA}
                   tramo={
                     tamDst > 0
                       ? [(pagSeguraDst - 1) * tamDst, pagSeguraDst * tamDst]
@@ -740,7 +750,7 @@ export function Cuarentena() {
                     {destinos.map((d) => (
                       <tr key={d.ip}>
                         <Td valor={d.ip}>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center justify-center gap-1.5">
                             <Copiar texto={d.ip} className="font-semibold text-ink" />
                             {d.pais && <Chip variante="muted">{d.pais}</Chip>}
                           </div>
@@ -865,6 +875,7 @@ export function Cuarentena() {
               <TarjetaCuerpo className="p-0">
                 <Tabla
                   id="cuarentena-manuales"
+                  className={TABLA_CENTRADA}
                   tramo={
                     tamMan > 0
                       ? [(pagSeguraMan - 1) * tamMan, pagSeguraMan * tamMan]
@@ -922,7 +933,7 @@ export function Cuarentena() {
                             />
                           </Td>
                           <Td valor={f.ip}>
-                            <Copiar texto={f.ip} className="font-semibold text-ink" />
+                            <Copiar texto={f.ip} flotante className="font-semibold text-ink" />
                           </Td>
                           <Td valor={nombreNodo(f.rid)}>
                             <Chip variante="nodo">{nombreNodo(f.rid)}</Chip>

@@ -158,7 +158,9 @@ jobs:
           test "$(curl -s -d a=1 http://127.0.0.1:8081/login)" = 'panel POST /login a=1'
           test "$(curl -s -d a=1 http://127.0.0.1:8081/exclusiones)" = 'panel POST /exclusiones a=1'
           curl -fsS http://127.0.0.1:8081/exclusiones | grep -q '<div id="root"'
+          # el panel caído: misma IP, puerto cerrado (sin la IP, Nginx esperaría su minuto de conexión)
           docker rm -f falso >/dev/null
+          docker run -d --name caido --network redweb --ip 198.18.0.2 python:3.13-slim sleep 600
           test "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -d a=1 http://127.0.0.1:8081/login)" = 503
           test "$(curl -s -m 20 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/conducta.csv)" = 503
           docker logs web
