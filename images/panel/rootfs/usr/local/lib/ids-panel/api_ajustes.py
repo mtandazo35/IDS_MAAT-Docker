@@ -323,8 +323,11 @@ def empresa(pet):
 
 def resolutores(pet):
     if pet.metodo == "GET":
-        return 200, {"ok": True, "resolutores": pet.d.cargar_resolutores()}
-    n = pet.d.accion_resolutores(_texto(pet, "resolutores"))
+        return 200, {"ok": True, "resolutores": pet.d.cargar_resolutores(), "detalle": pet.d.detalle_resolutores()}
+    notas = pet.cuerpo.get("notas", {})
+    if not isinstance(notas, dict) or any(not isinstance(k, str) or not isinstance(v, str) for k, v in notas.items()):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Las notas deben ser textos por resolutor.")
+    n = pet.d.accion_resolutores(_texto(pet, "resolutores"), notas)
     return 200, {"ok": True, "cantidad": n}
 
 

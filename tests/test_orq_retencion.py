@@ -98,6 +98,22 @@ class PorFecha(Base):
 
 
 class PorDisco(Base):
+    def test_medicion_periodica_sin_seguir_enlaces(self):
+        base = self.e.ruta("/srv/ids/datos/p001")
+        (base / "sub").mkdir()
+        (base / "sub" / "ejemplo").write_bytes(b"12345")
+        (base / "enlace").symlink_to(base / "sub", target_is_directory=True)
+        self.orq.medir_disco(self.t)
+        inicial = self.orq.retencion_punto("p001", self.t)
+        self.assertEqual(inicial["bytes"], 5)
+        self.assertEqual(inicial["medido"], self.t)
+        (base / "sub" / "ejemplo").write_bytes(b"1234567")
+        self.orq.medir_disco(self.t + 599)
+        self.assertEqual(self.orq.retencion_punto("p001", self.t)["bytes"], 5)
+        self.orq.medir_disco(self.t + 600)
+        self.assertEqual(self.orq.retencion_punto("p001", self.t)["bytes"], 7)
+        self.assertIsInstance(self.orq._medicion_disco["total"], int)
+
     def test_borra_los_mas_viejos_de_cualquier_punto_y_lo_registra(self):
         """Capacidad nueva: por debajo del 15 % libre se borran primero los rotados más viejos de
         todos los puntos, uno a uno hasta recuperar el umbral; cada borrado queda en orq.jsonl y el

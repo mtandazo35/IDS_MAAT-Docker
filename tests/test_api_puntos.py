@@ -35,6 +35,18 @@ class Logs(unittest.TestCase):
             quien="panel:usuario", ip="192.0.2.1")
         self.assertEqual(bit.call_args.kwargs["resultado"], "OK")
 
+    def test_retencion_con_disco_y_sin_estado(self):
+        pw = self.api.puntos_web
+        punto = {"retencion": {"desde": 1700000000, "bytes": 250, "anticipado": True,
+                               "ultimo_anticipado": 1700000100}}
+        with patch.object(pw.nodos, "leer_estado", return_value={"disco": {"total": 1000, "libre": 400}}):
+            ret = self.api._retencion("p001", punto)
+        self.assertEqual((ret["desde"], ret["bytes"], ret["pct_disco"]), (1700000000, 250, 25.0))
+        self.assertEqual(ret["ultimo_anticipado"], 1700000100)
+        with patch.object(pw.nodos, "leer_estado", return_value={}), patch.object(pw, "_ficheros_seguros", return_value=[]):
+            ret = self.api._retencion("p002", {})
+        self.assertEqual((ret["bytes"], ret["disco_total"], ret["disco_libre"], ret["pct_disco"]), (None,) * 4)
+
     def test_punto_ajeno_no_existe(self):
         with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
              patch.object(self.api.puntos_web.nodos, "existe", return_value=False):

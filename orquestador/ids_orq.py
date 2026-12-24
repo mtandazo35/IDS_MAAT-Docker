@@ -2673,6 +2673,9 @@ class Orquestador:
         self._ultimo_netns = 0.0
         self._en_curso = None
         self._ultima_poda = 0.0
+        self._medicion_disco = None
+        self._medicion_puntos = {}
+        self._ultima_medicion = None
         self._threshold_fallido = {}     # pid -> {"ts", "mensaje"} hasta el siguiente que vaya bien
         self._sano_desde = {}            # pid en `error` -> desde cuándo (tick) tiene todo healthy
         self._reabierto = {}             # pid -> cuándo (tick) se le pidió reabrir por faltarle un log
@@ -3197,7 +3200,8 @@ class Orquestador:
         est = {"v": 1, "ts": t, "orq_version": ORQ_VERSION, "version": version,
                "dev": bool(imgs.get("dev")), "commit": imgs.get("commit") or "", "tun_base": base,
                "cola": {"en_curso": en_curso, "pendientes": pend}, "capacidad": cap,
-               "reglas": leer_reglas(), "disco": {"srv_ids_libre_pct": libre}, "puntos": {}}
+               "reglas": leer_reglas(), "disco": dict(self._medicion_disco or {"total": None, "usado": None, "libre": None},
+                                                   srv_ids_libre_pct=libre), "puntos": {}}
         if not con_puntos:
             return est
         puntos = self.puntos()
@@ -3437,7 +3441,46 @@ class Orquestador:
         return {"objetivo_dias": RETENCION_DIAS, "desde": desde,
                 "dias": round(max(0, t - desde) / 86400.0, 1) if desde else None,
                 "anticipado": anticipado,
-                "ultimo_anticipado": ult if anticipado else None}
+                "ultimo_anticipado": ult if anticipado else None,
+                **self._medicion_puntos.get(pid, {"bytes": None, "medido": None})}
+
+    def medir_disco(self, t):
+        if self._ultima_medicion is not None and t - self._ultima_medicion < 600:
+            return
+        self._ultima_medicion = t
+        try:
+            uso = shutil.disk_usage(ruta("/srv/ids"))
+            self._medicion_disco = {"srv_ids_libre_pct": round(100.0 * uso.free / uso.total, 1) if uso.total else None,
+                                    "total": uso.total, "usado": uso.used, "libre": uso.free}
+        except OSError as e:
+            log("medición de disco: %s" % e)
+            self._medicion_disco = None
+        medidas = {}
+        for p in self.puntos():
+            pid = p["pid"]
+            pendientes = [ruta("/srv/ids/datos/%s" % pid)]
+            total = 0
+            try:
+                while pendientes:
+                    directorio = pendientes.pop()
+                    try:
+                        entradas = os.scandir(directorio)
+                    except FileNotFoundError:
+                        continue
+                    with entradas:
+                        for entrada in entradas:
+                            try:
+                                if entrada.is_dir(follow_symlinks=False):
+                                    pendientes.append(entrada.path)
+                                elif entrada.is_file(follow_symlinks=False):
+                                    total += entrada.stat(follow_symlinks=False).st_size
+                            except FileNotFoundError:
+                                continue
+                medidas[pid] = {"bytes": total, "medido": int(t)}
+            except OSError as e:
+                log("medición de %s: %s" % (pid, e))
+                medidas[pid] = {"bytes": None, "medido": None}
+        self._medicion_puntos = medidas
 
     def _pids_datos(self):
         d = ruta("/srv/ids/datos")
@@ -3559,6 +3602,7 @@ class Orquestador:
 
     def tick(self, t=None):
         t = t if t is not None else time.time()
+        self.medir_disco(t)
         for (pid, parte), cuando in list(self._programados.items()):
             if cuando <= t:
                 del self._programados[(pid, parte)]

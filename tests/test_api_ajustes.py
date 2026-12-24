@@ -2,6 +2,8 @@
 
 import http.client
 import json
+import os
+import tempfile
 import unittest
 from contextlib import nullcontext
 from unittest.mock import patch
@@ -49,6 +51,29 @@ class PerfilApi(unittest.TestCase):
         dns = "/api/v1/ajustes/dns"
         self.assertEqual(self.pedir(dns, {"resolutores": "192.0.2.1\n"})[0], 200)
         self.assertIn("192.0.2.1", self.pedir(dns, {}, "GET")[1]["resolutores"])
+
+    def test_dns_detalle_y_nota(self):
+        ruta = "/api/v1/ajustes/dns"
+        cuerpo = {"resolutores": "1.1.1.1\n203.0.113.53\n", "notas": {"203.0.113.53": "Ejemplo"}}
+        self.assertEqual(self.pedir(ruta, cuerpo)[0], 200)
+        detalle = {x["red"]: x for x in self.pedir(ruta, {}, "GET")[1]["detalle"]}
+        self.assertEqual(detalle["1.1.1.1"]["proveedor"], "Cloudflare")
+        self.assertEqual(detalle["1.1.1.1"]["origen"], "serie")
+        self.assertEqual(detalle["203.0.113.53"]["nota"], "Ejemplo")
+        self.assertEqual(detalle["203.0.113.53"]["por"], "ana")
+        self.assertIsInstance(detalle["203.0.113.53"]["agregado"], int)
+        self.assertEqual(self.pedir(ruta, {"resolutores": "", "notas": []})[0], 422)
+
+    def test_dns_consultas_del_informe_mas_reciente(self):
+        ruta = "/api/v1/ajustes/dns"
+        self.assertEqual(self.pedir(ruta, {"resolutores": "203.0.113.0/24\n"})[0], 200)
+        with tempfile.TemporaryDirectory() as carpeta:
+            for nombre, cantidad in (("report-20260101-0000.json", 2), ("report-20260102-0000.json", 7)):
+                with open(os.path.join(carpeta, nombre), "w", encoding="utf-8") as archivo:
+                    json.dump({"resolutores": [{"ip": "203.0.113.53", "consultas": cantidad}]}, archivo)
+            with patch.object(self.panel.d, "logdir", return_value=carpeta):
+                detalle = self.pedir(ruta, {}, "GET")[1]["detalle"]
+        self.assertEqual(detalle[0]["consultas_24h"], 7)
 
     def test_usuarios_roles_y_confianza(self):
         usuarios = "/api/v1/usuarios"

@@ -5578,6 +5578,50 @@ RESOLUTORES_FILE = nodos.ruta("conf", "resolutores.lst")
 RESOLUTORES_DEFECTO = ("1.1.1.1", "1.1.1.2", "1.1.1.3", "1.0.0.1", "8.8.8.8", "8.8.4.4",
                        "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220",
                        "208.67.222.123", "208.67.220.123")   # OpenDNS FamilyShield
+RESOLUTORES_PUBLICOS = {"1.1.1.1": "Cloudflare", "1.0.0.1": "Cloudflare",
+    "1.1.1.2": "Cloudflare (bloquea malware)", "1.0.0.2": "Cloudflare (bloquea malware)",
+    "1.1.1.3": "Cloudflare (familiar)", "1.0.0.3": "Cloudflare (familiar)",
+    "8.8.8.8": "Google", "8.8.4.4": "Google", "9.9.9.9": "Quad9",
+    "149.112.112.112": "Quad9", "208.67.222.222": "OpenDNS", "208.67.220.220": "OpenDNS",
+    "208.67.222.123": "OpenDNS FamilyShield", "208.67.220.123": "OpenDNS FamilyShield"}
+
+def _resolutores_lista(texto):
+    return list(dict.fromkeys(x for linea in texto.splitlines()
+                              if (x := linea.split("#", 1)[0].strip())))
+
+def _resolutores_meta():
+    try:
+        with open(os.path.join(os.path.dirname(RESOLUTORES_FILE), "resolutores-meta.json"), encoding="utf-8") as f:
+            datos = json.load(f)
+        return datos if isinstance(datos, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def detalle_resolutores():
+    meta = _resolutores_meta()
+    consultas = {}
+    archivos = sorted(glob.glob(os.path.join(logdir(), "report-*.json")))
+    if archivos:
+        try:
+            with open(archivos[-1], encoding="utf-8") as f:
+                informe = json.load(f)
+            consultas = {x["ip"]: x.get("consultas", 0) for x in informe.get("resolutores", [])}
+        except (OSError, ValueError, TypeError, KeyError):
+            consultas = {}
+    resultado = []
+    for red in _resolutores_lista(cargar_resolutores()):
+        serie = red in RESOLUTORES_DEFECTO
+        m = meta.get(red) or {}
+        try:
+            red_ip = ipaddress.ip_network(red, strict=False)
+            cuenta = sum(n for ip, n in consultas.items() if ipaddress.ip_address(ip) in red_ip)
+        except (ValueError, TypeError):
+            cuenta = 0
+        resultado.append({"red": red, "proveedor": RESOLUTORES_PUBLICOS.get(red, ""),
+                          "tipo": "Rango" if "/" in red else "IP", "origen": "serie" if serie else "manual",
+                          "agregado": None if serie else m.get("agregado"), "por": "" if serie else m.get("por", ""),
+                          "nota": "" if serie else m.get("nota", ""), "consultas_24h": cuenta})
+    return resultado
 
 def cargar_resolutores():
     """Texto de la lista tal cual esta en disco. Sin archivo: los publicos, para que el
@@ -15576,6 +15620,9 @@ banda.</li>
 </ul>
 
 <h2>Resolutores DNS: el DNS no es la víctima</h2>
+<p>La lista muestra el proveedor, el origen, quién añadió cada resolutor manual y su nota, junto con
+las consultas maliciosas recogidas en el informe más reciente del punto. Los cambios de la lista quedan
+registrados con las direcciones añadidas y retiradas.</p>
 <p>Cuando un CPE pregunta por un dominio de malware, la alerta lleva como <b>destino</b> la IP del
 DNS al que preguntó (1.1.1.2, 8.8.8.8, el de tu ISP...). Sin más, el panel contaría eso como un
 ataque <i>al DNS</i> y el resolutor subiría a <b>Top destinos más atacados</b>. No lo es: la prueba
@@ -16567,6 +16614,8 @@ consultó un dominio malicioso. Esa señal sigue disponible en <b>Eventos</b> fi
 origen y tipo de evento, si quieres cazar clientes infectados por sus consultas.</p>
 
 <!--CAT:Puntos y VPN--><h2>Puntos: un MikroTik, su VPN y su Suricata</h2>
+<p>La retención indica desde cuándo quedan eventos y cuánto espacio ocupa cada punto. El disco del IDS
+se mide cada diez minutos; si queda poco espacio puede haber borrado anticipado de archivos rotados.</p>
 <p>Cada MikroTik es un <b>punto</b>, con identidad fija (<code>p001</code>, <code>p002</code>...) y su
 propia VPN y su propio Suricata en contenedores que crea el orquestador. Un punto que falla o se reinicia
 no afecta a los demás, y sus datos van aparte.</p>
@@ -22010,9 +22059,26 @@ def accion_empresa(nombre, logo):
     return True, "Datos de la empresa guardados."
 
 
-def accion_resolutores(texto):
+def accion_resolutores(texto, notas=None):
+    anteriores = set(_resolutores_lista(cargar_resolutores()))
     n = guardar_resolutores(texto)
-    bitacora("CONFIG-DNS", "%d resolutor(es)" % n)
+    actuales = set(_resolutores_lista(cargar_resolutores()))
+    meta = _resolutores_meta()
+    meta = {red: valor for red, valor in meta.items() if red in actuales and red not in RESOLUTORES_DEFECTO}
+    for red in actuales - anteriores - set(RESOLUTORES_DEFECTO):
+        meta[red] = {"agregado": int(time.time()), "por": getattr(CTX, "user", "?") or "?", "nota": ""}
+    for red, nota in (notas or {}).items():
+        if red in actuales and red not in RESOLUTORES_DEFECTO and isinstance(nota, str):
+            meta.setdefault(red, {"agregado": None, "por": "", "nota": ""})["nota"] = nota
+    ruta_meta = os.path.join(os.path.dirname(RESOLUTORES_FILE), "resolutores-meta.json")
+    tmp = ruta_meta + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(meta, f, ensure_ascii=False)
+    os.replace(tmp, ruta_meta)
+    cambios = ["+" + red for red in sorted(actuales - anteriores)] + ["−" + red for red in sorted(anteriores - actuales)]
+    bitacora("CONFIG-DNS", " ".join(cambios) or "sin cambios en la lista (%d resolutor(es))" % n)
     return n
 
 

@@ -18,7 +18,6 @@ def _fecha(valor):
 
 def _retencion(pid, punto):
     datos = dict(puntos_web.retencion(pid, punto))
-    datos["desde"] = _fecha(datos.get("desde"))
     return datos
 
 
