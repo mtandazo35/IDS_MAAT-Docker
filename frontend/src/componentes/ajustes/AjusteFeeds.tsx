@@ -4,6 +4,7 @@ import { CheckCircle2, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Rss, Tras
 import {
   FEEDS_ENLACES,
   actualizarFeedsAhora,
+  comprobarModeloGroq,
   guardarClaveAbuseCh,
   guardarClaveAidb,
   guardarClaveGroq,
@@ -12,6 +13,7 @@ import {
   probarClaveFeed,
   useFeeds,
   type EstadoClaveFeed,
+  type ModeloEstadoGroq,
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
@@ -112,6 +114,27 @@ function ChipEstadoClave({ info }: { info?: EstadoClaveFeed }) {
     return <Chip variante="bad">rechazada{fecha && fecha !== '—' ? ` · ${fecha}` : ''}</Chip>
   }
   return <Chip variante="muted">configurada · sin comprobar</Chip>
+}
+
+function ChipEstadoModelo({ estado }: { estado?: ModeloEstadoGroq | null }) {
+  if (!estado || estado.ok === null || estado.ok === undefined) {
+    return <Chip variante="muted">Sin comprobar</Chip>
+  }
+  const fecha = estado.comprobado ? ` · ${estado.comprobado}` : ''
+  if (estado.ok) {
+    const m = estado.msg.match(/(\d+)\s*ms/i)
+    const texto = m ? `Modelo operativo · ${m[1]} ms` : 'Modelo operativo'
+    return (
+      <Chip variante="ok" title={`${estado.msg}${fecha}`}>
+        {texto}
+      </Chip>
+    )
+  }
+  return (
+    <Chip variante="bad" className="max-w-full" title={`${estado.msg}${fecha}`}>
+      <span className="truncate">No responde: {estado.msg}</span>
+    </Chip>
+  )
 }
 
 function varianteEstadoFuente(estado: string): VarianteChip {
@@ -371,22 +394,28 @@ function SelectorModeloGroq({
         </p>
       ) : (
         <p className="text-xs text-ink-3">
-          Sale de tu cuenta de Groq ahora mismo; los de voz y los retirados no aparecen.
+          Sale de tu cuenta de Groq ahora mismo; solo aparecen los modelos de chat.
         </p>
       )}
     </div>
   )
 }
 
-/** El modelo de Groq se ve y se cambia aparte, sin tocar la clave. */
+/** El modelo de Groq se ve, se comprueba y se cambia aparte, sin tocar la clave. */
 function ModeloGroq({
   actual,
+  estado,
   guardando,
+  probando,
   onGuardar,
+  onProbar,
 }: {
   actual: string
+  estado?: ModeloEstadoGroq | null
   guardando: boolean
+  probando: boolean
   onGuardar: (modelo: string, listo: () => void) => void
+  onProbar: () => void
 }) {
   const [abierto, setAbierto] = React.useState(false)
   const [valor, setValor] = React.useState(actual)
@@ -395,27 +424,42 @@ function ModeloGroq({
     if (v) onGuardar(v, () => setAbierto(false))
   }
   return (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-2">
-      <span>
-        Modelo:{' '}
-        <code className="font-mono text-ink">{actual || 'sin elegir'}</code>
-      </span>
-      <Boton
-        tamano="sm"
-        variante={actual ? 'fantasma' : 'primario'}
-        onClick={() => {
-          setValor(actual)
-          setAbierto(true)
-        }}
-      >
-        <Pencil className="size-3.5" aria-hidden="true" />
-        {actual ? 'Cambiar modelo' : 'Elegir modelo'}
-      </Boton>
+    <div className="space-y-2 text-xs text-ink-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>
+          Modelo:{' '}
+          <code className="font-mono text-ink">{actual || 'sin elegir'}</code>
+        </span>
+        <ChipEstadoModelo estado={estado} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Boton
+          tamano="sm"
+          variante={actual ? 'fantasma' : 'primario'}
+          onClick={() => {
+            setValor(actual)
+            setAbierto(true)
+          }}
+        >
+          <Pencil className="size-3.5" aria-hidden="true" />
+          {actual ? 'Cambiar modelo' : 'Elegir modelo'}
+        </Boton>
+        {actual && (
+          <Boton tamano="sm" variante="contorno" disabled={probando} onClick={onProbar}>
+            {probando ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="size-3.5" aria-hidden="true" />
+            )}
+            Comprobar modelo
+          </Boton>
+        )}
+      </div>
       <Modal
         abierto={abierto}
         onCerrar={() => setAbierto(false)}
         titulo="Modelo de Groq"
-        descripcion="El que usa el análisis con IA. Se elige de los que tiene tu cuenta."
+        descripcion="El que usa el análisis con IA. Se elige entre los modelos de chat de tu cuenta."
         tamano="lg"
         pie={
           <>
@@ -601,6 +645,29 @@ export function AjusteFeeds() {
       setAviso({
         titulo: 'No se pudo comprobar la clave',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al comprobar la clave.',
+        tono: 'bad',
+      })
+    },
+  })
+
+  const mutProbarModelo = useMutation({
+    mutationFn: () => comprobarModeloGroq(),
+    onSuccess: (res) => {
+      recargar()
+      setAviso({
+        titulo: res.ok ? 'Modelo operativo' : 'El modelo no responde',
+        mensaje:
+          res.msg ||
+          (res.ok
+            ? `El modelo responde en ${res.ms} ms.`
+            : 'El modelo no respondió correctamente.'),
+        tono: res.ok ? 'ok' : 'bad',
+      })
+    },
+    onError: (err) => {
+      setAviso({
+        titulo: 'No se pudo comprobar el modelo',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al comprobar el modelo de Groq.',
         tono: 'bad',
       })
     },
@@ -807,11 +874,14 @@ export function AjusteFeeds() {
                   {datos?.groq.tiene_clave && (
                     <ModeloGroq
                       actual={datos.groq.modelo}
+                      estado={datos.groq.modelo_estado}
                       guardando={mutGroq.isPending}
+                      probando={mutProbarModelo.isPending}
                       onGuardar={(modelo, listo) => {
                         setModeloGroq(modelo)
                         mutGroq.mutate({ clave: '', modelo }, { onSuccess: listo })
                       }}
+                      onProbar={() => mutProbarModelo.mutate()}
                     />
                   )}
                 </GestionClave>
