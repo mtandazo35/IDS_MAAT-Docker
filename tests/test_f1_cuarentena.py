@@ -90,6 +90,16 @@ class Panel:
             self.srv.server_close()
         self.n.quitar_nodo()
         _dash.restaurar()
+        # El servidor del panel usa hilos daemon (daemon_threads): server_close() no los espera, y el
+        # hilo de la última petición puede seguir escribiendo (bitácora, sesiones) en la carpeta
+        # temporal un instante después de responder. Con la suite en paralelo eso hacía fallar el
+        # borrado («Directory not empty») de una prueba que había pasado (2026-12-24).
+        for _ in range(50):
+            try:
+                self.tmp.cleanup()
+                return
+            except OSError:
+                time.sleep(0.1)
         self.tmp.cleanup()
 
 
