@@ -2,10 +2,12 @@
 import io
 import json
 import os
+import random
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -202,25 +204,23 @@ class Recorte(unittest.TestCase):
 
 
 class SocketFalso:
-    """Socket UDP falso: entrega los datagramas de `cola` y si no, `socket.timeout`.
+    """Socket UDP falso: entrega los datagramas de `cola` y si no, BlockingIOError (SO_RCVTIMEO).
 
-    Cada `recvfrom` hace avanzar el reloj: `paso` si entrega algo, el timeout pedido si no."""
+    Cada `recvfrom_into` hace avanzar el reloj: `paso` si entrega algo, ESPERA_S si no."""
 
     def __init__(self, reloj, cola=(), paso=1.0):
         self.reloj = reloj
         self.cola = list(cola)
         self.paso = paso
-        self.timeouts = []
 
-    def settimeout(self, t):
-        self.timeouts.append(t)
-
-    def recvfrom(self, n):
+    def recvfrom_into(self, bufer):
         if self.cola:
             self.reloj.t += self.paso
-            return self.cola.pop(0)
-        self.reloj.t += self.timeouts[-1]
-        raise socket.timeout("timed out")
+            d, peer = self.cola.pop(0)
+            bufer[:len(d)] = d
+            return len(d), peer
+        self.reloj.t += td.ESPERA_S
+        raise BlockingIOError(11, "Resource temporarily unavailable")
 
 
 class Reloj:
@@ -255,10 +255,9 @@ class Latido(unittest.TestCase):
             return original(ahora)
         r.escribir_estado = espia
         salida = io.StringIO()
-        r.bucle(rx, lambda f: None, reloj=reloj, salida=salida, max_vueltas=5)
+        r.bucle(rx, lambda f: None, reloj=reloj, salida=salida, max_vueltas=150)
         inicio = 1760080000.0
         self.assertEqual(escrituras, [inicio + 30 * i for i in range(6)])
-        self.assertTrue(all(t <= 30 for t in rx.timeouts))
         e = self.leer()
         self.assertEqual(e["ts"], int(inicio + 150))
         self.assertEqual(e["ventana"]["segundos"], 30)
@@ -332,6 +331,126 @@ class Latido(unittest.TestCase):
         finally:
             sys.stderr = viejo
         self.assertEqual(datos["v"], 1)
+
+
+class BucleIgualQueProcesar(unittest.TestCase):
+    """`bucle` lee las cabeceras habituales en su sitio (2026-12-24, por CPU): tiene que dejar pasar,
+    recortar y contar EXACTAMENTE lo mismo que `procesar`, datagrama a datagrama."""
+
+    def datagramas(self, n, semilla):
+        az = random.Random(semilla)
+        ips = ["10.0.0.%d" % i for i in range(1, 9)] + ["198.51.100.%d" % i for i in range(1, 5)]
+        salida = []
+        for _ in range(n):
+            a, b = az.sample(ips, 2)
+            sp, dp = az.choice([53, 443, 5353, 40000, 40001]), az.choice([53, 80, 443, 40000])
+            datos = b"d" * az.choice([0, 1, 40, 300, 1200])
+            if az.random() < .4:                      # unas pocas descargas grandes, en los dos sentidos:
+                a, b, sp, dp = az.choice([("10.0.0.1", "198.51.100.1", 40000, 443),   # llegan al recorte
+                                          ("198.51.100.1", "10.0.0.1", 443, 40000)])
+            caso = az.randrange(20)
+            vlan = 10 if az.random() < .3 else None
+            if caso < 8:
+                f = ay.ethernet(ay.ipv4(a, b, 6, ay.tcp(sp, dp, datos)), vlan=vlan)
+            elif caso < 14:
+                f = ay.ethernet(ay.ipv4(a, b, 17, ay.udp(sp, dp, datos)), vlan=vlan)
+            elif caso == 14:
+                f = ay.ethernet(ay.ipv4(a, b, 1, b"\x08\x00" + datos), vlan=vlan)
+            elif caso == 15:
+                f = ay.ethernet(ay.ipv4(a, b, 6, b"z" * 60, frag=az.choice([0x2000, 0x0010, 0x4000])), vlan=vlan)
+            elif caso == 16:
+                f = ay.ethernet(b"\x60" + b"6" * 80, tipo=az.choice([0x86DD, 0x0806, 0x8864, 0x88A8]))
+            elif caso == 17:                          # IPv4 con opciones (IHL 6): camino general
+                ip = bytearray(ay.ipv4(a, b, 6, b"\x01" * 4 + ay.tcp(sp, dp, datos)))
+                ip[0] = 0x46
+                f = ay.ethernet(bytes(ip), vlan=vlan)
+            else:
+                f = az.randbytes(az.randrange(0, 90))
+            if az.random() < .15:
+                f = f[:az.randrange(0, 60)]            # truncada en cualquier sitio
+            cab = az.random()
+            if cab < .85:
+                d = ay.tzsp(f, tipo=az.choice([0, 1]))
+            elif cab < .92:
+                d = ay.tzsp(f, tags=az.choice([b"\x00\x01", b"\x0a\x02AB\x01", b"\x0a\xff\x01"]))
+            else:
+                d = az.choice([ay.tzsp(f, version=2), ay.tzsp(f, tipo=5), ay.tzsp(f, encap=18), b"", b"\x01",
+                               az.randbytes(30)])
+            salida.append((d, (az.choice([MK] * 12 + ["192.0.2.9", "192.0.2.10"]), 37008)))
+        return salida
+
+    def comparar(self, cola, recorte, paso=0.01, allow=MK + "/32", falla_mas_de=None):
+        def emisor(lista):
+            def enviar(f):
+                if falla_mas_de and len(f) > falla_mas_de:
+                    raise OSError(90, "Message too long")
+                lista.append(bytes(f))               # copia: el bucle reutiliza el búfer
+            return enviar
+        uno, dos = [], []
+        a, b = receptor(recorte, allow=allow), receptor(recorte, allow=allow)
+        reloj, t = Reloj(1000.0), 1000.0
+        a.bucle(SocketFalso(reloj, cola, paso), emisor(uno), reloj=reloj, salida=io.StringIO(),
+                max_vueltas=len(cola))
+        b.escribir_estado(t)
+        for d, peer in cola:
+            t += paso
+            b.procesar(d, peer[0], t, emisor(dos))
+            if t - b.ultima_escritura >= td.LATIDO_S:
+                b.escribir_estado(t)
+        self.assertEqual(len(uno), len(dos))
+        self.assertEqual(uno, dos)
+        self.assertEqual(a.estado(t), b.estado(t))
+        self.assertEqual(a.flujos, b.flujos)
+        self.assertEqual(a.ultimo_origen, b.ultimo_origen)
+        return a
+
+    def test_mezcla_de_trafico(self):
+        for semilla in range(6):
+            for recorte in (0, 1, 1000, 10000):
+                with self.subTest(semilla=semilla, recorte=recorte):
+                    r = self.comparar(self.datagramas(1500, semilla), recorte)
+                    self.assertTrue(r.tx and r.descartados and r.rechazados)
+                    self.assertEqual(bool(r.recortados), bool(recorte))
+
+    def test_con_flujos_que_caducan(self):
+        r = self.comparar(self.datagramas(1500, 7), 1000, paso=1.7)
+        self.assertTrue(r.recortados)
+
+    def test_error_de_envio(self):
+        self.assertTrue(self.comparar(self.datagramas(800, 8), 10000, falla_mas_de=900).muy_grandes)
+
+    def test_punto_directo_con_cualquier_origen(self):
+        self.assertEqual(self.comparar(self.datagramas(800, 9), 1000, allow="0.0.0.0/0").rechazados, 0)
+
+    def test_truncados_en_cada_byte(self):
+        """Ningún largo se lee fuera del datagrama: el búfer guarda restos del anterior."""
+        cola = []
+        for vlan in (None, 10):
+            for proto, l4 in ((6, ay.tcp(1000, 443, b"x" * 20)), (17, ay.udp(1000, 53, b"x" * 20))):
+                d = ay.tzsp(ay.ethernet(ay.ipv4("10.0.0.5", "192.0.2.80", proto, l4), vlan=vlan))
+                for n in range(len(d) + 1):
+                    cola += [(d, (MK, 1)), (d[:n], (MK, 1))]
+        self.comparar(cola, 1)
+
+    def test_muchos_origenes_no_crecen_sin_limite(self):
+        cola = [(ay.tzsp(ay.trama_tcp()), ("10.%d.%d.%d" % (i >> 16, i >> 8 & 255, i & 255), 1))
+                for i in range(td.ORIGENES_MAX + 50)]
+        self.comparar(cola, 0, paso=0.0001, allow="0.0.0.0/0")
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "SO_RCVTIMEO con el formato de Linux")
+    def test_socket_real(self):
+        """abrir_rx + bucle con sockets de verdad: entrega la trama y despierta sin tráfico."""
+        rx = td.abrir_rx(0)
+        self.addCleanup(rx.close)
+        tx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(tx.close)
+        f, enviadas = ay.trama_tcp(), []
+        tx.sendto(ay.tzsp(f), ("127.0.0.1", rx.getsockname()[1]))
+        r = receptor(10000, allow="127.0.0.1/32")
+        t0 = time.monotonic()
+        r.bucle(rx, lambda x: enviadas.append(bytes(x)), salida=io.StringIO(), max_vueltas=2)
+        self.assertEqual(enviadas, [f])
+        self.assertGreater(time.monotonic() - t0, 0.8 * td.ESPERA_S)     # la 2.ª vuelta esperó
 
 
 if __name__ == "__main__":

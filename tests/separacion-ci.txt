@@ -27,3 +27,4 @@ test_feeds_panel
 test_orq_dns
 test_imagen_dns
 test_top_servicio_cliente
+test_vpn_tzsp

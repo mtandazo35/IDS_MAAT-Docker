@@ -28,6 +28,10 @@ RECORTE_TTL = 120          # un flujo callado este tiempo se olvida
 RECORTE_MAX = 200000       # tope de flujos vivos; si se pasa, se limpia todo
 RECHAZADOS_MAX = 256       # tope de orígenes distintos en ventana.rechazados
 RCVBUF = 16 << 20          # 16 MB
+ESPERA_S = 1               # sin tráfico, el bucle despierta cada segundo a mirar si toca el latido
+ORIGENES_MAX = 4096        # tope de orígenes con el veredicto recordado
+DNS = b"\x00\x35"          # puerto 53
+PROTO = {6: b"\x06", 17: b"\x11"}
 
 
 class ErrorConfig(ValueError):
@@ -103,10 +107,10 @@ def clave_flujo(f):
     # el DNS no se recorta nunca: es diminuto y es donde más se detecta
     if proto == 17 and (sp == 53 or dp == 53):
         return None
-    a, b = (src, sp), (dst, dp)
-    if a > b:
-        a, b = b, a
-    return (proto, a[0], a[1], b[0], b[1])
+    # protocolo + extremo menor + extremo mayor, en bytes: la misma clave que arma Receptor.bucle
+    a = src + sp.to_bytes(2, "big")
+    b = dst + dp.to_bytes(2, "big")
+    return PROTO[proto] + (a + b if a <= b else b + a)
 
 
 class Receptor:
@@ -142,6 +146,14 @@ class Receptor:
         return any(a.version == n.version and a in n for n in self.allow)
 
     # --- recorte por flujo --------------------------------------------------------------
+    def limpiar_flujos(self, ahora):
+        self.ultima_limpia = ahora
+        viejos = [x for x, v in self.flujos.items() if ahora - v[1] > RECORTE_TTL]
+        for x in viejos:
+            del self.flujos[x]
+        if len(self.flujos) > RECORTE_MAX:
+            self.flujos.clear()          # mejor perder la cuenta que la memoria
+
     def recortar(self, f, ahora):
         """True = este paquete NO hace falta: su flujo ya superó `recorte` bytes."""
         if not self.recorte:
@@ -150,12 +162,7 @@ class Receptor:
         if k is None:
             return False
         if ahora - self.ultima_limpia > 30:
-            self.ultima_limpia = ahora
-            viejos = [x for x, v in self.flujos.items() if ahora - v[1] > RECORTE_TTL]
-            for x in viejos:
-                del self.flujos[x]
-            if len(self.flujos) > RECORTE_MAX:
-                self.flujos.clear()      # mejor perder la cuenta que la memoria
+            self.limpiar_flujos(ahora)
         v = self.flujos.get(k)
         if v is None:
             self.flujos[k] = [len(f), ahora]
@@ -248,30 +255,101 @@ class Receptor:
     def bucle(self, rx, enviar, reloj=time.time, salida=None, max_vueltas=None):
         """Recibe, procesa y escribe el latido. `rx` es un socket UDP (o uno falso).
 
-        El socket lleva settimeout(30): sin tráfico, `socket.timeout` despierta el bucle
-        y se escribe igual. Con tráfico se escribe en cuanto vence el plazo; el timeout de
-        cada espera se acorta a lo que falta para el siguiente latido (nunca más de 30 s)."""
+        Hace lo mismo que `procesar`, datagrama a datagrama (lo comprueban las pruebas), pero sin el
+        trabajo repetido que ocupaba 3,6 núcleos con 44.000 paquetes/s (medido 2026-12-24): un solo
+        búfer para todos los datagramas, el veredicto de cada origen recordado y las cabeceras
+        habituales (IPv4 sin opciones, con o sin VLAN) leídas en su sitio. Lo demás va por el camino
+        general: `procesar` si la cabecera TZSP trae etiquetas, `clave_flujo` si es otra trama.
+
+        El socket es bloqueante con SO_RCVTIMEO (abrir_rx): sin tráfico, BlockingIOError despierta
+        el bucle cada ESPERA_S y el latido se escribe igual."""
         salida = sys.stdout if salida is None else salida
         ahora = reloj()
         self.escribir_estado(ahora)
         self.ultimo_resumen = ahora
+        proximo = ahora + min(LATIDO_S, RESUMEN_S)
+        bufer = bytearray(65535)
+        vista = memoryview(bufer)
+        recibir = rx.recvfrom_into
+        ips = struct.Struct("4s4s").unpack_from
+        puertos = struct.Struct("2s2s").unpack_from
+        flujos, recorte = self.flujos, self.recorte
+        aceptados, visto = self.ventana_aceptados, self.ultimo_visto
+        permitidos = {}                 # origen -> bool: ipaddress es lo más caro del paquete
         vueltas = 0
         while max_vueltas is None or vueltas < max_vueltas:
             vueltas += 1
-            falta = LATIDO_S - (reloj() - self.ultima_escritura)
-            rx.settimeout(min(LATIDO_S, max(0.5, falta)))
             try:
-                d, peer = rx.recvfrom(65535)
-            except socket.timeout:
-                d = peer = None
+                m, peer = recibir(bufer)
+            except BlockingIOError:     # venció SO_RCVTIMEO: no hay tráfico
+                m = -1
             ahora = reloj()
-            if d is not None:
-                self.procesar(d, peer[0], ahora, enviar)
-            if ahora - self.ultima_escritura >= LATIDO_S:
-                self.escribir_estado(ahora)
-            if ahora - self.ultimo_resumen >= RESUMEN_S:
-                print(self.resumen(), file=salida, flush=True)
-                self.ultimo_resumen = ahora
+            if m >= 0:
+                origen = peer[0]
+                ok = permitidos.get(origen)
+                if ok is None:
+                    if len(permitidos) >= ORIGENES_MAX:     # punto directo: cualquiera puede escribir
+                        permitidos.clear()
+                    ok = permitidos[origen] = self.permitido(origen)
+                # version 1, recibido o tx, Ethernet y END: la cabecera de MikroTik; trama desde el 5
+                if not (ok and m >= 19 and bufer[0] == 1 and bufer[1] < 2 and bufer[2] == 0
+                        and bufer[3] == 1 and bufer[4] == 1):
+                    self.procesar(bytes(vista[:m]), origen, ahora, enviar)
+                else:
+                    self.rx += 1
+                    self.rx_bytes += m
+                    self.ultimo_origen = origen
+                    aceptados[origen] = aceptados.get(origen, 0) + 1
+                    visto[origen] = int(ahora)
+                    largo = m - 5
+                    sobra = False
+                    if recorte:
+                        o = 19
+                        if bufer[17] == 0x81 and bufer[18] == 0 and m >= 43:      # VLAN
+                            o = 23
+                        proto = bufer[o + 9] if m >= o + 24 else 0
+                        if (bufer[o - 2] == 8 and bufer[o - 1] == 0 and bufer[o] & 15 == 5
+                                and (proto == 6 or proto == 17)
+                                and not (bufer[o + 6] & 0x3F or bufer[o + 7])):
+                            a, b = ips(bufer, o + 12)
+                            c, d = puertos(bufer, o + 20)
+                            if proto == 17 and (c == DNS or d == DNS):
+                                k = None
+                            else:
+                                a += c
+                                b += d
+                                k = PROTO[proto] + (a + b if a <= b else b + a)
+                        else:
+                            k = clave_flujo(vista[5:m])
+                        if k is not None:
+                            if ahora - self.ultima_limpia > 30:
+                                self.limpiar_flujos(ahora)
+                            v = flujos.get(k)
+                            if v is None:
+                                flujos[k] = [largo, ahora]
+                            else:
+                                v[1] = ahora
+                                if v[0] >= recorte:
+                                    sobra = True
+                                else:
+                                    v[0] += largo
+                    if sobra:
+                        self.recortados += 1
+                    else:
+                        try:
+                            enviar(vista[5:m])
+                        except OSError:
+                            self.muy_grandes += 1
+                        else:
+                            self.tx += 1
+                            self.tx_bytes += largo
+            if ahora >= proximo:
+                if ahora - self.ultima_escritura >= LATIDO_S:
+                    self.escribir_estado(ahora)
+                if ahora - self.ultimo_resumen >= RESUMEN_S:
+                    print(self.resumen(), file=salida, flush=True)
+                    self.ultimo_resumen = ahora
+                proximo = min(self.ultima_escritura + LATIDO_S, self.ultimo_resumen + RESUMEN_S)
 
 
 def config_desde_entorno(env):
@@ -311,7 +389,9 @@ def abrir_rx(puerto):
     except OSError:
         rx.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RCVBUF)
     rx.bind(("0.0.0.0", puerto))
-    rx.settimeout(LATIDO_S)
+    # bloqueante con SO_RCVTIMEO y no settimeout(): así Python no hace un poll() por paquete
+    rx.setblocking(True)
+    rx.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("ll", ESPERA_S, 0))
     return rx
 
 

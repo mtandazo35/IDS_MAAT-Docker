@@ -691,8 +691,10 @@ con estos cambios:
   (`0.0.0.0/0` en un punto directo, desde 2026-10-20: cualquier origen), `TZSP_OUT_IF=ids-in`, `TZSP_ESTADO=/run/ids/tzsp.json`,
   `TZSP_BYTES`. Sin `TZSP_MAP`.
 - Escucha en `0.0.0.0:<TZSP_PUERTO>`; `SO_RCVBUFFORCE` de 16 MB y, si falla, `SO_RCVBUF`.
-- `settimeout(30)`. **Latido:** escribe `tzsp.json` al arrancar y después **cada 30 s**, llegue o no
-  tráfico (`socket.timeout` también escribe). Escritura atómica: `tzsp.json.tmp` + `os.replace`.
+- Socket bloqueante con `SO_RCVTIMEO` de 1 s (sin `poll` por paquete). `bucle` lee en su sitio las
+  cabeceras habituales y tiene que dar lo mismo que `procesar`, que es la referencia
+  (`BucleIgualQueProcesar`); medido el 2026-12-24 por CPU. **Latido:** escribe `tzsp.json` al arrancar y después **cada 30 s**, llegue o no
+  tráfico (sin tráfico, el bucle despierta cada segundo). Escritura atómica: `tzsp.json.tmp` + `os.replace`.
 - Con `TZSP_ALLOW` vacío o inválido, sale con error (fail-closed, como el original).
 - Una línea de resumen por stdout cada 60 s, que empieza por `tzsp-decap: ` (nunca por una IP).
 
