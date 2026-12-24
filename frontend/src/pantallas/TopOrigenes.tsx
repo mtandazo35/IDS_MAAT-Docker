@@ -167,6 +167,7 @@ function TarjetaOrigen({
             <Th peso={2.4}>Dueño / organización</Th>
             <Th peso={1.1}>Puerto destino</Th>
             <Th>Protocolo</Th>
+            <Th>Servicio</Th>
             <Th peso={1.1}>Peticiones</Th>
           </tr>
         </thead>
@@ -186,6 +187,9 @@ function TarjetaOrigen({
                 {f.puerto_destino || '—'}
               </Td>
               <Td className="font-mono uppercase">{f.protocolo || '—'}</Td>
+              <Td valor={f.servicio ?? ''}>
+                {f.servicio ? f.servicio : <span className="text-ink-3">—</span>}
+              </Td>
               <Td className="font-mono font-semibold" valor={f.alertas}>
                 {f.alertas.toLocaleString('es-EC')}
               </Td>
@@ -221,6 +225,7 @@ function TarjetaDestino({
         <thead>
           <tr>
             <Th peso={3.8}>CPE origen (quien ataca)</Th>
+            <Th peso={2}>Cliente</Th>
             <Th peso={1.1}>Puerto origen</Th>
             <Th peso={1.1}>Puerto destino</Th>
             <Th>Protocolo</Th>
@@ -235,6 +240,9 @@ function TarjetaDestino({
                   <Copiar texto={f.origen} flotante className="text-brand-ink" />
                   {f.punto && <Chip variante="nodo">{f.punto}</Chip>}
                 </span>
+              </Td>
+              <Td className="font-semibold text-ink" valor={f.cliente ?? ''}>
+                {f.cliente ? f.cliente : <span className="text-ink-3">—</span>}
               </Td>
               <Td className="font-mono text-ink-2" valor={Number(f.puerto_origen) || 0}>
                 {f.puerto_origen || '—'}

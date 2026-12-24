@@ -24,3 +24,4 @@ legado.test_resolutores_dns
 test_dns_ids
 test_panel_dns_ids
 test_orq_dns
+test_top_servicio_cliente

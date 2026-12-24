@@ -1432,6 +1432,32 @@ dst_top = [(_etq_dst(_d), n) for _d, n in _dst_top]
 import duenos  # noqa: E402
 _ipinfo = duenos.cargar()
 
+from servicios import servicio_de  # noqa: E402
+
+# ---- Nombre del cliente de cada CPE: el mapa de abonados que el panel arma con el MikroTik de cada
+# punto (PPPoE, DHCP, colas, hotspot). Clave pid|ip, la misma identidad que usan los flujos. Solo
+# se lee el fichero: el generador nunca habla con el router ----
+def _cargar_abonados():
+    try:
+        with open(nodos.ruta("estado", "abonados.json"), encoding="utf-8") as f:
+            return json.load(f).get("mapa") or {}
+    except Exception:
+        return {}
+
+_abonados = _cargar_abonados()
+
+def cliente_de(clave):
+    """Nombre del abonado de una identidad pid|ip; "" si el MikroTik no lo conoce."""
+    return ((_abonados.get(clave) or {}).get("nombre") or "").strip()
+
+def _celda_servicio(dp, pr):
+    s = servicio_de(dp, pr)
+    return f"<td>{esc(s)}</td>" if s else "<td class='muted'>-</td>"
+
+def _celda_cliente(clave):
+    n = cliente_de(clave)
+    return f"<td class='cli'>{esc(n)}</td>" if n else "<td class='muted'>-</td>"
+
 def duenio(ip):
     """(etiqueta, legitimo) de la cache, o None si aun no se sabe (la pestana lo pide al abrirse)."""
     ent = _ipinfo.get(ip)
@@ -1699,6 +1725,7 @@ def top_origenes_section(n_src=5, n_sub=8):
             f"{_org_celda(dst)}"
             f"<td class='mono'>{esc(dp or '-')}</td>"
             f"<td class='mono'>{esc((pr or '-').upper())}</td>"
+            f"{_celda_servicio(dp, pr)}"
             f"<td class='num'>{c:,}</td></tr>" for (sp, dst, dp, pr), c in sub)
         rsc, rband, rcol, rdes = riesgo(src)
         top_origenes_datos.append({"identidad": src, "ip": ip_de(src), "punto": rid_de(src),
@@ -1707,6 +1734,7 @@ def top_origenes_section(n_src=5, n_sub=8):
                                   "destinos": len(dsts), "puertos": len(dports),
                                   "filas": [{"puerto_origen": sp, "destino": dst,
                                              "puerto_destino": dp, "protocolo": pr, "alertas": c,
+                                             "servicio": servicio_de(dp, pr),
                                              "dueno": datos_dueno(dst)}
                                             for (sp, dst, dp, pr), c in sub]})
         if src in _MK_ENVIADOS:
@@ -1728,7 +1756,7 @@ def top_origenes_section(n_src=5, n_sub=8):
             f"<div class='tablewrap'><table><thead><tr>"
             f"<th>Puerto origen</th><th>IP destino (a dónde)</th><th class='org'>Dueño / organización</th>"
             f"<th class='num'>Puerto destino</th>"
-            f"<th>Protocolo</th><th class='num'>Peticiones</th></tr></thead>"
+            f"<th>Protocolo</th><th>Servicio</th><th class='num'>Peticiones</th></tr></thead>"
             f"<tbody>{rows}</tbody></table></div></div>")
     return (
         "<!--TOP_INI-->"
@@ -1749,6 +1777,7 @@ def top_origenes_section(n_src=5, n_sub=8):
         ".topwrap table tbody td{border-top:1px solid #eeece7}"
         ".topwrap table th.org{width:23%}"
         ".topwrap td.org{white-space:normal;word-break:break-word;overflow-wrap:anywhere}"
+        ".topwrap td.cli{white-space:normal;word-break:break-word;overflow-wrap:anywhere;font-weight:600}"
         ".topwrap .obadge{display:inline-block;font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:12px;max-width:100%;white-space:normal;word-break:break-word;overflow-wrap:anywhere;line-height:1.35;vertical-align:middle}"
         ".topwrap .obadge.ok{background:#e6f4ea;color:#1a7f37;border:1px solid #b7e0c2}"
         ".topwrap .obadge.unk{background:#fdf0e6;color:#a15c12;border:1px solid #f2d3ad}"
@@ -2120,11 +2149,13 @@ def top_destinos_section(n_dst=5, n_sub=8):
         top_destinos_datos.append({"ip": dst, "alertas": tot, "origenes": len(srcs),
                                    "dueno": datos_dueno(dst),
                                    "filas": [{"origen": ip_de(s), "punto": rid_de(s),
+                                              "cliente": cliente_de(s),
                                               "puerto_origen": sp, "puerto_destino": dp,
                                               "protocolo": pr, "alertas": c}
                                              for (s, sp, dp, pr), c in sub]})
         rows = "".join(
             f"<tr><td class='mono' style='color:#184f95'>{esc(ip_de(s) or '-')}{_chip_nodo(s)}</td>"
+            f"{_celda_cliente(s)}"
             f"<td class='mono'>{esc(sp or '-')}</td>"
             f"<td class='mono'>{esc(dp or '-')}</td>"
             f"<td class='mono'>{esc((pr or '-').upper())}</td>"
@@ -2136,7 +2167,7 @@ def top_destinos_section(n_dst=5, n_sub=8):
             f"<span class='tot'>{tot:,} alertas</span>"
             f"<span class='meta'>&larr; {len(srcs):,} CPE origen lo atacan</span></div>"
             f"<div class='tablewrap'><table><thead><tr>"
-            f"<th>CPE origen (quien ataca)</th><th>Puerto origen</th>"
+            f"<th>CPE origen (quien ataca)</th><th>Cliente</th><th>Puerto origen</th>"
             f"<th class='num'>Puerto destino</th><th>Protocolo</th><th class='num'>Peticiones</th>"
             f"</tr></thead><tbody>{rows}</tbody></table></div></div>")
     # Los resolutores, aparte y con la lectura correcta: no "atacados", sino "usados para

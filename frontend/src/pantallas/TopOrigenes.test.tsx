@@ -46,12 +46,31 @@ const topEjemplo = {
           puerto_destino: '23',
           protocolo: 'tcp',
           alertas: 95,
+          servicio: 'Telnet',
           dueno: { org: null, legit: false, via: '', pendiente: true, fuente: '' },
         },
       ],
     },
   ],
-  destinos: [],
+  destinos: [
+    {
+      ip: '198.51.100.20',
+      alertas: 40,
+      origenes: 1,
+      dueno: { org: 'Proveedor Ejemplo', legit: true, via: 'ptr', pendiente: false, fuente: '' },
+      filas: [
+        {
+          origen: '192.0.2.31',
+          punto: 'p001',
+          cliente: 'Cliente Ejemplo 1',
+          puerto_origen: '40112',
+          puerto_destino: '443',
+          protocolo: 'tcp',
+          alertas: 40,
+        },
+      ],
+    },
+  ],
   dominios: [
     {
       dominio: 'malo.example.com',
@@ -106,6 +125,9 @@ describe('TopOrigenes', () => {
     })
 
     expect(screen.getByText('malo.example.com')).toBeInTheDocument()
+    // columna Servicio en el Top orígenes y Cliente en el Top destinos
+    expect(screen.getByText('Telnet')).toBeInTheDocument()
+    expect(screen.getByText('Cliente Ejemplo 1')).toBeInTheDocument()
 
     await waitFor(() => {
       expect(screen.getByText('Proveedor Ejemplo')).toBeInTheDocument()

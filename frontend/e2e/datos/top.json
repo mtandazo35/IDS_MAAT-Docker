@@ -25,7 +25,8 @@
             "via": "ptr",
             "pendiente": false,
             "fuente": ""
-          }
+          },
+          "servicio": "Telnet"
         },
         {
           "puerto_origen": "51428",
@@ -39,12 +40,46 @@
             "via": "ptr",
             "pendiente": false,
             "fuente": ""
-          }
+          },
+          "servicio": "HTTPS"
         }
       ]
     }
   ],
-  "destinos": [],
+  "destinos": [
+    {
+      "ip": "198.51.100.10",
+      "alertas": 95,
+      "origenes": 2,
+      "dueno": {
+        "org": "Proveedor Ejemplo",
+        "legit": true,
+        "via": "ptr",
+        "pendiente": false,
+        "fuente": ""
+      },
+      "filas": [
+        {
+          "origen": "192.0.2.15",
+          "punto": "p001",
+          "cliente": "Cliente Ejemplo 1",
+          "puerto_origen": "51422",
+          "puerto_destino": "443",
+          "protocolo": "tcp",
+          "alertas": 60
+        },
+        {
+          "origen": "192.0.2.27",
+          "punto": "p001",
+          "cliente": "",
+          "puerto_origen": "40112",
+          "puerto_destino": "443",
+          "protocolo": "tcp",
+          "alertas": 35
+        }
+      ]
+    }
+  ],
   "dominios": [],
   "entrantes": [],
   "resolutores": []

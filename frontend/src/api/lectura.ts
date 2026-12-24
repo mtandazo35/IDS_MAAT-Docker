@@ -23,6 +23,8 @@ function unirQuery(params: Record<string, string | number | undefined | null>) {
 export interface TopDestinoFila {
   origen: string
   punto: string
+  /** Nombre del abonado según el MikroTik del punto; vacío si no se conoce. */
+  cliente?: string
   puerto_origen: string
   puerto_destino: string
   protocolo: string

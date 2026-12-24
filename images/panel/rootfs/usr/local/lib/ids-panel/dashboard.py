@@ -21,6 +21,7 @@ _AQUI = os.path.dirname(os.path.abspath(__file__))
 if _AQUI not in sys.path:
     sys.path.insert(0, _AQUI)
 import nodos, secretos   # noqa: E402  (rutas/nodo del hilo y secretos cifrados: CONTRATO-F2 §2, §10.3)
+from servicios import servicio_de   # noqa: E402  (nombre del servicio del puerto destino en el Top)
 import permisos          # noqa: E402  (permisos a la carta por secciones, 2026-10-22)
 import geo_base          # noqa: E402  (base GeoIP del mapa: la de la imagen y la que renueva el panel)
 
@@ -848,6 +849,7 @@ def _top_cards_tail():
             f"<td class='mono' style='color:#184f95'>{html.escape(dst or '-')}</td>"
             f"<td class='mono'>{html.escape(dp or '-')}</td>"
             f"<td class='mono'>{html.escape((pr or '-').upper())}</td>"
+            f"<td>{html.escape(servicio_de(dp, pr) or '-')}</td>"
             f"<td class='num'>{c:,}</td></tr>" for sp, dst, dp, pr, c in r["sub"])
         cards.append(
             f"<div class='tcard'>"
@@ -858,7 +860,7 @@ def _top_cards_tail():
             f"<span class='meta'>&rarr; {r['n_dst']} IP destino &middot; {r['n_dp']} puertos destino</span></div>"
             f"<div class='tablewrap'><table><thead><tr>"
             f"<th>Puerto origen</th><th>IP destino (a dónde)</th>"
-            f"<th class='num'>Puerto destino</th><th>Protocolo</th><th class='num'>Peticiones</th>"
+            f"<th class='num'>Puerto destino</th><th>Protocolo</th><th>Servicio</th><th class='num'>Peticiones</th>"
             f"</tr></thead><tbody>{trs}</tbody></table></div></div>")
     return "<div class='topwrap'>" + "".join(cards) + "</div>", procesados
 def top_page():
@@ -15293,9 +15295,11 @@ línea de tiempo en 48 barras (de 30 minutos con la ventana de 24 h; con una ven
 cortas). Se actualiza sola sin recargar la página: cada 20 segundos mira si hay un resumen nuevo y,
 si lo hay, cambia solo lo que cambió.</td></tr>
 <tr><td><b>Top orígenes</b></td><td>Ranking del <b>Top 5 de CPEs que más alertan</b> (quién ataca más),
-con el desglose de cada uno: puerto origen, IP destino, dueño/organización del destino, puerto y
-protocolo. Debajo, el <b>espejo</b>: <b>Top IPs destino más atacadas</b> (los blancos que reciben más
-alertas) y qué CPEs las atacan &mdash; útil para detectar un destino común (un mismo C2/servidor
+con el desglose de cada uno: puerto origen, IP destino, dueño/organización del destino, puerto,
+protocolo y <b>servicio</b> (el habitual de ese puerto: 53 &rarr; DNS, 443 &rarr; HTTPS, 23 &rarr; Telnet&hellip;;
+«-» si el puerto no es conocido). Debajo, el <b>espejo</b>: <b>Top IPs destino más atacadas</b> (los blancos que reciben más
+alertas) y qué CPEs las atacan, con el <b>nombre del cliente</b> de cada CPE si el MikroTik del punto lo
+conoce (PPPoE, lease DHCP, cola o hotspot) &mdash; útil para detectar un destino común (un mismo C2/servidor
 tocado por varios CPEs). Y al final, <b>Ataques entrantes desde internet</b> (ver "Ataques entrantes desde internet").</td></tr>
 <tr><td><b>Detalle</b></td><td>La tabla completa de ataques: quién ataca, a qué IP y puerto,
 protocolo, tipo de ataque, cuántas veces y desde/hasta cuándo. Paginada de 20 en 20; al

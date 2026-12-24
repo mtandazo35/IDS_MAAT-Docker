@@ -82,6 +82,8 @@ export interface FilaTopOrigen {
   puerto_destino: string
   protocolo: string
   alertas: number
+  /** Servicio habitual del puerto destino (53/UDP → DNS…); falta en informes anteriores. */
+  servicio?: string
   dueno: DuenoIp
 }
 
