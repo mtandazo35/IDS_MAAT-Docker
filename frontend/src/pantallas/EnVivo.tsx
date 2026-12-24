@@ -8,6 +8,7 @@ import {
   obtenerResumen,
   type ParBarra,
 } from '../api/resumen'
+import { LineaTiempo } from '../componentes/envivo/LineaTiempo'
 import { MapaDestinos } from '../componentes/envivo/MapaDestinos'
 import { Aviso } from '../componentes/ui/Aviso'
 import { Chip } from '../componentes/ui/Chip'
@@ -17,7 +18,8 @@ import { Punto } from '../componentes/ui/Punto'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
-import { formatearFechaHora, formatearHora } from '../lib/fechas'
+import { formatearFechaHora } from '../lib/fechas'
+import { COLOR_NIVEL, nivelRelativo } from '../lib/niveles'
 
 const VENTANAS_OPCIONES = [
   { min: 30, etiqueta: '30 min' },
@@ -28,161 +30,10 @@ const VENTANAS_OPCIONES = [
   { min: 1440, etiqueta: '24 h' },
 ]
 
-function colorIntensidad(f: number): string {
-  const t = Math.max(0, Math.min(1, f))
-  if (t < 0.35) return '#1baf7a'
-  if (t < 0.65) return '#eda100'
-  if (t < 0.85) return '#eb6834'
-  return '#e34948'
-}
-
 function etiquetaVentana(min: number): string {
   const encontrada = VENTANAS_OPCIONES.find((v) => v.min === min)
   if (encontrada) return encontrada.etiqueta
   return min < 60 ? `${min} min` : `${Math.round(min / 60)} h`
-}
-
-function LineaTiempoSvg({
-  intervalos,
-  intervaloS,
-  ventanaMin,
-  cobertura,
-}: {
-  intervalos: [number, number][]
-  intervaloS: number
-  ventanaMin: number
-  cobertura: string
-}) {
-  const [tip, setTip] = React.useState<{ texto: string; x: number; y: number } | null>(null)
-  const wrapRef = React.useRef<HTMLDivElement>(null)
-  const W = 1120
-  // ancho real en pantalla: decide cuántas horas caben en el eje (texto HTML de 11 px, no escalado con el SVG)
-  const [anchoPx, setAnchoPx] = React.useState(W)
-  React.useEffect(() => {
-    const el = wrapRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const medir = () => {
-      const w = el.getBoundingClientRect().width
-      if (w > 0) setAnchoPx(w)
-    }
-    medir()
-    const ro = new ResizeObserver(medir)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
-  const bucket = intervaloS > 0 ? intervaloS : 1800
-  const nBarras = Math.max(1, Math.floor((ventanaMin * 60) / bucket))
-  const mapaVals = React.useMemo(() => new Map(intervalos), [intervalos])
-
-  const ultimoBucket = React.useMemo(() => {
-    if (intervalos.length > 0) return intervalos[intervalos.length - 1][0]
-    return Math.floor(Date.now() / 1000 / bucket)
-  }, [intervalos, bucket])
-
-  const inicioBucket = ultimoBucket - (nBarras - 1)
-  const valores = React.useMemo(
-    () => Array.from({ length: nBarras }, (_, i) => mapaVals.get(inicioBucket + i) ?? 0),
-    [nBarras, mapaVals, inicioBucket],
-  )
-
-  const maxReal = Math.max(0, ...valores)
-  const mx = maxReal || 1
-  const H = 164
-  const pad = 30
-  const padAbajo = 4
-  const bw = (W - 2 * pad) / nBarras
-  const escala = anchoPx / W
-  // una hora del eje ocupa ~40 px a 11 px: como mucho una marca cada 64 px, y nunca más de 8
-  const maxMarcas = Math.max(2, Math.min(8, Math.floor(anchoPx / 64)))
-  const tickCada = Math.max(1, Math.ceil(nBarras / maxMarcas))
-  const primeraAnclada = (nBarras - 1) % tickCada
-  const tapaBorde = primeraAnclada > 0 && primeraAnclada * bw * escala < 48
-  const marcas = valores
-    .map((_, i) => i)
-    .filter((i) => i === 0 || ((nBarras - 1 - i) % tickCada === 0 && !(tapaBorde && i === primeraAnclada)))
-
-  const idxPico = valores.indexOf(maxReal)
-  const horaPico = maxReal > 0 ? formatearHora((inicioBucket + idxPico) * bucket) : '—'
-
-  return (
-    <Tarjeta>
-      <TarjetaCabecera>
-        <TarjetaTitulo>Ataques por hora y minuto ({cobertura})</TarjetaTitulo>
-      </TarjetaCabecera>
-      <TarjetaCuerpo>
-        <div ref={wrapRef} className="relative">
-          {tip && (
-            <div
-              style={{ left: tip.x, top: tip.y }}
-              className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full rounded-md bg-ink px-2.5 py-1 text-xs font-semibold whitespace-nowrap text-surface shadow"
-            >
-              {tip.texto}
-            </div>
-          )}
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="w-full"
-            role="img"
-            aria-label="Alertas por intervalo de tiempo"
-            onMouseLeave={() => setTip(null)}
-          >
-            <line x1={pad} y1={H - padAbajo} x2={W - pad} y2={H - padAbajo} stroke="var(--ids-line)" />
-            {valores.map((v, i) => {
-              const x = pad + i * bw
-              const bh = ((H - pad - padAbajo) * v) / mx
-              const barH = v > 0 ? Math.max(2, bh) : 0
-              const t0 = formatearHora((inicioBucket + i) * bucket)
-              const t1 = formatearHora((inicioBucket + i + 1) * bucket)
-              const texto = `${t0}–${t1} · ${v.toLocaleString('es-EC')} alertas`
-
-              return (
-                <g key={i}>
-                  <rect
-                    className="tl-bar cursor-pointer transition-[filter] hover:brightness-110"
-                    x={x}
-                    y={H - padAbajo - barH}
-                    width={Math.max(1.5, bw - 1.5)}
-                    height={barH}
-                    rx={1.5}
-                    fill={colorIntensidad(v / mx)}
-                    style={{ animationDelay: `${Math.min(i, 40) * 10}ms` }}
-                    onMouseMove={(e) => {
-                      if (!wrapRef.current) return
-                      const r = wrapRef.current.getBoundingClientRect()
-                      setTip({ texto, x: e.clientX - r.left, y: e.clientY - r.top - 8 })
-                    }}
-                  >
-                    <title>{texto}</title>
-                  </rect>
-                </g>
-              )
-            })}
-          </svg>
-          <div className="relative mt-1 h-4 text-[11px] leading-4 text-ink-2" aria-hidden="true" data-eje-horas>
-            {marcas.map((i) => {
-              const centro = ((pad + i * bw + bw / 2) / W) * anchoPx
-              const ajuste =
-                centro < 20 ? '' : centro > anchoPx - 20 ? '-translate-x-full' : '-translate-x-1/2'
-              return (
-                <span
-                  key={i}
-                  style={{ left: centro < 20 ? 0 : centro }}
-                  className={`absolute top-0 whitespace-nowrap tabular-nums ${ajuste}`}
-                >
-                  {formatearHora((inicioBucket + i) * bucket)}
-                </span>
-              )
-            })}
-          </div>
-        </div>
-        <p className="mt-2 text-xs text-ink-2">
-          1 barra cada {Math.round(bucket / 60)} min · pasa el ratón por una barra para ver el detalle · pico:{' '}
-          <span className="font-semibold text-ink">{maxReal.toLocaleString('es-EC')}</span> alertas a las {horaPico}
-        </p>
-      </TarjetaCuerpo>
-    </Tarjeta>
-  )
 }
 
 interface FilaRanking {
@@ -230,25 +81,31 @@ function TablaRanking({
         </TarjetaCuerpo>
       ) : (
         // las preferencias de columnas se guardan por número de columna: con y sin Punto son tablas distintas
-        <Tabla id={`envivo-${id}${conPunto ? '-punto' : ''}`} centrada aria-label={titulo}>
+        <Tabla
+          id={`envivo-${id}${conPunto ? '-punto' : ''}-v2`}
+          pareja
+          aria-label={titulo}
+          className="text-[13px]"
+        >
           <thead>
             <tr>
-              <Th encoge={!esIp}>{columna}</Th>
-              {conPunto && <Th>Punto</Th>}
-              {conPuerto && <Th>Puerto</Th>}
+              {/* los pesos suman 6,25 en los cuatro cuadros: «Alertas» y «Nivel» caen en la misma vertical */}
+              <Th peso={4.35 - (conPunto ? (conPuerto ? 1.9 : 2.35) : 0) - (conPuerto ? 0.95 : 0)}>{columna}</Th>
+              {conPunto && <Th peso={conPuerto ? 1.9 : 2.35}>Punto</Th>}
+              {conPuerto && <Th peso={0.95}>Puerto</Th>}
               <Th>Alertas</Th>
-              <Th>Nivel</Th>
+              <Th peso={0.9}>Nivel</Th>
             </tr>
           </thead>
           <tbody>
             {filas.map((f, i) => (
               <tr key={`${f.principal}-${f.punto}-${f.puerto}-${i}`}>
-                <Td encoge={!esIp} title={f.principal}>
-                  {esIp ? <Copiar texto={f.principal} flotante className="text-brand-ink" /> : f.principal}
+                <Td title={f.principal}>
+                  {esIp ? <Copiar texto={f.principal} flotante className="text-xs text-brand-ink" /> : f.principal}
                 </Td>
-                {conPunto && <Td>{f.punto || '—'}</Td>}
+                {conPunto && <Td title={f.punto || undefined}>{f.punto || '—'}</Td>}
                 {conPuerto && (
-                  <Td className="font-mono">
+                  <Td className="font-mono text-xs">
                     {f.puerto || '—'}
                     {f.otros && (
                       <span className="ml-1.5 text-ink-2" title={`${f.otros} puertos más`}>
@@ -261,12 +118,12 @@ function TablaRanking({
                   {f.valor.toLocaleString('es-EC')}
                 </Td>
                 <Td valor={f.valor}>
-                  <div className="mx-auto h-2 w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+                  <div className="mx-auto h-2 w-full max-w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
                     <div
                       className="h-full rounded-full"
                       style={{
                         width: `${Math.max(3, Math.round((f.valor / maxVal) * 100))}%`,
-                        backgroundColor: colorIntensidad(f.valor / maxVal),
+                        backgroundColor: COLOR_NIVEL[nivelRelativo(f.valor / maxVal)],
                       }}
                     />
                   </div>
@@ -440,16 +297,17 @@ export function EnVivo() {
             />
           </section>
 
-          <LineaTiempoSvg
+          <LineaTiempo
             intervalos={resumenData.resumen.intervalos}
             intervaloS={resumenData.resumen.intervalo_s}
             ventanaMin={resumenData.ventana_min}
             cobertura={resumenData.cobertura}
+            generado={resumenData.generado}
           />
 
           <MapaDestinos mapa={resumenData.resumen.mapa} />
 
-          <section aria-label="Tablas de distribución" className="grid gap-4 lg:grid-cols-2">
+          <section aria-label="Tablas de distribución" className="grid gap-4 xl:grid-cols-2">
             <TablaRanking
               id="puertos"
               titulo="Atacantes por puerto"

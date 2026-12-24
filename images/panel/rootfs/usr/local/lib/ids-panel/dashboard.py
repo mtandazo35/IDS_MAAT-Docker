@@ -11307,10 +11307,8 @@ def _vuelta_refrescador(estado):
             # (solo si esta encendido en Ajustes; las exclusiones ya las aplico el generador)
             try:
                 if dns_ids.activo() or _dns_ids_estado_real() is True:
-                    _antes = dns_ids.publicada()
-                    _despues = dns_ids.actualizar(pids)
-                    if _dns_ids_estado_real() is True and _antes != dns_ids.publicada(_despues):
-                        _dns_ids_recargar()
+                    dns_ids.bajar_conocidos()
+                    _dns_ids_actualizar(pids)
             except Exception as _e:
                 sys.stderr.write("dns_ids: %s\n" % _e)
             # «Todos mis puntos» de cada usuario limitado (bloque C): un grupo por conjunto de puntos
@@ -13470,14 +13468,42 @@ def aviso_modal(msg, tipo="ok"):
 
 DNS_IDS_FILAS = 200   # filas por tabla en Ajustes (la lista publicada puede llegar a dns_ids.TOPE_PUBLICADOS)
 
+# Cambios del DNS pedidos y aun sin terminar: {pid: (op_id, encender)}. Solo para decirlo en la pantalla:
+# si el panel se reinicia, se ve el estado real y ya esta.
+_DNS_IDS_PEDIDOS = {}
+_DNS_IDS_FALLOS = {}              # {pid: mensaje} del ultimo cambio que no salio
+
+def _dns_ids_cambio(pid):
+    """"encender"/"apagar" si ese punto tiene un cambio en marcha; "" si no. Al terminar lo olvida."""
+    pedido = _DNS_IDS_PEDIDOS.get(pid)
+    if not pedido:
+        return ""
+    op_id, on = pedido
+    r = puntos_web.cliente().pedir("op.estado", {"op_id": op_id})
+    datos = (r.get("datos") or {}) if r.get("ok") else {}
+    if r.get("ok") and datos.get("estado") != "terminada" or r.get("codigo") == "SIN_SERVICIO":
+        return "encender" if on else "apagar"
+    _DNS_IDS_PEDIDOS.pop(pid, None)
+    if datos.get("codigo") not in (None, "OK"):
+        _DNS_IDS_FALLOS[pid] = str(datos.get("mensaje") or datos["codigo"])[:300]
+    _dns_ids_estado_real.cache = None          # el estado de antes ya no vale
+    return ""
+
 def _dns_ids_puntos():
-    """Puntos de tunel con su IP del IDS dentro del tunel (el DNS que pone su MikroTik)."""
+    """Puntos de tunel con su IP del IDS dentro del tunel (el DNS que pone su MikroTik) y si su DNS esta
+    encendido (`dns`: None si el orquestador no contesta), con un cambio en marcha o con un fallo."""
     filas = []
     for punto in nodos.puntos():
         sensor = punto.get("sensor") or ""
         if puntos_web.es_directo(punto) or not sensor:
             continue
         filas.append({"pid": punto["pid"], "nombre": punto.get("nombre", punto["pid"]), "sensor": sensor})
+    for f in filas:
+        f["cambio"] = _dns_ids_cambio(f["pid"])
+    encendidos = _dns_ids_encendidos()
+    for f in filas:
+        f["dns"] = None if encendidos is None else encendidos is True or f["pid"] in encendidos
+        f["fallo"] = _DNS_IDS_FALLOS.get(f["pid"], "")
     return filas
 
 
@@ -13492,8 +13518,27 @@ def _dns_ids_estado_real():
     dns = datos.get("dns") if isinstance(datos, dict) else None
     valor = dns.get("activo") if isinstance(dns, dict) else None
     estado = valor if isinstance(valor, bool) else None
-    _dns_ids_estado_real.cache = (ahora, estado)
+    lista = dns.get("puntos") if isinstance(dns, dict) else None
+    # un orquestador anterior no dice que puntos: encendido vale para todos
+    puntos = None if estado is None else frozenset(lista) if isinstance(lista, list) else estado or frozenset()
+    _dns_ids_estado_real.cache = (ahora, estado, puntos)
     return estado
+
+def _dns_ids_encendidos():
+    """Los pid con el DNS encendido; True si son todos; None si no se sabe."""
+    _dns_ids_estado_real()
+    cache = getattr(_dns_ids_estado_real, "cache", None)
+    return cache[2] if cache else None
+
+def _dns_ids_actualizar(pids):
+    """Recoge lo nuevo, aprueba lo que confirma la lista de amenazas y, si cambio lo publicado, recarga."""
+    antes = dns_ids.cargar()
+    despues = dns_ids.actualizar(pids)
+    nuevos = dns_ids.aprobados_por_lista(antes, despues)
+    for i in range(0, len(nuevos), 20):
+        bitacora("DNS-IDS-APROBAR", "por la lista de amenazas: " + ", ".join(nuevos[i:i + 20]), quien="panel")
+    if dns_ids.publicada(antes) != dns_ids.publicada(despues) and _dns_ids_estado_real() is True:
+        _dns_ids_recargar()
 
 def _dns_ids_recargar():
     if _dns_ids_estado_real() is not True:
@@ -15541,8 +15586,10 @@ puerto, eso <b>sí</b> es un ataque y sigue saliendo como tal.</p>
 
 <h2>El IDS alimenta tu DNS</h2>
 <p>El <b>DNS del IDS</b> es un resolutor opcional para cada punto con túnel, apagado de serie. Enciéndelo
-en <b>Ajustes &rarr; Dominios para tu DNS &rarr; DNS del IDS</b>. Configura en cada MikroTik la dirección
-del sensor indicada en la tabla y <b>siempre un DNS secundario de respaldo</b>, usando el comando mostrado.
+en <b>Ajustes &rarr; Dominios para tu DNS &rarr; DNS del IDS</b>, <b>punto por punto</b>: cada cliente tiene
+su propio botón y encender uno no toca a los demás. Configura en su MikroTik la dirección del sensor
+indicada en la tabla y <b>siempre un DNS secundario de respaldo</b>, usando el comando mostrado.
+Antes de apagar el DNS de un punto, quita esa dirección de su MikroTik.
 Solo bloquea los dominios aprobados aquí; los cambios se recargan al instante. Los puntos directos no
 disponen de este DNS.</p>
 <p>El IDS ve qué dominios de <b>malware, C2, botnet o phishing</b> consultan tus abonados. En
@@ -15554,6 +15601,11 @@ empresa, que la carga como una zona RPZ más (<code>ids-maat</code>). Reglas:</p
 feeds) no se propone: tu DNS ya carga esas listas.</li>
 <li><b>Con evidencia:</b> 2 abonados distintos, o 3 consultas, en la ventana del resumen. Lo que quitan
 las exclusiones no llega.</li>
+<li><b>Los confirmados se aprueban solos:</b> si un propuesto (o su dominio superior) figura en la lista
+de inteligencia de amenazas de HaGeZi (malware, C2 y phishing; se baja cada 12 horas), pasa directo a
+publicados con «lista de amenazas» como autor. Si no te convence, <b>Retirar</b> manda: no vuelve.</li>
+<li><b>El resto lo decides tú:</b> marca varios (o todos) y apruébalos o recházalos de una vez. Ojo con las
+firmas genéricas («*.top», «.su»): marcan la terminación del dominio, no prueban que sea malo.</li>
 <li><b>Caduca:</b> un dominio que no se ve en 7 días sale solo. Uno rechazado o retirado no vuelve a
 proponerse. Hasta 2000 publicados.</li>
 <li><b>La lista</b> está en <code>/dns/ids-dominios.txt?token=…</code>, un dominio por línea. No pide
@@ -22444,15 +22496,31 @@ def accion_post_ajustes(self, ruta, q):
                 if valor not in ("0", "1"):
                     return _resultado_ajuste_aviso("Estado del DNS del IDS no válido.", False, "dnsids")
                 on = valor == "1"
+                pid = q.get("pid", [""])[0]            # sin pid, todos los puntos con tunel
+                de_tunel = {p["pid"]: p["nombre"] for p in _dns_ids_puntos()} if pid else {}
+                if pid and pid not in de_tunel:
+                    return _resultado_ajuste_aviso("Ese punto no existe o no tiene túnel.", False, "dnsids")
+                if pid and pid in _DNS_IDS_PEDIDOS:
+                    return _resultado_ajuste_aviso("Ese punto ya tiene un cambio en marcha.", False, "dnsids")
+                import uuid as _uuid
+                op_id = str(_uuid.uuid4())
                 if on and not dns_ids.escribir_zona():
                     bitacora("DNS-IDS-FALLO", "No se pudo escribir la zona")
                     return _resultado_ajuste_aviso("No se pudo escribir la zona del DNS del IDS.", False, "dnsids")
-                r = puntos_web.cliente().pedir("sistema.dns", {"activo": on},
+                r = puntos_web.cliente().pedir("sistema.dns", dict({"activo": on}, **({"pid": pid} if pid else {})),
                                                quien="panel:%s" % (getattr(CTX, "user", "?") or "?"),
-                                               ip=getattr(CTX, "ip", "") or "")
+                                               ip=getattr(CTX, "ip", "") or "", op_id=op_id)
                 if not r.get("ok"):
                     bitacora("DNS-IDS-FALLO", "No se pudo cambiar el DNS: " + str(r.get("codigo") or "error"))
                     return _resultado_ajuste_aviso("No se pudo pedir el cambio del DNS del IDS.", False, "dnsids")
+                if pid:
+                    _DNS_IDS_FALLOS.pop(pid, None)
+                    _DNS_IDS_PEDIDOS[pid] = (op_id, on)
+                    bitacora("CONFIG-DNS-IDS", "%s el DNS del IDS en %s (%s)" % ("encender" if on else "apagar",
+                                                                                de_tunel[pid], pid))
+                    return _resultado_ajuste_aviso(
+                        "%s el DNS del IDS en %s. Tarda unos segundos." % ("Encendiendo" if on else "Apagando",
+                                                                          de_tunel[pid]), True, "dnsids")
                 dns_ids.poner_propio(on)
                 bitacora("CONFIG-DNS-IDS", "Cambio solicitado del DNS del IDS: " + ("encender" if on else "apagar"))
                 return _resultado_ajuste_aviso("Cambio del DNS del IDS solicitado.", True, "dnsids")
@@ -22462,7 +22530,7 @@ def accion_post_ajustes(self, ruta, q):
                     dns_ids.token_nuevo()        # encender sin token dejaria la lista sin poder bajarse
                 dns_ids.poner_activo(on)
                 if on:
-                    dns_ids.actualizar(pids_activos())
+                    _dns_ids_actualizar(pids_activos())
                 bitacora("CONFIG-DNS-IDS", "encendido" if on else "apagado")
                 return _resultado_perfil(
                     "Dominios para tu DNS: encendido. Los propuestos salen con cada resumen (cada 5 minutos); "
@@ -22474,8 +22542,22 @@ def accion_post_ajustes(self, ruta, q):
                 bitacora("CONFIG-DNS-IDS", "token nuevo")
                 return _resultado_perfil("Token nuevo generado: el anterior ya no vale. Ponlo en el "
                                               "sources.conf del DNS.", ok=True)
-            dom = q.get("dominio", [""])[0][:300]
             acc = q.get("accion", [""])[0]
+            if len(q.get("dominio", [])) > 1:
+                hechos, fallos = dns_ids.decidir_varios([x[:300] for x in q["dominio"][:dns_ids.TOPE_PROPUESTOS]],
+                                                        acc, CTX.user or "?")
+                if not hechos:
+                    return _resultado_perfil("No se pudo: " + next(iter(fallos.values())) + ".", ok=False)
+                for i in range(0, len(hechos), 20):
+                    bitacora("DNS-IDS-" + acc.upper(), ", ".join(hechos[i:i + 20]))
+                if _dns_ids_estado_real() is True:
+                    _dns_ids_recargar()
+                texto = ("Aprobados: %d dominios entran en la lista de bloqueo." if acc == "aprobar" else
+                         "Rechazados: %d dominios no se publican ni vuelven a proponerse.") % len(hechos)
+                if fallos:
+                    texto += " Otros %d no se cambiaron: %s." % (len(fallos), next(iter(fallos.values())))
+                return _resultado_perfil(texto, ok=True)
+            dom = q.get("dominio", [""])[0][:300]
             motivo = dns_ids.decidir(dom, acc, CTX.user or "?")
             if motivo:
                 return _resultado_perfil("No se pudo: " + motivo + ".", ok=False)

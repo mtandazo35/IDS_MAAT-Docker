@@ -231,6 +231,8 @@ def accion_dns_ids(pet):
         if not isinstance(valor, bool):
             raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el estado.", {"activo": "Debe ser verdadero o falso."})
         form["activo"] = ["1" if valor else "0"]
+    if accion == "decidir" and not form.get("dominio"):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el dominio.", {"dominio": "Falta el dominio."})
     estado, datos = _accion_ajustes(pet, ruta, form)
     if accion == "token":
         datos["token"] = pet.d.dns_ids.token_actual()

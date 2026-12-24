@@ -2,6 +2,7 @@ import * as React from 'react'
 import { feature } from 'topojson-client'
 import { Minus, Plus, RotateCcw, X } from 'lucide-react'
 import type { MapaResumen } from '../../api/resumen'
+import { COLOR_NIVEL, cortesMapa, nivelMapa, type Nivel } from '../../lib/niveles'
 import { Boton } from '../ui/Boton'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 
@@ -74,48 +75,38 @@ function proyectar(lon: number, lat: number): [number, number] {
   return [(lon + 180) * (ANCHO / 360), (90 - lat) * (ALTO / 180)]
 }
 
-function colorCalor(f: number): string {
-  const clamped = Math.max(0, Math.min(1, f))
-  const stops: [number, [number, number, number]][] = [
-    [0, [42, 120, 214]],
-    [0.35, [27, 175, 122]],
-    [0.65, [237, 161, 0]],
-    [0.85, [235, 104, 52]],
-    [1, [227, 73, 72]],
-  ]
-  for (let j = 0; j < stops.length - 1; j++) {
-    const [a, ca] = stops[j]
-    const [b, cb] = stops[j + 1]
-    if (clamped <= b) {
-      const t = b > a ? (clamped - a) / (b - a) : 0
-      const r = Math.round(ca[0] + (cb[0] - ca[0]) * t)
-      const g = Math.round(ca[1] + (cb[1] - ca[1]) * t)
-      const bl = Math.round(ca[2] + (cb[2] - ca[2]) * t)
-      return `rgb(${r},${g},${bl})`
-    }
-  }
-  return '#e34948'
-}
-
 type Anillo = number[][]
 type Geometria =
   | { type: 'Polygon'; coordinates: Anillo[] }
   | { type: 'MultiPolygon'; coordinates: Anillo[][] }
 
-function trazoAnillo(anillo: Anillo): string {
-  let d = ''
-  let prev: number | null = null
-  for (let i = 0; i < anillo.length; i++) {
-    const lon = anillo[i][0]
-    const [px, py] = proyectar(lon, anillo[i][1])
-    if (prev !== null && Math.abs(lon - prev) > 180) {
-      d += `ZM${px.toFixed(1)} ${py.toFixed(1)}`
-    } else {
-      d += `${i === 0 ? 'M' : 'L'}${px.toFixed(1)} ${py.toFixed(1)}`
+/**
+ * Quita el salto de ±180° de un anillo que cruza el antimeridiano (Rusia, Fiyi): sus longitudes siguen de
+ * largo (181°, 182°…) en vez de cruzar el mapa entero en una franja. La Antártida rodea el polo: se queda igual.
+ */
+export function desenrollar(anillo: Anillo): Anillo {
+  if (anillo.some((p) => p[1] < -85)) return anillo
+  let giro = 0
+  const salida = anillo.map((p, i) => {
+    if (i > 0) {
+      const salto = p[0] - anillo[i - 1][0]
+      if (salto > 180) giro -= 360
+      else if (salto < -180) giro += 360
     }
-    prev = lon
-  }
-  return `${d}Z`
+    return [p[0] + giro, p[1]]
+  })
+  // se deja en el lado donde está la mayor parte del anillo
+  const media = salida.reduce((s, p) => s + p[0], 0) / (salida.length || 1)
+  const ajuste = media > 180 ? -360 : media < -180 ? 360 : 0
+  return ajuste ? salida.map(([lon, lat]) => [lon + ajuste, lat]) : salida
+}
+
+function trazoAnillo(anillo: Anillo): string {
+  const puntos = desenrollar(anillo).map(([lon, lat], i) => {
+    const [px, py] = proyectar(lon, lat)
+    return `${i === 0 ? 'M' : 'L'}${px.toFixed(1)} ${py.toFixed(1)}`
+  })
+  return `${puntos.join('')}Z`
 }
 
 function trazoGeometria(g: Geometria | null | undefined): string {
@@ -134,7 +125,7 @@ function anilloPrincipal(g: Geometria | null | undefined): Anillo | null {
   }
   if (g.type === 'Polygon') g.coordinates.forEach(revisar)
   else g.coordinates.forEach((pl) => pl.forEach(revisar))
-  return mejor
+  return mejor && desenrollar(mejor)
 }
 
 interface BBox {
@@ -334,6 +325,17 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
     return mx || 1
   }, [datos])
 
+  const cortes = React.useMemo(() => cortesMapa(maxAlertas), [maxAlertas])
+  const nivelDe = (n: number) => nivelMapa(n, cortes)
+  const cuantos: Record<Nivel, number> = { bajo: 0, medio: 0, alto: 0 }
+  for (const n of Object.values(datos)) if (n > 0) cuantos[nivelDe(n)] += 1
+  const num = (n: number) => n.toLocaleString('es-EC')
+  const leyenda: { nivel: Nivel; texto: string; rango: string }[] = [
+    { nivel: 'alto', texto: 'Muchos ataques', rango: `${num(cortes.alto)} o más` },
+    { nivel: 'medio', texto: 'Medios', rango: `${num(cortes.medio)} a ${num(cortes.alto - 1)}` },
+    { nivel: 'bajo', texto: 'Pocos', rango: `1 a ${num(cortes.medio - 1)}` },
+  ]
+
   const home = proyectar(mapa.origen[0], mapa.origen[1])
 
   const topPaises = React.useMemo(
@@ -385,7 +387,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
         <div>
           <TarjetaTitulo>A dónde atacan tus CPEs (destino por país)</TarjetaTitulo>
           <p className="mt-0.5 text-xs text-ink-2">
-            Países destino de las alertas. Pasa el ratón para ver el detalle, haz clic para acercar, arrastra
+            Rojo donde van más ataques, naranja los medios y verde los pocos. Pasa el ratón para ver el detalle, haz clic para acercar, arrastra
             para mover y usa Ctrl + rueda para el zoom.
           </p>
         </div>
@@ -449,7 +451,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
             >
               {paisesSvg.map((pais, idx) => {
                 const count = pais.iso ? datos[pais.iso] || 0 : 0
-                const fill = count > 0 ? colorCalor(count / maxAlertas) : undefined
+                const fill = count > 0 ? COLOR_NIVEL[nivelDe(count)] : undefined
                 const esSel = Boolean(pais.iso && seleccionado === pais.iso)
                 return (
                   <path
@@ -496,6 +498,8 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
               {/* Arcos desde el origen hacia los países con alertas */}
               {paisesSvg
                 .filter((p) => p.iso && datos[p.iso] > 0 && p.centroide)
+                // de menos a más: los rojos quedan encima
+                .sort((a, b) => datos[a.iso] - datos[b.iso])
                 .map((p) => {
                   const ce = p.centroide!
                   const dx = ce[0] - home[0]
@@ -503,18 +507,28 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                   const midX = (home[0] + ce[0]) / 2 - dy * 0.18
                   const midY = (home[1] + ce[1]) / 2 + dx * 0.18
                   const d = `M${home[0].toFixed(1)} ${home[1].toFixed(1)} Q${midX.toFixed(1)} ${midY.toFixed(1)} ${ce[0].toFixed(1)} ${ce[1].toFixed(1)}`
-                  const w = 0.8 + 1.6 * (datos[p.iso] / maxAlertas)
+                  const nivel = nivelDe(datos[p.iso])
+                  const color = COLOR_NIVEL[nivel]
+                  const w = nivel === 'alto' ? 2 : nivel === 'medio' ? 1.4 : 0.9
                   return (
                     <g key={`arco-${p.iso}`} className="pointer-events-none">
                       <path
                         d={d}
                         fill="none"
-                        stroke="#e34948"
-                        strokeOpacity={0.5}
+                        stroke={color}
+                        strokeOpacity={nivel === 'bajo' ? 0.45 : 0.7}
                         strokeWidth={w}
                         vectorEffect="non-scaling-stroke"
                       />
-                      <circle cx={ce[0]} cy={ce[1]} r={2.5} fill="#e34948" />
+                      <circle
+                        cx={ce[0]}
+                        cy={ce[1]}
+                        r={(nivel === 'alto' ? 4 : nivel === 'medio' ? 3 : 2.2) * (vb.w / VB0.w)}
+                        fill={color}
+                        className="stroke-white dark:stroke-slate-900"
+                        strokeWidth={1.2}
+                        vectorEffect="non-scaling-stroke"
+                      />
                     </g>
                   )
                 })}
@@ -523,7 +537,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 <circle
                   cx={home[0]}
                   cy={home[1]}
-                  r={3}
+                  r={3 * (vb.w / VB0.w)}
                   className="pointer-events-none fill-ink dark:fill-white"
                 />
               )}
@@ -561,6 +575,27 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
               </div>
             )}
           </div>
+        )}
+
+        {!errorMapa && totalPaises > 0 && (
+          <ul
+            aria-label="Colores del mapa"
+            className="flex flex-wrap items-center justify-center gap-x-6 gap-y-1.5 text-xs text-ink-2"
+          >
+            {leyenda.map((l) => (
+              <li key={l.nivel} className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className="size-3 rounded-[4px]"
+                  style={{ backgroundColor: COLOR_NIVEL[l.nivel] }}
+                />
+                <b className="font-semibold text-ink">{l.texto}</b>
+                <span className="tabular-nums">
+                  {l.rango} alertas · {cuantos[l.nivel]} {cuantos[l.nivel] === 1 ? 'país' : 'países'}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
 
         {seleccionado && (
@@ -657,8 +692,8 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                     </span>
                     <span className="h-1.5 overflow-hidden rounded-full bg-line-2">
                       <span
-                        className="block h-full rounded-full bg-[#e34948]"
-                        style={{ width: `${ancho}%` }}
+                        className="block h-full rounded-full"
+                        style={{ width: `${ancho}%`, backgroundColor: COLOR_NIVEL[nivelDe(count)] }}
                       />
                     </span>
                     <span className="text-right font-mono font-bold text-ink">

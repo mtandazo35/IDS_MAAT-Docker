@@ -735,7 +735,7 @@ export function AjusteUsuarios() {
                 <Th>Rol</Th>
                 <Th>Estado</Th>
                 <Th>Puntos</Th>
-                <Th sinOrden className="text-center">
+                <Th sinOrden>
                   Acciones
                 </Th>
               </tr>
@@ -785,7 +785,7 @@ export function AjusteUsuarios() {
                 return (
                   <tr key={u.user}>
                     <Td valor={u.nombre || u.user}>
-                      <div className="flex items-center gap-2.5">
+                      <div className="mx-auto flex w-52 items-center justify-start! gap-2.5 text-left">
                         {u.avatar && u.avatar.startsWith('data:image/') ? (
                           <img
                             src={u.avatar}
@@ -808,7 +808,7 @@ export function AjusteUsuarios() {
                               </Chip>
                             )}
                           </div>
-                          <Copiar texto={u.user} className="text-xs text-ink-3" />
+                          <Copiar texto={u.user} flotante className="text-xs text-ink-3" />
                         </div>
                       </div>
                     </Td>

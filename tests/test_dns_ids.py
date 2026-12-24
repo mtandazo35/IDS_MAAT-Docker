@@ -6,6 +6,7 @@ Datos de prueba: dominios .example y redes 10.x / RFC 5737.
 """
 import importlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -239,6 +240,95 @@ class Revision(Base):
     def test_archivo_0600(self):
         self.d.poner_activo(True)
         self.assertEqual(os.stat(self.d.ruta()).st_mode & 0o777, 0o600)
+
+
+class ListaDeAmenazas(Base):
+    """Orden del user (2026-12-23): lo que una lista de amenazas ya da por malo se aprueba solo."""
+
+    def lista(self, *dominios, t=T0):
+        p = self.d.ruta_conocidos()
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("\n".join(dominios) + "\n")
+        os.utime(p, (t, t))
+
+    def test_aprueba_el_dominio_y_los_que_cuelgan_de_el(self):
+        self.lista("malo.example", "c2.otro.example", "ejemplo.example")
+        self.json_punto("p001", [dom("malo.example"), dom("cdn.malo.example"), dom("otro.example"),
+                                 dom("noejemplo.example")])
+        antes = self.d.cargar()
+        despues = self.d.actualizar(["p001"], ahora=T0)
+        self.assertEqual(self.d.publicada(), "cdn.malo.example\nmalo.example\n")
+        self.assertEqual((self.estado("otro.example"), self.estado("noejemplo.example")), ("propuesto",) * 2)
+        v = self.d.cargar()["dominios"]["cdn.malo.example"]
+        self.assertEqual((v["quien"], v["cuando"], v["lista"]), (self.d.AUTOR_LISTA, T0, "malo.example"))
+        self.assertEqual(self.d.aprobados_por_lista(antes, despues), ["cdn.malo.example", "malo.example"])
+        self.assertEqual(self.d.aprobados_por_lista(despues, despues), [])
+
+    def test_lo_retirado_por_una_persona_manda(self):
+        self.lista("malo.example")
+        self.json_punto("p001", [dom("malo.example")])
+        self.d.actualizar(["p001"], ahora=T0)
+        self.assertEqual(self.d.decidir("malo.example", "rechazar", "ana", ahora=T0), "")
+        self.d.actualizar(["p001"], ahora=T0 + 300)
+        self.assertEqual(self.estado("malo.example"), "rechazado")
+
+    def test_sin_lista_o_vieja_no_aprueba(self):
+        self.json_punto("p001", [dom("malo.example")])
+        self.d.actualizar(["p001"], ahora=T0)
+        self.lista("malo.example", t=T0 - self.d.CONOCIDOS_VIGENTE - 1)
+        self.d.actualizar(["p001"], ahora=T0)
+        self.assertEqual(self.estado("malo.example"), "propuesto")
+
+    def test_respeta_el_tope(self):
+        self.lista("a.example", "b.example")
+        self.json_punto("p001", [dom("a.example"), dom("b.example")])
+        with mock.patch.object(self.d, "TOPE_PUBLICADOS", 1):
+            self.d.actualizar(["p001"], ahora=T0)
+        self.assertEqual((self.estado("a.example"), self.estado("b.example")), ("aprobado", "propuesto"))
+
+    def bajar(self, cuerpo, ahora, largo=None):
+        class Respuesta(io.BytesIO):
+            headers = {"Content-Length": str(len(cuerpo) if largo is None else largo)}
+        abrir = mock.Mock(side_effect=lambda pet, timeout: Respuesta(cuerpo))
+        with mock.patch("sys.stderr", io.StringIO()):
+            return self.d.bajar_conocidos(ahora=ahora, abrir=abrir), abrir.call_count
+
+    def test_descarga(self):
+        bueno = b"# cabecera\n" + b"".join(b"d%d.example\n" % i for i in range(5)) + b"no valido!\n"
+        with mock.patch.object(self.d, "CONOCIDOS_MIN", 5):
+            self.assertEqual(self.bajar(bueno, T0), (True, 1))
+            with open(self.d.ruta_conocidos(), encoding="utf-8") as f:
+                self.assertEqual(f.read().split(), ["d%d.example" % i for i in range(5)])
+            self.assertEqual(self.bajar(bueno, T0 + 60), (False, 0))              # aún vigente: ni pregunta
+            tarde = T0 + self.d.CONOCIDOS_CADA + 1
+            self.assertEqual(self.bajar(b"d1.example\n", tarde), (False, 1))      # corta: se queda la de antes
+            self.assertEqual(self.bajar(bueno, tarde + 60), (False, 0))           # no insiste antes de 1 h
+            tarde += self.d.CONOCIDOS_REINTENTO + 1
+            self.assertEqual(self.bajar(bueno, tarde, largo=len(bueno) + 9), (False, 1))   # cortada
+        with open(self.d.ruta_conocidos(), encoding="utf-8") as f:
+            self.assertEqual(len(f.read().split()), 5)
+        carpeta = os.path.dirname(self.d.ruta_conocidos())
+        self.assertEqual([n for n in os.listdir(carpeta) if n.endswith(".tmp")], [])
+
+
+class DecidirVarios(Base):
+    def test_uno_que_falla_no_frena_a_los_demas(self):
+        self.json_punto("p001", [dom("a.example"), dom("b.example"), dom("c.example")])
+        self.d.actualizar(["p001"], ahora=T0)
+        hechos, fallos = self.d.decidir_varios(["a.example", "nada.example", "B.example.", "a.example"],
+                                               "aprobar", "ana", ahora=T0)
+        self.assertEqual(hechos, ["a.example", "b.example"])
+        self.assertEqual(list(fallos), ["nada.example"])
+        self.assertEqual(self.d.publicada(), "a.example\nb.example\n")
+        hechos, fallos = self.d.decidir_varios(["a.example", "c.example"], "rechazar", "ana")
+        self.assertEqual((hechos, fallos), (["a.example", "c.example"], {}))
+        self.assertEqual(self.d.publicada(), "b.example\n")
+
+    def test_accion_desconocida_no_escribe(self):
+        hechos, fallos = self.d.decidir_varios(["a.example", "b.example"], "borrar", "ana")
+        self.assertEqual((hechos, sorted(fallos)), ([], ["a.example", "b.example"]))
+        self.assertFalse(os.path.exists(self.d.ruta()))
 
 
 @unittest.skipUnless(HAY_CRYPTO, "sin el módulo cryptography")

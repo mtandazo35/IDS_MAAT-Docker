@@ -48,13 +48,13 @@
     "intervalo_s": 1800,
     "atacantes_puerto": [
       [["192.0.2.15", "Punto Norte", "23/TCP"], 118],
-      [["192.0.2.24", "Punto Sur", "445/TCP"], 86],
+      [["192.0.2.24", "empresaconnombrelargo2", "10001/UDP", "+8"], 86],
       [["192.0.2.31", "Punto Norte", "22/TCP"], 54],
       [["192.0.2.42", "Punto Sur", "53/UDP"], 39]
     ],
     "origenes_top": [
       [["192.0.2.15", "Punto Norte", ""], 142],
-      [["192.0.2.24", "Punto Sur", ""], 96],
+      [["198.51.100.124", "empresaconnombrelargo2", ""], 96],
       [["192.0.2.31", "Punto Norte", ""], 64],
       [["192.0.2.42", "Punto Sur", ""], 40]
     ],
@@ -75,9 +75,12 @@
         "DE": 72,
         "NL": 48,
         "BR": 34,
-        "JP": 22
+        "JP": 22,
+        "RU": 9,
+        "FR": 4,
+        "CL": 2
       },
-      "total": 316,
+      "total": 331,
       "detalle": {
         "US": {
           "ips": [["198.51.100.10", 110], ["203.0.113.20", 30]],

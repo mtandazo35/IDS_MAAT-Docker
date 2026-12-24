@@ -724,14 +724,23 @@ def leer_plantilla(nombre):
     return (dir_plantillas() / nombre).read_text(encoding="utf-8")
 
 
-def estado_dns():
+def estado_dns(pid=None):
+    """¿Está encendido el DNS del IDS? Con `pid`, el de ese punto; sin él, el de alguno.
+
+    dns.json sin «puntos» vale para todos los de túnel, también los que se creen después (así lo deja
+    encenderlo sin decir punto). Con «puntos», solo para esos: un punto nuevo ("" aquí, antes de tener
+    pid) nace apagado."""
     path = ruta("/srv/ids/estado/dns.json")
     if not path.exists():
         return False
     datos = json.loads(path.read_text(encoding="utf-8"))
-    if datos.get("v") != 1 or not isinstance(datos.get("activo"), bool):
+    puntos = datos.get("puntos")
+    if datos.get("v") != 1 or not isinstance(datos.get("activo"), bool) or not (
+            puntos is None or isinstance(puntos, list) and all(isinstance(x, str) for x in puntos)):
         raise ErrorOrden("FALLO", "estado DNS inválido")
-    return datos["activo"]
+    if not datos["activo"] or puntos is None:
+        return datos["activo"]
+    return bool(puntos) if pid is None else pid in puntos
 
 
 def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
@@ -740,7 +749,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     prefijo = "" if raiz_host in ("/", "") else raiz_host.replace("\\", "/").rstrip("/")
     sur_cpu = p.get("cpuset_suricata")
     directo = es_directo(p)
-    dns_activo = estado_dns() if dns_activo is None else dns_activo
+    dns_activo = estado_dns(p["pid"]) if dns_activo is None else dns_activo
     bloque_dns = None
     if dns_activo and not directo:
         if not imgs.get("dns"):
@@ -2530,10 +2539,11 @@ def validar_params(orden, params, cfg_fn):
         _solo(params, {"ip"}, ("ip",))
         return {"ip": _ip_desbanear(params["ip"])}
     if orden == "sistema.dns":
-        _solo(params, {"activo"}, ("activo",))
+        _solo(params, {"activo", "pid"}, ("activo",))
         if not isinstance(params["activo"], bool):
             raise _inv("activo debe ser booleano")
-        return {"activo": params["activo"]}
+        # con pid, solo ese punto; sin él, todos los de túnel
+        return dict({"activo": params["activo"]}, **({"pid": _pid(params["pid"])} if "pid" in params else {}))
     if orden in ("sistema.reconciliar", "sistema.estado", "sistema.capacidad", "dns.recargar"):
         _solo(params, set())
         return {}
@@ -2970,11 +2980,20 @@ class Orquestador:
         return r, None
 
     def o_dns(self, ctx, params):
-        activo = params["activo"]
+        activo, pid = params["activo"], params.get("pid")
         imgs = imagenes()
         if activo and not imgs.get("dns"):
             raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
         puntos = [p for p in self.puntos() if not es_directo(p)]
+        estado = {"v": 1, "activo": activo}
+        if pid is not None:
+            # un solo punto: los demás ni se tocan ni cambian de estado
+            encendidos = {p["pid"] for p in puntos if estado_dns(p["pid"])}
+            puntos = [p for p in puntos if p["pid"] == pid]
+            if not puntos:
+                raise ErrorOrden("CONFLICTO", "%s no tiene túnel (o no existe): no puede usar el DNS del IDS" % pid)
+            encendidos = encendidos | {pid} if activo else encendidos - {pid}
+            estado = {"v": 1, "activo": bool(encendidos), "puntos": sorted(encendidos)}
         if activo:
             viejos = [p["pid"] for p in puntos if not imagen_admite_dns(p.get("imagen_vpn") or imgs["vpn"])]
             if viejos:
@@ -3007,7 +3026,7 @@ class Orquestador:
                     if p["deseado"] == "activo":
                         ejecutar_ok(compose_args(p["pid"], "up", "-d", "--pull", "never", "--remove-orphans"), timeout=600)
             with ctx.paso("guardar estado DNS"):
-                escribir_atomico(ruta("/srv/ids/estado/dns.json"), canon({"v": 1, "activo": activo}) + "\n", modo=0o600)
+                escribir_atomico(ruta("/srv/ids/estado/dns.json"), canon(estado) + "\n", modo=0o600)
         except Exception:
             for p, path in tocados:
                 try:
@@ -3021,7 +3040,7 @@ class Orquestador:
                     except (ErrorOrden, OSError) as e:
                         ctx.registrar("vuelta atrás: falló el arranque de %s: %s" % (p["pid"], e))
             raise
-        return {"activo": activo}
+        return dict({"activo": activo}, **({"pid": pid} if pid is not None else {}))
 
     def recargar_dns(self):
         puntos = [p for p in self.puntos() if not es_directo(p)]
@@ -3049,7 +3068,8 @@ class Orquestador:
         if orden == "sistema.estado":
             est = self.construir_estado(con_puntos=False)
             est.pop("puntos", None)
-            est["dns"] = {"activo": estado_dns()}
+            con_dns = [p["pid"] for p in self.puntos() if not es_directo(p) and estado_dns(p["pid"])]
+            est["dns"] = {"activo": estado_dns(), "puntos": con_dns}
             return est
         if orden == "sistema.capacidad":
             return self.capacidad()
@@ -3137,8 +3157,8 @@ class Orquestador:
 
     def capacidad(self):
         mem = meminfo()
-        dns = estado_dns()
-        vivos = [(p["perfil"], p["hilos"], dns and not es_directo(p)) for p in self.puntos()]
+        dns = estado_dns("")            # «caben» cuenta puntos nuevos
+        vivos = [(p["perfil"], p["hilos"], estado_dns(p["pid"]) and not es_directo(p)) for p in self.puntos()]
         return {"mem_total_mb": mem["total"], "mem_comprometida_mb": memoria_comprometida(vivos),
                 "mem_disponible_mb": mem["disponible"], "caben": caben(vivos, mem, dns)}
 
@@ -4062,7 +4082,7 @@ class Orquestador:
             # clave ya generada y perdida. Si aún no existe la crea el paso «certificado». Un punto
             # directo no lleva VPN ni CA.
             directo = prm["modo"] == "directo"
-            if estado_dns() and not directo and not imgs.get("dns"):
+            if estado_dns("") and not directo and not imgs.get("dns"):
                 raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
             if not directo:
                 self._validar_ca(si_existe=True)
@@ -4076,8 +4096,8 @@ class Orquestador:
             # D11: la admisión de RAM también ANTES de reservar el pid (los pid no se reutilizan:
             # un alta que no cabe no debe gastar uno). Se repite tras asignar, como siempre.
             mem = meminfo()
-            dns = estado_dns()
-            vivos = [(x["perfil"], x["hilos"], dns and not es_directo(x)) for x in self.puntos()]
+            dns = estado_dns("")
+            vivos = [(x["perfil"], x["hilos"], estado_dns(x["pid"]) and not es_directo(x)) for x in self.puntos()]
             if not cabe(vivos, (prm["perfil"], prm["hilos"], dns and not directo), mem):
                 raise ErrorOrden("CONFLICTO", "no cabe un punto %s con %d hilo(s)" % (prm["perfil"], prm["hilos"]),
                                  {"caben": caben(vivos, mem, dns)})
@@ -4112,8 +4132,8 @@ class Orquestador:
                                                                " (directo, MikroTik %s)" % prm["mk_ip"] if directo else ""))
         with ctx.paso("admisión de RAM"):
             mem = meminfo()
-            dns = estado_dns()
-            otros = [(x["perfil"], x["hilos"], dns and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
+            dns = estado_dns(pid)
+            otros = [(x["perfil"], x["hilos"], estado_dns(x["pid"]) and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
             if not cabe(otros, (prm["perfil"], prm["hilos"], dns and not directo), mem):
                 raise ErrorOrden("CONFLICTO", "no cabe un punto %s con %d hilo(s)" % (prm["perfil"], prm["hilos"]),
                                  {"caben": caben(otros, mem, dns)})
@@ -4364,8 +4384,8 @@ class Orquestador:
         if sube:
             with ctx.paso("admisión de RAM"):
                 mem = meminfo()
-                dns = estado_dns()
-                otros = [(x["perfil"], x["hilos"], dns and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
+                dns = estado_dns(pid)
+                otros = [(x["perfil"], x["hilos"], estado_dns(x["pid"]) and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
                 if not cabe(otros, (nuevo["perfil"], nuevo["hilos"], dns and not es_directo(nuevo)), mem):
                     raise ErrorOrden("CONFLICTO", "no cabe el perfil %s" % nuevo["perfil"],
                                      {"caben": caben(otros, mem, dns)})
@@ -4870,7 +4890,7 @@ class Orquestador:
             if p["deseado"] != "activo" or p["estado"] in ("error", "creando", "borrando"):
                 continue
             nombres = list(nombres_contenedores(p["pid"]).values())
-            if estado_dns() and not es_directo(p):
+            if estado_dns(p["pid"]) and not es_directo(p):
                 nombres.append("ids-%s-dns" % p["pid"])
             info = docker_inspect(nombres)
             if all((info.get(n) or {}).get("estado") == "running" for n in nombres):
@@ -5231,7 +5251,9 @@ def construir_parser():
     dns = sub.add_parser("dns", help="DNS de los puntos")
     dns_sub = dns.add_subparsers(dest="sub", required=True)
     for nombre in ("activar", "desactivar", "recargar", "estado"):
-        dns_sub.add_parser(nombre, parents=[comun])
+        ds = dns_sub.add_parser(nombre, parents=[comun])
+        if nombre in ("activar", "desactivar"):
+            ds.add_argument("pid", nargs="?", help="solo ese punto (sin él, todos los de túnel)")
     sub.add_parser("reconciliar", parents=[comun])
     ac = sub.add_parser("actualizar", parents=[comun],
                         help="lleva el panel y el orquestador a un commit de main (botón Actualizar)")
@@ -5313,7 +5335,7 @@ def orden_desde_args(a):
         return "vpn.desbanear", {"ip": a.ip}
     if a.cmd == "dns":
         if a.sub in ("activar", "desactivar"):
-            return "sistema.dns", {"activo": a.sub == "activar"}
+            return "sistema.dns", dict({"activo": a.sub == "activar"}, **({"pid": a.pid} if a.pid else {}))
         return ("dns.recargar" if a.sub == "recargar" else "sistema.estado"), {}
     if a.cmd == "reconciliar":
         return "sistema.reconciliar", {}

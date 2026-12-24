@@ -613,22 +613,22 @@ export function AjusteFeeds() {
                 />
               </TarjetaCuerpo>
             ) : (
-              <Tabla id="ajustes-feeds">
+              <Tabla pareja id="ajustes-feeds">
                 <thead>
                   <tr>
-                    <Th>Fuente</Th>
-                    <Th>Estado</Th>
-                    <Th>Vigente</Th>
-                    <Th className="text-right">Indicadores</Th>
-                    <Th>Última válida</Th>
-                    <Th>Caduca</Th>
+                    <Th peso={1.4}>Fuente</Th>
+                    <Th peso={1.5}>Estado</Th>
+                    <Th peso={0.9}>Vigente</Th>
+                    <Th peso={1.2}>Indicadores</Th>
+                    <Th peso={1.5}>Última válida</Th>
+                    <Th peso={1.5}>Caduca</Th>
                   </tr>
                 </thead>
                 <tbody>
                   {filasFeeds.map((f) => (
                     <tr key={f.fuente}>
                       <Td valor={f.fuente}>
-                        <Copiar texto={f.fuente} className="text-xs font-semibold" />
+                        <Copiar texto={f.fuente} flotante className="text-xs font-semibold" />
                       </Td>
                       <Td valor={f.estado}>
                         <div className="flex items-center gap-2">
@@ -655,7 +655,7 @@ export function AjusteFeeds() {
                           <Chip variante="muted">No</Chip>
                         )}
                       </Td>
-                      <Td valor={f.indicadoresNumero} className="text-right font-mono text-xs font-semibold">
+                      <Td valor={f.indicadoresNumero} className="font-mono text-xs font-semibold">
                         {f.indicadoresNumero.toLocaleString('es-EC')}
                       </Td>
                       <Td valor={f.ultima} className="font-mono text-xs text-ink-2">

@@ -32,6 +32,8 @@ class DnsIds(unittest.TestCase):
         self.ids = self.d.dns_ids
         if hasattr(self.d._dns_ids_estado_real, "cache"):
             del self.d._dns_ids_estado_real.cache
+        self.d._DNS_IDS_PEDIDOS.clear()
+        self.d._DNS_IDS_FALLOS.clear()
         self.d.LOGIN_FAILS.clear()
         self.addCleanup(self.d.LOGIN_FAILS.clear)
 
@@ -165,6 +167,52 @@ class DnsIds(unittest.TestCase):
             self.p.pedir("POST", "/dns-ids/propio", {"activo": "0"}, cookie=self.ana)
             self.assertFalse(self.ids.cargar()["dns_propio"])
             self.assertEqual(cliente.pedir.call_args.args, ("sistema.dns", {"activo": False}))
+
+    def test_encender_un_solo_punto(self):
+        puntos = [{"pid": "p001", "nombre": "norte", "sensor": "100.64.1.1"},
+                  {"pid": "p002", "nombre": "sur", "sensor": "100.64.2.1"},
+                  {"pid": "p003", "nombre": "directo", "modo": "directo", "sensor": "192.0.2.9"}]
+        op = {"estado": "en_curso"}
+        dns = {"activo": True, "puntos": ["p002"]}
+        cliente = mock.Mock()
+
+        def pedir(orden, params, **kwargs):
+            datos = {"sistema.estado": {"dns": dict(dns)}, "op.estado": dict(op)}.get(orden, {})
+            return {"ok": True, "datos": datos}
+        cliente.pedir.side_effect = pedir
+
+        def ordenes():
+            return [c for c in cliente.pedir.call_args_list if c.args[0] == "sistema.dns"]
+
+        def fila():
+            return {p["pid"]: (p["dns"], p["cambio"], p["fallo"]) for p in self.d._dns_ids_puntos()}
+
+        with mock.patch.object(self.d.puntos_web, "cliente", return_value=cliente), \
+                mock.patch.object(self.d.nodos, "puntos", return_value=puntos), \
+                mock.patch.object(self.ids, "escribir_zona", return_value=True):
+            self.assertEqual(fila(), {"p001": (False, "", ""), "p002": (True, "", "")})
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "1", "pid": "p001"}, cookie=self.ana)
+            self.assertEqual([c.args[1] for c in ordenes()], [{"activo": True, "pid": "p001"}])
+            self.assertFalse(self.ids.cargar()["dns_propio"])       # no es el interruptor de todos
+            self.assertEqual(fila()["p001"], (False, "encender", ""))
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "0", "pid": "p001"}, cookie=self.ana)
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "1", "pid": "p003"}, cookie=self.ana)
+            self.assertEqual(len(ordenes()), 1)                     # en marcha, y directo: no se piden
+            op.update(estado="terminada", codigo="OK")
+            dns["puntos"] = ["p001", "p002"]
+            self.assertEqual(fila()["p001"], (True, "", ""))
+            op.update(estado="terminada", codigo="FALLO", mensaje="sin imagen")
+            self.p.pedir("POST", "/dns-ids/propio", {"activo": "0", "pid": "p001"}, cookie=self.ana)
+            self.assertEqual(fila()["p001"], (True, "", "sin imagen"))
+
+    def test_decidir_varios(self):
+        self.json_punto("p001", [(d, "firma", "2030001") for d in ("a.example", "b.example", "c.example")])
+        tok = self.encender()
+        r = self.p.pedir("POST", "/dns-ids/decidir",
+                         {"dominio": ["a.example", "b.example", "nada.example"], "accion": "aprobar"}, cookie=self.ana)
+        self.assertEqual(r.status, 200)
+        self.assertIn("Aprobados: 2", r.texto)
+        self.assertEqual(self.lista(tok).texto, "a.example\nb.example\n")
 
     def test_estado_real_cache_y_orquestador_caido(self):
         cliente = mock.Mock()

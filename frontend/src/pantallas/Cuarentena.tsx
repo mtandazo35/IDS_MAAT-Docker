@@ -389,7 +389,7 @@ export function Cuarentena() {
             <EstadoVacio titulo={vacio} />
           ) : (
             <>
-              <Tabla id={`${id}-v2`} tramo={tramo} centrada>
+              <Tabla id={`${id}-v2`} tramo={tramo}>
                 <thead>
                   <tr>
                     <Th>CPE (IP origen)</Th>
@@ -727,7 +727,6 @@ export function Cuarentena() {
               <TarjetaCuerpo className="p-0">
                 <Tabla
                   id="cuarentena-destinos"
-                  centrada
                   tramo={
                     tamDst > 0
                       ? [(pagSeguraDst - 1) * tamDst, pagSeguraDst * tamDst]
@@ -748,7 +747,7 @@ export function Cuarentena() {
                       <tr key={d.ip}>
                         <Td valor={d.ip}>
                           <div className="flex items-center justify-center gap-1.5">
-                            <Copiar texto={d.ip} className="font-semibold text-ink" />
+                            <Copiar texto={d.ip} flotante className="font-semibold text-ink" />
                             {d.pais && <Chip variante="muted">{d.pais}</Chip>}
                           </div>
                         </Td>
@@ -872,7 +871,6 @@ export function Cuarentena() {
               <TarjetaCuerpo className="p-0">
                 <Tabla
                   id="cuarentena-manuales"
-                  centrada
                   tramo={
                     tamMan > 0
                       ? [(pagSeguraMan - 1) * tamMan, pagSeguraMan * tamMan]

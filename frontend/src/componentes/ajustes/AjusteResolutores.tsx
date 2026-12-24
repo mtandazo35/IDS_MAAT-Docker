@@ -188,13 +188,13 @@ export function AjusteDns() {
           {servidores.length === 0 ? (
             <EstadoVacio titulo="No hay servidores en la lista" />
           ) : (
-            <Tabla id="ajustes-resolutores" centrada aria-label="Resolutores conocidos">
+            <Tabla pareja id="ajustes-resolutores" aria-label="Resolutores conocidos">
               <thead>
                 <tr>
-                  <Th>Servidor</Th>
-                  <Th>Proveedor</Th>
-                  <Th>Tipo</Th>
-                  <Th sinOrden>Acciones</Th>
+                  <Th peso={1.2}>Servidor</Th>
+                  <Th peso={1.5}>Proveedor</Th>
+                  <Th peso={0.9}>Tipo</Th>
+                  <Th peso={0.9} sinOrden>Acciones</Th>
                 </tr>
               </thead>
               <tbody>

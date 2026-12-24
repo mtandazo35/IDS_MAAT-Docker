@@ -110,14 +110,14 @@ export function AjusteRoles() {
             Cargando roles…
           </TarjetaCuerpo>
         ) : (
-          <Tabla id="ajustes-roles">
+          <Tabla pareja id="ajustes-roles">
             <thead>
               <tr>
                 <Th>Rol</Th>
-                <Th>Qué hace</Th>
-                <Th className="text-right">Usuarios</Th>
-                <Th className="text-right">Permisos</Th>
-                <Th sinOrden className="text-center">
+                <Th peso={4}>Qué hace</Th>
+                <Th peso={1.2}>Usuarios</Th>
+                <Th>Permisos</Th>
+                <Th sinOrden>
                   Acciones
                 </Th>
               </tr>
@@ -142,12 +142,12 @@ export function AjusteRoles() {
                     </Td>
                     <Td
                       valor={ROL_DESCRIPCION[rol]}
-                      className="max-w-[34rem] truncate text-xs text-ink-2"
+                      className="text-xs text-ink-2"
                       title={ROL_DESCRIPCION[rol]}
                     >
                       {ROL_DESCRIPCION[rol]}
                     </Td>
-                    <Td valor={nUsuarios} className="text-right font-mono text-xs">
+                    <Td valor={nUsuarios} className="font-mono text-xs">
                       {consultaUsuarios.data ? (
                         <span>
                           {nUsuarios}
@@ -161,7 +161,7 @@ export function AjusteRoles() {
                         '—'
                       )}
                     </Td>
-                    <Td valor={listaPermisos.length} className="text-right font-mono text-xs font-semibold">
+                    <Td valor={listaPermisos.length} className="font-mono text-xs font-semibold">
                       {listaPermisos.length}/{TODOS_PERMISOS.length}
                     </Td>
                     <Td>

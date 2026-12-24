@@ -180,9 +180,39 @@ export async function plegarMenu(page: Page) {
     .toBe(true)
 }
 
+/**
+ * Tablas que en escritorio se salen de su tarjeta (habría que desplazarlas de lado) o cortan un texto sin
+ * decirlo entero en un `title`. Los botones flotantes de copiar y los tiradores de ancho no cuentan.
+ */
+export async function tablasMalAjustadas(page: Page) {
+  return page.evaluate(() => {
+    const estilo = document.createElement('style')
+    estilo.textContent = 'td button.absolute, th [role=separator] { display: none !important }'
+    document.head.append(estilo)
+    const fallos: string[] = []
+    for (const caja of document.querySelectorAll<HTMLElement>('[data-tabla]')) {
+      if (caja.clientWidth === 0) continue
+      const id = caja.dataset.tabla
+      if (caja.scrollWidth > caja.clientWidth + 1) {
+        fallos.push(`${id}: se sale ${caja.scrollWidth - caja.clientWidth} px`)
+      }
+      for (const celda of caja.querySelectorAll<HTMLElement>('th, td')) {
+        if (celda.scrollWidth <= celda.clientWidth + 1 || celda.querySelector('.truncate')) continue
+        const explicado = celda.tagName === 'TD' && (celda.title || celda.querySelector('[title]'))
+        if (!explicado) fallos.push(`${id}: cortado «${celda.textContent?.trim()}»`)
+      }
+    }
+    estilo.remove()
+    return [...new Set(fallos)]
+  })
+}
+
 /** Captura sin el menú abierto y con las animaciones terminadas. */
 export async function capturar(page: Page, nombre: string, completa = true) {
   if ((page.viewportSize()?.width ?? 0) > 820) await plegarMenu(page)
   await esperarAnimaciones(page)
   await page.screenshot({ path: `capturas/${nombre}.png`, fullPage: completa })
+  if ((page.viewportSize()?.width ?? 0) >= 1280) {
+    expect.soft(await tablasMalAjustadas(page), `tablas en ${nombre}`).toEqual([])
+  }
 }

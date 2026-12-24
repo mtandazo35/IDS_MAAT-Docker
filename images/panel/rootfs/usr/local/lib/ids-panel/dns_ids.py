@@ -13,6 +13,10 @@ consultas en la ventana del resumen, con su `origen` y `sid`). Filtros:
 - nombre de dominio válido para una zona RPZ (etiquetas de 63, 253 en total, nada que sea una IP);
 - un JSON de más de FRESCO segundos no cuenta: el generador no lo reescribe si en su pasada no hay
   dominios, y lo viejo no puede pasar por visto ahora.
+CONFIRMADOS (2026-12-23, orden del user): un propuesto que además figura (él o un dominio superior) en
+la lista de inteligencia de amenazas de HaGeZi —malware, C2 y phishing, la que cargan los RPZ— se
+aprueba solo, con quien = AUTOR_LISTA. La firma sola no basta: «*.top» marca también webs normales. Lo
+rechazado por una persona no se toca.
 Caducidad: un propuesto o aprobado que no se ve en CADUCA segundos sale de la lista. Tope de publicados.
 
 Estado en `conf/dns-ids.json` (0600): {"activo", "token_hash", "token_cifrado", "dominios": {dominio:
@@ -26,9 +30,11 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 import threading
 import time
+import urllib.request
 
 import nodos
 import secretos
@@ -42,9 +48,17 @@ TOPE_RECHAZADOS = 5000           # los más viejos se olvidan (y podrían volver
 MIN_CPES = 2
 MIN_CONSULTAS = 3
 ASOC_TOKEN = "dns-ids:token"
+AUTOR_LISTA = "lista de amenazas"
+URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"
+CONOCIDOS_CADA = 12 * 3600       # se baja como mucho cada 12 h
+CONOCIDOS_REINTENTO = 3600       # si falla, no se insiste antes de una hora
+CONOCIDOS_VIGENTE = 7 * 86400    # una copia más vieja ya no aprueba nada
+CONOCIDOS_MIN = 10000            # menos dominios que esto: no es la lista, o llegó cortada
+CONOCIDOS_BYTES = 40 * 1024 * 1024
 ESTADOS = ("propuesto", "aprobado", "rechazado")
 
 _lock = threading.RLock()
+_intento = {"t": 0.0}
 _RE_ETIQUETA = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
 
 
@@ -242,6 +256,92 @@ def recoger(pids, sid_excluido=None, ahora=None):
     return {d: o for d, o in out.items() if o["cpes"] >= MIN_CPES or o["consultas"] >= MIN_CONSULTAS}
 
 
+def ruta_conocidos():
+    return os.path.join(nodos.FEEDS, "src", "dominios-amenazas.lst")
+
+
+def bajar_conocidos(ahora=None, abrir=urllib.request.urlopen):
+    """Baja la lista de amenazas si toca. True si hay copia nueva. Se escribe línea a línea (son cientos
+    de miles) y solo sustituye a la anterior si llegó entera y tiene pinta de lista. Nunca lanza."""
+    ahora = time.time() if ahora is None else ahora
+    destino = ruta_conocidos()
+    try:
+        if 0 <= ahora - os.path.getmtime(destino) < CONOCIDOS_CADA:
+            return False
+    except OSError:
+        pass
+    if 0 <= ahora - _intento["t"] < CONOCIDOS_REINTENTO:
+        return False
+    _intento["t"] = ahora
+    tmp = "%s.%d.tmp" % (destino, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(destino), mode=0o700, exist_ok=True)
+        pet = urllib.request.Request(URL_CONOCIDOS, headers={"User-Agent": "suricata-feeds/2.0"})
+        n = leidos = 0
+        with abrir(pet, timeout=30) as r, open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            esperados = r.headers.get("Content-Length")
+            for linea in r:
+                leidos += len(linea)
+                if leidos > CONOCIDOS_BYTES:
+                    raise ValueError("la lista pasa del tamaño máximo")
+                d = linea.decode("utf-8", "replace").strip().lower()
+                if d and d[0] != "#" and dominio_valido(d):
+                    f.write(d + "\n")
+                    n += 1
+        if n < CONOCIDOS_MIN or (esperados and esperados.isdigit() and int(esperados) != leidos):
+            raise ValueError("lista incompleta (%d dominios)" % n)
+        os.replace(tmp, destino)
+        os.utime(destino, (ahora, ahora))
+        return True
+    except (OSError, ValueError) as e:       # URLError y los cortes de red son OSError
+        sys.stderr.write("dns_ids: no se pudo bajar la lista de amenazas: %s\n" % e)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+def en_lista(dominios, ahora=None):
+    """{dominio: entrada de la lista que lo cubre} (él mismo o un dominio superior). Vacío si no hay
+    lista o está vieja. Recorre el archivo sin cargarlo en memoria."""
+    ahora = time.time() if ahora is None else ahora
+    buscados = {}
+    for d in dominios:
+        partes = d.split(".")
+        for i in range(len(partes) - 1):
+            buscados.setdefault(".".join(partes[i:]), []).append(d)
+    out = {}
+    if not buscados:
+        return out
+    try:
+        if not 0 <= ahora - os.path.getmtime(ruta_conocidos()) <= CONOCIDOS_VIGENTE:
+            return out
+        with open(ruta_conocidos(), encoding="utf-8") as f:
+            for linea in f:
+                e = linea.strip()
+                for d in buscados.get(e, ()):
+                    if len(e) > len(out.get(d, "")):
+                        out[d] = e
+    except OSError:
+        return {}
+    return out
+
+
+def _aprobar_conocidos(doms, ahora):
+    propuestos = [d for d, v in doms.items() if v["estado"] == "propuesto"]
+    libres = TOPE_PUBLICADOS - sum(1 for v in doms.values() if v["estado"] == "aprobado")
+    for d, entrada in sorted(en_lista(propuestos, ahora).items())[:max(0, libres)]:
+        doms[d].update(estado="aprobado", quien=AUTOR_LISTA, cuando=ahora, lista=entrada)
+
+
+def aprobados_por_lista(antes, despues):
+    """Los que en `despues` están aprobados por la lista y en `antes` no lo estaban (para la bitácora)."""
+    return sorted(d for d, v in despues["dominios"].items()
+                  if v["estado"] == "aprobado" and v.get("quien") == AUTOR_LISTA
+                  and (antes["dominios"].get(d) or {}).get("estado") != "aprobado")
+
+
 def actualizar(pids, sid_excluido=None, ahora=None):
     """Mete lo recogido en el estado: nuevos = «propuesto»; los ya conocidos actualizan cuándo se vieron
     (su estado no cambia: un rechazado sigue rechazado). Caduca lo que no se ve. Devuelve el estado."""
@@ -260,6 +360,7 @@ def actualizar(pids, sid_excluido=None, ahora=None):
         for d in [d for d, v in doms.items()
                   if v["estado"] != "rechazado" and ahora - (v.get("ultima") or 0) > CADUCA]:
             del doms[d]
+        _aprobar_conocidos(doms, ahora)
         _podar(doms, "propuesto", TOPE_PROPUESTOS, "ultima")
         _podar(doms, "rechazado", TOPE_RECHAZADOS, "cuando")
         guardar(st)
@@ -278,27 +379,38 @@ def decidir(dominio, accion, quien, ahora=None):
     """«aprobar» un propuesto, o «rechazar» un propuesto o un aprobado (retirarlo). Devuelve "" si se
     hizo o el motivo en español si no."""
     d = str(dominio or "").strip().lower().rstrip(".")
+    return decidir_varios([d], accion, quien, ahora)[1].get(d, "")
+
+
+def decidir_varios(dominios, accion, quien, ahora=None):
+    """La misma decisión para varios, en una sola escritura. Devuelve ([hechos], {dominio: motivo}):
+    uno que no se puede no frena a los demás."""
+    ds = list(dict.fromkeys(str(x or "").strip().lower().rstrip(".") for x in dominios))
     if accion not in ("aprobar", "rechazar"):
-        return "acción desconocida"
+        return [], {d: "acción desconocida" for d in ds}
+    hechos, fallos = [], {}
     with _lock:
         st = cargar()
-        v = st["dominios"].get(d)
-        if v is None:
-            return "ese dominio ya no está en la lista (caducó o lo quitó otro usuario)"
-        if accion == "aprobar":
-            if v["estado"] != "propuesto":
-                return "solo se aprueba un dominio propuesto"
-            if sum(1 for x in st["dominios"].values() if x["estado"] == "aprobado") >= TOPE_PUBLICADOS:
-                return "ya hay %d dominios publicados, el máximo: retira alguno antes" % TOPE_PUBLICADOS
-            v["estado"] = "aprobado"
-        else:
-            if v["estado"] == "rechazado":
-                return "ese dominio ya está rechazado"
-            v["estado"] = "rechazado"
-        v["quien"] = str(quien or "")[:64]
-        v["cuando"] = int(time.time() if ahora is None else ahora)
-        guardar(st)
-    return ""
+        aprobados = sum(1 for x in st["dominios"].values() if x["estado"] == "aprobado")
+        for d in ds:
+            v = st["dominios"].get(d)
+            if v is None:
+                fallos[d] = "ese dominio ya no está en la lista (caducó o lo quitó otro usuario)"
+            elif accion == "aprobar" and v["estado"] != "propuesto":
+                fallos[d] = "solo se aprueba un dominio propuesto"
+            elif accion == "aprobar" and aprobados >= TOPE_PUBLICADOS:
+                fallos[d] = "ya hay %d dominios publicados, el máximo: retira alguno antes" % TOPE_PUBLICADOS
+            elif accion == "rechazar" and v["estado"] == "rechazado":
+                fallos[d] = "ese dominio ya está rechazado"
+            else:
+                aprobados += accion == "aprobar"
+                v["estado"] = "aprobado" if accion == "aprobar" else "rechazado"
+                v["quien"] = str(quien or "")[:64]
+                v["cuando"] = int(time.time() if ahora is None else ahora)
+                hechos.append(d)
+        if hechos:
+            guardar(st)
+    return hechos, fallos
 
 
 def publicada(st=None):

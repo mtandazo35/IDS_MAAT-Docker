@@ -456,12 +456,12 @@ export function Historico() {
                   <TarjetaCabecera>
                     <TarjetaTitulo>Por qué atacan</TarjetaTitulo>
                   </TarjetaCabecera>
-                  <Tabla id="historico-categorias">
+                  <Tabla pareja id="historico-categorias">
                     <thead>
                       <tr>
-                        <Th>Categoría</Th>
-                        <Th className="text-right">Alertas</Th>
-                        <Th className="text-right">%</Th>
+                        <Th peso={3.2}>Categoría</Th>
+                        <Th>Alertas</Th>
+                        <Th>%</Th>
                       </tr>
                     </thead>
                     <tbody>
@@ -470,10 +470,10 @@ export function Historico() {
                           <Td encoge title={c.nombre}>
                             {c.nombre}
                           </Td>
-                          <Td className="text-right font-mono" valor={c.alertas}>
+                          <Td className="font-mono" valor={c.alertas}>
                             {c.alertas.toLocaleString('es-EC')}
                           </Td>
-                          <Td className="text-right font-mono text-ink-2" valor={c.pct}>
+                          <Td className="font-mono text-ink-2" valor={c.pct}>
                             {c.pct} %
                           </Td>
                         </tr>
@@ -488,22 +488,22 @@ export function Historico() {
                   <TarjetaCabecera>
                     <TarjetaTitulo>Por qué puerto salen</TarjetaTitulo>
                   </TarjetaCabecera>
-                  <Tabla id="historico-puertos">
+                  <Tabla pareja id="historico-puertos">
                     <thead>
                       <tr>
-                        <Th>Puerto</Th>
-                        <Th className="text-right">Alertas</Th>
-                        <Th className="text-right">%</Th>
+                        <Th peso={3.2}>Puerto</Th>
+                        <Th>Alertas</Th>
+                        <Th>%</Th>
                       </tr>
                     </thead>
                     <tbody>
                       {puertos.map((p) => (
                         <tr key={p.nombre}>
                           <Td className="font-mono">{p.nombre}</Td>
-                          <Td className="text-right font-mono" valor={p.alertas}>
+                          <Td className="font-mono" valor={p.alertas}>
                             {p.alertas.toLocaleString('es-EC')}
                           </Td>
-                          <Td className="text-right font-mono text-ink-2" valor={p.pct}>
+                          <Td className="font-mono text-ink-2" valor={p.pct}>
                             {p.pct} %
                           </Td>
                         </tr>
@@ -537,7 +537,7 @@ export function Historico() {
                 )}
               </TarjetaCabecera>
 
-              <Tabla id="historico-atacantes-v2" centrada tramo={tramoAtac}>
+              <Tabla id="historico-atacantes-v2" tramo={tramoAtac}>
                 <thead>
                   <tr>
                     <Th>IP</Th>
@@ -566,7 +566,9 @@ export function Historico() {
                         </Td>
                         <Td valor={dueno?.org ?? ''}>
                           {dueno && dueno.org && dueno.org !== '-' ? (
-                            <Chip variante={dueno.legit ? 'ok' : 'warn'}>{dueno.org}</Chip>
+                            <Chip variante={dueno.legit ? 'ok' : 'warn'} title={dueno.org} className="max-w-[13rem]">
+                              <span className="truncate">{dueno.org}</span>
+                            </Chip>
                           ) : (
                             <span className="text-ink-3">—</span>
                           )}

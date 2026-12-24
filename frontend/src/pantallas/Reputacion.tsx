@@ -185,22 +185,22 @@ export function Reputacion() {
                         Ninguna dirección de esta red está denunciada.
                       </p>
                     ) : (
-                      <Tabla id={`reputacion-red-${res.ip}`}>
+                      <Tabla pareja id={`reputacion-red-${res.ip}`}>
                         <thead>
                           <tr>
-                            <Th>Dirección</Th>
-                            <Th>Abuso</Th>
+                            <Th peso={1.3}>Dirección</Th>
+                            <Th peso={0.8}>Abuso</Th>
                             <Th>Denuncias</Th>
-                            <Th>Última</Th>
-                            <Th>País</Th>
-                            <Th sinOrden>Acción</Th>
+                            <Th peso={1.6}>Última</Th>
+                            <Th peso={0.7}>País</Th>
+                            <Th peso={1.4} sinOrden>Acción</Th>
                           </tr>
                         </thead>
                         <tbody>
                           {red.denunciadas.slice(0, 120).map((a) => (
                             <tr key={a[0]}>
                               <Td valor={a[0]}>
-                                <Copiar texto={a[0]} className="text-ink" />
+                                <Copiar texto={a[0]} flotante className="text-ink" />
                               </Td>
                               <Td valor={a[1]}>
                                 <Chip variante={varianteScore(a[1])}>{a[1]}%</Chip>

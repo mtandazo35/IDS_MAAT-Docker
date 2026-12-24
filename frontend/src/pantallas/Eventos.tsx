@@ -436,7 +436,7 @@ export function Eventos() {
                 <Th sinOrden>Origen</Th>
                 <Th sinOrden>Destino</Th>
                 <Th sinOrden>Proto</Th>
-                <Th sinOrden className="text-center">
+                <Th sinOrden>
                   Detalle
                 </Th>
               </tr>
@@ -471,13 +471,13 @@ export function Eventos() {
                       {res.detalle && <span className="ml-2 text-xs text-ink-2">{res.detalle}</span>}
                     </Td>
                     <Td>
-                      <Copiar texto={origen} />
+                      <Copiar texto={origen} flotante />
                     </Td>
                     <Td>
-                      <Copiar texto={destino} className="text-brand-ink" />
+                      <Copiar texto={destino} flotante className="text-brand-ink" />
                     </Td>
                     <Td className="font-mono uppercase">{proto}</Td>
-                    <Td className="text-center">
+                    <Td>
                       <AccionesFila
                         sujeto={res.texto}
                         acciones={[

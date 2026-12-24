@@ -136,6 +136,82 @@ class DNS(unittest.TestCase):
         self.assertEqual(len(llamadas), 2)
         self.assertFalse(self.mod.estado_dns())
 
+    def _tres_puntos(self):
+        orq = object.__new__(self.mod.Orquestador)
+        puntos = [dict(punto3(self.mod), pid=pid, deseado="activo") for pid in ("p003", "p004")]
+        puntos.append(dict(punto3(self.mod), pid="p005", deseado="activo", modo="directo", mk_ip="192.0.2.1"))
+        orq.puntos = lambda: puntos
+        for p in puntos:
+            path = self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % p["pid"])
+            path.parent.mkdir(parents=True)
+            path.write_text("anterior\n", encoding="utf-8")
+        return orq
+
+    def _compose(self, pid):
+        return self.entorno.ruta("/srv/ids/puntos/%s/compose.yml" % pid).read_text(encoding="utf-8")
+
+    def _dns_json(self):
+        return json.loads(self.entorno.ruta("/srv/ids/estado/dns.json").read_text(encoding="utf-8"))
+
+    def test_un_solo_punto_no_toca_a_los_demas(self):
+        orq = self._tres_puntos()
+        llamadas = []
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: llamadas.append(args)):
+            self.assertEqual(orq.o_dns(self.contexto(orq), {"activo": True, "pid": "p004"}),
+                             {"activo": True, "pid": "p004"})
+            self.assertEqual(self._dns_json(), {"v": 1, "activo": True, "puntos": ["p004"]})
+            self.assertEqual(self._compose("p003"), "anterior\n")
+            self.assertIn("  dns:\n", self._compose("p004"))
+            self.assertEqual(len(llamadas), 1)
+            self.assertIn("ids-p004", llamadas[0])
+            self.assertEqual([self.mod.estado_dns(x) for x in ("p003", "p004", "", None)],
+                             [False, True, False, True])       # "" = un punto nuevo: nace apagado
+            orq.o_dns(self.contexto(orq), {"activo": False, "pid": "p004"})
+            self.assertEqual(self._dns_json(), {"v": 1, "activo": False, "puntos": []})
+            self.assertFalse(self.mod.estado_dns())
+
+    def test_apagar_uno_cuando_estaba_para_todos(self):
+        """El dns.json de antes (sin «puntos») vale para todos; apagar uno deja encendidos a los demás."""
+        orq = self._tres_puntos()
+        estado = self.entorno.ruta("/srv/ids/estado/dns.json")
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        estado.write_text('{"activo":true,"v":1}\n', encoding="utf-8")
+        self.assertEqual([self.mod.estado_dns(x) for x in ("p003", "p004", "", None)], [True] * 4)
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ejecutar_ok"):
+            orq.o_dns(self.contexto(orq), {"activo": False, "pid": "p003"})
+        self.assertEqual(self._dns_json(), {"v": 1, "activo": True, "puntos": ["p004"]})
+        self.assertNotIn("  dns:\n", self._compose("p003"))
+
+    def test_punto_que_no_puede(self):
+        orq = self._tres_puntos()
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "ejecutar_ok") as ejecutar:
+            for pid in ("p005", "p099"):               # directo e inexistente
+                with self.assertRaises(self.mod.ErrorOrden) as e:
+                    orq.o_dns(self.contexto(orq), {"activo": True, "pid": pid})
+                self.assertIn(pid, str(e.exception))
+        ejecutar.assert_not_called()
+        self.assertFalse(self.mod.estado_dns())
+
+    def test_validacion_y_cli_por_punto(self):
+        con_pid = {"activo": True, "pid": "p003"}
+        self.assertEqual(self.mod.validar_params("sistema.dns", dict(con_pid), None), con_pid)
+        for malo in ("../x", "", None, 3):
+            with self.assertRaises(self.mod.ErrorOrden):
+                self.mod.validar_params("sistema.dns", {"activo": True, "pid": malo}, None)
+        args = self.mod.construir_parser().parse_args(["dns", "activar", "p003"])
+        self.assertEqual(self.mod.orden_desde_args(args), ("sistema.dns", con_pid))
+
+    def test_estado_con_puntos_no_valido(self):
+        estado = self.entorno.ruta("/srv/ids/estado/dns.json")
+        estado.parent.mkdir(parents=True, exist_ok=True)
+        for malo in ('"p003"', "[3]"):
+            estado.write_text('{"v":1,"activo":true,"puntos":%s}' % malo, encoding="utf-8")
+            with self.assertRaises(self.mod.ErrorOrden):
+                self.mod.estado_dns("p003")
+
     def test_etiqueta_dns_de_la_imagen(self):
         with patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(0, "1\n")):
             self.assertTrue(self.admite_real("vpn:nueva"))

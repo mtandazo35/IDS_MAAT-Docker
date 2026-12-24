@@ -452,12 +452,12 @@ export function Conducta() {
                   </p>
                 </div>
               </TarjetaCabecera>
-              <Tabla id="conducta-ruidosas">
+              <Tabla pareja id="conducta-ruidosas">
                 <thead>
                   <tr>
-                    <Th>Firma</Th>
-                    <Th className="text-right">Abonados</Th>
-                    <Th className="text-right">Del total</Th>
+                    <Th peso={4}>Firma</Th>
+                    <Th>Abonados</Th>
+                    <Th>Del total</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -466,10 +466,10 @@ export function Conducta() {
                       <Td encoge title={r.firma}>
                         {r.firma}
                       </Td>
-                      <Td className="text-right font-mono" valor={r.cpes}>
+                      <Td className="font-mono" valor={r.cpes}>
                         {r.cpes} de {r.total}
                       </Td>
-                      <Td className="text-right" valor={r.pct}>
+                      <Td valor={r.pct}>
                         <Chip variante={r.nivel === 'alto' ? 'bad' : 'warn'}>{r.pct}%</Chip>
                       </Td>
                     </tr>
@@ -508,16 +508,16 @@ export function Conducta() {
                     </div>
                   </TarjetaCabecera>
 
-                  <Tabla id={`conducta-${cat}`}>
+                  <Tabla pareja id={`conducta-${cat}`}>
                     <thead>
                       <tr>
-                        <Th>Abonado</Th>
-                        <Th>Punto</Th>
-                        <Th className="text-right">Alertas</Th>
-                        <Th className="text-right">Días activo</Th>
-                        <Th>Última vez</Th>
-                        <Th>Lo más repetido</Th>
-                        <Th sinOrden className="text-center">
+                        <Th peso={1.3}>Abonado</Th>
+                        <Th peso={1.9}>Punto</Th>
+                        <Th peso={0.8}>Alertas</Th>
+                        <Th>Días activo</Th>
+                        <Th peso={1.4}>Última vez</Th>
+                        <Th peso={3}>Lo más repetido</Th>
+                        <Th peso={0.8} sinOrden>
                           Detalle
                         </Th>
                       </tr>
@@ -526,7 +526,7 @@ export function Conducta() {
                       {grupo.map((f, idx) => (
                         <tr key={`${f.ip}-${f.nodo ?? ''}-${idx}`}>
                           <Td valor={f.ip}>
-                            <Copiar texto={f.ip} />
+                            <Copiar texto={f.ip} flotante />
                           </Td>
                           <Td valor={f.nodo ?? ''}>
                             {f.nodo ? (
@@ -535,10 +535,10 @@ export function Conducta() {
                               '—'
                             )}
                           </Td>
-                          <Td className="text-right font-mono font-semibold" valor={f.alertas}>
+                          <Td className="font-mono font-semibold" valor={f.alertas}>
                             {f.alertas.toLocaleString('es-EC')}
                           </Td>
-                          <Td className="text-right font-mono" valor={f.dias}>
+                          <Td className="font-mono" valor={f.dias}>
                             {f.dias}
                           </Td>
                           <Td className="font-mono text-xs text-ink-2" valor={f.ultima}>
@@ -547,7 +547,7 @@ export function Conducta() {
                           <Td encoge title={f.firmas?.[0]?.[0] ?? ''}>
                             {f.firmas?.[0]?.[0] ?? '—'}
                           </Td>
-                          <Td className="text-center">
+                          <Td>
                             <AccionesFila
                               sujeto={f.ip}
                               acciones={[

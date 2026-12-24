@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MapaDestinos } from './MapaDestinos'
+import { desenrollar, MapaDestinos } from './MapaDestinos'
 
 const topologia = {
   type: 'Topology',
@@ -54,5 +54,21 @@ describe('Mapa de destinos', () => {
     sessionStorage.setItem('mapa-destinos:vista', '{"v":{"x":"a"}}')
     render(<MapaDestinos mapa={mapa} />)
     expect(anchoVista()).toBe(1000)
+  })
+
+  it('la leyenda dice desde cuántas alertas es rojo, naranja o verde y cuántos países hay en cada uno', () => {
+    render(<MapaDestinos mapa={{ ...mapa, paises: { US: 999, DE: 120, NL: 20, JP: 2 }, total: 1141 }} />)
+    const leyenda = screen.getByRole('list', { name: 'Colores del mapa' })
+    expect(leyenda).toHaveTextContent('Muchos ataques99 o más alertas · 2 países')
+    expect(leyenda).toHaveTextContent('Medios9 a 98 alertas · 1 país')
+    expect(leyenda).toHaveTextContent('Pocos1 a 8 alertas · 1 país')
+  })
+
+  it('un país que cruza el antimeridiano no deja una franja de lado a lado', () => {
+    const rusia = [[170, 60], [179, 65], [-175, 66], [-170, 62], [178, 60], [170, 60]]
+    const lon = desenrollar(rusia).map((p) => p[0])
+    expect(lon).toEqual([170, 179, 185, 190, 178, 170])
+    const antartida = [[170, -80], [-170, -89], [170, -80]]
+    expect(desenrollar(antartida)).toBe(antartida)
   })
 })

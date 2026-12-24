@@ -23,6 +23,17 @@ import { useSesion } from '../contexto/SesionContexto'
 
 type DuenoCache = Record<string, { org: string; legit: boolean; via: string }>
 
+/** El primero de una lista y «+N»; la lista entera sale al pasar el ratón. */
+function PrimeroYMas({ valores }: { valores: string[] }) {
+  if (valores.length === 0) return <>—</>
+  return (
+    <span title={valores.join('\n')}>
+      {valores[0]}
+      {valores.length > 1 && <span className="ml-1.5 text-xs text-ink-3">+{valores.length - 1}</span>}
+    </span>
+  )
+}
+
 function InsigniaDueno({
   ip,
   dueno,
@@ -79,7 +90,7 @@ function InsigniaDueno({
   if (legit) {
     return (
       <Chip variante="ok" title="Servicio conocido (CDN/gran empresa): tráfico casi siempre legítimo">
-        {org}
+        <span className="max-w-[13rem] truncate">{org}</span>
       </Chip>
     )
   }
@@ -93,7 +104,7 @@ function InsigniaDueno({
       }
     >
       {via === 'rdap' && <Globe className="size-3" aria-hidden="true" />}
-      {org}
+      <span className="max-w-[13rem] truncate">{org}</span>
     </Chip>
   )
 }
@@ -148,15 +159,15 @@ function TarjetaOrigen({
           {origen.puertos.toLocaleString('es-EC')} puertos destino
         </span>
       </div>
-      <Tabla id={`top-origen-${puesto}`}>
+      <Tabla pareja id={`top-origen-${puesto}`}>
         <thead>
           <tr>
             <Th>Puerto origen</Th>
-            <Th>IP destino (a dónde)</Th>
-            <Th>Dueño / organización</Th>
-            <Th className="text-right">Puerto destino</Th>
+            <Th peso={1.5}>IP destino (a dónde)</Th>
+            <Th peso={2.4}>Dueño / organización</Th>
+            <Th peso={1.1}>Puerto destino</Th>
             <Th>Protocolo</Th>
-            <Th className="text-right">Peticiones</Th>
+            <Th peso={1.1}>Peticiones</Th>
           </tr>
         </thead>
         <tbody>
@@ -166,16 +177,16 @@ function TarjetaOrigen({
                 {f.puerto_origen || '—'}
               </Td>
               <Td valor={f.destino}>
-                <Copiar texto={f.destino} className="text-brand-ink" />
+                <Copiar texto={f.destino} flotante className="text-brand-ink" />
               </Td>
               <Td valor={resueltos[f.destino]?.org ?? f.dueno.org ?? f.dueno.fuente ?? ''}>
                 <InsigniaDueno ip={f.destino} dueno={f.dueno} resueltos={resueltos} />
               </Td>
-              <Td className="text-right font-mono" valor={Number(f.puerto_destino) || 0}>
+              <Td className="font-mono" valor={Number(f.puerto_destino) || 0}>
                 {f.puerto_destino || '—'}
               </Td>
               <Td className="font-mono uppercase">{f.protocolo || '—'}</Td>
-              <Td className="text-right font-mono font-semibold" valor={f.alertas}>
+              <Td className="font-mono font-semibold" valor={f.alertas}>
                 {f.alertas.toLocaleString('es-EC')}
               </Td>
             </tr>
@@ -206,14 +217,14 @@ function TarjetaDestino({
           ← {destino.origenes.toLocaleString('es-EC')} CPE origen lo atacan
         </span>
       </div>
-      <Tabla id={`top-destino-${puesto}`}>
+      <Tabla pareja id={`top-destino-${puesto}`}>
         <thead>
           <tr>
-            <Th>CPE origen (quien ataca)</Th>
-            <Th>Puerto origen</Th>
-            <Th className="text-right">Puerto destino</Th>
+            <Th peso={3.8}>CPE origen (quien ataca)</Th>
+            <Th peso={1.1}>Puerto origen</Th>
+            <Th peso={1.1}>Puerto destino</Th>
             <Th>Protocolo</Th>
-            <Th className="text-right">Peticiones</Th>
+            <Th peso={1.1}>Peticiones</Th>
           </tr>
         </thead>
         <tbody>
@@ -221,18 +232,18 @@ function TarjetaDestino({
             <tr key={`${f.origen}-${f.puerto_destino}-${idx}`}>
               <Td valor={f.origen}>
                 <span className="inline-flex items-center gap-1.5">
-                  <Copiar texto={f.origen} className="text-brand-ink" />
+                  <Copiar texto={f.origen} flotante className="text-brand-ink" />
                   {f.punto && <Chip variante="nodo">{f.punto}</Chip>}
                 </span>
               </Td>
               <Td className="font-mono text-ink-2" valor={Number(f.puerto_origen) || 0}>
                 {f.puerto_origen || '—'}
               </Td>
-              <Td className="text-right font-mono" valor={Number(f.puerto_destino) || 0}>
+              <Td className="font-mono" valor={Number(f.puerto_destino) || 0}>
                 {f.puerto_destino || '—'}
               </Td>
               <Td className="font-mono uppercase">{f.protocolo || '—'}</Td>
-              <Td className="text-right font-mono font-semibold" valor={f.alertas}>
+              <Td className="font-mono font-semibold" valor={f.alertas}>
                 {f.alertas.toLocaleString('es-EC')}
               </Td>
             </tr>
@@ -286,30 +297,30 @@ function TarjetaEntrante({
           → atacó {entrante.destinos.toLocaleString('es-EC')} IP(s) de tu red
         </span>
       </div>
-      <Tabla id={`top-entrante-${puesto}`}>
+      <Tabla pareja id={`top-entrante-${puesto}`}>
         <thead>
           <tr>
-            <Th>Equipo tuyo atacado</Th>
-            <Th className="text-right">Puerto destino</Th>
+            <Th peso={2}>Equipo tuyo atacado</Th>
+            <Th peso={1.1}>Puerto destino</Th>
             <Th>Protocolo</Th>
-            <Th>Firma</Th>
-            <Th className="text-right">Peticiones</Th>
+            <Th peso={2.9}>Firma</Th>
+            <Th peso={1.1}>Peticiones</Th>
           </tr>
         </thead>
         <tbody>
           {entrante.filas.map((f, idx) => (
             <tr key={`${f.destino}-${f.puerto_destino}-${idx}`}>
               <Td valor={f.destino}>
-                <Copiar texto={f.destino} className="text-brand-ink" />
+                <Copiar texto={f.destino} flotante className="text-brand-ink" />
               </Td>
-              <Td className="text-right font-mono" valor={Number(f.puerto_destino) || 0}>
+              <Td className="font-mono" valor={Number(f.puerto_destino) || 0}>
                 {f.puerto_destino || '—'}
               </Td>
               <Td className="font-mono uppercase">{f.protocolo || '—'}</Td>
               <Td encoge title={f.firma}>
                 {f.firma || '—'}
               </Td>
-              <Td className="text-right font-mono font-semibold" valor={f.alertas}>
+              <Td className="font-mono font-semibold" valor={f.alertas}>
                 {f.alertas.toLocaleString('es-EC')}
               </Td>
             </tr>
@@ -549,24 +560,24 @@ export function TopOrigenes() {
                       </p>
                     </div>
                   </TarjetaCabecera>
-                  <Tabla id="top-resolutores">
+                  <Tabla pareja id="top-resolutores">
                     <thead>
                       <tr>
-                        <Th>Resolutor</Th>
-                        <Th className="text-right">Consultas maliciosas</Th>
-                        <Th className="text-right">CPEs distintos</Th>
+                        <Th peso={1.6}>Resolutor</Th>
+                        <Th>Consultas maliciosas</Th>
+                        <Th>CPEs distintos</Th>
                       </tr>
                     </thead>
                     <tbody>
                       {data.resolutores.map((r) => (
                         <tr key={r.ip}>
                           <Td valor={r.ip}>
-                            <Copiar texto={r.ip} />
+                            <Copiar texto={r.ip} flotante />
                           </Td>
-                          <Td className="text-right font-mono" valor={r.consultas}>
+                          <Td className="font-mono" valor={r.consultas}>
                             {r.consultas.toLocaleString('es-EC')}
                           </Td>
-                          <Td className="text-right font-mono" valor={r.cpes}>
+                          <Td className="font-mono" valor={r.cpes}>
                             {r.cpes.toLocaleString('es-EC')}
                           </Td>
                         </tr>
@@ -604,8 +615,8 @@ export function TopOrigenes() {
                     <tr>
                       <Th>Dominio</Th>
                       <Th>Por qué es malicioso</Th>
-                      <Th className="text-right">Consultas</Th>
-                      <Th className="text-right">CPEs</Th>
+                      <Th>Consultas</Th>
+                      <Th>CPEs</Th>
                       <Th>IPs de tu red (consultas)</Th>
                       <Th>Resolutor</Th>
                     </tr>
@@ -614,24 +625,22 @@ export function TopOrigenes() {
                     {data.dominios.map((dom) => (
                       <tr key={dom.dominio}>
                         <Td valor={dom.dominio}>
-                          <Copiar texto={dom.dominio} />
+                          <Copiar texto={dom.dominio} flotante />
                         </Td>
                         <Td encoge title={dom.por}>
                           {dom.por || '—'}
                         </Td>
-                        <Td className="text-right font-mono" valor={dom.consultas}>
+                        <Td className="font-mono" valor={dom.consultas}>
                           {dom.consultas.toLocaleString('es-EC')}
                         </Td>
-                        <Td className="text-right font-mono" valor={dom.cpes}>
+                        <Td className="font-mono" valor={dom.cpes}>
                           {dom.cpes.toLocaleString('es-EC')}
                         </Td>
                         <Td className="font-mono text-brand-ink">
-                          {dom.origenes.length > 0
-                            ? dom.origenes.map(([ip, c]) => `${ip} (${c})`).join(', ')
-                            : '—'}
+                          <PrimeroYMas valores={dom.origenes.map(([ip, c]) => `${ip} (${c})`)} />
                         </Td>
                         <Td className="font-mono text-ink-2">
-                          {dom.resolutores.length > 0 ? dom.resolutores.join(', ') : '—'}
+                          <PrimeroYMas valores={dom.resolutores} />
                         </Td>
                       </tr>
                     ))}

@@ -1,28 +1,26 @@
 import * as React from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, Eye, EyeOff, KeyRound, Loader2, RefreshCw, ShieldAlert, X } from 'lucide-react'
+import { Eye, EyeOff, KeyRound, Loader2, RefreshCw, ShieldAlert } from 'lucide-react'
 import {
   cambiarActivoDnsIds,
-  cambiarPropioDnsIds,
-  decidirDominioDnsIds,
+  cambiarDnsPunto,
+  decidirDominiosDnsIds,
   regenerarTokenDnsIds,
   useDnsIds,
-  type ParDominioDnsIds,
+  type PuntoDnsIds,
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
-import { formatearFechaHoraCorta } from '../../lib/fechas'
-import { AccionesFila } from '../ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
-import { ChipsPuntos } from '../ui/ChipsPuntos'
 import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Punto } from '../ui/Punto'
-import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
-import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
+import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
+import { TablaDnsPuntos } from './TablaDnsPuntos'
+import { TablaDominiosDns, type AccionDominio } from './TablaDominiosDns'
 
 /** Sub-ruta `/ajustes/dns-ids`: Dominios para tu DNS (RPZ Unbound y DNS del IDS). */
 export function AjusteDnsIds() {
@@ -32,14 +30,13 @@ export function AjusteDnsIds() {
 
   const consulta = useDnsIds(permitido)
 
-  const [paginaDe, setPaginaDe] = React.useState<Partial<Record<'propuestos' | 'aprobados', number>>>({})
-  const [tamano, setTamano] = React.useState(20)
   const [verToken, setVerToken] = React.useState(false)
   const [confirmarToken, setConfirmarToken] = React.useState(false)
-  const [confirmarPropio, setConfirmarPropio] = React.useState(false)
-  const [dominioRechazar, setDominioRechazar] = React.useState<{
-    dominio: string
-    esRetirar: boolean
+  const [puntoCambiar, setPuntoCambiar] = React.useState<PuntoDnsIds | null>(null)
+  const [porDecidir, setPorDecidir] = React.useState<{
+    dominios: string[]
+    accion: AccionDominio
+    publicados: boolean
   } | null>(null)
 
   const [aviso, setAviso] = React.useState<{
@@ -84,19 +81,15 @@ export function AjusteDnsIds() {
     },
   })
 
-  const mutPropio = useMutation({
-    mutationFn: (activo: boolean) => cambiarPropioDnsIds(activo),
-    onSuccess: (res) => {
-      setConfirmarPropio(false)
+  const mutPunto = useMutation({
+    mutationFn: (p: PuntoDnsIds) => cambiarDnsPunto(p.pid, !p.dns),
+    onSuccess: () => {
+      // la fila de la tabla enseña «Encendiendo…» hasta que termina: no hace falta otro aviso
+      setPuntoCambiar(null)
       recargar()
-      setAviso({
-        titulo: 'DNS del IDS actualizado',
-        mensaje: res.mensaje || 'Cambio del DNS del IDS solicitado.',
-        tono: 'ok',
-      })
     },
     onError: (err) => {
-      setConfirmarPropio(false)
+      setPuntoCambiar(null)
       setAviso({
         titulo: 'No se pudo cambiar el DNS del IDS',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al pedir el cambio al orquestador.',
@@ -130,10 +123,10 @@ export function AjusteDnsIds() {
   })
 
   const mutDecidir = useMutation({
-    mutationFn: ({ dominio, accion }: { dominio: string; accion: 'aprobar' | 'rechazar' }) =>
-      decidirDominioDnsIds(dominio, accion),
+    mutationFn: ({ dominios, accion }: { dominios: string[]; accion: AccionDominio }) =>
+      decidirDominiosDnsIds(dominios, accion),
     onSuccess: (res) => {
-      setDominioRechazar(null)
+      setPorDecidir(null)
       recargar()
       setAviso({
         titulo: 'Decisión guardada',
@@ -142,7 +135,7 @@ export function AjusteDnsIds() {
       })
     },
     onError: (err) => {
-      setDominioRechazar(null)
+      setPorDecidir(null)
       setAviso({
         titulo: 'No se pudo aplicar la decisión',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al decidir sobre el dominio.',
@@ -170,153 +163,24 @@ export function AjusteDnsIds() {
       : 'https://<panel>'
   const lineaSourcesConf = `ids|${origenUrl}/dns/ids-dominios.txt?token=__IDS_TOKEN__|plain-list|ids-maat|nxdomain|live,wildcard`
 
-  const renderTablaDominios = (
-    idTabla: string,
-    filas: ParDominioDnsIds[],
-    modo: 'propuestos' | 'aprobados',
-  ) => {
-    if (filas.length === 0) {
-      return (
-        <TarjetaCuerpo>
-          <EstadoVacio
-            titulo={
-              modo === 'propuestos'
-                ? 'Sin dominios propuestos pendientes'
-                : 'Ningún dominio publicado ahora mismo'
-            }
-          />
-        </TarjetaCuerpo>
-      )
-    }
+  const nombrePunto = (pid: string) => mapaNombresPuntos.get(pid) ?? pid
+  const puntos = datos?.puntos ?? []
+  const encendidos = puntos.filter((p) => p.dns).length
 
-    const paginas = tamano > 0 ? Math.max(1, Math.ceil(filas.length / tamano)) : 1
-    const pagina = Math.min(paginaDe[modo] ?? 1, paginas)
-
-    return (
-      <>
-        <Tabla
-          id={`${idTabla}-v2`}
-          centrada
-          tramo={tamano > 0 ? [(pagina - 1) * tamano, pagina * tamano] : undefined}
-        >
-          <thead>
-            <tr>
-              <Th>Dominio</Th>
-              <Th encoge>Por qué</Th>
-              <Th>Clientes</Th>
-              <Th>Abonados</Th>
-              <Th>Consultas</Th>
-              <Th>Visto</Th>
-              <Th sinOrden className="text-center">
-                Acciones
-              </Th>
-            </tr>
-          </thead>
-          <tbody>
-            {filas.map(([dominio, info]) => {
-              const firmaTxt = (info.por || '').replace(/^firma:\s*/i, '') || '—'
-              const clientes = (info.puntos ?? []).map((pid) => mapaNombresPuntos.get(pid) ?? pid)
-
-              return (
-                <tr key={dominio}>
-                  <Td valor={dominio}>
-                    {dominio.length <= 40 ? (
-                      <Copiar texto={dominio} flotante className="text-xs font-semibold text-ink" />
-                    ) : (
-                      <span
-                        className="inline-block max-w-[18rem] select-all truncate align-middle font-mono text-xs font-semibold text-ink"
-                        title={dominio}
-                      >
-                        {dominio}
-                      </span>
-                    )}
-                  </Td>
-                  <Td encoge valor={firmaTxt} title={info.sid ? `${firmaTxt} (SID ${info.sid})` : firmaTxt}>
-                    <span className="text-xs">{firmaTxt}</span>
-                  </Td>
-                  <Td valor={clientes.join(', ')}>
-                    <ChipsPuntos nombres={clientes} />
-                  </Td>
-                  <Td valor={info.cpes ?? 0} className="font-mono text-xs">
-                    {(info.cpes ?? 0).toLocaleString('es-EC')}
-                  </Td>
-                  <Td valor={info.consultas ?? 0} className="font-mono text-xs">
-                    {(info.consultas ?? 0).toLocaleString('es-EC')}
-                  </Td>
-                  <Td valor={info.ultima ?? ''} className="font-mono text-xs text-ink-2">
-                    <span title={formatearFechaAjuste(info.ultima)}>{formatearFechaHoraCorta(info.ultima)}</span>
-                  </Td>
-                  <Td>
-                    {modo === 'propuestos' ? (
-                      <AccionesFila
-                        sujeto={dominio}
-                        principal={
-                          <Boton
-                            type="button"
-                            tamano="sm"
-                            disabled={mutDecidir.isPending}
-                            onClick={() =>
-                              mutDecidir.mutate({ dominio, accion: 'aprobar' })
-                            }
-                          >
-                            <Check className="size-3.5" aria-hidden="true" />
-                            Aprobar
-                          </Boton>
-                        }
-                        acciones={[
-                          {
-                            texto: 'Rechazar',
-                            icono: X,
-                            peligro: true,
-                            deshabilitada: mutDecidir.isPending,
-                            onSelect: () =>
-                              setDominioRechazar({ dominio, esRetirar: false }),
-                          },
-                        ]}
-                      />
-                    ) : (
-                      <AccionesFila
-                        sujeto={dominio}
-                        acciones={[
-                          {
-                            texto: 'Retirar',
-                            icono: X,
-                            peligro: true,
-                            deshabilitada: mutDecidir.isPending,
-                            onSelect: () =>
-                              setDominioRechazar({ dominio, esRetirar: true }),
-                          },
-                        ]}
-                      />
-                    )}
-                  </Td>
-                </tr>
-              )
-            })}
-          </tbody>
-        </Tabla>
-        <Paginacion
-          pagina={pagina}
-          paginas={paginas}
-          total={filas.length}
-          tamano={tamano}
-          onPagina={(p) => setPaginaDe((v) => ({ ...v, [modo]: p }))}
-          onTamano={(t) => {
-            setTamano(t)
-            setPaginaDe({})
-          }}
-          unidad="dominios"
-        />
-      </>
-    )
+  const decidir = (dominios: string[], accion: AccionDominio, publicados: boolean) => {
+    // aprobar uno es directo; varios de golpe, o quitar, se confirman
+    if (accion === 'aprobar' && dominios.length === 1) mutDecidir.mutate({ dominios, accion })
+    else setPorDecidir({ dominios, accion, publicados })
   }
+  const cuantos = porDecidir?.dominios.length ?? 0
+  const cuales = cuantos === 1 ? `el dominio ${porDecidir?.dominios[0]}` : `${cuantos} dominios`
 
   return (
     <div className="space-y-5">
       <CabeceraAjuste
         titulo="Dominios para tu DNS"
         icono={ShieldAlert}
-        descripcion="El IDS propone dominios sospechosos detectados exclusivamente por firmas de Suricata (con al menos 2 abonados distintos o 3 consultas). Solo los dominios que apruebes aquí se publican en la lista RPZ que descarga tu Unbound o bloquea el DNS del IDS. Revisa cada uno antes de aprobarlo."
+        descripcion="El IDS propone dominios sospechosos detectados exclusivamente por firmas de Suricata (con al menos 2 abonados distintos o 3 consultas). Los que ya figuran en la lista de amenazas de HaGeZi (malware, C2 y phishing) se aprueban solos; el resto lo decides tú. Solo lo aprobado se bloquea."
       />
 
       {consulta.isLoading ? (
@@ -328,7 +192,7 @@ export function AjusteDnsIds() {
         </Tarjeta>
       ) : (
         <>
-          <div className="grid gap-4 lg:grid-cols-2">
+          <div className="grid items-start gap-4 xl:grid-cols-2">
             <Tarjeta>
               <TarjetaCabecera>
                 <TarjetaTitulo>Publicación para Unbound (RPZ)</TarjetaTitulo>
@@ -427,70 +291,37 @@ export function AjusteDnsIds() {
 
             <Tarjeta>
               <TarjetaCabecera>
-                <TarjetaTitulo>DNS del IDS (puntos con túnel)</TarjetaTitulo>
-                <Punto
-                  tono={datos?.propio_real == null ? 'muted' : datos.propio_real ? 'ok' : 'muted'}
-                  className="text-xs font-bold"
-                >
-                  {datos?.propio_real == null
-                    ? 'Desconocido'
-                    : datos.propio_real
-                      ? 'Encendido'
-                      : 'Apagado'}
-                  {datos?.propio_real != null && datos.propio_real !== datos.propio
-                    ? ' (cambio en curso)'
-                    : ''}
-                </Punto>
-              </TarjetaCabecera>
-              <TarjetaCuerpo className="space-y-3 text-xs leading-relaxed text-ink-2">
-                <p>
-                  El MikroTik de cada punto con túnel puede usar como resolutor DNS la IP del IDS
-                  dentro del túnel. Configura siempre un DNS secundario de respaldo. Solo se bloquean
-                  los dominios aprobados abajo; los puntos directos (sin VPN) no disponen de este DNS.
-                </p>
                 <div>
-                  <Boton
-                    type="button"
-                    variante={datos?.propio ? 'contorno' : 'primario'}
-                    tamano="sm"
-                    disabled={mutPropio.isPending}
-                    onClick={() => setConfirmarPropio(true)}
-                  >
-                    {datos?.propio ? 'Apagar DNS del IDS' : 'Encender DNS del IDS'}
-                  </Boton>
+                  <TarjetaTitulo>DNS del IDS por cliente</TarjetaTitulo>
+                  <p className="mt-0.5 text-xs leading-relaxed text-ink-2">
+                    Cada cliente se enciende por separado y no afecta a los demás. Solo bloquea los dominios
+                    publicados abajo.
+                  </p>
                 </div>
-                <div className="space-y-1.5 pt-2">
-                  <span className="block font-semibold text-ink">
-                    Orden para el MikroTik de cada punto:
-                  </span>
-                  {datos?.puntos?.length ? (
-                    <Tabla>
-                      <thead>
-                        <tr>
-                          <Th>Punto</Th>
-                          <Th>DNS</Th>
-                          <Th>Comando MikroTik</Th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {datos.puntos.map((p) => (
-                          <tr key={p.pid}>
-                            <Td>{p.nombre}</Td>
-                            <Td className="font-mono">{p.sensor}</Td>
-                            <Td>
-                              <Copiar
-                                texto={`/ip dns set servers=${p.sensor},<DNS-secundario> allow-remote-requests=yes`}
-                              />
-                            </Td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </Tabla>
-                  ) : (
-                    <p className="text-ink-3">No hay puntos de túnel con dirección disponible.</p>
-                  )}
-                </div>
-              </TarjetaCuerpo>
+                {puntos.length > 0 && (
+                  <Chip variante={encendidos ? 'ok' : 'muted'}>
+                    {encendidos} de {puntos.length} encendidos
+                  </Chip>
+                )}
+              </TarjetaCabecera>
+              {puntos.length ? (
+                <>
+                  <TablaDnsPuntos puntos={puntos} ocupado={mutPunto.isPending} onCambiar={setPuntoCambiar} />
+                  <TarjetaCuerpo className="space-y-1.5 border-t border-line-2 text-xs leading-relaxed text-ink-2">
+                    <p>
+                      Orden para el MikroTik, con la dirección de su fila y <b>siempre un DNS secundario</b>:
+                    </p>
+                    <Copiar
+                      bloque
+                      texto="/ip dns set servers=<DNS-de-la-tabla>,<DNS-secundario> allow-remote-requests=yes"
+                    />
+                  </TarjetaCuerpo>
+                </>
+              ) : (
+                <TarjetaCuerpo className="text-xs text-ink-3">
+                  No hay puntos de túnel con dirección disponible.
+                </TarjetaCuerpo>
+              )}
             </Tarjeta>
           </div>
 
@@ -501,10 +332,11 @@ export function AjusteDnsIds() {
                 <p className="mt-0.5 max-w-4xl text-xs leading-relaxed text-ink-2">
                   Dominios sospechosos que consultaron tus abonados. <b>Todavía no se bloquea ninguno.</b>{' '}
                   <b className="text-ink">Aprobar</b> lo pone en la lista que tu DNS bloquea, para todos los
-                  clientes que usan ese DNS. <b className="text-ink">Rechazar</b> lo descarta y no vuelve a
+                  clientes que usan ese DNS. Ojo con las firmas genéricas («*.top», «.su»): señalan la
+                  terminación, no prueban que el dominio sea malo. <b className="text-ink">Rechazar</b> lo descarta y no vuelve a
                   proponerse. Si no decides, sale solo tras 7 días sin verse.
                 </p>
-                {datos && !datos.activo && !datos.propio && (
+                {datos && !datos.activo && encendidos === 0 && (
                   <p className="mt-1 text-xs font-semibold text-warn">
                     La lista y el DNS del IDS están apagados: lo que apruebes no bloqueará nada hasta que
                     enciendas uno de los dos (arriba).
@@ -512,7 +344,14 @@ export function AjusteDnsIds() {
                 )}
               </div>
             </TarjetaCabecera>
-            {renderTablaDominios('ajustes-dnsids-propuestos', propuestos, 'propuestos')}
+            <TablaDominiosDns
+              id="ajustes-dnsids-propuestos-v3"
+              modo="propuestos"
+              filas={propuestos}
+              nombrePunto={nombrePunto}
+              ocupado={mutDecidir.isPending}
+              onDecidir={(d, a) => decidir(d, a, false)}
+            />
           </Tarjeta>
 
           <Tarjeta>
@@ -520,11 +359,18 @@ export function AjusteDnsIds() {
               <div>
                 <TarjetaTitulo>Publicados: en la lista de bloqueo ({aprobados.length})</TarjetaTitulo>
                 <p className="mt-0.5 text-xs text-ink-2">
-                  Los que aprobaste. «Retirar» lo saca de la lista y no vuelve a proponerse.
+                  Los que aprobaste tú y los que confirmó la lista de amenazas. «Retirar» lo saca de la lista y no vuelve a proponerse.
                 </p>
               </div>
             </TarjetaCabecera>
-            {renderTablaDominios('ajustes-dnsids-aprobados', aprobados, 'aprobados')}
+            <TablaDominiosDns
+              id="ajustes-dnsids-aprobados-v3"
+              modo="publicados"
+              filas={aprobados}
+              nombrePunto={nombrePunto}
+              ocupado={mutDecidir.isPending}
+              onDecidir={(d, a) => decidir(d, a, true)}
+            />
           </Tarjeta>
         </>
       )}
@@ -541,31 +387,44 @@ export function AjusteDnsIds() {
       />
 
       <Confirmar
-        abierto={confirmarPropio}
-        onCerrar={() => setConfirmarPropio(false)}
-        onConfirmar={() => mutPropio.mutate(!datos?.propio)}
-        titulo="DNS del IDS"
-        mensaje={`Se solicitará al orquestador ${datos?.propio ? 'apagar' : 'encender'} el servicio DNS del IDS para los puntos con túnel.`}
-        textoConfirmar={datos?.propio ? 'Apagar' : 'Encender'}
-        ocupado={mutPropio.isPending}
+        abierto={puntoCambiar !== null}
+        onCerrar={() => setPuntoCambiar(null)}
+        onConfirmar={() => {
+          if (puntoCambiar) mutPunto.mutate(puntoCambiar)
+        }}
+        titulo={`${puntoCambiar?.dns ? 'Apagar' : 'Encender'} el DNS de ${puntoCambiar?.nombre ?? ''}`}
+        mensaje={
+          puntoCambiar?.dns
+            ? `Si el MikroTik de ${puntoCambiar.nombre} usa ${puntoCambiar.sensor} como DNS, quítalo antes: dejará de responder. Los demás clientes no cambian.`
+            : `Empezará a responder en ${puntoCambiar?.sensor ?? ''}. Los demás clientes no cambian.`
+        }
+        textoConfirmar={puntoCambiar?.dns ? 'Apagar' : 'Encender'}
+        peligro={Boolean(puntoCambiar?.dns)}
+        ocupado={mutPunto.isPending}
       />
 
       <Confirmar
-        abierto={dominioRechazar !== null}
-        onCerrar={() => setDominioRechazar(null)}
+        abierto={porDecidir !== null}
+        onCerrar={() => setPorDecidir(null)}
         onConfirmar={() => {
-          if (dominioRechazar) {
-            mutDecidir.mutate({ dominio: dominioRechazar.dominio, accion: 'rechazar' })
-          }
+          if (porDecidir) mutDecidir.mutate(porDecidir)
         }}
-        titulo={dominioRechazar?.esRetirar ? 'Retirar dominio publicado' : 'Rechazar dominio propuesto'}
-        mensaje={
-          dominioRechazar
-            ? `El dominio ${dominioRechazar.dominio} pasará a rechazado: dejará de publicarse y no volverá a proponerse automáticamente.`
-            : ''
+        titulo={
+          porDecidir?.accion === 'aprobar'
+            ? 'Aprobar dominios'
+            : porDecidir?.publicados
+              ? 'Retirar de la lista de bloqueo'
+              : 'Rechazar propuestos'
         }
-        textoConfirmar={dominioRechazar?.esRetirar ? 'Retirar' : 'Rechazar'}
-        peligro
+        mensaje={
+          porDecidir?.accion === 'aprobar'
+            ? `Se bloquearán ${cuales} y sus subdominios para todos los clientes que usan este DNS. Si alguno es una web legítima, dejará de abrirles.`
+            : `Se quitará ${cuales}: no se bloqueará ni volverá a proponerse.`
+        }
+        textoConfirmar={
+          porDecidir?.accion === 'aprobar' ? 'Aprobar' : porDecidir?.publicados ? 'Retirar' : 'Rechazar'
+        }
+        peligro={porDecidir?.accion !== 'aprobar'}
         ocupado={mutDecidir.isPending}
       />
 

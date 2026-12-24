@@ -168,4 +168,27 @@ describe('Tabla', () => {
     const [motivo] = screen.getAllByRole('columnheader')
     expect(motivo.style.width).toBe('200px')
   })
+
+  it('una tabla pareja reparte el ancho por pesos, no por contenido', () => {
+    render(
+      <Tabla id="prueba-pareja" pareja>
+        <thead>
+          <tr>
+            <Th peso={3}>Firma</Th>
+            <Th>Alertas</Th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <Td encoge>ET SCAN algo largo</Td>
+            <Td valor={3}>3</Td>
+          </tr>
+        </tbody>
+      </Tabla>,
+    )
+    const [firma, alertas] = screen.getAllByRole('columnheader')
+    expect(firma.style.getPropertyValue('--ids-reparto')).toContain('* 0.7500')
+    expect(alertas.style.getPropertyValue('--ids-reparto')).toContain('* 0.2500')
+    expect(firma.style.width).toBe('')
+  })
 })

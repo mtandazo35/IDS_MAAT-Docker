@@ -167,17 +167,58 @@ describe('Ajustes', () => {
       if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
       if (init?.method && init.method !== 'GET') return crearRespuesta({ ok: true, mensaje: 'Aprobado.' })
       return crearRespuesta({
-        ok: true, activo: false, propio: false, propio_real: false, tiene_token: false, puntos: [],
+        ok: true, activo: false, propio: false, propio_real: false, tiene_token: false,
+        puntos: [{ pid: 'p001', nombre: 'Punto Norte', sensor: '100.64.1.1', dns: false, cambio: '', fallo: '' }],
         dominios: { propuesto: [['malo.example.top', info]], aprobado: [], rechazado: [] },
       })
     })
     expect(await screen.findByText(/esperan tu decisión \(1\)/)).toBeInTheDocument()
     expect(screen.getByText(/lo que apruebes no bloqueará nada/)).toBeInTheDocument()
-    expect(screen.getByText('Punto Norte')).toBeInTheDocument()
+    expect(screen.getAllByText('Punto Norte')).toHaveLength(2)
     expect(screen.getByText('+1')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }))
     expect(await screen.findByText('Aprobado.')).toBeInTheDocument()
     expect(fetchSpy.mock.calls.some(([u, i]) => String(u).startsWith('/api/v1/ajustes/dns-ids') && String(i?.body).includes('malo.example.top'))).toBe(true)
+  })
+
+  it('Dominios para tu DNS: decide varios de una vez y enciende el DNS de un solo cliente', async () => {
+    const info = { estado: 'propuesto', primera: '', ultima: '2026-12-23T21:15:00-05:00', por: 'firma: ET DNS Query', sid: '2014169', puntos: ['p001'], cpes: 2, consultas: 6 }
+    const enviados: [string, unknown][] = []
+    montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
+      if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
+      if (init?.method && init.method !== 'GET') {
+        enviados.push([url.replace('/api/v1/ajustes/dns-ids', ''), JSON.parse(String(init.body))])
+        return crearRespuesta({ ok: true, mensaje: 'Hecho.' })
+      }
+      return crearRespuesta({
+        ok: true, activo: true, propio: false, propio_real: true, tiene_token: true,
+        puntos: [
+          { pid: 'p001', nombre: 'Punto Norte', sensor: '100.64.1.1', dns: true, cambio: '', fallo: '' },
+          { pid: 'p002', nombre: 'Punto Sur', sensor: '100.64.2.1', dns: false, cambio: '', fallo: '' },
+        ],
+        dominios: {
+          propuesto: [['uno.example', info], ['dos.example', info], ['tres.example', info]],
+          aprobado: [['malo.example', { ...info, estado: 'aprobado', quien: 'lista de amenazas', lista: 'malo.example' }]],
+          rechazado: [],
+        },
+      })
+    })
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar los 3 dominios' }))
+    expect(screen.getByText('3 seleccionados')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar dos.example' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aprobar selección' }))
+    // varios de golpe se confirman antes de enviar nada
+    expect(enviados).toHaveLength(0)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Aprobar' }))
+    await waitFor(() =>
+      expect(enviados).toEqual([['/decidir', { dominio: ['uno.example', 'tres.example'], accion: 'aprobar' }]]),
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
+    expect(screen.getByText('Lista de amenazas')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Encender el DNS de Punto Sur' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Encender' }))
+    await waitFor(() => expect(enviados.at(-1)).toEqual(['/propio', { activo: true, pid: 'p002' }]))
   })
 
   it('Usuarios: lista las cuentas y borra con confirmación', async () => {

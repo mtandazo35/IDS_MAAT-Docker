@@ -211,12 +211,12 @@ export function AjusteConfianza() {
 
               {redes.length > 0 && (
                 <div className="overflow-hidden rounded-[10px] border border-line">
-                  <Tabla id="ajustes-confianza">
+                  <Tabla pareja id="ajustes-confianza">
                     <thead>
                       <tr>
-                        <Th>IP o rango</Th>
-                        <Th>Nota</Th>
-                        <Th sinOrden className="text-center">
+                        <Th peso={1.6}>IP o rango</Th>
+                        <Th peso={2.4}>Nota</Th>
+                        <Th peso={0.9} sinOrden>
                           Acciones
                         </Th>
                       </tr>
@@ -225,7 +225,7 @@ export function AjusteConfianza() {
                       {redes.map((e) => (
                         <tr key={e.red}>
                           <Td valor={e.red}>
-                            <Copiar texto={e.red} className="text-xs font-semibold" />
+                            <Copiar texto={e.red} flotante className="text-xs font-semibold" />
                             {e.red === redMia && (
                               <Chip variante="default" className="ml-2">
                                 tu IP
@@ -321,13 +321,13 @@ export function AjusteConfianza() {
                 />
               </TarjetaCuerpo>
             ) : (
-              <Tabla id="ajustes-bloqueos">
+              <Tabla pareja id="ajustes-bloqueos">
                 <thead>
                   <tr>
-                    <Th>IP</Th>
+                    <Th peso={1.3}>IP</Th>
                     <Th>Motivo</Th>
                     <Th>Se libera en</Th>
-                    <Th sinOrden className="text-center">
+                    <Th peso={1.2} sinOrden>
                       Acciones
                     </Th>
                   </tr>
@@ -336,7 +336,7 @@ export function AjusteConfianza() {
                   {bloqueos.map((b) => (
                     <tr key={b.ip}>
                       <Td valor={b.ip}>
-                        <Copiar texto={b.ip} className="text-xs font-semibold" />
+                        <Copiar texto={b.ip} flotante className="text-xs font-semibold" />
                       </Td>
                       <Td valor={b.intentos} className="text-xs text-bad font-medium">
                         {b.intentos} fallos
@@ -344,7 +344,7 @@ export function AjusteConfianza() {
                       <Td valor={b.segundos} className="font-mono text-xs text-ink-2">
                         {Math.floor(b.segundos / 60) + 1} min
                       </Td>
-                      <Td className="text-center">
+                      <Td>
                         <Boton
                           type="button"
                           variante="contorno"

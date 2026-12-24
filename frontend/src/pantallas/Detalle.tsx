@@ -179,17 +179,17 @@ export function Detalle() {
             </TarjetaCuerpo>
           ) : (
             <>
-              <Tabla id="detalle-flujos" tramo={tramo}>
+              <Tabla id="detalle-flujos-v2" tramo={tramo}>
                 <thead>
                   <tr>
                     <Th>IP origen</Th>
                     {mostrarPunto && <Th>Punto</Th>}
-                    <Th className="text-right">Puerto</Th>
-                    <Th>IP destino (atacada)</Th>
-                    <Th className="text-right">Puerto</Th>
-                    <Th>Protocolo</Th>
-                    <Th>Firma (tipo de ataque)</Th>
-                    <Th className="text-right">Veces</Th>
+                    <Th title="Puerto de origen">Pto. origen</Th>
+                    <Th title="IP destino (atacada)">IP destino</Th>
+                    <Th title="Puerto de destino">Pto. destino</Th>
+                    <Th title="Protocolo">Proto</Th>
+                    <Th encoge title="Firma (tipo de ataque)">Firma</Th>
+                    <Th>Veces</Th>
                     <Th>Primera → última</Th>
                     <Th>Duración</Th>
                   </tr>
@@ -198,27 +198,27 @@ export function Detalle() {
                   {filtradas.map((f, idx) => (
                     <tr key={`${f.origen}-${f.destino}-${f.puerto_destino}-${f.firma}-${idx}`}>
                       <Td valor={ipANumero(f.origen)}>
-                        <Copiar texto={f.origen} />
+                        <Copiar texto={f.origen} flotante />
                       </Td>
                       {mostrarPunto && (
                         <Td valor={f.nombre_punto}>
                           {f.nombre_punto ? <Chip variante="nodo">{f.nombre_punto}</Chip> : '—'}
                         </Td>
                       )}
-                      <Td className="text-right font-mono text-ink-2" valor={Number(f.puerto_origen) || -1}>
+                      <Td className="font-mono text-ink-2" valor={Number(f.puerto_origen) || -1}>
                         {f.puerto_origen || '—'}
                       </Td>
                       <Td valor={ipANumero(f.destino)}>
-                        <Copiar texto={f.destino} className="text-brand-ink" />
+                        <Copiar texto={f.destino} flotante className="text-brand-ink" />
                       </Td>
-                      <Td className="text-right font-mono" valor={Number(f.puerto_destino) || -1}>
+                      <Td className="font-mono" valor={Number(f.puerto_destino) || -1}>
                         {f.puerto_destino || '—'}
                       </Td>
                       <Td className="font-mono uppercase">{f.protocolo || '—'}</Td>
                       <Td encoge title={f.firma}>
                         {f.firma_es || f.firma || '—'}
                       </Td>
-                      <Td className="text-right font-mono font-semibold" valor={f.alertas}>
+                      <Td className="font-mono font-semibold" valor={f.alertas}>
                         {f.alertas.toLocaleString('es-EC')}
                       </Td>
                       <Td

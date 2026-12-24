@@ -82,14 +82,14 @@ export function TablaAtacantesPuntos({ filas, lista }: { filas: AtacantesPunto[]
         </div>
       </TarjetaCabecera>
       <TarjetaCuerpo className="p-0">
-        <Tabla id="ajustes-atacantes-puntos">
+        <Tabla pareja id="ajustes-atacantes-puntos">
           <thead>
             <tr>
-              <Th>Punto</Th>
-              <Th>API</Th>
-              <Th sinOrden>Modo</Th>
-              <Th className="text-right">En el router</Th>
-              <Th sinOrden>Ficha</Th>
+              <Th peso={1.8}>Punto</Th>
+              <Th peso={1.2}>API</Th>
+              <Th peso={2.8} sinOrden>Modo</Th>
+              <Th peso={1.1}>En el router</Th>
+              <Th peso={0.8} sinOrden>Ficha</Th>
             </tr>
           </thead>
           <tbody>
@@ -145,7 +145,7 @@ export function TablaAtacantesPuntos({ filas, lista }: { filas: AtacantesPunto[]
                       )}
                     </div>
                   </Td>
-                  <Td valor={f.en_router} className="text-right tabular-nums">
+                  <Td valor={f.en_router} className="tabular-nums">
                     {f.en_router ? `${f.en_router} IP(s)` : '—'}
                   </Td>
                   <Td>

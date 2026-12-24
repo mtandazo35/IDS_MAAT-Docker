@@ -195,6 +195,7 @@ interface PropsCeldaInterna {
   colSpan?: number
   ancho?: number
   encoge?: boolean
+  peso?: number
 }
 
 type Elemento = React.ReactElement<PropsCeldaInterna>
@@ -266,8 +267,13 @@ export interface PropsTabla extends React.TableHTMLAttributes<HTMLTableElement> 
   ordenLocal?: boolean
   tramo?: [number, number]
   ocultas?: number[]
-  /** Cabeceras y celdas centradas en todas las columnas. */
+  /** Cabeceras y celdas centradas en todas las columnas (lo normal en todo el panel). */
   centrada?: boolean
+  /**
+   * Reparto fijo en escritorio: cada columna ocupa su parte según el `peso` de su `Th` (1 si no lo dice),
+   * sin depender del contenido. Para tablas vecinas o repetidas, que así quedan alineadas entre sí.
+   */
+  pareja?: boolean
 }
 
 /** Tabla interactiva con columnas reordenables, redimensionables, ocultables y ordenables. */
@@ -276,7 +282,8 @@ export function Tabla({
   ordenLocal = true,
   tramo,
   ocultas,
-  centrada = false,
+  centrada = true,
+  pareja = false,
   className,
   children,
   ...props
@@ -337,6 +344,11 @@ export function Tabla({
     }
     const textoLibres = pintadas.filter((o) => deTexto.has(o) && anchos[o] === undefined)
     const parteSobrante = textoLibres.length > 0 ? 100 / textoLibres.length : undefined
+    const pesoDe = (o: number) => {
+      const c = celdasCabeza[o]
+      return (esElemento(c) && c.props.peso) || 1
+    }
+    const pesoTotal = pintadas.reduce((s, o) => s + pesoDe(o), 0)
 
     const mover = (de: number, a: number) => {
       if (de === a || a < 0 || a >= pintadas.length) return
@@ -367,9 +379,11 @@ export function Tabla({
       const extra: Record<string, unknown> = {
         draggable: redimensionando === null,
         ancho: anchos[original],
-        ...(celda.type === Th && deTexto.has(original) && anchos[original] === undefined
-          ? { encoge: true, parte: parteSobrante }
-          : {}),
+        ...(celda.type === Th && pareja
+          ? { encoge: false, reparto: pesoDe(original) / pesoTotal }
+          : celda.type === Th && deTexto.has(original) && anchos[original] === undefined
+            ? { encoge: true, parte: parteSobrante }
+            : {}),
         onDragStart: (e: React.DragEvent) => {
           if (redimensionando !== null) {
             e.preventDefault()
@@ -603,11 +617,13 @@ export function Tabla({
 
   return (
     <>
-      <div className="w-full overflow-x-auto">
+      <div className={cn('w-full overflow-x-auto', pareja && '@container')} data-tabla={id}>
         <table
           className={cn(
             'w-full caption-bottom text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-surface-2',
-            centrada && '[&_td]:text-center [&_th]:text-center',
+            centrada && '[&_td]:text-center [&_th]:text-center [&_td>div>.flex]:justify-center',
+            pareja &&
+              'lg:table-fixed lg:[&_td]:overflow-hidden lg:[&_td]:text-ellipsis lg:[&_td]:px-2 lg:[&_th]:px-2',
             className,
           )}
           {...props}
@@ -649,7 +665,14 @@ export interface PropsTh extends React.ThHTMLAttributes<HTMLTableCellElement> {
   encoge?: boolean
   /** Parte (en %) del ancho de la tabla para esta columna de texto; la pone `Tabla`. */
   parte?: number
+  /** Peso de la columna en una tabla `pareja`. */
+  peso?: number
+  /** Fracción del ancho que le toca en una tabla `pareja`; la pone `Tabla`. */
+  reparto?: number
 }
+
+/** Ancho de la columna del botón de columnas (`w-9`). */
+const ANCHO_BOTON = 36
 
 function estiloTh(
   style: React.CSSProperties | undefined,
@@ -657,9 +680,16 @@ function estiloTh(
   encoge: boolean,
   parte: number | undefined,
   texto: string,
+  reparto?: number,
 ): React.CSSProperties | undefined {
   // el ancho elegido por el usuario (tirador o recordado) manda sobre el automático
   if (ancho !== undefined) return { ...style, width: ancho, boxSizing: 'content-box' }
+  if (reparto !== undefined) {
+    return {
+      ...style,
+      '--ids-reparto': `calc((100cqw - ${ANCHO_BOTON}px) * ${reparto.toFixed(4)})`,
+    } as React.CSSProperties
+  }
   if (!encoge) return style
   return {
     minWidth: anchoMinimoCabecera(texto),
@@ -668,16 +698,30 @@ function estiloTh(
   }
 }
 
-export function Th({ className, sinOrden, ancho, encoge = false, parte, children, style, ...props }: PropsTh) {
+export function Th({
+  className,
+  sinOrden,
+  ancho,
+  encoge = false,
+  parte,
+  peso,
+  reparto,
+  children,
+  style,
+  ...props
+}: PropsTh) {
   void sinOrden
+  void peso
   return (
     <th
       className={cn(
         'h-9 whitespace-nowrap bg-surface-2 px-4 text-left align-middle text-[11.5px] font-semibold uppercase tracking-[0.04em] text-ink-2 first:rounded-tl-lg last:rounded-tr-lg',
         encoge && ancho === undefined && encogible,
+        reparto !== undefined && 'lg:overflow-hidden lg:text-ellipsis',
+        reparto !== undefined && ancho === undefined && 'lg:w-[var(--ids-reparto)]',
         className,
       )}
-      style={estiloTh(style, ancho, encoge, parte, textoDe(children) || String(props.title ?? ''))}
+      style={estiloTh(style, ancho, encoge, parte, textoDe(children) || String(props.title ?? ''), reparto)}
       {...props}
     >
       <ConAncho ancho={ancho}>{children}</ConAncho>

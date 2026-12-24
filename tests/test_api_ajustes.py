@@ -119,6 +119,12 @@ class PerfilApi(unittest.TestCase):
             cliente.return_value.pedir.return_value = {"ok": True}
             self.assertEqual(self.pedir(dns + "/propio", {"activo": False})[0], 200)
         self.assertEqual(self.pedir(dns + "/decidir", {"dominio": "example.com", "accion": "aprobar"}, "POST")[0], 422)
+        self.assertEqual(self.pedir(dns + "/decidir", {"accion": "aprobar"}, "POST")[0], 422)
+        with patch.object(self.panel.d.dns_ids, "decidir_varios", return_value=(["a.example", "b.example"], {})) as varios:
+            estado, datos = self.pedir(dns + "/decidir", {"dominio": ["a.example", "b.example"], "accion": "aprobar"}, "POST")
+        self.assertEqual(estado, 200)
+        self.assertIn("2 dominios", datos["mensaje"])
+        self.assertEqual(varios.call_args.args[:2], (["a.example", "b.example"], "aprobar"))
         mk = "/api/v1/ajustes/mikrotik"
         self.assertEqual(self.pedir(mk, {}, "GET")[0], 200)
         self.assertEqual(self.pedir(mk, {"doble": True})[0], 200)

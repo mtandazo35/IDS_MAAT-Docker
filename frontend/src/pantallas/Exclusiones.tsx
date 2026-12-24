@@ -196,7 +196,7 @@ export function Exclusiones() {
                         <tr key={r.id || `${r.ip}-${idx}`}>
                           <Td valor={tipoTxt}>{tipoTxt}</Td>
                           <Td valor={r.ip}>
-                            <Copiar texto={r.ip} className="font-semibold text-ink" />
+                            <Copiar texto={r.ip} flotante className="font-semibold text-ink" />
                           </Td>
                           <Td valor={nombreNodo(r.nodo)}>
                             {r.nodo ? (

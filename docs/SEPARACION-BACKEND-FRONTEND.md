@@ -305,7 +305,8 @@ Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica 
 - DNS resolutores: `GET|PUT /api/v1/ajustes/dns` (ajustes.dns)
 - Telegram: `GET|PUT /api/v1/ajustes/telegram`, `POST …/detectar`, `POST …/prueba` (ajustes.telegram)
 - Dominios para tu DNS: `GET /api/v1/ajustes/dns-ids`, `PUT …/activo`, `PUT …/propio`, `POST …/token`,
-  `POST …/decidir` (ajustes.dnsids)
+  `POST …/decidir` (ajustes.dnsids). `PUT …/propio` con `{activo, pid}` cambia solo ese punto; `decidir`
+  admite un dominio o una lista
 - MikroTik: `GET|PUT /api/v1/ajustes/mikrotik`; reglas `GET …/reglas/estado`, `GET …/reglas/ver?cat`,
   `POST …/reglas/{verificar|plan|aplicar|quitar}`, `POST …/listas/recargar` — todas JSON
   `{ok, texto}` (el texto RouterOS va dentro); `GET /api/v1/mikrotik/destinos.rsc|blocklist.rsc`

@@ -427,6 +427,42 @@
           "quien": "admin",
           "cuando": "2026-12-21T19:00:00-05:00"
         }
+      ],
+      [
+        "cdn.malware.example",
+        {
+          "estado": "aprobado",
+          "primera": "2026-12-20T09:00:00-05:00",
+          "ultima": "2026-12-21T18:00:00-05:00",
+          "por": "firma: ET MALWARE Win32/Ejemplo CnC Domain in DNS Lookup",
+          "sid": "2042001",
+          "puntos": [
+            "p002"
+          ],
+          "cpes": 2,
+          "consultas": 54,
+          "quien": "lista de amenazas",
+          "cuando": "2026-12-21T19:00:00-05:00",
+          "lista": "malware.example"
+        }
+      ],
+      [
+        "k3v9x2m7q1.example",
+        {
+          "estado": "aprobado",
+          "primera": "2026-12-20T09:00:00-05:00",
+          "ultima": "2026-12-21T18:00:00-05:00",
+          "por": "firma: ET MALWARE Win32/Ejemplo CnC Domain in DNS Lookup",
+          "sid": "2042001",
+          "puntos": [
+            "p002"
+          ],
+          "cpes": 2,
+          "consultas": 54,
+          "quien": "lista de amenazas",
+          "cuando": "2026-12-21T19:00:00-05:00",
+          "lista": "k3v9x2m7q1.example"
+        }
       ]
     ],
     "rechazado": [
@@ -448,5 +484,40 @@
         }
       ]
     ]
-  }
+  },
+  "propio_real": true,
+  "puntos": [
+    {
+      "pid": "p001",
+      "nombre": "Punto Norte",
+      "sensor": "100.64.1.1",
+      "dns": true,
+      "cambio": "",
+      "fallo": ""
+    },
+    {
+      "pid": "p002",
+      "nombre": "empresaconnombrelargo2",
+      "sensor": "100.64.2.1",
+      "dns": false,
+      "cambio": "",
+      "fallo": ""
+    },
+    {
+      "pid": "p003",
+      "nombre": "Punto Este",
+      "sensor": "100.64.3.1",
+      "dns": false,
+      "cambio": "encender",
+      "fallo": ""
+    },
+    {
+      "pid": "p004",
+      "nombre": "Punto Oeste",
+      "sensor": "100.64.4.1",
+      "dns": false,
+      "cambio": "",
+      "fallo": "la imagen de la VPN es anterior a la 0.1.20"
+    }
+  ]
 }

@@ -344,12 +344,12 @@ export function Registro() {
                     )}
                   </Td>
                   <Td valor={fila.ip || ''}>
-                    {fila.ip ? <Copiar texto={fila.ip} className="text-xs" /> : <span className="text-ink-3">—</span>}
+                    {fila.ip ? <Copiar texto={fila.ip} flotante className="text-xs" /> : <span className="text-ink-3">—</span>}
                   </Td>
                   <Td valor={fila.que}>
                     <Chip variante={fila.fallo ? 'bad' : 'muted'}>{fila.que}</Chip>
                   </Td>
-                  <Td valor={fila.detalle} className="max-w-[34rem] truncate text-xs text-ink-2" title={fila.detalle || undefined}>
+                  <Td encoge valor={fila.detalle} className="text-xs text-ink-2" title={fila.detalle || undefined}>
                     {fila.detalle || <span className="text-ink-3">—</span>}
                   </Td>
                 </tr>

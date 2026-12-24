@@ -443,13 +443,13 @@ export function AjusteActualizar() {
                 />
               </TarjetaCuerpo>
             ) : (
-              <Tabla id="ajustes-historial-cambios">
+              <Tabla pareja id="ajustes-historial-cambios">
                 <thead>
                   <tr>
-                    <Th>Estado</Th>
+                    <Th peso={0.9}>Estado</Th>
                     <Th>Commit</Th>
-                    <Th>Cambio</Th>
-                    <Th>Fecha</Th>
+                    <Th peso={4.5}>Cambio</Th>
+                    <Th peso={1.4}>Fecha</Th>
                   </tr>
                 </thead>
                 <tbody>
@@ -463,9 +463,9 @@ export function AjusteActualizar() {
                         )}
                       </Td>
                       <Td valor={c.sha}>
-                        <Copiar texto={c.sha} className="text-xs" />
+                        <Copiar texto={c.sha} flotante className="text-xs" />
                       </Td>
-                      <Td valor={c.asunto} className="max-w-[34rem] truncate text-xs text-ink" title={c.asunto}>
+                      <Td valor={c.asunto} className="text-xs text-ink" title={c.asunto}>
                         {c.asunto}
                       </Td>
                       <Td valor={c.fecha} className="font-mono text-xs text-ink-2">

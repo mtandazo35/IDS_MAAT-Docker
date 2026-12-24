@@ -338,18 +338,18 @@ export function Puntos() {
           />
         ) : (
           <>
-            <Tabla id="puntos-lista" tramo={tramo}>
+            <Tabla id="puntos-lista-v2" tramo={tramo}>
               <thead>
                 <tr>
                   <Th>Punto</Th>
                   <Th>Estado</Th>
-                  <Th>Salud por etapas</Th>
+                  <Th title="Salud por etapas">Salud</Th>
                   <Th>Conexión</Th>
                   <Th>Espejo</Th>
                   <Th>Suricata</Th>
-                  <Th className="text-right">Alertas 24 h</Th>
-                  <Th>Retención efectiva</Th>
-                  <Th sinOrden className="text-center">
+                  <Th>Alertas 24 h</Th>
+                  <Th title="Desde cuándo hay datos reales">Retención</Th>
+                  <Th sinOrden>
                     Acciones
                   </Th>
                 </tr>
@@ -363,18 +363,18 @@ export function Puntos() {
                   return (
                     <tr key={p.id}>
                       <Td valor={p.nombre}>
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-col items-center gap-0.5">
                           <Link
                             to={`/puntos/${p.id}`}
                             className="font-semibold text-brand-ink hover:underline"
                           >
                             {p.nombre}
                           </Link>
-                          <Copiar texto={p.id} className="text-xs text-ink-3" />
+                          <Copiar texto={p.id} flotante className="text-xs text-ink-3" />
                         </div>
                       </Td>
                       <Td valor={estadoTxt}>
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-col items-center gap-1">
                           <span>{estadoTxt}</span>
                           {p.avisos.length > 0 && (
                             <Chip variante="warn" title={textoAvisos}>
@@ -384,7 +384,7 @@ export function Puntos() {
                         </div>
                       </Td>
                       <Td valor={textoSalud(p.salud)}>
-                        <div className="flex items-center gap-2" title={p.salud.nota || undefined}>
+                        <div className="flex flex-col items-center gap-1" title={p.salud.nota || undefined}>
                           <Chip variante={varianteSalud(p.salud.estado)}>{textoSalud(p.salud)}</Chip>
                           {p.salud.etapas.length > 0 && (
                             <span className="inline-flex items-center gap-1">
@@ -407,10 +407,10 @@ export function Puntos() {
                       </Td>
                       <Td valor={p.espejo_pps ?? -1} className="font-mono text-xs">
                         {p.espejo_pps !== null ? `${Math.round(p.espejo_pps)} paq/s` : '—'}
-                        {edadEspejo && <span className="ml-1.5 font-sans text-ink-3">hace {edadEspejo}</span>}
+                        {edadEspejo && <span className="mt-0.5 block font-sans text-ink-3">hace {edadEspejo}</span>}
                       </Td>
                       <Td valor={p.suricata}>{p.suricata || '—'}</Td>
-                      <Td valor={p.alertas_24h} className="text-right font-mono font-semibold">
+                      <Td valor={p.alertas_24h} className="font-mono font-semibold">
                         <Link
                           to={`/eventos?nodo=${encodeURIComponent(p.id)}`}
                           className="text-brand-ink hover:underline"
@@ -419,14 +419,14 @@ export function Puntos() {
                         </Link>
                       </Td>
                       <Td valor={ret.dias ?? -1}>
-                        <div className="flex items-center gap-1.5 text-xs">
+                        <div className="flex flex-col items-center gap-1 text-xs">
                           <span className={ret.dias === null ? 'text-ink-3' : 'text-ink'}>{ret.texto}</span>
                           {ret.avisoAnticipado && (
                             <Chip variante="warn">Borrado anticipado</Chip>
                           )}
                         </div>
                       </Td>
-                      <Td className="text-center">
+                      <Td>
                         <AccionesFila acciones={construirAcciones(p)} sujeto={p.nombre} />
                       </Td>
                     </tr>

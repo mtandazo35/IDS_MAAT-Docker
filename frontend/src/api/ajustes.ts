@@ -574,10 +574,24 @@ export interface DatosDominioDnsIds {
   cpes: number
   consultas: number
   quien?: string
+  /** Entrada de la lista de amenazas que lo confirma, si se aprobó solo. */
+  lista?: string
   cuando?: string | null
 }
 
 export type ParDominioDnsIds = [string, DatosDominioDnsIds]
+
+export interface PuntoDnsIds {
+  pid: string
+  nombre: string
+  sensor: string
+  /** DNS del IDS encendido en ese punto; null si el orquestador no responde. */
+  dns: boolean | null
+  /** Cambio pedido que aún no termina. */
+  cambio: '' | 'encender' | 'apagar'
+  /** Por qué no salió el último cambio. */
+  fallo: string
+}
 
 export interface DnsIdsRespuesta {
   ok: true
@@ -586,7 +600,7 @@ export interface DnsIdsRespuesta {
   /** Estado real del orquestador; null si no responde. */
   propio_real: boolean | null
   /** Puntos de túnel con la IP del IDS dentro del túnel (el DNS de su MikroTik). */
-  puntos: { pid: string; nombre: string; sensor: string }[]
+  puntos: PuntoDnsIds[]
   tiene_token: boolean
   token: string
   dominios: {
@@ -604,8 +618,9 @@ export function cambiarActivoDnsIds(activo: boolean) {
   return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/activo', { activo })
 }
 
-export function cambiarPropioDnsIds(activo: boolean) {
-  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/propio', { activo })
+/** Enciende o apaga el DNS del IDS de un solo punto. */
+export function cambiarDnsPunto(pid: string, activo: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/dns-ids/propio', { pid, activo })
 }
 
 export function regenerarTokenDnsIds() {
@@ -616,7 +631,7 @@ export function regenerarTokenDnsIds() {
   )
 }
 
-export function decidirDominioDnsIds(dominio: string, accion: 'aprobar' | 'rechazar') {
+export function decidirDominiosDnsIds(dominio: string[], accion: 'aprobar' | 'rechazar') {
   return enviarApi<RespuestaMensaje>('POST', '/api/v1/ajustes/dns-ids/decidir', {
     dominio,
     accion,
@@ -628,6 +643,8 @@ export function useDnsIds(habilitado = true) {
     queryKey: ['ajustes-dns-ids'],
     queryFn: obtenerDnsIds,
     enabled: habilitado,
+    // con un cambio en marcha se mira a menudo, hasta que termina
+    refetchInterval: (q) => (q.state.data?.puntos.some((p) => p.cambio) ? 4_000 : false),
   })
 }
 

@@ -750,6 +750,14 @@ se ve en 7 días caduca. Lo de URLhaus y ThreatFox no se propone: el DNS ya carg
 
   `live` la refresca cada 15 minutos sin esperar a la actualización diaria; `wildcard` bloquea también
   los subdominios (`*.dominio`), igual que el DNS propio del IDS. La lista blanca del DNS (`00-whitelist`) manda siempre sobre esta zona.
+- **Confirmados por la lista de amenazas:** un propuesto que figura (él o un dominio superior) en la lista
+  TIF medium de HaGeZi (malware, C2 y phishing) se aprueba solo, con «lista de amenazas» como autor. El
+  panel la baja cada 12 horas a `feeds/src/dominios-amenazas.lst`; una copia de más de 7 días ya no aprueba
+  nada. Lo rechazado o retirado por una persona no se toca.
+- **El resto, uno a uno o varios de golpe:** en la tabla se marcan varios (o todos) y se aprueban o rechazan.
+- **DNS del IDS por punto:** cada cliente tiene su botón, y encender uno no toca a los demás. En consola,
+  `ids-orq dns activar|desactivar <pid>`; sin `<pid>`, todos los de túnel. `/srv/ids/estado/dns.json` guarda
+  los encendidos en `puntos`; sin ese campo (versiones anteriores) vale para todos.
 - **Estado:** `conf/dns-ids.json` (0600). Cada aprobación, rechazo y cambio va a la bitácora.
 - **Ojo con la IP del DNS:** el bloqueo por token malo es el mismo que el de la entrada al panel. Si el
   DNS sale por la misma IP pública que los administradores (misma NAT), tras **Regenerar** el DNS con el
