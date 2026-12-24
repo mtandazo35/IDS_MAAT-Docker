@@ -479,11 +479,11 @@ export function Puntos() {
                       <Td valor={ret.bytes ?? -1}>
                         {ret.bytesTexto !== null ? (
                           <div
-                            className="mx-auto grid w-[12.75rem] grid-cols-[4rem_4.5rem_3.25rem] items-center gap-x-2 whitespace-nowrap text-xs"
+                            className="mx-auto grid w-[11rem] grid-cols-[3rem_4.25rem_3rem] items-center gap-x-1.5 whitespace-nowrap text-xs"
                             title={`Lo que ocupan los datos de este punto. La barra compara con el punto que más ocupa; el color sigue al libre del disco${librePctFila(ret.librePct) !== null ? ` (${Math.round(librePctFila(ret.librePct) ?? 0).toLocaleString('es-EC')} % libre)` : ''}.`}
                           >
                             <span
-                              className="relative h-2 w-16 overflow-hidden rounded-full bg-ink-3/30 ring-1 ring-inset ring-ink-3/20"
+                              className="relative h-2 w-12 overflow-hidden rounded-full bg-ink-3/30 ring-1 ring-inset ring-ink-3/20"
                               aria-hidden="true"
                               data-barra-disco=""
                             >
@@ -504,7 +504,7 @@ export function Puntos() {
                         )}
                       </Td>
                       <Td valor={ret.dias ?? -1}>
-                        <div className="mx-auto w-[8.5rem] text-left text-xs">
+                        <div className="mx-auto w-[7.75rem] text-left text-xs">
                           <div className="whitespace-nowrap text-ink-2">
                             {ret.desdeTexto !== null ? `Desde ${ret.desdeTexto}` : 'Sin eventos todavía'}
                           </div>
