@@ -31,27 +31,30 @@ def ip(*a):
     subprocess.run(["ip", *a], check=True)
 
 
-def trafico(n):
-    """Mezcla parecida a la real: TCP grandes (se recortan pasados 10 KB), UDP, DNS y algo de VLAN."""
+def trafico(n, flujos):
+    """Mezcla parecida a la real: TCP, UDP, DNS y algo de VLAN. Con muchos flujos casi todo se
+    inyecta (en el .149 pasa el 98 %); con pocos, la mayoría se recorta pasados 10 KB."""
     az = random.Random(7)
     paquetes = []
     for i in range(n):
-        flujo = az.randrange(400)
-        a, b = "10.0.%d.%d" % (flujo >> 8, flujo & 255), "198.51.100.%d" % (1 + flujo % 200)
+        flujo = az.randrange(flujos)
+        a, b = "10.%d.%d.%d" % (flujo >> 16 & 255, flujo >> 8 & 255, flujo & 255), "198.51.100.%d" % (1 + flujo % 200)
         r = az.random()
         if r < .7:
-            f = ay.ethernet(ay.ipv4(a, b, 6, ay.tcp(40000 + flujo, 443, b"x" * az.choice([0, 400, 1400]))))
+            f = ay.ethernet(ay.ipv4(a, b, 6, ay.tcp(1024 + flujo % 60000, 443, b"x" * az.choice([0, 400, 1400]))))
         elif r < .9:
-            f = ay.ethernet(ay.ipv4(a, b, 17, ay.udp(50000 + flujo, 4500, b"u" * 900)), vlan=10)
+            f = ay.ethernet(ay.ipv4(a, b, 17, ay.udp(1024 + flujo % 60000, 4500, b"u" * 900)), vlan=10)
         else:
-            f = ay.ethernet(ay.ipv4(a, b, 17, ay.udp(50000 + flujo, 53, b"q" * 40)))
+            f = ay.ethernet(ay.ipv4(a, b, 17, ay.udp(1024 + flujo % 60000, 53, b"q" * 40)))
         paquetes.append(ay.tzsp(f))
     return paquetes
 
 
 def cpu(pid):
+    """(usuario, kernel) en segundos."""
     campos = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()
-    return (int(campos[11]) + int(campos[12])) / os.sysconf("SC_CLK_TCK")
+    t = os.sysconf("SC_CLK_TCK")
+    return int(campos[11]) / t, int(campos[12]) / t
 
 
 def correr(nombre, cmd, paquetes, pps):
@@ -101,9 +104,10 @@ def correr(nombre, cmd, paquetes, pps):
     parar.set()
     hilo.join()
     cap.close()
-    print("%-6s %7d enviados en %4.1f s | %7d tramas inyectadas | CPU %5.2f s = %5.1f %% de un núcleo"
-          % (nombre, len(paquetes), dur, vistas[0], c1 - c0, 100 * (c1 - c0) / dur))
-    return vistas[0], resumen.hexdigest(), c1 - c0, salida
+    us, sy = c1[0] - c0[0], c1[1] - c0[1]
+    print("%-6s %7d enviados en %4.1f s | %7d tramas inyectadas | CPU usuario %5.1f %% + kernel %5.1f %% "
+          "de un núcleo" % (nombre, len(paquetes), dur, vistas[0], 100 * us / dur, 100 * sy / dur))
+    return vistas[0], resumen.hexdigest(), us + sy, salida, us
 
 
 def main():
@@ -111,7 +115,8 @@ def main():
     # a 5000 pps el de Python no pierde nada (en el .149 hacía ~3500 pps con el 43 % de un núcleo)
     n = int(sys.argv[2]) if len(sys.argv) > 2 else 100000
     pps = int(sys.argv[3]) if len(sys.argv) > 3 else 5000
-    paquetes = trafico(n)
+    flujos = int(sys.argv[4]) if len(sys.argv) > 4 else 400
+    paquetes = trafico(n, flujos)
     subprocess.run(["ip", "link", "del", A], stderr=subprocess.DEVNULL)
     ip("link", "add", A, "type", "veth", "peer", "name", B)
     try:
@@ -127,7 +132,8 @@ def main():
     if r_py[0] != r_go[0] or r_py[1] != r_go[1]:
         print("DISTINTO: python %d tramas %s / go %d tramas %s" % (r_py[0], r_py[1][:12], r_go[0], r_go[1][:12]))
         return 1
-    print("IGUAL: las mismas %d tramas; CPU Go/Python = %.0f %%" % (r_go[0], 100 * r_go[2] / max(r_py[2], 1e-9)))
+    print("IGUAL: las mismas %d tramas; CPU Go/Python: total %.0f %%, solo usuario %.0f %%"
+          % (r_go[0], 100 * r_go[2] / max(r_py[2], 1e-9), 100 * r_go[4] / max(r_py[4], 1e-9)))
     return 0
 
 

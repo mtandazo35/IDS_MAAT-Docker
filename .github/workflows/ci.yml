@@ -74,7 +74,10 @@ jobs:
       - name: igual que el de Python (vectores)
         run: cd tests && TZSP_GO_BIN="$PWD/../images/vpn/tzsp/tzsp-decap-go" python3 -m unittest -v test_vpn_tzsp_go
       - name: banco con sockets reales (veth) y CPU de cada uno
-        run: sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go"
+        run: |
+          # como el .149 (p005: ~10.000 paquetes/s, el 98 % se inyecta) y con mucho recorte
+          sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go" 200000 10000 50000
+          sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go" 100000 5000 400
 
   pruebas-separacion:
     runs-on: ubuntu-24.04
