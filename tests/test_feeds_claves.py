@@ -245,6 +245,29 @@ class Comprobar(unittest.TestCase):
         self.resp = {"aidb": (True, "valida")}
         self.d.aidb_probar = lambda k: self.resp["aidb"]
         self.d.feeds_auth_probar = lambda k: (False, "abuse.ch rechazo la clave (unknown_auth_key)")
+        self.lanzadas = []
+        self.d.actualizar_feeds_async = lambda: self.lanzadas.append(1) or True
+
+    def marca(self, auth):
+        return os.path.join(self.d.nodos.FEEDS, "src", "forzar-" + auth)
+
+    def test_guardada_valida_descarga_sus_indicadores_ya(self):
+        """2026-12-24: «cuando se ponga comprobar y esté válida, que descargue los indicadores»."""
+        self.p.pedir("POST", "/feeds/aidb", {"aidbkey": "c" * 80})          # guardar = forzar
+        self.assertTrue(os.path.exists(self.marca("aidb")))
+        os.remove(self.marca("aidb"))
+        n = len(self.lanzadas)
+        st, j = self.probar("aidb")                                          # la guardada, válida
+        self.assertEqual(j["estado"], "valida")
+        self.assertIn("se descargan sus indicadores ahora", j["msg"])
+        self.assertTrue(os.path.exists(self.marca("aidb")))
+        self.assertEqual(len(self.lanzadas), n + 1)
+        os.remove(self.marca("aidb"))
+        self.probar("aidb", "d" * 80)                                        # la pegada: no descarga
+        self.resp["aidb"] = (False, "rechazada")
+        self.probar("aidb")                                                  # inválida: tampoco
+        self.assertFalse(os.path.exists(self.marca("aidb")))
+        self.assertEqual(len(self.lanzadas), n + 1)
 
     def probar(self, servicio, clave="", quien="ana"):
         st, _c, txt = self.p.pedir("POST", "/feeds/probar", {"servicio": servicio, "clave": clave}, quien)

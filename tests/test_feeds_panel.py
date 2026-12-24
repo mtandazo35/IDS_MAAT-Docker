@@ -243,6 +243,30 @@ class Feeds(unittest.TestCase):
         s = self.meta()["sources"]["abuseipdb"]
         self.assertEqual((s["estado"], s["reintento"]), ("valido", 0))
 
+    def test_clave_nueva_o_comprobada_salta_la_espera(self):
+        """2026-12-24: con otra clave de AbuseIPDB seguía «reintenta 19:00» sin intentarlo: la espera
+        era de la clave anterior. La marca src/forzar-aidb (la deja el panel al guardar o comprobar
+        una clave válida) hace que esa vuelta la pida; se borra, y un 429 nuevo sí vuelve a esperar."""
+        reinicio = int(time.time()) + 5 * 3600
+        Servidor.cuota = {"/aidb": reinicio}
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.pedidas("/aidb"), 1)
+        Servidor.cuota = {}                                          # la cuenta nueva sí tiene
+        marca = self.panel / "feeds" / "src" / "forzar-aidb"
+        marca.write_text("1", encoding="utf-8")
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.pedidas("/aidb"), 2)
+        self.assertFalse(marca.exists())
+        s = self.meta()["sources"]["abuseipdb"]
+        self.assertEqual((s["estado"], s["reintento"]), ("valido", 0))
+        # la marca de otra clave no toca a AbuseIPDB
+        m = self.meta()
+        m["sources"]["abuseipdb"].update(estado="cuota", reintento=reinicio, fetched_valid=0)
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+        (self.panel / "feeds" / "src" / "forzar-abusech").write_text("1", encoding="utf-8")
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.pedidas("/aidb"), 2)
+
     def test_cuota_con_lista_anterior_la_conserva(self):
         """Con una descarga válida anterior, un 429 deja el estado de antes y la lista sigue vigente."""
         self.assertEqual(self.correr().returncode, 0)

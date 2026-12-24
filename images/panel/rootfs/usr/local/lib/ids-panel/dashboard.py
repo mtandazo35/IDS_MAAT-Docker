@@ -7953,6 +7953,18 @@ def feeds_tabla():
     genT = time.strftime("%d/%m %H:%M", time.localtime(gen)) if gen else "nunca"
     return filas, gen, genT
 
+def feeds_forzar(auth):
+    """Marca para la próxima descarga de feeds: las fuentes de esa clave («abusech», «aidb») se
+    piden aunque estuvieran esperando por cuota. La espera era de la clave de antes; con una
+    clave nueva, o recién comprobada, se vuelve a intentar ya (feeds_update.py borra la marca)."""
+    try:
+        d = os.path.join(nodos.FEEDS, "src")
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        with open(os.path.join(d, "forzar-" + auth), "w", encoding="utf-8") as f:
+            f.write(str(int(time.time())))
+    except OSError:
+        pass
+
 def actualizar_feeds_async():
     """Lanza feeds_update.py en segundo plano (con nice). Si ya hay una corrida en marcha
     no se lanza otra: dos procesos escribiendo los mismos ficheros se pisarian."""
@@ -22796,6 +22808,7 @@ def accion_post_ajustes(self, ruta, q):
             bitacora("CONFIG-FEEDS-AUTHKEY", "no guardada (sin clave maestra)")
             return _resultado_perfil("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False)
         claves_estado_set("abusech", _estado_de(estado), det)
+        feeds_forzar("abusech")
         actualizar_feeds_async()
         if estado is True:
             bitacora("CONFIG-FEEDS-AUTHKEY", "validada y guardada")
@@ -22833,10 +22846,12 @@ def accion_post_ajustes(self, ruta, q):
             bitacora("CONFIG-ABUSEIPDB", "no guardada (sin clave maestra)")
             return _resultado_perfil("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una clave nunca se guarda en claro. Revisa el montaje de la clave maestra y vuelve a intentarlo.", ok=False)
         claves_estado_set("aidb", _estado_de(estado), det)
+        feeds_forzar("aidb")
         actualizar_feeds_async()
         if estado is True:
             bitacora("CONFIG-ABUSEIPDB", "validada y guardada")
-            return _resultado_perfil("Clave de AbuseIPDB VÁLIDA y guardada (solo en este servidor).", ok=True)
+            return _resultado_perfil("Clave de AbuseIPDB VÁLIDA y guardada (solo en este servidor). "
+                                     "Descargando sus indicadores ahora.", ok=True)
         bitacora("CONFIG-ABUSEIPDB", f"guardada sin validar ({det})")
         return _resultado_perfil(f"Clave guardada, pero {det}.", ok=True)
     if ruta in ("/dns-ids/activar", "/dns-ids/propio", "/dns-ids/agregar", "/dns-ids/lista",
@@ -23036,6 +23051,12 @@ def accion_post_ajustes(self, ruta, q):
         _est, _msg, _guardada = probar_clave(_sv, _cl, (q.get("chat", [""])[0] or "").strip()[:40])
         if _guardada and _est != "sin_clave":
             claves_estado_set(_sv, _est, _msg)
+        if _guardada and _est == "valida" and _sv in ("abusech", "aidb"):
+            # válida: que sus fuentes se bajen ya, aunque estuvieran esperando (cuota o fallo
+            # de la clave anterior); si la cuenta de verdad no tiene descargas, la espera vuelve
+            feeds_forzar(_sv)
+            actualizar_feeds_async()
+            _msg += "; se descargan sus indicadores ahora"
         bitacora("PROBAR-CLAVE", "%s %s: %s" % (_sv, "guardada" if _guardada else "pegada", _est))
         return _resultado_ajuste_json({"estado": _est, "msg": _msg, "guardada": _guardada})
     if ruta == "/telegram/detectar":

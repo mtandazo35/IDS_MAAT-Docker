@@ -326,6 +326,20 @@ src_prev = meta_prev.get("sources", {})
 sources = {}
 now = int(time.time())
 
+# Marcas que deja el panel al guardar una clave nueva o al comprobarla válida (src/forzar-<auth>):
+# esa vuelta no respeta la espera por cuota de sus fuentes. La espera venía de la clave ANTERIOR
+# (2026-12-24: con otra clave de AbuseIPDB seguía «reintenta 19:00» sin intentarlo). Se borran al
+# leerlas: si la descarga vuelve a dar 429, la espera nueva sí vale.
+FORZAR = set()
+for _auth in CLAVES:
+    _marca = os.path.join(SRCDIR, "forzar-" + _auth)
+    if os.path.exists(_marca):
+        FORZAR.add(_auth)
+        try:
+            os.remove(_marca)
+        except OSError:
+            pass
+
 # Fuentes con cuota DIARIA pequeña (AbuseIPDB blacklist: 5 descargas al día en el plan gratuito):
 # un intento fallido espera su intervalo mínimo entero antes de repetirse, no una hora.
 CON_CUOTA = {"aidb"}
@@ -385,7 +399,7 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         estado = "valido"                   # descargado hace poco: no re-bajar (respeta el upstream)
     elif auth and not _clave_de(auth):
         estado = "sin-clave"                # necesita clave y no hay -> se conserva lo viejo
-    elif now < int(prev.get("reintento") or 0):
+    elif now < int(prev.get("reintento") or 0) and auth not in FORZAR:
         # cuota agotada o un intento fallido reciente: no se pide hasta entonces (2026-12-24: cada
         # vuelta de 15 min repetía la descarga de AbuseIPDB y gastaba sus 5 diarias)
         estado = prev.get("estado", "error"); reintento = int(prev["reintento"])
