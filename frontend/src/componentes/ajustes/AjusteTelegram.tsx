@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ExternalLink, Loader2, Search, Send } from 'lucide-react'
+import { CheckCircle2, ExternalLink, Loader2, Pencil, Plus, Search, Send, Trash2 } from 'lucide-react'
 import {
   FEEDS_ENLACES,
   detectarChatsTelegram,
@@ -15,6 +15,8 @@ import { useSesion } from '../../contexto/SesionContexto'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
+import { Confirmar } from '../ui/Confirmar'
+import { Modal } from '../ui/Modal'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 
@@ -32,6 +34,9 @@ export function AjusteTelegram() {
   const [inicializado, setInicializado] = React.useState(false)
   const [botUsuario, setBotUsuario] = React.useState('')
   const [chatsDetectados, setChatsDetectados] = React.useState<ChatTelegramDetectado[]>([])
+  // 2026-12-24: sin campos en la tarjeta (el user no quería «dejar vacío para conservar» ni BORRAR):
+  // alta = token + chat; token / chat = cambiar uno solo; eliminar = confirmar
+  const [ventana, setVentana] = React.useState<'alta' | 'token' | 'chat' | 'eliminar' | null>(null)
   const [aviso, setAviso] = React.useState<{
     titulo: string
     mensaje: string
@@ -58,13 +63,27 @@ export function AjusteTelegram() {
     }
   }, [consulta.error])
 
+  const chatGuardado = consulta.data?.chat ?? ''
+
+  const abrir = (modo: 'alta' | 'token' | 'chat') => {
+    setToken('')
+    setChat(chatGuardado)
+    setChatsDetectados([])
+    setVentana(modo)
+  }
+  const cerrar = () => {
+    setVentana(null)
+    setToken('')
+    setChatsDetectados([])
+  }
+
   const mutGuardar = useMutation({
-    mutationFn: () => guardarTelegram(token, chat.trim()),
-    onSuccess: (res) => {
+    mutationFn: (v: { token: string; chat: string }) => guardarTelegram(v.token, v.chat),
+    onSuccess: (res, v) => {
       setToken('')
       void queryClient.invalidateQueries({ queryKey: ['ajustes-telegram'] })
       setAviso({
-        titulo: 'Telegram guardado',
+        titulo: v.token === 'BORRAR' ? 'Token eliminado' : 'Telegram guardado',
         mensaje: res.mensaje || 'Configuración de Telegram guardada.',
         tono: 'ok',
       })
@@ -114,12 +133,12 @@ export function AjusteTelegram() {
   })
 
   const mutPrueba = useMutation({
-    mutationFn: () => probarMensajeTelegram(token, chat.trim()),
+    mutationFn: (v: { token: string; chat: string }) => probarMensajeTelegram(v.token, v.chat),
     onSuccess: (res) => {
       setAviso({
         titulo: res.ok ? 'Mensaje de prueba enviado' : 'No se pudo enviar el mensaje',
         mensaje: res.ok
-          ? `${res.msg || 'Mensaje enviado'}. Si te llegó a Telegram, pulsa «Guardar Telegram».`
+          ? `${res.msg || 'Mensaje enviado'}. Si te llegó a Telegram, ya está listo.`
           : res.msg || 'Revisa el token y el Chat ID.',
         tono: res.ok ? 'ok' : 'bad',
       })
@@ -134,7 +153,7 @@ export function AjusteTelegram() {
   })
 
   const mutComprobarClave = useMutation({
-    mutationFn: () => probarClaveFeed('telegram', token, chat.trim()),
+    mutationFn: (v: { token: string; chat: string }) => probarClaveFeed('telegram', v.token, v.chat),
     onSuccess: (res) => {
       setAviso({
         titulo: res.estado === 'valida' ? 'Token válido' : 'Resultado de comprobación',
@@ -155,7 +174,23 @@ export function AjusteTelegram() {
     return <SinPermisoAjuste permiso="ajustes.telegram" />
   }
 
-  const configurado = Boolean(consulta.data?.tiene_clave && consulta.data?.chat)
+  const tieneToken = Boolean(consulta.data?.tiene_clave)
+  const configurado = Boolean(tieneToken && chatGuardado)
+  const conToken = ventana === 'alta' || ventana === 'token'
+  const conChat = ventana === 'alta' || ventana === 'chat'
+  const puedeGuardar =
+    ventana === 'alta' ? Boolean(token.trim() && chat.trim())
+      : ventana === 'token' ? Boolean(token.trim())
+        : Boolean(chat.trim())
+  const guardar = () => {
+    if (!puedeGuardar) return
+    mutGuardar.mutate(
+      { token: conToken ? token.trim() : '', chat: chat.trim() },
+      { onSuccess: cerrar },
+    )
+  }
+  const tituloVentana =
+    ventana === 'alta' ? 'Configurar Telegram' : ventana === 'token' ? 'Cambiar el token del bot' : 'Cambiar el chat'
 
   return (
     <div className="space-y-5">
@@ -192,19 +227,19 @@ export function AjusteTelegram() {
                 >
                   @BotFather <ExternalLink className="size-3" aria-hidden="true" />
                 </a>
-                , envíale <code className="rounded bg-surface-2 px-1 font-mono">/newbot</code> y pega
-                abajo el token que te entrega.
+                , envíale <code className="rounded bg-surface-2 px-1 font-mono">/newbot</code> y
+                guarda el token que te entrega (<strong className="text-ink">Configurar Telegram</strong>).
               </li>
               <li>
                 Escríbele cualquier mensaje a tu bot (o añádelo al grupo y escribe un mensaje ahí).
               </li>
               <li>
-                Pulsa <strong className="text-ink">Detectar Chat ID</strong>: si hay un único chat se
-                rellena solo; si hay varios, elige uno de la lista.
+                En la ventana, pulsa <strong className="text-ink">Detectar Chat ID</strong>: si hay un
+                único chat se rellena solo; si hay varios, elige uno de la lista.
               </li>
               <li>
                 Pulsa <strong className="text-ink">Enviar mensaje de prueba</strong> y, cuando te
-                llegue, pulsa <strong className="text-ink">Guardar Telegram</strong>.{' '}
+                llegue, pulsa <strong className="text-ink">Guardar</strong>.{' '}
                 <a
                   href={FEEDS_ENLACES.telegram_guia}
                   target="_blank"
@@ -216,132 +251,219 @@ export function AjusteTelegram() {
               </li>
             </ol>
 
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                mutGuardar.mutate()
-              }}
-              className="space-y-4 border-t border-line-2 pt-4"
-            >
-              <div>
-                <label htmlFor="tg-token" className="mb-1 block text-xs font-semibold text-ink-2">
-                  Token del bot
-                </label>
+            <div className="space-y-3 border-t border-line-2 pt-4">
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <dt className="text-xs font-semibold text-ink-2">Token del bot</dt>
+                  <dd className="text-xs text-ink-3">
+                    {tieneToken ? 'Guardado y cifrado en el servidor.' : 'Sin configurar.'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-semibold text-ink-2">Chat ID</dt>
+                  <dd className="font-mono text-sm text-ink">{chatGuardado || '—'}</dd>
+                </div>
+              </dl>
+              <div className="flex flex-wrap gap-2">
+                {!tieneToken ? (
+                  <Boton tamano="sm" onClick={() => abrir('alta')}>
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Configurar Telegram
+                  </Boton>
+                ) : (
+                  <>
+                    <Boton tamano="sm" variante="contorno" onClick={() => abrir('token')}>
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      Cambiar token
+                    </Boton>
+                    <Boton tamano="sm" variante="contorno" onClick={() => abrir('chat')}>
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      {chatGuardado ? 'Cambiar chat' : 'Elegir chat'}
+                    </Boton>
+                    {chatGuardado && (
+                      <Boton
+                        tamano="sm"
+                        variante="contorno"
+                        disabled={mutPrueba.isPending}
+                        onClick={() => mutPrueba.mutate({ token: '', chat: chatGuardado })}
+                      >
+                        <Send className="size-3.5" aria-hidden="true" />
+                        {mutPrueba.isPending ? 'Enviando…' : 'Enviar prueba'}
+                      </Boton>
+                    )}
+                    {puedeProbarFeed && (
+                      <Boton
+                        tamano="sm"
+                        variante="contorno"
+                        disabled={mutComprobarClave.isPending}
+                        onClick={() => mutComprobarClave.mutate({ token: '', chat: chatGuardado })}
+                      >
+                        <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                        Comprobar
+                      </Boton>
+                    )}
+                    <Boton tamano="sm" variante="contorno" onClick={() => setVentana('eliminar')}>
+                      <Trash2 className="size-3.5 text-bad" aria-hidden="true" />
+                      Eliminar token
+                    </Boton>
+                  </>
+                )}
+              </div>
+            </div>
+          </TarjetaCuerpo>
+        </Tarjeta>
+      )}
+
+      <Modal
+        abierto={ventana === 'alta' || ventana === 'token' || ventana === 'chat'}
+        onCerrar={cerrar}
+        titulo={tituloVentana}
+        descripcion={
+          conToken
+            ? 'El token se comprueba con Telegram antes de guardarse, queda cifrado en el servidor y no se vuelve a mostrar.'
+            : 'Se usa el token guardado. El chat se comprueba antes de guardarse.'
+        }
+        tamano="lg"
+        pie={
+          <>
+            <Boton variante="contorno" onClick={cerrar} disabled={mutGuardar.isPending}>
+              Cancelar
+            </Boton>
+            <Boton disabled={!puedeGuardar || mutGuardar.isPending} onClick={guardar}>
+              {mutGuardar.isPending ? 'Guardando…' : 'Guardar'}
+            </Boton>
+          </>
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            guardar()
+          }}
+          className="space-y-4"
+        >
+          {conToken && (
+            <div>
+              <label htmlFor="tg-token" className="mb-1 block text-xs font-semibold text-ink-2">
+                Token del bot
+              </label>
+              <div className="flex flex-wrap gap-2">
                 <input
                   id="tg-token"
                   type="password"
                   autoComplete="new-password"
+                  autoFocus
                   value={token}
                   onChange={(e) => setToken(e.target.value)}
-                  placeholder={
-                    consulta.data?.tiene_clave
-                      ? 'dejar vacío para conservar'
-                      : 'pega el token de @BotFather'
-                  }
-                  className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                  placeholder="pega el token de @BotFather"
+                  className="h-9 min-w-[13rem] flex-1 rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
                 />
-                {botUsuario && (
-                  <p className="mt-1.5 text-xs text-ink-2">
-                    Tu bot:{' '}
-                    <a
-                      href={`https://t.me/${encodeURIComponent(botUsuario)}`}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
-                    >
-                      @{botUsuario} <ExternalLink className="size-3" aria-hidden="true" />
-                    </a>{' '}
-                    (ábrelo y escríbele algo si aún no detecta tu chat).
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="tg-chat" className="mb-1 block text-xs font-semibold text-ink-2">
-                  Chat ID
-                </label>
-                <div className="flex flex-wrap gap-2">
-                  <input
-                    id="tg-chat"
-                    type="text"
-                    autoComplete="off"
-                    value={chat}
-                    onChange={(e) => setChat(e.target.value)}
-                    placeholder="1234567890 o -1001234567890"
-                    className="h-9 min-w-[13rem] flex-1 rounded-[8px] border border-line bg-surface px-3 font-mono text-sm text-ink placeholder:font-sans placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
-                  />
+                {puedeProbarFeed && ventana === 'token' && (
                   <Boton
                     type="button"
                     variante="contorno"
-                    disabled={mutDetectar.isPending}
-                    onClick={() => mutDetectar.mutate()}
-                  >
-                    <Search className="size-4" aria-hidden="true" />
-                    {mutDetectar.isPending ? 'Detectando…' : 'Detectar Chat ID'}
-                  </Boton>
-                  <Boton
-                    type="button"
-                    variante="contorno"
-                    disabled={mutPrueba.isPending}
-                    onClick={() => mutPrueba.mutate()}
-                  >
-                    <Send className="size-4" aria-hidden="true" />
-                    {mutPrueba.isPending ? 'Enviando…' : 'Enviar mensaje de prueba'}
-                  </Boton>
-                </div>
-
-                {chatsDetectados.length > 0 && (
-                  <div className="mt-2.5 rounded-[10px] border border-line bg-surface-2 p-3">
-                    <p className="mb-2 text-xs font-semibold text-ink">
-                      Elige el chat destinatario:
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {chatsDetectados.map((c) => (
-                        <Boton
-                          key={c.id}
-                          type="button"
-                          variante="secundario"
-                          tamano="sm"
-                          onClick={() => {
-                            setChat(c.id)
-                            setChatsDetectados([])
-                          }}
-                        >
-                          {c.nombre || 'Chat'} {c.tipo ? `(${c.tipo})` : ''} · {c.id}
-                        </Boton>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                <p className="mt-1.5 text-xs text-ink-3">
-                  Personal: un número. Grupo: empieza por <code className="font-mono">-</code> (o{' '}
-                  <code className="font-mono">-100…</code> en supergrupos). El token se cifra al
-                  guardar y nunca se vuelve a mostrar; para borrarlo, escribe{' '}
-                  <code className="font-mono">BORRAR</code>.
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <Boton type="submit" disabled={mutGuardar.isPending}>
-                  {mutGuardar.isPending ? 'Guardando…' : 'Guardar Telegram'}
-                </Boton>
-                {puedeProbarFeed && (
-                  <Boton
-                    type="button"
-                    variante="contorno"
-                    disabled={mutComprobarClave.isPending}
-                    onClick={() => mutComprobarClave.mutate()}
+                    disabled={!token.trim() || mutComprobarClave.isPending}
+                    onClick={() => mutComprobarClave.mutate({ token: token.trim(), chat: chat.trim() })}
                   >
                     <CheckCircle2 className="size-4" aria-hidden="true" />
                     Comprobar
                   </Boton>
                 )}
               </div>
-            </form>
-          </TarjetaCuerpo>
-        </Tarjeta>
-      )}
+              {botUsuario && (
+                <p className="mt-1.5 text-xs text-ink-2">
+                  Tu bot:{' '}
+                  <a
+                    href={`https://t.me/${encodeURIComponent(botUsuario)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-brand hover:underline"
+                  >
+                    @{botUsuario} <ExternalLink className="size-3" aria-hidden="true" />
+                  </a>{' '}
+                  (ábrelo y escríbele algo si aún no detecta tu chat).
+                </p>
+              )}
+            </div>
+          )}
+
+          {conChat && (
+            <div>
+              <label htmlFor="tg-chat" className="mb-1 block text-xs font-semibold text-ink-2">
+                Chat ID
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  id="tg-chat"
+                  type="text"
+                  autoComplete="off"
+                  autoFocus={ventana === 'chat'}
+                  value={chat}
+                  onChange={(e) => setChat(e.target.value)}
+                  placeholder="1234567890 o -1001234567890"
+                  className="h-9 min-w-[13rem] flex-1 rounded-[8px] border border-line bg-surface px-3 font-mono text-sm text-ink placeholder:font-sans placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
+                />
+                <Boton
+                  type="button"
+                  variante="contorno"
+                  disabled={mutDetectar.isPending || (ventana === 'alta' && !token.trim())}
+                  onClick={() => mutDetectar.mutate()}
+                >
+                  <Search className="size-4" aria-hidden="true" />
+                  {mutDetectar.isPending ? 'Detectando…' : 'Detectar Chat ID'}
+                </Boton>
+                <Boton
+                  type="button"
+                  variante="contorno"
+                  disabled={mutPrueba.isPending || !chat.trim() || (ventana === 'alta' && !token.trim())}
+                  onClick={() => mutPrueba.mutate({ token: token.trim(), chat: chat.trim() })}
+                >
+                  <Send className="size-4" aria-hidden="true" />
+                  {mutPrueba.isPending ? 'Enviando…' : 'Enviar mensaje de prueba'}
+                </Boton>
+              </div>
+
+              {chatsDetectados.length > 0 && (
+                <div className="mt-2.5 rounded-[10px] border border-line bg-surface-2 p-3">
+                  <p className="mb-2 text-xs font-semibold text-ink">Elige el chat destinatario:</p>
+                  <div className="flex flex-wrap gap-2">
+                    {chatsDetectados.map((c) => (
+                      <Boton
+                        key={c.id}
+                        type="button"
+                        variante="secundario"
+                        tamano="sm"
+                        onClick={() => {
+                          setChat(c.id)
+                          setChatsDetectados([])
+                        }}
+                      >
+                        {c.nombre || 'Chat'} {c.tipo ? `(${c.tipo})` : ''} · {c.id}
+                      </Boton>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <p className="mt-1.5 text-xs text-ink-3">
+                Personal: un número. Grupo: empieza por <code className="font-mono">-</code> (o{' '}
+                <code className="font-mono">-100…</code> en supergrupos).
+              </p>
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <Confirmar
+        abierto={ventana === 'eliminar'}
+        onCerrar={cerrar}
+        onConfirmar={() => mutGuardar.mutate({ token: 'BORRAR', chat: chatGuardado }, { onSuccess: cerrar })}
+        titulo="Eliminar el token del bot"
+        mensaje="Se borra el token guardado y dejan de llegar los avisos por Telegram (cuarentena, salud de los sensores y el informe diario). El Chat ID se conserva."
+        textoConfirmar="Eliminar"
+        peligro
+        ocupado={mutGuardar.isPending}
+      />
 
       <Aviso
         abierto={aviso !== null}

@@ -135,6 +135,24 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await capturar(page, 'ajustes-feeds-confirmar-eliminar', false)
   await page.keyboard.press('Escape')
 
+  // Telegram: cambiar chat (ventana con Detectar / prueba) y eliminar el token
+  await page.goto('/ajustes/telegram')
+  await expect(page.getByRole('heading', { level: 2, name: 'Telegram', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cambiar chat' }).click()
+  await expect(page.getByRole('dialog').getByLabel('Chat ID')).toHaveValue('-1001234567890')
+  await capturar(page, 'ajustes-telegram-modal-chat', false)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.getByRole('button', { name: 'Cambiar token' }).click()
+  await expect(page.getByRole('dialog').getByLabel('Token del bot')).toBeVisible()
+  await capturar(page, 'ajustes-telegram-modal-token', false)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.getByRole('button', { name: 'Eliminar token' }).click()
+  await expect(page.getByRole('dialog').getByText(/El Chat ID se conserva/)).toBeVisible()
+  await capturar(page, 'ajustes-telegram-confirmar-eliminar', false)
+  await page.keyboard.press('Escape')
+
   // reglas RouterOS en bloque monoespaciado con Copiar
   await page.goto('/ajustes/mikrotik')
   await expect(page.getByRole('heading', { level: 2, name: 'MikroTik — cuarentena, reglas y listas' })).toBeVisible()
