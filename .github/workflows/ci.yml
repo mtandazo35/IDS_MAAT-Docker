@@ -135,7 +135,7 @@ jobs:
         run: |
           mkdir -p zona
           curl -fsSL --retry 3 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt -o tif.txt
-          curl -fsSL --retry 3 https://phishing.army/download/phishingarmy_blocklist.txt -o phishing.txt
+          curl -fsSL --retry 3 https://phishing.army/download/phishing_army_blocklist.txt -o phishing.txt
           python3 - <<'PY'
           import sys, time
           sys.path.insert(0, "images/panel/rootfs/usr/local/lib/ids-panel")

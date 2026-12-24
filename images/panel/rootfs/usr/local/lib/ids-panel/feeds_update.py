@@ -116,7 +116,7 @@ TFX_CONFIANZA_MIN = 50   # ThreatFox: confidence_level por debajo no entra (meno
 # lista en texto (hostfile), se sigue leyendo como antes.
 DOMF = [
     ("openphish", _conf("OPENPHISH_URL", "https://openphish.com/feed.txt"), 24, "dom", "phishing", "", 60),
-    ("phishing-army", _conf("PHISHING_ARMY_URL", "https://phishing.army/download/phishingarmy_blocklist.txt"), 48, "dom", "phishing", "", 720),
+    ("phishing-army", _conf("PHISHING_ARMY_URL", "https://phishing.army/download/phishing_army_blocklist.txt"), 48, "dom", "phishing", "", 720),
     ("urlhaus",   _conf("URLHAUS_URL", "https://urlhaus-api.abuse.ch/v1/urls/recent/"), 24, "dom", "distribucion-malware", "abusech", 30),
     ("threatfox", _conf("THREATFOX_URL", "https://threatfox-api.abuse.ch/api/v1/"), 24, "dom", "c2-ioc", "abusech", 60,
      {"query": "get_iocs", "days": 7}),

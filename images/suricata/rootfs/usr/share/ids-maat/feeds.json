@@ -30,7 +30,7 @@
     },
     {
       "nombre": "phishing-army",
-      "url": "https://phishing.army/download/phishingarmy_blocklist.txt",
+      "url": "https://phishing.army/download/phishing_army_blocklist.txt",
       "tipo": "dominios",
       "categoria": "phishing",
       "licencia": "ver phishing.army",
