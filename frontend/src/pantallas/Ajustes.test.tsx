@@ -106,7 +106,7 @@ describe('Ajustes', () => {
       'Feeds y reputación',
       'DNS resolutores',
       'Telegram',
-      'Dominios para tu DNS',
+      'DNS del IDS',
       'MikroTik',
       'Reglas de Suricata',
       'Actualizar el panel',
@@ -126,99 +126,157 @@ describe('Ajustes', () => {
     )
   })
 
-  it('DNS resolutores: tabla con proveedor, alta y baja conservando los comentarios', async () => {
+  it('DNS resolutores: tabla con detalle, nota editable, alta y baja conservando comentarios', async () => {
     let lista = '# de serie\n1.1.1.1\n8.8.8.8\n'
-    const guardados: string[] = []
+    const guardados: { resolutores: string; notas?: Record<string, string> }[] = []
     montar('/ajustes/dns', sesion('admin', ['ajustes.dns']), (url, init) => {
       if (!url.startsWith('/api/v1/ajustes/dns')) return undefined
       if (init?.method === 'PUT') {
-        lista = (JSON.parse(String(init.body)) as { resolutores: string }).resolutores
-        guardados.push(lista)
+        const cuerpo = JSON.parse(String(init.body)) as { resolutores: string; notas?: Record<string, string> }
+        lista = cuerpo.resolutores
+        guardados.push(cuerpo)
         return crearRespuesta({ ok: true, cantidad: lista.split('\n').filter((l) => l && !l.startsWith('#')).length })
       }
-      return crearRespuesta({ ok: true, resolutores: lista })
+      return crearRespuesta({
+        ok: true,
+        resolutores: lista,
+        detalle: [
+          { red: '1.1.1.1', proveedor: 'Cloudflare', tipo: 'IP', origen: 'serie', agregado: null, por: '', nota: '', consultas_24h: 15 },
+          { red: '8.8.8.8', proveedor: 'Google', tipo: 'IP', origen: 'serie', agregado: null, por: '', nota: '', consultas_24h: 4 },
+        ],
+      })
     })
     const tabla = await screen.findByRole('table', { name: 'Resolutores conocidos' })
     expect(tabla).toHaveTextContent('Cloudflare')
     expect(tabla).toHaveTextContent('Google')
+    expect(tabla).toHaveTextContent('De serie')
+    expect(tabla).toHaveTextContent('15')
+
+    // Editar nota
+    fireEvent.click(screen.getByRole('button', { name: 'Editar nota: 1.1.1.1' }))
+    const inputNota = await screen.findByLabelText('Nota')
+    fireEvent.change(inputNota, { target: { value: 'Principal de respaldo' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(guardados.at(-1)?.notas).toEqual({ '1.1.1.1': 'Principal de respaldo' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
 
     const campo = screen.getByLabelText('IP o rango del servidor DNS')
     fireEvent.change(campo, { target: { value: '203.0.113.300' } })
     fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
     expect(await screen.findByText('IP o rango no válido')).toBeInTheDocument()
-    expect(guardados).toEqual([])
     fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
 
     fireEvent.change(campo, { target: { value: '203.0.113.53, 192.0.2.0/24' } })
     fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
-    await waitFor(() => expect(guardados).toEqual(['# de serie\n1.1.1.1\n8.8.8.8\n203.0.113.53\n192.0.2.0/24']))
+    await waitFor(() =>
+      expect(guardados.at(-1)?.resolutores).toBe('# de serie\n1.1.1.1\n8.8.8.8\n203.0.113.53\n192.0.2.0/24'),
+    )
     expect(await screen.findByText('2 servidores añadidos')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
-    expect(screen.getByRole('table', { name: 'Resolutores conocidos' })).toHaveTextContent('Rango')
 
     fireEvent.click(screen.getByRole('button', { name: 'Quitar: 8.8.8.8' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Quitar' }))
-    await waitFor(() => expect(guardados.at(-1)).toBe('# de serie\n1.1.1.1\n203.0.113.53\n192.0.2.0/24'))
+    await waitFor(() =>
+      expect(guardados.at(-1)?.resolutores).toBe('# de serie\n1.1.1.1\n203.0.113.53\n192.0.2.0/24'),
+    )
   })
 
-  it('Dominios para tu DNS: explica los propuestos, avisa si todo está apagado y aprueba', async () => {
-    const info = { estado: 'propuesto', primera: '', ultima: '2026-12-23T21:15:00-05:00', por: 'firma: ET DNS Query', sid: '2014169', puntos: ['p001', 'p002'], cpes: 2, consultas: 6 }
-    const fetchSpy = montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
-      if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
-      if (init?.method && init.method !== 'GET') return crearRespuesta({ ok: true, mensaje: 'Aprobado.' })
-      return crearRespuesta({
-        ok: true, activo: false, propio: false, propio_real: false, tiene_token: false,
-        puntos: [{ pid: 'p001', nombre: 'Punto Norte', sensor: '100.64.1.1', dns: false, cambio: '', fallo: '' }],
-        dominios: { propuesto: [['malo.example.top', info]], aprobado: [], rechazado: [] },
-      })
-    })
-    expect(await screen.findByText(/esperan tu decisión \(1\)/)).toBeInTheDocument()
-    expect(screen.getByText(/lo que apruebes no bloqueará nada/)).toBeInTheDocument()
-    expect(screen.getAllByText('Punto Norte')).toHaveLength(2)
-    expect(screen.getByText('+1')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }))
-    expect(await screen.findByText('Aprobado.')).toBeInTheDocument()
-    expect(fetchSpy.mock.calls.some(([u, i]) => String(u).startsWith('/api/v1/ajustes/dns-ids') && String(i?.body).includes('malo.example.top'))).toBe(true)
-  })
-
-  it('Dominios para tu DNS: decide varios de una vez y enciende el DNS de un solo cliente', async () => {
-    const info = { estado: 'propuesto', primera: '', ultima: '2026-12-23T21:15:00-05:00', por: 'firma: ET DNS Query', sid: '2014169', puntos: ['p001'], cpes: 2, consultas: 6 }
+  it('DNS del IDS: listas RPZ, agregar lista, interruptor, quitar y encender cliente', async () => {
     const enviados: [string, unknown][] = []
     montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
       if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
       if (init?.method && init.method !== 'GET') {
-        enviados.push([url.replace('/api/v1/ajustes/dns-ids', ''), JSON.parse(String(init.body))])
+        const body = init.body ? JSON.parse(String(init.body)) : {}
+        enviados.push([`${init.method} ${url.replace('/api/v1/ajustes/dns-ids', '')}`, body])
         return crearRespuesta({ ok: true, mensaje: 'Hecho.' })
       }
       return crearRespuesta({
-        ok: true, activo: true, propio: false, propio_real: true, tiene_token: true,
+        ok: true,
+        activo: true,
+        zona: { dominios: 148320, generada: 1798041600, recortada: false },
+        fuentes: [
+          {
+            id: 'feeds',
+            tipo: 'feeds',
+            nombre: 'Feeds de dominios de Feeds y reputación',
+            detalle: 'urlhaus, threatfox',
+            activa: true,
+            dominios: 42150,
+            actualizada: 1798041000,
+            estado: 'ok',
+            error: '',
+          },
+          {
+            id: 'hagezi-tif-medium',
+            tipo: 'lista',
+            nombre: 'HaGeZi Threat Intelligence (medium)',
+            url: 'https://lists.example.com/hagezi.txt',
+            activa: true,
+            dominios: 106170,
+            invalidos: 0,
+            actualizada: 1798040400,
+            estado: 'ok',
+            error: '',
+            de_serie: true,
+            agregada_por: '',
+            agregada: null,
+          },
+          {
+            id: 'propia-1',
+            tipo: 'lista',
+            nombre: 'Mi lista RPZ',
+            url: 'https://lists.example.com/propia.txt',
+            activa: true,
+            dominios: 500,
+            invalidos: 0,
+            actualizada: 1798040400,
+            estado: 'ok',
+            error: '',
+            de_serie: false,
+            agregada_por: 'admin',
+            agregada: 1797955200,
+          },
+        ],
         puntos: [
           { pid: 'p001', nombre: 'Punto Norte', sensor: '100.64.1.1', dns: true, cambio: '', fallo: '' },
           { pid: 'p002', nombre: 'Punto Sur', sensor: '100.64.2.1', dns: false, cambio: '', fallo: '' },
         ],
-        dominios: {
-          propuesto: [['uno.example', info], ['dos.example', info], ['tres.example', info]],
-          aprobado: [['malo.example', { ...info, estado: 'aprobado', quien: 'lista de amenazas', lista: 'malo.example' }]],
-          rechazado: [],
-        },
       })
     })
-    fireEvent.click(await screen.findByRole('checkbox', { name: 'Seleccionar los 3 dominios' }))
-    expect(screen.getByText('3 seleccionados')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar dos.example' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Aprobar selección' }))
-    // varios de golpe se confirman antes de enviar nada
-    expect(enviados).toHaveLength(0)
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Aprobar' }))
+
+    expect(await screen.findByText(/148\.320 dominios bloqueados/)).toBeInTheDocument()
+    expect(screen.getByText('HaGeZi Threat Intelligence (medium)')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Quitar: HaGeZi Threat Intelligence (medium)' })).not.toBeInTheDocument()
+
+    // Agregar lista RPZ
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar lista RPZ' }))
+    fireEvent.change(await screen.findByLabelText('Nombre'), { target: { value: 'Phishing' } })
+    fireEvent.change(screen.getByLabelText('URL de la lista'), { target: { value: 'https://lists.example.com/phishing.txt' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
     await waitFor(() =>
-      expect(enviados).toEqual([['/decidir', { dominio: ['uno.example', 'tres.example'], accion: 'aprobar' }]]),
+      expect(enviados).toContainEqual([
+        'POST /listas',
+        { nombre: 'Phishing', url: 'https://lists.example.com/phishing.txt' },
+      ]),
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
-    expect(screen.getByText('Lista de amenazas')).toBeInTheDocument()
 
+    // Interruptor de lista
+    fireEvent.click(screen.getByRole('switch', { name: 'Desactivar Mi lista RPZ' }))
+    await waitFor(() =>
+      expect(enviados).toContainEqual(['PUT /listas/propia-1', { activa: false }]),
+    )
+
+    // Quitar lista no de serie
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar: Mi lista RPZ' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Quitar' }))
+    await waitFor(() => expect(enviados).toContainEqual(['DELETE /listas/propia-1', {}]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
+
+    // Encender DNS de un cliente
     fireEvent.click(screen.getByRole('button', { name: 'Encender el DNS de Punto Sur' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Encender' }))
-    await waitFor(() => expect(enviados.at(-1)).toEqual(['/propio', { activo: true, pid: 'p002' }]))
+    await waitFor(() => expect(enviados.at(-1)).toEqual(['PUT /propio', { activo: true, pid: 'p002' }]))
   })
 
   it('Usuarios: lista las cuentas y borra con confirmación', async () => {

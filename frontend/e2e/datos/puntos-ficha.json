@@ -27,9 +27,15 @@
       },
       "alertas_24h": 128,
       "retencion": {
-        "desde": "2026-11-28T00:00:00-05:00",
+        "desde": 1795842000,
+        "dias": 25.4,
         "anticipado": false,
-        "fuente": "orquestador"
+        "ultimo_anticipado": null,
+        "fuente": "orquestador",
+        "bytes": 4509715660,
+        "disco_total": 214748364800,
+        "disco_libre": 85899345920,
+        "pct_disco": 2.1
       },
       "perfil": "reducido",
       "ros_version": 6

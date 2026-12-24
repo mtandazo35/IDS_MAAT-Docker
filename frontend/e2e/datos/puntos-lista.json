@@ -1,5 +1,11 @@
 {
   "ok": true,
+  "disco": {
+    "srv_ids_libre_pct": 40.0,
+    "total": 214748364800,
+    "usado": 128849018880,
+    "libre": 85899345920
+  },
   "puntos": [
     {
       "id": "p001",
@@ -26,9 +32,15 @@
       "espejo_pps": 245.4,
       "espejo_ultimo": "2026-12-23T15:50:00-05:00",
       "retencion": {
-        "desde": "2026-11-28T00:00:00-05:00",
+        "desde": 1795842000,
+        "dias": 25.4,
         "anticipado": false,
-        "fuente": "orquestador"
+        "ultimo_anticipado": null,
+        "fuente": "orquestador",
+        "bytes": 4509715660,
+        "disco_total": 214748364800,
+        "disco_libre": 85899345920,
+        "pct_disco": 2.1
       },
       "suricata": "sano",
       "alertas_24h": 128
@@ -55,9 +67,15 @@
       "espejo_pps": null,
       "espejo_ultimo": null,
       "retencion": {
-        "desde": "2026-12-18T00:00:00-05:00",
+        "desde": 1797570000,
+        "dias": 5.2,
         "anticipado": false,
-        "fuente": "orquestador"
+        "ultimo_anticipado": null,
+        "fuente": "orquestador",
+        "bytes": 1288490188,
+        "disco_total": 214748364800,
+        "disco_libre": 85899345920,
+        "pct_disco": 0.6
       },
       "suricata": "sano",
       "alertas_24h": 0
@@ -85,9 +103,15 @@
       "espejo_pps": 182.0,
       "espejo_ultimo": "2026-12-23T15:52:00-05:00",
       "retencion": {
-        "desde": "2026-12-05T00:00:00-05:00",
+        "desde": 1796446800,
+        "dias": 18.1,
         "anticipado": true,
-        "fuente": "orquestador"
+        "ultimo_anticipado": 1798038000,
+        "fuente": "orquestador",
+        "bytes": 6657199308,
+        "disco_total": 214748364800,
+        "disco_libre": 85899345920,
+        "pct_disco": 3.1
       },
       "suricata": "sano",
       "alertas_24h": 54
