@@ -1,0 +1,27 @@
+{
+  "ok": true,
+  "msg": "4 modelos disponibles.",
+  "actual": "llama-3.3-70b-versatile",
+  "modelos": [
+    {
+      "id": "llama-3.1-8b-instant",
+      "dueno": "Meta",
+      "contexto": 131072
+    },
+    {
+      "id": "llama-3.3-70b-versatile",
+      "dueno": "Meta",
+      "contexto": 131072
+    },
+    {
+      "id": "openai/gpt-oss-120b",
+      "dueno": "OpenAI",
+      "contexto": 131072
+    },
+    {
+      "id": "qwen/qwen3-32b",
+      "dueno": "Alibaba Cloud",
+      "contexto": 131072
+    }
+  ]
+}

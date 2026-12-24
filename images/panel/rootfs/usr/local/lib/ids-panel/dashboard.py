@@ -10207,6 +10207,52 @@ def groq_modelos(key=""):
             out.append(mid)
     return sorted(out)
 
+# Modelos de Groq que no sirven para el análisis (no son de chat): voz a texto y texto a voz.
+_GROQ_NO_CHAT = ("whisper", "tts", "orpheus")
+
+def groq_modelos_detalle(key=""):
+    """(True|False|None, mensaje, modelos) para ELEGIR el modelo en el panel.
+
+    GET /openai/v1/models (console.groq.com/docs/api-reference#models-list): cada modelo trae
+    id, owned_by, active y context_window. Se dejan fuera los inactivos y los de audio, que no
+    contestan al chat. Con `key` vacía se usa la clave guardada."""
+    k = (key or groq_key() or "").strip()
+    if not k:
+        return False, "No hay clave de Groq guardada.", []
+    req = urllib.request.Request(GROQ_URL + "/models",
+                                 headers={"Authorization": "Bearer " + k,
+                                          "User-Agent": "suricata-panel/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as r:
+            d = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "Groq rechazó la clave (HTTP %d)." % e.code, []
+        if e.code == 429:
+            return None, "Groq está limitando las consultas ahora mismo; prueba en un minuto.", []
+        return None, "Groq no devolvió la lista (HTTP %d)." % e.code, []
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None, "No se pudo preguntar a Groq ahora (¿sin red?).", []
+    except ValueError:
+        return None, "Respuesta ilegible de Groq.", []
+    out = []
+    for m in (d.get("data") or []) if isinstance(d, dict) else []:
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id") or "").strip()
+        if not mid or not mid.isprintable() or m.get("active") is False:
+            continue
+        if any(x in mid.lower() for x in _GROQ_NO_CHAT):
+            continue
+        ctx = m.get("context_window")
+        out.append({"id": mid[:120],
+                    "dueno": str(m.get("owned_by") or "")[:60],
+                    "contexto": ctx if isinstance(ctx, int) and ctx > 0 else None})
+    out.sort(key=lambda x: x["id"])
+    if not out:
+        return None, "Groq contestó pero no listó ningún modelo de chat.", []
+    return True, "%d modelos disponibles." % len(out), out
+
 def clave_de_otro(k, aqui):
     """Si `k` tiene la forma inconfundible de la clave de OTRO servicio, su nombre; si no, "".
     Pasa al pegar en el campo equivocado, y la validacion contra la API solo diria «rechazada»
@@ -22887,6 +22933,12 @@ def accion_post_ajustes(self, ruta, q):
         if not k.strip():
             # sin clave nueva, pero puede venir solo un cambio de modelo
             if mod and groq_configurada():
+                # que exista en la cuenta: uno que no está fallaría en la primera consulta, lejos
+                # de aquí. Si Groq no contesta se guarda igual (no se bloquea por la red)
+                _vale = groq_modelos()
+                if _vale and mod not in _vale:
+                    return _resultado_perfil(
+                        "No se guardó: tu cuenta de Groq no tiene el modelo «%s»." % mod, ok=False)
                 groq_set_modelo(mod)
                 bitacora("CONFIG-GROQ", "modelo " + mod)
                 return _resultado_perfil("Modelo de Groq guardado: " + mod, ok=True)

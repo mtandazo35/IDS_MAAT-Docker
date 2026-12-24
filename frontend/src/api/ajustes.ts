@@ -461,6 +461,24 @@ export function guardarClaveGroq(clave: string, modelo: string) {
   return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/groq', { clave, modelo })
 }
 
+export interface ModeloGroq {
+  id: string
+  dueno: string
+  contexto: number | null
+}
+
+export interface ModelosGroqRespuesta {
+  ok: boolean
+  msg: string
+  modelos: ModeloGroq[]
+  actual: string
+}
+
+/** Modelos de chat de la cuenta de Groq (GET /openai/v1/models, filtrado en el panel). */
+export function listarModelosGroq(clave = '') {
+  return enviarApi<ModelosGroqRespuesta>('POST', '/api/v1/ajustes/feeds/groq/modelos', { clave })
+}
+
 export function probarClaveFeed(
   servicio: 'abusech' | 'aidb' | 'groq' | 'telegram',
   clave = '',

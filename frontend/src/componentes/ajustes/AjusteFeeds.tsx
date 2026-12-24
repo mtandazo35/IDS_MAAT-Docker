@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Rss, Trash2 } from 'lucide-react'
 import {
   FEEDS_ENLACES,
@@ -8,6 +8,7 @@ import {
   guardarClaveAidb,
   guardarClaveGroq,
   guardarReportarAidb,
+  listarModelosGroq,
   probarClaveFeed,
   useFeeds,
   type EstadoClaveFeed,
@@ -265,20 +266,114 @@ function GestionClave(p: PropsGestionClave) {
   )
 }
 
-function CampoModeloGroq({ valor, onCambiar }: { valor: string; onCambiar: (v: string) => void }) {
+const formatoTokens = new Intl.NumberFormat('es-EC')
+
+/**
+ * El modelo se elige de los que la cuenta de Groq tiene de verdad (GET /openai/v1/models): los
+ * nombres cambian y Groq retira los viejos, así que escribirlo a mano era pedir un error que solo
+ * aparecía en la primera consulta. Si Groq no contesta, queda un campo de texto de reserva.
+ */
+function SelectorModeloGroq({
+  abierto,
+  valor,
+  onCambiar,
+}: {
+  abierto: boolean
+  valor: string
+  onCambiar: (v: string) => void
+}) {
+  const consulta = useQuery({
+    queryKey: ['groq-modelos'],
+    queryFn: () => listarModelosGroq(),
+    enabled: abierto,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const datos = consulta.data
+  const modelos = datos?.ok ? datos.modelos : []
+  const actual = datos?.actual ?? ''
+
+  if (consulta.isPending) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-ink-2">
+        <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+        Consultando los modelos de tu cuenta en Groq…
+      </p>
+    )
+  }
+
+  if (!modelos.length) {
+    const motivo =
+      consulta.error instanceof ErrorApi
+        ? consulta.error.mensaje
+        : datos?.msg || 'No se pudo consultar la lista de modelos.'
+    return (
+      <div className="space-y-2">
+        <p className="text-xs text-warn">{motivo} Puedes escribir el nombre a mano o reintentar.</p>
+        <label htmlFor="modelo-groq" className="mb-1 block text-xs font-semibold text-ink-2">
+          Modelo
+        </label>
+        <div className="flex gap-2">
+          <input
+            id="modelo-groq"
+            type="text"
+            value={valor}
+            onChange={(e) => onCambiar(e.target.value)}
+            placeholder="nombre del modelo"
+            className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
+          />
+          <Boton type="button" variante="contorno" onClick={() => void consulta.refetch()}>
+            <RefreshCw className="size-4" aria-hidden="true" />
+            Reintentar
+          </Boton>
+        </div>
+      </div>
+    )
+  }
+
+  const retirado = actual && !modelos.some((m) => m.id === actual)
   return (
-    <div>
-      <label htmlFor="modelo-groq" className="mb-1 block text-xs font-semibold text-ink-2">
-        Modelo
+    <div className="space-y-2">
+      <label htmlFor="modelo-groq" className="block text-xs font-semibold text-ink-2">
+        Modelo ({modelos.length} disponibles en tu cuenta)
       </label>
-      <input
-        id="modelo-groq"
-        type="text"
-        value={valor}
-        onChange={(e) => onCambiar(e.target.value)}
-        placeholder="ej. llama-3.3-70b-versatile"
-        className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
-      />
+      <div className="flex gap-2">
+        <select
+          id="modelo-groq"
+          value={valor}
+          onChange={(e) => onCambiar(e.target.value)}
+          className={`${claseCampo} font-mono text-xs`}
+        >
+          {!valor && <option value="">(elige uno)</option>}
+          {retirado && valor === actual && <option value={actual}>{actual} (ya no está)</option>}
+          {modelos.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.id}
+              {m.dueno ? ` — ${m.dueno}` : ''}
+              {m.contexto ? ` · ${formatoTokens.format(m.contexto)} tokens` : ''}
+            </option>
+          ))}
+        </select>
+        <Boton
+          type="button"
+          variante="contorno"
+          aria-label="Volver a pedir la lista a Groq"
+          title="Volver a pedir la lista a Groq"
+          disabled={consulta.isFetching}
+          onClick={() => void consulta.refetch()}
+        >
+          <RefreshCw className={`size-4 ${consulta.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+        </Boton>
+      </div>
+      {retirado ? (
+        <p className="text-xs text-warn">
+          El modelo guardado («{actual}») ya no está en tu cuenta: elige otro.
+        </p>
+      ) : (
+        <p className="text-xs text-ink-3">
+          Sale de tu cuenta de Groq ahora mismo; los de voz y los retirados no aparecen.
+        </p>
+      )}
     </div>
   )
 }
@@ -307,26 +402,27 @@ function ModeloGroq({
       </span>
       <Boton
         tamano="sm"
-        variante="fantasma"
+        variante={actual ? 'fantasma' : 'primario'}
         onClick={() => {
           setValor(actual)
           setAbierto(true)
         }}
       >
         <Pencil className="size-3.5" aria-hidden="true" />
-        Cambiar modelo
+        {actual ? 'Cambiar modelo' : 'Elegir modelo'}
       </Boton>
       <Modal
         abierto={abierto}
         onCerrar={() => setAbierto(false)}
         titulo="Modelo de Groq"
-        tamano="sm"
+        descripcion="El que usa el análisis con IA. Se elige de los que tiene tu cuenta."
+        tamano="lg"
         pie={
           <>
             <Boton variante="contorno" onClick={() => setAbierto(false)} disabled={guardando}>
               Cancelar
             </Boton>
-            <Boton disabled={!valor.trim() || guardando} onClick={guardar}>
+            <Boton disabled={!valor.trim() || valor.trim() === actual || guardando} onClick={guardar}>
               {guardando ? 'Guardando…' : 'Guardar'}
             </Boton>
           </>
@@ -338,7 +434,7 @@ function ModeloGroq({
             guardar()
           }}
         >
-          <CampoModeloGroq valor={valor} onCambiar={setValor} />
+          <SelectorModeloGroq abierto={abierto} valor={valor} onCambiar={setValor} />
         </form>
       </Modal>
     </div>
@@ -458,6 +554,7 @@ export function AjusteFeeds() {
     mutationFn: ({ clave, modelo }: { clave: string; modelo: string }) => guardarClaveGroq(clave, modelo),
     onSuccess: (res) => {
       recargar()
+      void queryClient.invalidateQueries({ queryKey: ['groq-modelos'] })   // otra clave, otra lista
       setAviso({
         titulo: 'Groq actualizado',
         mensaje: res.mensaje || 'Configuración de Groq guardada.',
@@ -706,9 +803,6 @@ export function AjusteFeeds() {
                     mutGroq.mutate({ clave: 'BORRAR', modelo: '' }, { onSuccess: listo })
                   }
                   onProbar={(clave) => mutProbar.mutate({ servicio: 'groq', clave })}
-                  extraModal={
-                    <CampoModeloGroq valor={modeloGroq} onCambiar={setModeloGroq} />
-                  }
                 >
                   {datos?.groq.tiene_clave && (
                     <ModeloGroq

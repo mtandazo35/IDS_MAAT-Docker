@@ -331,6 +331,74 @@ class ModeloDeGroqEnUnaLinea(unittest.TestCase):
         self.assertEqual(self.d.groq_modelo(), "llama-3.3-70b-versatile")
 
 
+    def test_un_modelo_que_la_cuenta_no_tiene_no_se_guarda(self):
+        """2026-12-24: el modelo se elige de la lista de Groq; uno que no está fallaría en la
+        primera consulta. Sin lista (Groq no contesta) se guarda igual, como antes."""
+        self.d.groq_modelos = lambda key="": ["llama-3.3-70b-versatile"]
+        txt = self.p.pedir("POST", "/feeds/groq", {"groqkey": "", "groqmodel": "inventado-1b"})[2]
+        self.assertIn("no tiene el modelo «inventado-1b»", txt)
+        self.assertEqual(self.d.groq_modelo(), "")
+        txt = self.p.pedir("POST", "/feeds/groq", {"groqkey": "", "groqmodel": "llama-3.3-70b-versatile"})[2]
+        self.assertIn("Modelo de Groq guardado", txt)
+
+
+class ListaDeModelosDeGroq(unittest.TestCase):
+    """GET /openai/v1/models de Groq -> los modelos para elegir: sin inactivos ni de audio."""
+
+    def setUp(self):
+        self.p = Panel()
+        self.addCleanup(self.p.cerrar)
+        self.d = self.p.d
+
+    def con_respuesta(self, cuerpo=None, error=None):
+        d = self.d
+        pedidas = []
+
+        class R:
+            def __init__(self, b):
+                self.b = b
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+            def read(self, *a):
+                return self.b
+
+        def falso(req, timeout=None):
+            pedidas.append(req)
+            if error:
+                raise error
+            return R(json.dumps(cuerpo).encode())
+        viejo = d.urllib.request.urlopen
+        d.urllib.request.urlopen = falso
+        self.addCleanup(setattr, d.urllib.request, "urlopen", viejo)
+        return pedidas
+
+    def test_filtra_y_ordena(self):
+        pedidas = self.con_respuesta({"object": "list", "data": [
+            {"id": "openai/gpt-oss-120b", "owned_by": "OpenAI", "active": True, "context_window": 131072},
+            {"id": "llama-3.3-70b-versatile", "owned_by": "Meta", "active": True, "context_window": 131072},
+            {"id": "whisper-large-v3", "owned_by": "OpenAI", "active": True, "context_window": 448},
+            {"id": "playai-tts", "owned_by": "PlayAI", "active": True},
+            {"id": "retirado-8b", "owned_by": "X", "active": False, "context_window": 8192},
+            {"id": "sin-contexto", "owned_by": "Y"}, "basura", {"id": ""}]})
+        ok, msg, ms = self.d.groq_modelos_detalle("gsk_" + "k" * 40)
+        self.assertIs(ok, True)
+        self.assertEqual([m["id"] for m in ms],
+                         ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "sin-contexto"])
+        self.assertEqual(ms[0], {"id": "llama-3.3-70b-versatile", "dueno": "Meta", "contexto": 131072})
+        self.assertIsNone(ms[2]["contexto"])
+        self.assertEqual(pedidas[0].full_url, "https://api.groq.com/openai/v1/models")
+        self.assertEqual(pedidas[0].get_header("Authorization"), "Bearer gsk_" + "k" * 40)
+
+    def test_sin_clave_y_clave_rechazada(self):
+        self.assertIs(self.d.groq_modelos_detalle("")[0], False)        # no hay ninguna guardada
+        self.con_respuesta(error=urllib.error.HTTPError("u", 401, "no", {}, None))
+        ok, msg, ms = self.d.groq_modelos_detalle("gsk_" + "k" * 40)
+        self.assertEqual((ok, ms), (False, []))
+        self.assertIn("rechazó", msg)
+
+
 @unittest.skipUnless(os.environ.get("IDS_PRUEBAS_RED") == "1", "sin red: IDS_PRUEBAS_RED=1 para comprobar los enlaces")
 class EnlacesVivos(unittest.TestCase):
     def test_cada_enlace_responde(self):

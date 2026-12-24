@@ -154,6 +154,23 @@ class PerfilApi(unittest.TestCase):
             self.assertFalse(self.pedir(telegram, {}, "GET")[1]["avisar_phishing"])
             self.assertEqual(self.pedir(telegram, {"avisar_phishing": "no"})[0], 422)
 
+    def test_modelos_groq(self):
+        d = self.panel.d
+        ruta = "/api/v1/ajustes/feeds/groq/modelos"
+        ms = [{"id": "llama-3.3-70b-versatile", "dueno": "Meta", "contexto": 131072}]
+        with patch.object(d, "groq_modelos_detalle", return_value=(True, "1 modelos disponibles.", ms)) as det, \
+             patch.object(d, "groq_modelo", return_value="llama-3.3-70b-versatile"):
+            estado, datos = self.pedir(ruta, {}, "POST")
+            self.assertEqual(estado, 200)
+            self.assertEqual((datos["ok"], datos["modelos"], datos["actual"]), (True, ms, "llama-3.3-70b-versatile"))
+            det.assert_called_with("")                                   # la guardada
+            self.assertEqual(self.pedir(ruta, {"clave": "gsk_nueva-ejemplo"}, "POST")[0], 200)
+            det.assert_called_with("gsk_nueva-ejemplo")                  # la que se está escribiendo
+            self.assertEqual(self.pedir(ruta, {"clave": "otra-cosa"}, "POST")[0], 422)
+        with patch.object(d, "groq_modelos_detalle", return_value=(None, "sin red", [])):
+            estado, datos = self.pedir(ruta, {}, "POST")
+            self.assertEqual((estado, datos["ok"], datos["modelos"]), (200, False, []))
+
     def test_nunca_dns_ids(self):
         ruta = "/api/v1/ajustes/dns-ids/nunca"
         with patch.object(self.panel.d, "_dns_ids_recargar_async"), patch.object(self.panel.d, "bitacora") as bitacora:

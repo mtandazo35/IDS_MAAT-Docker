@@ -10,6 +10,7 @@ const rutasAjustes: RutaSimulada[] = [
   { patron: '/api/v1/usuarios', cuerpo: cargarJson('ajustes-usuarios.json') },
   { patron: '/api/v1/roles/', cuerpo: cargarJson('ajustes-rol.json') },
   { patron: '/api/v1/ajustes/confianza', cuerpo: cargarJson('ajustes-confianza.json') },
+  { patron: '/api/v1/ajustes/feeds/groq/modelos', cuerpo: cargarJson('ajustes-groq-modelos.json') },
   { patron: '/api/v1/ajustes/feeds', cuerpo: cargarJson('ajustes-feeds.json') },
   { patron: '/api/v1/ajustes/telegram', cuerpo: cargarJson('ajustes-telegram.json') },
   { patron: '/api/v1/ajustes/dns-ids', cuerpo: cargarJson('ajustes-dns-ids.json') },
@@ -134,6 +135,11 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await page.locator('#feed-aidb').getByRole('button', { name: 'Eliminar' }).click()
   await expect(page.getByRole('dialog').getByText(/Consultar IP dejará de funcionar/)).toBeVisible()
   await capturar(page, 'ajustes-feeds-confirmar-eliminar', false)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.locator('#feed-groq').getByRole('button', { name: 'Cambiar modelo' }).click()
+  await expect(page.getByRole('dialog').getByLabel(/Modelo \(4 disponibles/)).toHaveValue('llama-3.3-70b-versatile')
+  await capturar(page, 'ajustes-feeds-modelo-groq', false)
   await page.keyboard.press('Escape')
 
   // Telegram: cambiar chat (ventana con Detectar / prueba) y eliminar el token

@@ -185,6 +185,17 @@ def accion_feeds(pet):
     return _accion_ajustes(pet, rutas[tipo], form)
 
 
+def modelos_groq(pet):
+    """Modelos de la cuenta de Groq para elegir uno (con la clave guardada o la que se escribe)."""
+    clave = _texto(pet, "clave").strip() if "clave" in pet.cuerpo else ""
+    if clave and not clave.startswith("gsk_"):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Las claves de Groq empiezan por gsk_.",
+                       {"clave": "No parece una clave de Groq."})
+    estado, mensaje, modelos = pet.d.groq_modelos_detalle(clave)
+    return 200, {"ok": estado is True, "msg": mensaje, "modelos": modelos,
+                 "actual": pet.d.groq_modelo()}
+
+
 def telegram(pet):
     if pet.metodo == "GET":
         return 200, {"ok": True, "tiene_clave": pet.d.telegram_configurado(), "chat": pet.d.telegram_chat(),
@@ -440,6 +451,7 @@ RUTAS = [
     Ruta("PUT", "/api/v1/ajustes/feeds/authkey", "ajustes.feeds", accion_feeds),
     Ruta("PUT", "/api/v1/ajustes/feeds/aidb", "ajustes.feeds", accion_feeds),
     Ruta("PUT", "/api/v1/ajustes/feeds/groq", "ajustes.feeds", accion_feeds),
+    Ruta("POST", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
     Ruta("PUT", "/api/v1/ajustes/feeds/reportar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/probar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/actualizar", "ajustes.feeds", accion_feeds),
