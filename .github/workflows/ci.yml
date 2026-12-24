@@ -152,7 +152,7 @@ jobs:
           for mem in 0 ${lim:-128}; do
             extra=""; [ "$mem" != 0 ] && extra="--memory ${mem}m --memory-swap ${mem}m"
             docker rm -f dnsm >/dev/null 2>&1 || true
-            docker run -d --name dnsm $extra -e TUN_SENSOR=192.0.2.1 -e TUN_MK=192.0.2.2 -v "$PWD/zona:/dns:ro" ids-maat-dns:ci >/dev/null
+            docker run -d --name dnsm $extra -e PUNTO=p001 -e TUN_SENSOR=192.0.2.1 -e TUN_MK=192.0.2.2 -v "$PWD/zona:/dns:ro" ids-maat-dns:ci >/dev/null
             ok=no
             for i in $(seq 1 90); do
               if docker exec dnsm unbound-control status >/dev/null 2>&1; then ok=si; break; fi
