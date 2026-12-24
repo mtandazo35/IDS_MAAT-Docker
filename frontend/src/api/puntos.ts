@@ -23,6 +23,8 @@ export interface SituacionVpn {
 
 export interface RetencionPunto {
   desde: number | string | null
+  /** Máximo de días de eventos del punto (lo fija su ficha; 30 por defecto). */
+  objetivo_dias?: number | null
   dias?: number | null
   anticipado: boolean | null
   ultimo_anticipado?: number | string | null
@@ -273,6 +275,8 @@ export interface CredencialesOperacion {
 }
 
 export const RETENCION_OBJETIVO_DIAS = 30
+/** Lo más que se puede poner a un punto (el orquestador no acepta más). */
+export const RETENCION_MAX_DIAS = 90
 export const RE_NOMBRE_PUNTO = /^[a-z0-9][a-z0-9-]{1,30}$/
 export const RE_HUELLA_SHA256 = /^[0-9a-f]{64}$/i
 
@@ -385,6 +389,9 @@ export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Da
   dias: number | null
   avisoAnticipado: boolean
   bajoObjetivo: boolean
+  objetivo: number
+  /** Fecha del dato más viejo (dd/mm/aaaa), o null sin eventos. */
+  desdeTexto: string | null
   tituloAnticipado: string
   bytes: number | null
   bytesTexto: string | null
@@ -410,10 +417,17 @@ export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Da
       ? `Hubo borrado anticipado por disco el ${fechaAnticipado}: el disco bajó del 15 % libre y se borraron antes de tiempo los eventos más viejos`
       : 'Hubo borrado anticipado por disco: el disco bajó del 15 % libre y se borraron antes de tiempo los eventos más viejos'
     : ''
-  const comun = { avisoAnticipado, tituloAnticipado, bytes, bytesTexto, pctDisco, librePct }
+  const objetivo =
+    typeof ret?.objetivo_dias === 'number' &&
+    Number.isInteger(ret.objetivo_dias) &&
+    ret.objetivo_dias >= 1 &&
+    ret.objetivo_dias <= RETENCION_MAX_DIAS
+      ? ret.objetivo_dias
+      : RETENCION_OBJETIVO_DIAS
+  const comun = { avisoAnticipado, tituloAnticipado, bytes, bytesTexto, pctDisco, librePct, objetivo }
 
   const d = aFecha(ret?.desde)
-  if (!d) return { ...comun, texto: 'Sin eventos todavía', dias: null, bajoObjetivo: false }
+  if (!d) return { ...comun, texto: 'Sin eventos todavía', dias: null, bajoObjetivo: false, desdeTexto: null }
 
   const dias =
     typeof ret?.dias === 'number' && Number.isFinite(ret.dias)
@@ -424,8 +438,9 @@ export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Da
   return {
     ...comun,
     texto: `Desde ${fecha} (${dias} día${dias === 1 ? '' : 's'})`,
+    desdeTexto: fecha,
     dias,
-    bajoObjetivo: !avisoAnticipado && dias < RETENCION_OBJETIVO_DIAS,
+    bajoObjetivo: !avisoAnticipado && dias < objetivo,
   }
 }
 
@@ -564,6 +579,14 @@ export function actualizarPrefijosPunto(pid: string, redes: string, op?: string)
     'PUT',
     `/api/v1/puntos/${encodeURIComponent(pid)}/prefijos`,
     { redes, op },
+  )
+}
+
+export function cambiarRetencionPunto(pid: string, dias: number, op?: string) {
+  return enviarApi<RespuestaEncolada>(
+    'PUT',
+    `/api/v1/puntos/${encodeURIComponent(pid)}/retencion`,
+    { dias, op },
   )
 }
 

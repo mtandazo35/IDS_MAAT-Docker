@@ -403,7 +403,7 @@ export function Puntos() {
           />
         ) : (
           <>
-            <Tabla id="puntos-lista-v2" tramo={tramo}>
+            <Tabla id="puntos-lista-v3" tramo={tramo}>
               <thead>
                 <tr>
                   <Th>Punto</Th>
@@ -413,7 +413,8 @@ export function Puntos() {
                   <Th>Espejo</Th>
                   <Th>Suricata</Th>
                   <Th>Alertas 24 h</Th>
-                  <Th title="Desde cuándo hay datos reales">Retención</Th>
+                  <Th title="Lo que ocupan los datos del punto y su parte del disco del IDS">Uso</Th>
+                  <Th title="Desde cuándo hay datos y el máximo de días que guarda el punto">Retención</Th>
                   <Th sinOrden>
                     Acciones
                   </Th>
@@ -476,42 +477,43 @@ export function Puntos() {
                         </Link>
                       </Td>
                       <Td valor={ret.bytes ?? -1}>
-                        <div className="mx-auto grid w-[14.5rem] grid-cols-[4rem_4.25rem_1fr] items-center gap-x-1.5 gap-y-0.5 text-left text-xs">
-                          {ret.bytesTexto !== null && ret.pctDisco !== null && (
-                            <div
-                              className="col-span-3 grid grid-cols-subgrid items-center whitespace-nowrap"
-                              title={`Lo que ocupan los datos de este punto. La barra compara con el punto que más ocupa; el color sigue al libre del disco${librePctFila(ret.librePct) !== null ? ` (${Math.round(librePctFila(ret.librePct) ?? 0).toLocaleString('es-EC')} % libre)` : ''}.`}
+                        {ret.bytesTexto !== null ? (
+                          <div
+                            className="mx-auto grid w-[12.75rem] grid-cols-[4rem_4.5rem_3.25rem] items-center gap-x-2 whitespace-nowrap text-xs"
+                            title={`Lo que ocupan los datos de este punto. La barra compara con el punto que más ocupa; el color sigue al libre del disco${librePctFila(ret.librePct) !== null ? ` (${Math.round(librePctFila(ret.librePct) ?? 0).toLocaleString('es-EC')} % libre)` : ''}.`}
+                          >
+                            <span
+                              className="relative h-2 w-16 overflow-hidden rounded-full bg-ink-3/30 ring-1 ring-inset ring-ink-3/20"
+                              aria-hidden="true"
+                              data-barra-disco=""
                             >
                               <span
-                                className="relative h-2 w-16 shrink-0 overflow-hidden rounded-full bg-ink-3/30 ring-1 ring-inset ring-ink-3/20"
-                                aria-hidden="true"
-                                data-barra-disco=""
-                              >
-                                <span
-                                  className={`absolute inset-y-0 left-0 rounded-full ${colorLibre(librePctFila(ret.librePct))}`}
-                                  style={{ width: `${anchoBarra(ret.bytes)}%` }}
-                                />
-                              </span>
-                              <span className="text-right font-semibold tabular-nums text-ink">{ret.bytesTexto}</span>
-                              <span className="tabular-nums text-ink-2">
-                                {ret.pctDisco.toLocaleString('es-EC', {
-                                  minimumFractionDigits: 1,
-                                  maximumFractionDigits: 1,
-                                })}{' '}
-                                % del disco
-                              </span>
-                            </div>
-                          )}
-                          <div className="col-span-3 inline-flex items-center gap-1 whitespace-nowrap text-[11px]">
-                            <span className={ret.dias === null ? 'text-ink-3' : 'text-ink-2'}>
-                              {ret.texto}
+                                className={`absolute inset-y-0 left-0 rounded-full ${colorLibre(librePctFila(ret.librePct))}`}
+                                style={{ width: `${anchoBarra(ret.bytes)}%` }}
+                              />
+                            </span>
+                            <span className="text-right font-semibold tabular-nums text-ink">{ret.bytesTexto}</span>
+                            <span className="text-right tabular-nums text-ink-2" title="del disco del IDS">
+                              {ret.pctDisco !== null
+                                ? `${ret.pctDisco.toLocaleString('es-EC', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`
+                                : '—'}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-ink-3">—</span>
+                        )}
+                      </Td>
+                      <Td valor={ret.dias ?? -1}>
+                        <div className="mx-auto w-[8.5rem] text-left text-xs">
+                          <div className="whitespace-nowrap text-ink-2">
+                            {ret.desdeTexto !== null ? `Desde ${ret.desdeTexto}` : 'Sin eventos todavía'}
+                          </div>
+                          <div className="inline-flex items-center gap-1 whitespace-nowrap">
+                            <span className="font-semibold tabular-nums text-ink">
+                              {ret.dias !== null ? `${ret.dias} de ${ret.objetivo} días` : `Máx. ${ret.objetivo} días`}
                             </span>
                             {ret.avisoAnticipado && (
-                              <span
-                                role="img"
-                                title={ret.tituloAnticipado}
-                                aria-label={ret.tituloAnticipado}
-                              >
+                              <span role="img" title={ret.tituloAnticipado} aria-label={ret.tituloAnticipado}>
                                 <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden="true" />
                               </span>
                             )}
@@ -540,8 +542,9 @@ export function Puntos() {
       </Tarjeta>
 
       <p className="text-xs text-ink-2">
-        Retención: el objetivo es {RETENCION_OBJETIVO_DIAS} días de eventos por punto; la columna muestra desde
-        cuándo hay datos reales (si el disco se llena, se borran antes los más viejos). La captura es reducida:
+        Retención: cada punto guarda como mucho los días que dice su ficha ({RETENCION_OBJETIVO_DIAS} por defecto,
+        hasta 90); la columna muestra desde cuándo hay datos reales y cuántos días son de ese máximo (si el
+        disco se llena, se borran antes los más viejos). La captura es reducida:
         los primeros 10 KB de cada conexión de los prefijos elegidos.
       </p>
 

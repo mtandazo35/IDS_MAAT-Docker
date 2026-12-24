@@ -273,6 +273,19 @@ def prefijos(pet):
     return _encolar(pet, "punto.ajustar", {"pid": pid, "redes_abonados": redes})
 
 
+def retencion(pet):
+    """Máximo de días de eventos del punto (1-90). El orquestador solo lo guarda: la poda lo aplica en
+    su siguiente pasada y no se recrea nada."""
+    pid = _punto(pet)
+    dias = pet.cuerpo.get("dias")
+    if isinstance(dias, str) and dias.strip().isdigit():
+        dias = int(dias.strip())
+    if isinstance(dias, bool) or not isinstance(dias, int) or not 1 <= dias <= puntos_web.RETENCION_MAX_DIAS:
+        msg = "Los días deben ser un número entero de 1 a %d." % puntos_web.RETENCION_MAX_DIAS
+        raise ErrorApi(422, "DATOS_INVALIDOS", msg, {"dias": msg})
+    return _encolar(pet, "punto.ajustar", {"pid": pid, "retencion_dias": dias})
+
+
 def comandos(pet):
     """Lo que la ficha vieja enseña en «VPN»: los comandos para el MikroTik con la clave puesta (la clave
     siempre a la vista, como en la ficha; en disco sigue cifrada) o, si es directo, los datos del espejo."""
@@ -323,4 +336,5 @@ RUTAS = [
     Ruta("POST", "/api/v1/puntos/{pid}/parar", "puntos.arrancar", servicio),
     Ruta("POST", "/api/v1/puntos/{pid}/reiniciar", "puntos.arrancar", servicio),
     Ruta("PUT", "/api/v1/puntos/{pid}/prefijos", "puntos.prefijos", prefijos),
+    Ruta("PUT", "/api/v1/puntos/{pid}/retencion", "puntos.prefijos", retencion),
 ]

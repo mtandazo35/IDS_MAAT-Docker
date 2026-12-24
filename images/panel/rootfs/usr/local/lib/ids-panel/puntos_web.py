@@ -73,6 +73,7 @@ RE_RUTA_OP = re.compile(r"^/operaciones/([0-9a-f-]{36})\Z")
 MAX_REDES = 64
 PREFIJO_MINIMO = 8           # una red de abonados mas ancha que /8 es un error (A-28)
 RETENCION_OBJETIVO_DIAS = 30
+RETENCION_MAX_DIAS = 90       # máximo de días que se puede poner a un punto (= el del orquestador)
 
 ESTADOS = {"creando": "creando", "activo": "activo", "parado": "parado", "error": "con error",
            "borrando": "borrando"}
@@ -100,7 +101,7 @@ ETAPAS = (("vpn", "VPN conectada"), ("tzsp", "TZSP recibido"), ("suricata", "Tr�
 ORDENES = {"punto.crear": "Crear punto", "punto.borrar": "Borrar punto",
            "punto.vpn.regenerar": "Regenerar la clave de la VPN", "punto.arrancar": "Arrancar el punto",
            "punto.parar": "Parar el punto", "punto.reiniciar": "Reiniciar el punto",
-           "punto.ajustar": "Ajustar el punto (prefijos o puerto de la API)",
+           "punto.ajustar": "Ajustar el punto (prefijos, puerto de la API o días de retención)",
            # trabajos que hace el propio panel contra el router (no van al orquestador); los del
            # espejo son de antes del 2026-10-16 (la ficha ya no lo monta) y siguen en el historial
            "panel.espejo.plan": "Vista previa del espejo", "panel.espejo.aplicar": "Aplicar el espejo",
@@ -431,7 +432,12 @@ def retencion(pid, punto=None):
     disco = (nodos.leer_estado() or {}).get("disco") or {}
     total, libre, cantidad = disco.get("total"), disco.get("libre"), r.get("bytes")
     ult = _a_epoch(r.get("ultimo_anticipado"))
+    try:
+        objetivo = int(r.get("objetivo_dias") or 0)
+    except (TypeError, ValueError):
+        objetivo = 0
     return {"desde": int(desde) if desde else None,
+            "objetivo_dias": objetivo if 1 <= objetivo <= RETENCION_MAX_DIAS else RETENCION_OBJETIVO_DIAS,
             "dias": round(max(0, time.time() - desde) / 86400, 1) if desde else None,
             "anticipado": bool(anticipado), "ultimo_anticipado": int(ult) if ult else None,
             "fuente": fuente, "bytes": cantidad, "disco_total": total, "disco_libre": libre,
@@ -2178,6 +2184,9 @@ def _cuerpo_fin(d, vm):
         cuerpo += aviso("Puerto de la API cambiado: el panel llega a la API del MikroTik por el puerto %s. "
                         "Comprueba que el router la tiene en ese puerto (/ip service print) y pulsa «Probar la "
                         "conexión» en la ficha (API)." % r.get("api_puerto"), "info")
+    elif vm.get("orden") == "punto.ajustar" and r.get("retencion_dias"):
+        cuerpo += aviso("Retención cambiada: el punto guarda %s días de eventos. Lo que pase de ahí se borra en la "
+                        "siguiente pasada de la poda (unos minutos)." % r.get("retencion_dias"), "info")
     elif vm.get("orden") == "punto.ajustar":
         cuerpo += aviso("Prefijos cambiados en el punto. Si tu espejo del MikroTik filtra por una address-list (p. ej. «Redes Privadas»), añade ahí también los prefijos adicionales.", "info")
     elif vm.get("orden") in ORDENES_CON_CLAVE and vm.get("entrega_clave") == "no_llego":

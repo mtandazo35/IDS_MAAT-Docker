@@ -245,3 +245,49 @@ class Efectiva(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PorPunto(Base):
+    """Capacidad nueva (2026-12-24, el dueño): cada punto lleva su máximo de días (1-90, 30 por
+    defecto); se cambia con punto.ajustar retencion_dias, solo, sin recrear nada."""
+
+    def ajustar(self, params):
+        return A.ejecutar_orden(self.orq, "punto.ajustar", dict({"pid": "p001"}, **params))
+
+    def test_validacion(self):
+        for malo in (0, 91, -1, "x", 2.5, True):
+            r = self.orq.atender(A.peticion("punto.ajustar", {"pid": "p001", "retencion_dias": malo}))
+            self.assertEqual(r["codigo"], "INVALIDO", malo)
+        r = self.orq.atender(A.peticion("punto.ajustar", {"pid": "p001", "retencion_dias": 10, "perfil": "ligero"}))
+        self.assertEqual(r["codigo"], "INVALIDO")
+
+    def test_se_guarda_sin_recrear_nada(self):
+        antes = len(self.s.llamadas)
+        r = self.ajustar({"retencion_dias": 45})
+        self.assertEqual(r["codigo"], "OK", A.explicar(r))
+        self.assertEqual(r["resultado"]["recreado"], [])
+        self.assertEqual(self.orq.punto("p001")["retencion_dias"], 45)
+        self.assertEqual(self.orq.punto("p002")["retencion_dias"], None)
+        self.assertFalse([c for c in self.s.llamadas[antes:] if c[:2] == ["docker", "compose"]])
+        self.assertEqual(self.orq.retencion_punto("p001", self.t)["objetivo_dias"], 45)
+        self.assertEqual(self.orq.retencion_punto("p002", self.t)["objetivo_dias"], 30)
+
+    def test_la_poda_usa_los_dias_de_cada_punto(self):
+        self.assertEqual(self.ajustar({"retencion_dias": 7})["codigo"], "OK")
+        corto = self.rotado("p001", "eve.json", 8, 9)        # p001: 7 días -> fuera
+        queda = self.rotado("p001", "eve.json", 6, 7)
+        otro = self.rotado("p002", "eve.json", 8, 9)         # p002: 30 días por defecto -> se queda
+        self.assertEqual(self.orq.podar_por_fecha(self.t), 1)
+        self.assertFalse(corto.exists())
+        self.assertTrue(queda.exists())
+        self.assertTrue(otro.exists())
+
+    def test_dns_con_menos_de_3_dias(self):
+        self.assertEqual(self.ajustar({"retencion_dias": 1})["codigo"], "OK")
+        dns = self.rotado("p001", "dns.json", 2, 2)
+        self.assertEqual(self.orq.podar_por_fecha(self.t), 1)
+        self.assertFalse(dns.exists())
+
+    def test_cli(self):
+        a = self.mod.construir_parser().parse_args(["punto", "ajustar", "p001", "--retencion-dias", "60"])
+        self.assertEqual(self.mod.orden_desde_args(a), ("punto.ajustar", {"pid": "p001", "retencion_dias": 60}))

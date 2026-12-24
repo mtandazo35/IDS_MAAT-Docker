@@ -67,6 +67,33 @@ class Logs(unittest.TestCase):
         self.assertEqual(encolar.call_args.args[2:4],
                          ("punto.ajustar", {"pid": "p001", "redes_abonados": ["192.0.2.0/24"]}))
 
+    def test_retencion_valida_y_encola(self):
+        """Días de retención del punto (1-90): van al orquestador como punto.ajustar retencion_dias."""
+        self.pet.d = object()
+        with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
+             patch.object(self.api.puntos_web.nodos, "existe", return_value=True), \
+             patch.object(self.api.puntos_web, "_usuario", return_value="usuario"), \
+             patch.object(self.api.puntos_web, "_ip", return_value="192.0.2.1"), \
+             patch.object(self.api.puntos_web, "encolar_orden", return_value=("aceptada", "op1", "")) as encolar:
+            for dias in (45, "7"):
+                self.pet.cuerpo = {"dias": dias}
+                self.assertEqual(self.api.retencion(self.pet), (202, {"ok": True, "op_id": "op1"}))
+            self.assertEqual(encolar.call_args.args[2:4], ("punto.ajustar", {"pid": "p001", "retencion_dias": 7}))
+            encolar.reset_mock()
+            for malo in (0, 91, "x", 2.5, True, None):
+                self.pet.cuerpo = {"dias": malo}
+                with self.assertRaises(self.api.ErrorApi, msg=repr(malo)):
+                    self.api.retencion(self.pet)
+            encolar.assert_not_called()
+
+    def test_retencion_trae_el_objetivo_del_punto(self):
+        pw = self.api.puntos_web
+        with patch.object(pw.nodos, "leer_estado", return_value={}):
+            ret = self.api._retencion("p001", {"retencion": {"desde": 1700000000, "objetivo_dias": 45}})
+            self.assertEqual(ret["objetivo_dias"], 45)
+            ret = self.api._retencion("p001", {"retencion": {"desde": 1700000000, "objetivo_dias": 500}})
+            self.assertEqual(ret["objetivo_dias"], 30)
+
     def test_prefijos_invalidos_no_encola(self):
         self.pet.cuerpo = {"redes": "no es una red"}
         with patch.object(self.api.puntos_web, "_gestiona", return_value=True), \
@@ -265,6 +292,7 @@ class Logs(unittest.TestCase):
             ("POST", "/{pid}/parar", "puntos.arrancar"),
             ("POST", "/{pid}/reiniciar", "puntos.arrancar"),
             ("PUT", "/{pid}/prefijos", "puntos.prefijos"),
+            ("PUT", "/{pid}/retencion", "puntos.prefijos"),
             ("POST", "/{pid}/api", "puntos.api"),
             ("POST", "/{pid}/desbanear", "puntos.desbanear"),
             ("PUT", "/{pid}/telegram", "puntos.telegram"),

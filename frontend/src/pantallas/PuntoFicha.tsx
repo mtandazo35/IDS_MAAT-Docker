@@ -20,6 +20,7 @@ import {
   accionTelegramPunto,
   actualizarPrefijosPunto,
   AVISOS_PUNTO,
+  cambiarRetencionPunto,
   desbanearPunto,
   ESTADOS_PUNTO,
   formatearEdadIso,
@@ -27,7 +28,7 @@ import {
   generarTokenOp,
   obtenerFichaPunto,
   regenerarVpnPunto,
-  RETENCION_OBJETIVO_DIAS,
+  RETENCION_MAX_DIAS,
   textoRouterOs,
   textoSalud,
   tonoEtapa,
@@ -44,6 +45,7 @@ import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
+import { Modal } from '../componentes/ui/Modal'
 import { Punto } from '../componentes/ui/Punto'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
@@ -93,6 +95,8 @@ export function PuntoFicha() {
   const [confirmarServicio, setConfirmarServicio] = React.useState<AccionServicioConfirm | null>(null)
   const [confirmarDesbanear, setConfirmarDesbanear] = React.useState(false)
   const [confirmarPrefijos, setConfirmarPrefijos] = React.useState(false)
+  const [diasAbierto, setDiasAbierto] = React.useState(false)
+  const [diasTexto, setDiasTexto] = React.useState('')
   const [confirmarQuitarTg, setConfirmarQuitarTg] = React.useState(false)
   const [confirmarApagarAtac, setConfirmarApagarAtac] = React.useState(false)
   const [bajaAbierta, setBajaAbierta] = React.useState(false)
@@ -174,6 +178,22 @@ export function PuntoFicha() {
       setAviso({
         titulo: 'No se cambiaron los prefijos',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'No se pudieron actualizar los prefijos.',
+        tono: 'bad',
+      })
+    },
+  })
+
+  const mutRetencion = useMutation({
+    mutationFn: (dias: number) => cambiarRetencionPunto(pid, dias, generarTokenOp()),
+    onSuccess: (res) => {
+      setDiasAbierto(false)
+      setOpActiva({ id: res.op_id, titulo: 'Cambiar los días de retención' })
+    },
+    onError: (err) => {
+      setDiasAbierto(false)
+      setAviso({
+        titulo: 'No se cambiaron los días',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'No se pudo enviar la orden al orquestador.',
         tono: 'bad',
       })
     },
@@ -275,6 +295,8 @@ export function PuntoFicha() {
 
   const directo = punto.vpn.directo
   const ret = formatearRetencion(punto.resumen.retencion)
+  const nDias = Number(diasTexto)
+  const diasValidos = Number.isInteger(nDias) && nDias >= 1 && nDias <= RETENCION_MAX_DIAS ? nDias : null
   const edadEspejo = formatearEdadIso(punto.resumen.espejo_ultimo)
   const cob = punto.prefijos.cobertura
   const mostrarCobertura = Boolean(cob && cob.pct_fuera >= 20)
@@ -451,11 +473,26 @@ export function PuntoFicha() {
               <div className="mt-0.5 text-sm font-medium text-ink">{ret.texto}</div>
               {ret.avisoAnticipado ? (
                 <div className="text-xs font-semibold text-warn">
-                  Borrado anticipado por disco: no hay {RETENCION_OBJETIVO_DIAS} días
+                  Borrado anticipado por disco: no hay {ret.objetivo} días
                 </div>
-              ) : ret.bajoObjetivo ? (
-                <div className="text-xs text-ink-2">Objetivo {RETENCION_OBJETIVO_DIAS} días</div>
               ) : null}
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-2">
+                <span>
+                  Guarda como mucho <b className="text-ink">{ret.objetivo} días</b>
+                </span>
+                {puedePrefijos && (
+                  <Boton
+                    tamano="sm"
+                    variante="contorno"
+                    onClick={() => {
+                      setDiasTexto(String(ret.objetivo))
+                      setDiasAbierto(true)
+                    }}
+                  >
+                    Cambiar días
+                  </Boton>
+                )}
+              </div>
             </div>
 
             <div>
@@ -1025,6 +1062,56 @@ export function PuntoFicha() {
         peligro
         ocupado={mutAtacantes.isPending}
       />
+
+      <Modal
+        abierto={diasAbierto}
+        onCerrar={() => setDiasAbierto(false)}
+        titulo={`Días de retención · ${punto.nombre}`}
+        descripcion={`Cuántos días de eventos guarda este punto (de 1 a ${RETENCION_MAX_DIAS}). Lo que pase de ahí se borra en la siguiente pasada de la poda; si el disco se llena, se borra antes.`}
+        tamano="sm"
+        pie={
+          <>
+            <Boton variante="contorno" onClick={() => setDiasAbierto(false)}>
+              Cancelar
+            </Boton>
+            <Boton
+              disabled={diasValidos === null || mutRetencion.isPending}
+              onClick={() => {
+                if (diasValidos !== null) mutRetencion.mutate(diasValidos)
+              }}
+            >
+              {mutRetencion.isPending && <Loader2 className="size-4 animate-spin" aria-hidden="true" />}
+              Guardar
+            </Boton>
+          </>
+        }
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (diasValidos !== null) mutRetencion.mutate(diasValidos)
+          }}
+          className="space-y-2"
+        >
+          <label htmlFor="dias-retencion" className="text-xs font-medium text-ink-2">
+            Días
+          </label>
+          <input
+            id="dias-retencion"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={RETENCION_MAX_DIAS}
+            step={1}
+            value={diasTexto}
+            onChange={(e) => setDiasTexto(e.target.value)}
+            className="h-9 w-full rounded-[8px] border border-line bg-surface px-3 font-mono text-sm text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+          />
+          {diasValidos === null && (
+            <p className="text-xs text-bad">Pon un número entero de 1 a {RETENCION_MAX_DIAS}.</p>
+          )}
+        </form>
+      </Modal>
 
       <ModalBajaPunto
         punto={bajaAbierta ? { id: punto.id, nombre: punto.nombre } : null}

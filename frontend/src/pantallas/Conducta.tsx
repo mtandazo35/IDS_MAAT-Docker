@@ -289,10 +289,6 @@ export function Conducta() {
   const esTodos = !nodoActivo || nodoActivo === '_todos'
   const puedeNunca = puede('ajustes.dnsids')
   const victimasPhishing = data && !data.pendiente ? (data.victimas_phishing ?? []) : []
-  const maxActividad = React.useMemo(() => {
-    if (!data || data.pendiente || data.actividad.length === 0) return 1
-    return Math.max(1, ...data.actividad.map((f) => f.alertas))
-  }, [data])
 
   return (
     <div className="space-y-5">
@@ -486,7 +482,7 @@ export function Conducta() {
           </Tarjeta>
 
           {data.actividad.length > 0 && (
-            <Tarjeta>
+            <Tarjeta className="overflow-hidden">
               <TarjetaCabecera>
                 <div>
                   <TarjetaTitulo>Abonados con más actividad sospechosa</TarjetaTitulo>
@@ -495,35 +491,52 @@ export function Conducta() {
                   </p>
                 </div>
               </TarjetaCabecera>
-              <TarjetaCuerpo>
-                <ul className="space-y-2.5">
-                  {data.actividad.slice(0, 10).map((f, idx) => {
-                    const ancho = Math.max(3, Math.round((f.alertas / maxActividad) * 100))
-                    return (
-                      <li
-                        key={`${f.ip}-${f.nodo ?? ''}-${idx}`}
-                        className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[220px_1fr_64px]"
-                      >
-                        <div className="flex items-center gap-1.5 truncate">
-                          <Copiar texto={f.ip} className="text-xs font-semibold text-ink" />
-                          {f.nodo && (
-                            <Chip variante="nodo">{nombresPuntos.get(f.nodo) ?? f.nodo}</Chip>
-                          )}
-                        </div>
-                        <span className="text-right font-mono text-xs font-bold text-ink sm:order-3">
-                          {f.alertas.toLocaleString('es-EC')}
-                        </span>
-                        <div className="col-span-2 h-4 overflow-hidden rounded-[4px] bg-surface-2 sm:col-span-1 sm:order-2">
-                          <div
-                            className="h-full rounded-[4px] bg-brand"
-                            style={{ width: `${ancho}%` }}
-                          />
-                        </div>
-                      </li>
-                    )
-                  })}
-                </ul>
-              </TarjetaCuerpo>
+              {/* mismas columnas y anchos que las tablas de cada categoría: quedan alineadas */}
+              <Tabla pareja id="conducta-actividad" aria-label="Abonados con más actividad sospechosa">
+                <thead>
+                  <tr>
+                    <Th peso={1.3}>Abonado</Th>
+                    <Th peso={1.9}>Punto</Th>
+                    <Th peso={0.8}>Alertas</Th>
+                    <Th>Días activo</Th>
+                    <Th peso={1.4}>Última vez</Th>
+                    <Th peso={3}>Lo más repetido</Th>
+                    <Th peso={0.8} sinOrden>
+                      Detalle
+                    </Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.actividad.slice(0, 10).map((f, idx) => (
+                    <tr key={`${f.ip}-${f.nodo ?? ''}-${idx}`}>
+                      <Td valor={f.ip}>
+                        <Copiar texto={f.ip} flotante />
+                      </Td>
+                      <Td valor={f.nodo ?? ''}>
+                        {f.nodo ? <Chip variante="nodo">{nombresPuntos.get(f.nodo) ?? f.nodo}</Chip> : '—'}
+                      </Td>
+                      <Td className="font-mono font-semibold" valor={f.alertas}>
+                        {f.alertas.toLocaleString('es-EC')}
+                      </Td>
+                      <Td className="font-mono" valor={f.dias}>
+                        {f.dias}
+                      </Td>
+                      <Td className="font-mono text-xs text-ink-2" valor={f.ultima}>
+                        {formatearFechaHora(f.ultima)}
+                      </Td>
+                      <Td encoge title={f.firmas?.[0]?.[0] ?? ''}>
+                        {f.firmas?.[0]?.[0] ?? '—'}
+                      </Td>
+                      <Td>
+                        <AccionesFila
+                          sujeto={f.ip}
+                          acciones={[{ texto: 'Ver detalle', icono: Eye, onSelect: () => setDetalleCpe(f) }]}
+                        />
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </Tabla>
             </Tarjeta>
           )}
 

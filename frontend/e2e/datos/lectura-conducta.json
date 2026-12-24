@@ -40,6 +40,57 @@
       "dias": 3,
       "ultima": 1766518000,
       "destinos_n": 12,
+      "firmas": [["Botnet CnC", 85]],
+      "_cat": "botnet"
+    },
+    {
+      "ip": "192.0.2.47",
+      "nodo": "p003",
+      "alertas": 74,
+      "dias": 3,
+      "ultima": 1766514400,
+      "destinos_n": 11,
+      "firmas": [["Escaneo SSH saliente", 74]],
+      "_cat": "escaneo"
+    },
+    {
+      "ip": "192.0.2.54",
+      "nodo": "p004",
+      "alertas": 63,
+      "dias": 2,
+      "ultima": 1766510800,
+      "destinos_n": 10,
+      "firmas": [["Consulta DNS a dominio de minería", 63]],
+      "_cat": "mineria"
+    },
+    {
+      "ip": "192.0.2.61",
+      "nodo": "p001",
+      "alertas": 52,
+      "dias": 2,
+      "ultima": 1766507200,
+      "destinos_n": 9,
+      "firmas": [["Escaneo Telnet", 52]],
+      "_cat": "escaneo"
+    },
+    {
+      "ip": "192.0.2.68",
+      "nodo": "p003",
+      "alertas": 41,
+      "dias": 2,
+      "ultima": 1766503600,
+      "destinos_n": 8,
+      "firmas": [["DNS a dominio fichado en feeds de reputación", 41]],
+      "_cat": "otros"
+    },
+    {
+      "ip": "192.0.2.75",
+      "nodo": "p004",
+      "alertas": 30,
+      "dias": 1,
+      "ultima": 1766500000,
+      "destinos_n": 7,
+      "firmas": [["Botnet CnC", 30]],
       "_cat": "botnet"
     }
   ],

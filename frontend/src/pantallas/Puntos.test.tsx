@@ -61,6 +61,7 @@ const listaPuntos = {
       espejo_ultimo: new Date().toISOString(),
       retencion: {
         desde: 1796101200,
+        objetivo_dias: 45,
         dias: 22.1,
         anticipado: true,
         ultimo_anticipado: 1798038000,
@@ -155,7 +156,12 @@ describe('Puntos (lista)', () => {
     expect(screen.getByText('Puntos registrados')).toBeInTheDocument()
     expect(screen.getByText(/Disco del IDS: 120 GB de 200 GB usados \(40 % libre\)/)).toBeInTheDocument()
     expect(screen.getByText('4,2 GB')).toBeInTheDocument()
-    expect(screen.getByText(/2,1 % del disco/)).toBeInTheDocument()
+    // Uso y Retención van en columnas aparte; la retención dice los días de su máximo (el del punto)
+    expect(screen.getByText('2,1 %')).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Uso/ })).toBeInTheDocument()
+    expect(screen.getByRole('columnheader', { name: /Retención/ })).toBeInTheDocument()
+    expect(screen.getByText('22 de 45 días')).toBeInTheDocument()
+    expect(screen.getByText('Máx. 30 días')).toBeInTheDocument()
     expect(screen.getByLabelText(/Hubo borrado anticipado por disco/)).toBeInTheDocument()
     // la barra es relativa al punto que más ocupa: norte (el único medido) la llena, en verde (40 % libre)
     const barra = document.querySelector('[data-barra-disco] > span') as HTMLElement

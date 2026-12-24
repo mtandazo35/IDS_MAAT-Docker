@@ -116,6 +116,9 @@ MAX_PETICIONES_MIN = 240
 RELEASES_A_CONSERVAR = 3
 MAX_RESPALDOS_FW = 20
 RETENCION_DIAS = 30                  # CONTRATO-F2 §9: objetivo de días de eve.json/dns.json por punto
+# 2026-12-24 (el dueño): cada punto lleva su máximo de días (punto.retencion_dias; NULL = RETENCION_DIAS),
+# de 1 a RETENCION_MAX_DIAS; más de 90 días de eve.json llenaría el disco de un servidor con mucho tráfico
+RETENCION_MAX_DIAS = 90
 # dns.json crudo (todas las consultas de los abonados, la mitad del disco): solo 3 días. Lo que
 # lo lee mira menos (Conducta 3 días, el informe 1) y el histórico de 30 días ya lo guarda el
 # panel en nodos/<pid>/historial.db, que lo ingiere cada 5 min (2026-12-23).
@@ -2240,7 +2243,17 @@ def abrir_db():
 # Columnas añadidas después de la primera versión del esquema: (tabla, columna, tipo). Un orq.db
 # anterior las recibe al abrirse (CREATE TABLE IF NOT EXISTS no toca una tabla que ya existe).
 # modo: «vpn» (NULL en los puntos de antes) o «directo»; mk_ip: la IP del MikroTik en la LAN (directo)
-COLUMNAS_NUEVAS = (("punto", "error_desde", "INTEGER"), ("punto", "modo", "TEXT"), ("punto", "mk_ip", "TEXT"))
+COLUMNAS_NUEVAS = (("punto", "error_desde", "INTEGER"), ("punto", "modo", "TEXT"), ("punto", "mk_ip", "TEXT"),
+                   ("punto", "retencion_dias", "INTEGER"))
+
+
+def dias_retencion(p):
+    """Máximo de días de eventos de un punto (su retencion_dias o, sin ella, RETENCION_DIAS)."""
+    try:
+        d = int((p or {}).get("retencion_dias") or 0)
+    except (TypeError, ValueError):
+        d = 0
+    return d if 1 <= d <= RETENCION_MAX_DIAS else RETENCION_DIAS
 
 
 def _quitar_privadas(redes):
@@ -2539,8 +2552,14 @@ def validar_crear(params, cfg):
 
 def validar_ajustar(params, cfg):
     _solo(params, {"pid", "perfil", "hilos", "redes_abonados", "compat_v6", "ros_version",
-                   "origen_ip", "api_puerto"}, ("pid",))
+                   "origen_ip", "api_puerto", "retencion_dias"}, ("pid",))
     out = {"pid": _pid(params["pid"])}
+    if params.get("retencion_dias") is not None:
+        # solo se guarda (la poda la usa en su siguiente pasada): no recrea nada, así que va sola
+        if set(params) - {"pid", "retencion_dias"}:
+            raise _inv("retencion_dias se cambia solo, sin otros ajustes en la misma orden")
+        out["retencion_dias"] = _int(params["retencion_dias"], "retencion_dias", rango=(1, RETENCION_MAX_DIAS))
+        return out
     if params.get("api_puerto") is not None:
         # 8729 = API-SSL; 8728 = API sin SSL (el dueño, 2026-10-20: «debe aceptar sin ssl»). Va sola:
         # recrea los dos contenedores del punto (reconfigurar) y no se mezcla con otros ajustes
@@ -3805,9 +3824,10 @@ class Orquestador:
         hubo borrado anticipado por disco en los últimos RETENCION_DIAS (mientras tanto no se
         puede prometer el objetivo)."""
         desde = datos_mas_viejos(pid)
+        objetivo = dias_retencion(self.punto(pid))
         ult = (self._retencion().get(pid) or {}).get("ultimo_anticipado")
-        anticipado = bool(ult and t - ult < RETENCION_DIAS * 86400)
-        return {"objetivo_dias": RETENCION_DIAS, "desde": desde,
+        anticipado = bool(ult and t - ult < objetivo * 86400)
+        return {"objetivo_dias": objetivo, "desde": desde,
                 "dias": round(max(0, t - desde) / 86400.0, 1) if desde else None,
                 "anticipado": anticipado,
                 "ultimo_anticipado": ult if anticipado else None,
@@ -3865,12 +3885,15 @@ class Orquestador:
             return []
 
     def podar_por_fecha(self, t):
-        """Borra los rotados cuyo último evento posible tiene más de RETENCION_DIAS (los dns.json,
-        más de RETENCION_DNS_DIAS)."""
-        limite = int(t) - RETENCION_DIAS * 86400
-        limite_dns = int(t) - RETENCION_DNS_DIAS * 86400
+        """Borra los rotados cuyo último evento posible tiene más de los días de retención del punto
+        (dias_retencion: los suyos o RETENCION_DIAS); los dns.json, más de RETENCION_DNS_DIAS (o de
+        los del punto, si son menos)."""
+        dias = {p["pid"]: dias_retencion(p) for p in self.puntos()}
         total = 0
         for pid in self._pids_datos():
+            d = dias.get(pid, RETENCION_DIAS)
+            limite = int(t) - d * 86400
+            limite_dns = int(t) - min(d, RETENCION_DNS_DIAS) * 86400
             borrados = 0
             for cota, f in rotados(pid):
                 if cota >= (limite_dns if f.name.startswith("dns.json") else limite):
@@ -4830,6 +4853,13 @@ class Orquestador:
                 return {"recreado": [], "sustituida_por": f["op_id"], "depende_de": f["op_id"]}
         if "api_puerto" in prm:
             return self._ajustar_api_puerto(ctx, p, prm["api_puerto"])
+        if "retencion_dias" in prm:
+            antes = dias_retencion(p)
+            self.x("UPDATE punto SET retencion_dias=?, actualizado=? WHERE pid=?",
+                   (prm["retencion_dias"], ahora(), pid))
+            ctx.mensaje = ("retención de %s: %d días (antes %d); la poda la aplica en su siguiente pasada"
+                           % (pid, prm["retencion_dias"], antes))
+            return {"recreado": [], "retencion_dias": prm["retencion_dias"]}
         cfg = config()
         directo = es_directo(p)
         if directo and prm.get("origen_ip"):
@@ -5715,6 +5745,8 @@ def construir_parser():
     g2.add_argument("--sin-origen-ip", action="store_true")
     a.add_argument("--api-puerto", type=_puerto_api_arg, metavar="1-65535",
                    help="puerto de la API del router (va solo: recrea el punto)")
+    a.add_argument("--retencion-dias", type=int, metavar="1-%d" % RETENCION_MAX_DIAS,
+                   help="máximo de días de eventos del punto (va solo: no recrea nada)")
     for nombre in ("ovpn-client", "vpn-regenerar", "api-huella", "medir"):
         x = ps.add_parser(nombre, parents=[comun])
         x.add_argument("pid")
@@ -5806,7 +5838,7 @@ def orden_desde_args(a):
             p = {"pid": a.pid}
             for k, v in (("perfil", a.perfil), ("hilos", a.hilos), ("redes_abonados", a.redes),
                          ("compat_v6", a.compat_v6), ("ros_version", a.ros), ("origen_ip", a.origen_ip),
-                         ("api_puerto", a.api_puerto)):
+                         ("api_puerto", a.api_puerto), ("retencion_dias", a.retencion_dias)):
                 if v is not None:
                     p[k] = v
             if a.sin_compat_v6:
