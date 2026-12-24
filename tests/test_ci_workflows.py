@@ -332,10 +332,11 @@ class Workflows(unittest.TestCase):
         """Decisión del dueño (2026-10-15): las pruebas se corren en la VPS, no en GitHub. El CI
         solo hace lint (~30 s) y release.yml lo exige en verde para el commit etiquetado. La
         separación del panel (F1-F3) añadió sus pruebas, el frontend y las imágenes panel+web, pero
-        la suite completa sigue sin correr en GitHub."""
+        la suite completa sigue sin correr en GitHub. tzsp-go (v0.1.23): el tzsp-decap en Go, igual
+        que el de Python y medido con sockets de verdad."""
         ci = self.leer("ci.yml")
         self.assertEqual(re.findall(r"(?m)^  ([\w-]+):\n", ci.split("\njobs:\n", 1)[1]),
-                         ["lint", "pruebas-separacion", "frontend", "dns-memoria", "imagenes-panel-web"])
+                         ["lint", "tzsp-go", "pruebas-separacion", "frontend", "dns-memoria", "imagenes-panel-web"])
         # v22: dns-memoria mide la memoria de Unbound y el tiempo de recarga con la zona real
         self.assertIn("auth_zone_reload rpz-ids.local", ci)
         self.assertNotIn("bash tests/run.sh", ci)          # ningún paso corre la suite
