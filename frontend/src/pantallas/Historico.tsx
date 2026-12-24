@@ -14,6 +14,7 @@ import {
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
+import { ChipsPuntos } from '../componentes/ui/ChipsPuntos'
 import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
@@ -51,26 +52,6 @@ function hostDe(url: string): string {
   } catch {
     return url
   }
-}
-
-/** A qué clientes (puntos) atacó la IP: el más atacado y «+N» con el resto al pasar el ratón. */
-function CeldaClientes({
-  puntos,
-  nombre,
-}: {
-  puntos: { pid: string; alertas: number }[]
-  nombre: (pid: string) => string
-}) {
-  if (puntos.length === 0) return <span className="text-ink-3">—</span>
-  const detalle = puntos
-    .map((p) => `${nombre(p.pid)}: ${p.alertas.toLocaleString('es-EC')} alertas`)
-    .join('\n')
-  return (
-    <span className="inline-flex items-center gap-1" title={detalle}>
-      <Chip variante="nodo">{nombre(puntos[0].pid)}</Chip>
-      {puntos.length > 1 && <Chip variante="muted">+{puntos.length - 1}</Chip>}
-    </span>
-  )
 }
 
 function valorEnRouter(estado: EnRouterAtacante | null | undefined): number {
@@ -629,7 +610,12 @@ export function Historico() {
                           )}
                         </Td>
                         <Td valor={(x.puntos ?? []).map((p) => nombrePunto(p.pid)).join(', ')}>
-                          <CeldaClientes puntos={x.puntos ?? []} nombre={nombrePunto} />
+                          <ChipsPuntos
+                            nombres={(x.puntos ?? []).map((p) => nombrePunto(p.pid))}
+                            detalle={(x.puntos ?? [])
+                              .map((p) => `${nombrePunto(p.pid)}: ${p.alertas.toLocaleString('es-EC')} alertas`)
+                              .join('\n')}
+                          />
                         </Td>
                         <Td valor={valorEnRouter(x.en_router)}>
                           <CeldaEnRouter estado={x.en_router} lista={data?.cortar?.lista} />

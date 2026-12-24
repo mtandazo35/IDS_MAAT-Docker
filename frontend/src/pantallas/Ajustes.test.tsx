@@ -126,6 +126,60 @@ describe('Ajustes', () => {
     )
   })
 
+  it('DNS resolutores: tabla con proveedor, alta y baja conservando los comentarios', async () => {
+    let lista = '# de serie\n1.1.1.1\n8.8.8.8\n'
+    const guardados: string[] = []
+    montar('/ajustes/dns', sesion('admin', ['ajustes.dns']), (url, init) => {
+      if (!url.startsWith('/api/v1/ajustes/dns')) return undefined
+      if (init?.method === 'PUT') {
+        lista = (JSON.parse(String(init.body)) as { resolutores: string }).resolutores
+        guardados.push(lista)
+        return crearRespuesta({ ok: true, cantidad: lista.split('\n').filter((l) => l && !l.startsWith('#')).length })
+      }
+      return crearRespuesta({ ok: true, resolutores: lista })
+    })
+    const tabla = await screen.findByRole('table', { name: 'Resolutores conocidos' })
+    expect(tabla).toHaveTextContent('Cloudflare')
+    expect(tabla).toHaveTextContent('Google')
+
+    const campo = screen.getByLabelText('IP o rango del servidor DNS')
+    fireEvent.change(campo, { target: { value: '203.0.113.300' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
+    expect(await screen.findByText('IP o rango no válido')).toBeInTheDocument()
+    expect(guardados).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
+
+    fireEvent.change(campo, { target: { value: '203.0.113.53, 192.0.2.0/24' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar' }))
+    await waitFor(() => expect(guardados).toEqual(['# de serie\n1.1.1.1\n8.8.8.8\n203.0.113.53\n192.0.2.0/24']))
+    expect(await screen.findByText('2 servidores añadidos')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Entendido' }))
+    expect(screen.getByRole('table', { name: 'Resolutores conocidos' })).toHaveTextContent('Rango')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar: 8.8.8.8' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Quitar' }))
+    await waitFor(() => expect(guardados.at(-1)).toBe('# de serie\n1.1.1.1\n203.0.113.53\n192.0.2.0/24'))
+  })
+
+  it('Dominios para tu DNS: explica los propuestos, avisa si todo está apagado y aprueba', async () => {
+    const info = { estado: 'propuesto', primera: '', ultima: '2026-12-23T21:15:00-05:00', por: 'firma: ET DNS Query', sid: '2014169', puntos: ['p001', 'p002'], cpes: 2, consultas: 6 }
+    const fetchSpy = montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
+      if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
+      if (init?.method && init.method !== 'GET') return crearRespuesta({ ok: true, mensaje: 'Aprobado.' })
+      return crearRespuesta({
+        ok: true, activo: false, propio: false, propio_real: false, tiene_token: false, puntos: [],
+        dominios: { propuesto: [['malo.example.top', info]], aprobado: [], rechazado: [] },
+      })
+    })
+    expect(await screen.findByText(/esperan tu decisión \(1\)/)).toBeInTheDocument()
+    expect(screen.getByText(/lo que apruebes no bloqueará nada/)).toBeInTheDocument()
+    expect(screen.getByText('Punto Norte')).toBeInTheDocument()
+    expect(screen.getByText('+1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Aprobar' }))
+    expect(await screen.findByText('Aprobado.')).toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([u, i]) => String(u).startsWith('/api/v1/ajustes/dns-ids') && String(i?.body).includes('malo.example.top'))).toBe(true)
+  })
+
   it('Usuarios: lista las cuentas y borra con confirmación', async () => {
     const fetchSpy = montar(
       '/ajustes/usuarios',

@@ -1,14 +1,12 @@
 import * as React from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CheckCircle2, ExternalLink, Globe, Loader2, Search, Send } from 'lucide-react'
+import { CheckCircle2, ExternalLink, Loader2, Search, Send } from 'lucide-react'
 import {
   FEEDS_ENLACES,
   detectarChatsTelegram,
-  guardarResolutores,
   guardarTelegram,
   probarClaveFeed,
   probarMensajeTelegram,
-  useResolutores,
   useTelegram,
   type ChatTelegramDetectado,
 } from '../../api/ajustes'
@@ -19,137 +17,6 @@ import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
-
-/** Sub-ruta `/ajustes/dns`: lista de resolutores DNS conocidos. */
-export function AjusteDns() {
-  const { puede } = useSesion()
-  const queryClient = useQueryClient()
-  const permitido = puede('ajustes.dns')
-
-  const consulta = useResolutores(permitido)
-  const [texto, setTexto] = React.useState('')
-  const [inicializado, setInicializado] = React.useState(false)
-  const [aviso, setAviso] = React.useState<{
-    titulo: string
-    mensaje: string
-    tono: TonoAviso
-  } | null>(null)
-
-  React.useEffect(() => {
-    if (consulta.data && !inicializado) {
-      setTexto(consulta.data.resolutores ?? '')
-      setInicializado(true)
-    }
-  }, [consulta.data, inicializado])
-
-  React.useEffect(() => {
-    if (consulta.error) {
-      setAviso({
-        titulo: 'No se pudieron cargar los resolutores',
-        mensaje:
-          consulta.error instanceof ErrorApi
-            ? consulta.error.mensaje
-            : 'Error al consultar los resolutores DNS.',
-        tono: 'bad',
-      })
-    }
-  }, [consulta.error])
-
-  const mutGuardar = useMutation({
-    mutationFn: () => guardarResolutores(texto),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['ajustes-dns'] })
-      setAviso({
-        titulo: 'Resolutores DNS guardados',
-        mensaje: `Resolutores DNS guardados (${res.cantidad}). Las consultas maliciosas a ellos cuentan contra el CPE, no como ataque al DNS; se nota en el próximo reporte.`,
-        tono: 'ok',
-      })
-    },
-    onError: (err) => {
-      setAviso({
-        titulo: 'No se pudo guardar',
-        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar los resolutores DNS.',
-        tono: 'bad',
-      })
-    },
-  })
-
-  if (!permitido) {
-    return <SinPermisoAjuste permiso="ajustes.dns" />
-  }
-
-  const totalActivos = texto
-    .split(/\r?\n/)
-    .map((l) => l.split('#', 1)[0].trim())
-    .filter(Boolean).length
-
-  return (
-    <div className="space-y-5">
-      <CabeceraAjuste
-        titulo="DNS resolutores"
-        icono={Globe}
-        descripcion="Un CPE que consulta un dominio de malware a uno de estos servidores DNS no lo está atacando: lo está usando. Con esta lista, la evidencia recae sobre el CPE (dominio consultado) en lugar de inflar Top destinos con tus resolutores. Vienen de serie los públicos (Cloudflare, Google, Quad9, OpenDNS); añade los de tu red."
-      />
-
-      {consulta.isLoading ? (
-        <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando resolutores DNS…
-          </TarjetaCuerpo>
-        </Tarjeta>
-      ) : (
-        <Tarjeta className="max-w-3xl">
-          <TarjetaCabecera>
-            <TarjetaTitulo>Resolutores conocidos</TarjetaTitulo>
-            <Chip variante="default">{totalActivos} en lista</Chip>
-          </TarjetaCabecera>
-          <TarjetaCuerpo>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                mutGuardar.mutate()
-              }}
-              className="space-y-3"
-            >
-              <div>
-                <label htmlFor="dns-resolutores-txt" className="mb-1 block text-xs font-semibold text-ink-2">
-                  Una IP o CIDR por línea (se admiten comentarios con #)
-                </label>
-                <textarea
-                  id="dns-resolutores-txt"
-                  rows={10}
-                  value={texto}
-                  onChange={(e) => setTexto(e.target.value)}
-                  placeholder={'1.1.1.1\n203.0.113.53'}
-                  className="w-full rounded-[8px] border border-line bg-surface p-3 font-mono text-xs leading-relaxed text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25"
-                />
-                <p className="mt-1.5 text-xs text-ink-3">
-                  Solo cuenta como consulta lo que va al puerto 53 o lleva firma DNS: si atacan a uno
-                  de estos servidores por otro puerto, sigue apareciendo como ataque. Las líneas que
-                  no sean IP o CIDR válidos se descartan al guardar.
-                </p>
-              </div>
-              <div className="flex justify-end">
-                <Boton type="submit" disabled={mutGuardar.isPending}>
-                  {mutGuardar.isPending ? 'Guardando…' : 'Guardar resolutores'}
-                </Boton>
-              </div>
-            </form>
-          </TarjetaCuerpo>
-        </Tarjeta>
-      )}
-
-      <Aviso
-        abierto={aviso !== null}
-        onCerrar={() => setAviso(null)}
-        titulo={aviso?.titulo ?? ''}
-        mensaje={aviso?.mensaje ?? ''}
-        tono={aviso?.tono ?? 'info'}
-      />
-    </div>
-  )
-}
 
 /** Sub-ruta `/ajustes/telegram`: token cifrado del bot, Chat ID global, detección y prueba. */
 export function AjusteTelegram() {

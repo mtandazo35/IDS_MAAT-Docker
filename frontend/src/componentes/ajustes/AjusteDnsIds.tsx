@@ -11,18 +11,18 @@ import {
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
+import { formatearFechaHoraCorta } from '../../lib/fechas'
 import { AccionesFila } from '../ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
+import { ChipsPuntos } from '../ui/ChipsPuntos'
 import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Punto } from '../ui/Punto'
-import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
+import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
-
-const TOPE_FILAS = 200
 
 /** Sub-ruta `/ajustes/dns-ids`: Dominios para tu DNS (RPZ Unbound y DNS del IDS). */
 export function AjusteDnsIds() {
@@ -32,6 +32,8 @@ export function AjusteDnsIds() {
 
   const consulta = useDnsIds(permitido)
 
+  const [paginaDe, setPaginaDe] = React.useState<Partial<Record<'propuestos' | 'aprobados', number>>>({})
+  const [tamano, setTamano] = React.useState(20)
   const [verToken, setVerToken] = React.useState(false)
   const [confirmarToken, setConfirmarToken] = React.useState(false)
   const [confirmarPropio, setConfirmarPropio] = React.useState(false)
@@ -187,18 +189,23 @@ export function AjusteDnsIds() {
       )
     }
 
-    const recorte = filas.slice(0, TOPE_FILAS)
+    const paginas = tamano > 0 ? Math.max(1, Math.ceil(filas.length / tamano)) : 1
+    const pagina = Math.min(paginaDe[modo] ?? 1, paginas)
 
     return (
       <>
-        <Tabla id={idTabla}>
+        <Tabla
+          id={`${idTabla}-v2`}
+          centrada
+          tramo={tamano > 0 ? [(pagina - 1) * tamano, pagina * tamano] : undefined}
+        >
           <thead>
             <tr>
               <Th>Dominio</Th>
-              <Th>Firma</Th>
-              <Th>Puntos</Th>
-              <Th className="text-right">Abonados</Th>
-              <Th className="text-right">Consultas</Th>
+              <Th encoge>Por qué</Th>
+              <Th>Clientes</Th>
+              <Th>Abonados</Th>
+              <Th>Consultas</Th>
               <Th>Visto</Th>
               <Th sinOrden className="text-center">
                 Acciones
@@ -206,36 +213,38 @@ export function AjusteDnsIds() {
             </tr>
           </thead>
           <tbody>
-            {recorte.map(([dominio, info]) => {
+            {filas.map(([dominio, info]) => {
               const firmaTxt = (info.por || '').replace(/^firma:\s*/i, '') || '—'
-              const puntosTxt =
-                (info.puntos ?? []).map((pid) => mapaNombresPuntos.get(pid) ?? pid).join(', ') ||
-                '—'
+              const clientes = (info.puntos ?? []).map((pid) => mapaNombresPuntos.get(pid) ?? pid)
 
               return (
                 <tr key={dominio}>
                   <Td valor={dominio}>
-                    <Copiar texto={dominio} className="text-xs font-semibold" />
-                  </Td>
-                  <Td valor={firmaTxt}>
-                    <div className="max-w-[20rem] truncate text-xs text-ink" title={firmaTxt}>
-                      {firmaTxt}
-                    </div>
-                    {info.sid && (
-                      <div className="font-mono text-[11px] text-ink-3">SID {info.sid}</div>
+                    {dominio.length <= 40 ? (
+                      <Copiar texto={dominio} flotante className="text-xs font-semibold text-ink" />
+                    ) : (
+                      <span
+                        className="inline-block max-w-[18rem] select-all truncate align-middle font-mono text-xs font-semibold text-ink"
+                        title={dominio}
+                      >
+                        {dominio}
+                      </span>
                     )}
                   </Td>
-                  <Td valor={puntosTxt} className="text-xs text-ink-2">
-                    {puntosTxt}
+                  <Td encoge valor={firmaTxt} title={info.sid ? `${firmaTxt} (SID ${info.sid})` : firmaTxt}>
+                    <span className="text-xs">{firmaTxt}</span>
                   </Td>
-                  <Td valor={info.cpes ?? 0} className="text-right font-mono text-xs">
+                  <Td valor={clientes.join(', ')}>
+                    <ChipsPuntos nombres={clientes} />
+                  </Td>
+                  <Td valor={info.cpes ?? 0} className="font-mono text-xs">
                     {(info.cpes ?? 0).toLocaleString('es-EC')}
                   </Td>
-                  <Td valor={info.consultas ?? 0} className="text-right font-mono text-xs">
+                  <Td valor={info.consultas ?? 0} className="font-mono text-xs">
                     {(info.consultas ?? 0).toLocaleString('es-EC')}
                   </Td>
                   <Td valor={info.ultima ?? ''} className="font-mono text-xs text-ink-2">
-                    {formatearFechaAjuste(info.ultima)}
+                    <span title={formatearFechaAjuste(info.ultima)}>{formatearFechaHoraCorta(info.ultima)}</span>
                   </Td>
                   <Td>
                     {modo === 'propuestos' ? (
@@ -286,11 +295,18 @@ export function AjusteDnsIds() {
             })}
           </tbody>
         </Tabla>
-        {filas.length > TOPE_FILAS && (
-          <div className="border-t border-line-2 px-4 py-2 text-xs text-ink-3">
-            Se muestran {TOPE_FILAS} de {filas.length} dominios.
-          </div>
-        )}
+        <Paginacion
+          pagina={pagina}
+          paginas={paginas}
+          total={filas.length}
+          tamano={tamano}
+          onPagina={(p) => setPaginaDe((v) => ({ ...v, [modo]: p }))}
+          onTamano={(t) => {
+            setTamano(t)
+            setPaginaDe({})
+          }}
+          unidad="dominios"
+        />
       </>
     )
   }
@@ -480,14 +496,33 @@ export function AjusteDnsIds() {
 
           <Tarjeta>
             <TarjetaCabecera>
-              <TarjetaTitulo>Propuestos ({propuestos.length})</TarjetaTitulo>
+              <div>
+                <TarjetaTitulo>Propuestos: esperan tu decisión ({propuestos.length})</TarjetaTitulo>
+                <p className="mt-0.5 max-w-4xl text-xs leading-relaxed text-ink-2">
+                  Dominios sospechosos que consultaron tus abonados. <b>Todavía no se bloquea ninguno.</b>{' '}
+                  <b className="text-ink">Aprobar</b> lo pone en la lista que tu DNS bloquea, para todos los
+                  clientes que usan ese DNS. <b className="text-ink">Rechazar</b> lo descarta y no vuelve a
+                  proponerse. Si no decides, sale solo tras 7 días sin verse.
+                </p>
+                {datos && !datos.activo && !datos.propio && (
+                  <p className="mt-1 text-xs font-semibold text-warn">
+                    La lista y el DNS del IDS están apagados: lo que apruebes no bloqueará nada hasta que
+                    enciendas uno de los dos (arriba).
+                  </p>
+                )}
+              </div>
             </TarjetaCabecera>
             {renderTablaDominios('ajustes-dnsids-propuestos', propuestos, 'propuestos')}
           </Tarjeta>
 
           <Tarjeta>
             <TarjetaCabecera>
-              <TarjetaTitulo>Publicados ({aprobados.length})</TarjetaTitulo>
+              <div>
+                <TarjetaTitulo>Publicados: en la lista de bloqueo ({aprobados.length})</TarjetaTitulo>
+                <p className="mt-0.5 text-xs text-ink-2">
+                  Los que aprobaste. «Retirar» lo saca de la lista y no vuelve a proponerse.
+                </p>
+              </div>
             </TarjetaCabecera>
             {renderTablaDominios('ajustes-dnsids-aprobados', aprobados, 'aprobados')}
           </Tarjeta>
