@@ -84,6 +84,10 @@ class Servidor(http.server.BaseHTTPRequestHandler):
                 {"url_status": "online", "host": "drive.google.com", "url": "https://drive.google.com/uc?id=1"}]}),
             "/urlhaus": "127.0.0.1 malo.example.com\n",
             "/threatfox": "127.0.0.1 c2.example.net\n",
+            "/openphish": ("https://EJEMPLO-PHISH.test:443/ruta\nhttp://otro.ejemplo.test:8080/x\n"
+                           "https://192.0.2.1/x\nhttps://[2001:db8::1]/x\nhttps://github.com/x\n"
+                           "https://mal.ejemplo.test:puerto/x\n"),
+            "/phishing-army": "# lista\notro-phish.test\nnotifications.googleapis.com\nx.storage.googleapis.com\n",
         }
         cuerpos.update(Servidor.cuerpos_extra)
         cuerpo = cuerpos.get(self.path.split("?")[0], "").encode()
@@ -132,6 +136,7 @@ class Feeds(unittest.TestCase):
                 "ABUSEIPDB_URL=%s/aidb" % b, "ET_COMPROMISED_URL=%s/et" % b, "TOR_EXIT_URL=%s/tor" % b,
                 "THREATFOX_API_URL=%s/tfx-api" % b, "URLHAUS_URL=%s/urlhaus" % b,
                 "THREATFOX_URL=%s/threatfox" % b,
+                "OPENPHISH_URL=%s/openphish" % b, "PHISHING_ARMY_URL=%s/phishing-army" % b,
                 "ABUSEIPDB_KEY=" + sec.cifrar(AIDB, "feeds:ABUSEIPDB_KEY"),
                 "ABUSE_CH_AUTH_KEY=" + sec.cifrar(ABUSECH, "feeds:ABUSE_CH_AUTH_KEY")]
         (self.panel / "conf" / "feeds.conf").write_text("\n".join(conf) + "\n", encoding="utf-8")
@@ -165,9 +170,31 @@ class Feeds(unittest.TestCase):
         self.assertEqual((feeds / "c2ports.lst").read_text(encoding="utf-8"), "192.0.2.60:4444\tthreatfox-c2\n")
         dom = (feeds / "domains.lst").read_text(encoding="utf-8").splitlines()
         self.assertEqual(sorted(dom), ["c2.example.net\tthreatfox", "malo.example.com\turlhaus"])
+        phishing = (feeds / "phishing.lst").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(sorted(phishing), ["ejemplo-phish.test\topenphish", "otro-phish.test\tphishing-army",
+                                           "otro.ejemplo.test\topenphish"])
+        self.assertEqual(self.meta()["total_phishing"], 3)
         self.assertFalse((feeds / "domains.dataset").exists())
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ["master_key", "panel"])
         self.assertEqual(self.meta()["sources"]["abuseipdb"]["estado"], "valido")
+
+    def test_phishing_caido_no_impide_las_demas_fuentes(self):
+        Servidor.caidas.add("/openphish")
+        self.assertEqual(self.correr().returncode, 0)
+        feeds = self.panel / "feeds"
+        self.assertIn("otro-phish.test\tphishing-army", (feeds / "phishing.lst").read_text(encoding="utf-8"))
+        self.assertIn("malo.example.com\turlhaus", (feeds / "domains.lst").read_text(encoding="utf-8"))
+        self.assertEqual(self.meta()["sources"]["openphish"]["estado"], "error")
+
+    def test_filtra_plataformas_en_cache_anterior(self):
+        self.assertEqual(self.correr().returncode, 0)
+        archivo = self.panel / "feeds" / "src" / "phishing-army.lst"
+        with archivo.open("a", encoding="utf-8") as f:
+            f.write("notifications.googleapis.com\nx.storage.googleapis.com\n")
+        self.assertEqual(self.correr().returncode, 0)
+        salida = (self.panel / "feeds" / "phishing.lst").read_text(encoding="utf-8")
+        self.assertNotIn("googleapis.com", salida)
+        self.assertIn("otro-phish.test", salida)
 
     def test_urlhaus_y_threatfox_por_la_api(self):
         """2026-10-28: abuse.ch quito las descargas hostfile (410 Gone). URLhaus sale de la API

@@ -67,6 +67,73 @@ class Base(unittest.TestCase):
 
 
 class PorNodo(Base):
+    def test_dns_tiene_presupuesto_propio_y_filtra_antes_de_parsear(self):
+        feeds = self.panel / "feeds"
+        feeds.mkdir(exist_ok=True)
+        (feeds / "phishing.lst").write_text("ejemplo-phish.test\tf\n", encoding="utf-8")
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000+0000", time.gmtime())
+        dns = [json.dumps({"timestamp": ts, "event_type": "dns", "src_ip": "10.0.0.5",
+                           "dns": {"rrname": dom}}, separators=(",", ":"))
+               for dom in ("irrelevante.test", "ejemplo-phish.test")]
+        self.eve("p001", dns, nombre="dns.json")
+        self.eve("p001", [alerta("10.0.0.6", "ET SCAN ejemplo", 2000001)])
+        script = ("import sys,time\nsys.path.insert(0, sys.argv[1])\nimport informe_diario as m\n"
+                  "m.MAX_LINES=1\noriginal=m.json.loads\nleidos=[]\n"
+                  "def leer(s,*a,**k):\n"
+                  "    if isinstance(s,str): leidos.append(s)\n"
+                  "    return original(s,*a,**k)\n"
+                  "m.json.loads=leer\n"
+                  "r=m.analizar('p001', [], time.time()-86400, 3)\n"
+                  "assert r['total']==1 and r['victimas_phishing']==1, r\n"
+                  "assert not any('irrelevante.test' in s for s in leidos), leidos\n")
+        resultado = subprocess.run([sys.executable, "-c", script, str(LIB)], env=self.env(),
+                                   capture_output=True, text=True, timeout=120)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_informe_incluye_victimas_del_reporte(self):
+        self.eve("p001", [alerta("10.0.0.5", "ET PHISHING ejemplo", 9000051)])
+        resultado = self.correr("--nodo", "p001")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Víctimas de phishing: 1", resultado.stdout)
+
+    def test_cuenta_24_horas_sin_tope_y_descarta_anteriores(self):
+        entradas = [alerta("10.0.%d.%d" % (i // 250, i % 250 + 1), "ET PHISHING ejemplo", 9000051)
+                    for i in range(230)]
+        entradas.append(alerta("10.1.1.1", "ET PHISHING ejemplo", 9000051, hace_s=90000))
+        self.eve("p001", entradas)
+        resultado = self.correr("--nodo", "p001")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Víctimas de phishing: 230", resultado.stdout)
+
+    def test_cuenta_dns_y_descarta_dominio_excluido(self):
+        feeds = self.panel / "feeds"
+        feeds.mkdir(exist_ok=True)
+        (feeds / "phishing.lst").write_text("ejemplo-phish.test\tf\nseguro.example\tf\n", encoding="utf-8")
+        (self.panel / "conf" / "dns-ids.json").write_text(json.dumps({"nunca": [
+            {"dominio": "seguro.example", "nota": "", "por": "", "agregado": 1}]}), encoding="utf-8")
+        ts = time.strftime("%Y-%m-%dT%H:%M:%S.000000+0000", time.gmtime())
+        eventos = [json.dumps({"timestamp": ts, "event_type": "dns", "src_ip": ip,
+                               "dns": {"rrname": dominio}}, separators=(",", ":"))
+                   for ip, dominio in (("10.0.0.5", "ejemplo-phish.test"),
+                                       ("10.0.0.6", "x.seguro.example"))]
+        self.eve("p001", eventos, nombre="dns.json")
+        resultado = self.correr("--nodo", "p001")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Víctimas de phishing: 1", resultado.stdout)
+
+    def test_sid_feeds_en_ambas_listas_es_victima(self):
+        feeds = self.panel / "feeds"
+        feeds.mkdir(exist_ok=True)
+        (feeds / "phishing.lst").write_text("ejemplo-phish.test\tf\n", encoding="utf-8")
+        (feeds / "domains.lst").write_text("ejemplo-phish.test\tf\n", encoding="utf-8")
+        evento = json.loads(alerta("10.0.0.5", "LOCAL DNS a dominio fichado", 9000050))
+        evento["dns"] = {"rrname": "ejemplo-phish.test"}
+        self.eve("p001", [json.dumps(evento, separators=(",", ":"))])
+        resultado = self.correr("--nodo", "p001")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Víctimas de phishing: 1", resultado.stdout)
+        self.assertIn("Infectados: 0   Atacando: 0   Sospechosos: 0", resultado.stdout)
+
     def test_misma_ip_en_dos_nodos_va_en_secciones_separadas(self):
         """Caso obligatorio §10.5 «misma IP en dos puntos»: cada nodo tiene su sección, sus
         contadores y su fichero; nada se suma entre nodos. Cabecera con IDS_EMPRESA."""

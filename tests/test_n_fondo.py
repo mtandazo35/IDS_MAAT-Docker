@@ -147,6 +147,110 @@ class PorPunto(Base):
             self.d.notificar_cuarentena(_dash.IP, "prueba", "x")
         self.assertEqual(len(enviados), 2)
 
+    def test_aviso_phishing_agrupa_deduplica_y_se_puede_apagar(self):
+        victimas = [{"pid": "p001", "ip": "192.0.2.%d" % i, "cliente": "Cliente Ejemplo",
+                     "dominios": [["ejemplo-phish.test", 3]], "visitas": 3, "ultima": int(time.time())} for i in range(1, 4)]
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": victimas})
+        globales, puntos = [], []
+        self.d.enviar_telegram = lambda texto: globales.append(texto) or True
+        self.d.enviar_telegram_punto = lambda pid, texto: puntos.append((pid, texto)) or True
+        self.d.notificar_phishing("p001")
+        self.d.notificar_phishing("p001")
+        self.assertEqual((len(globales), len(puntos)), (1, 1))
+        self.assertIn("192.0.2.3", globales[0])
+        self.d.telegram_set(avisar_phishing=False)
+        victimas.append({"pid": "p001", "ip": "192.0.2.9", "dominios": [], "visitas": 1, "ultima": int(time.time())})
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": victimas})
+        self.d.notificar_phishing("p001")
+        self.assertEqual((len(globales), len(puntos)), (1, 1))
+        self.d.telegram_set(avisar_phishing=True)
+        with open(self.d.NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+            estado = json.load(f)
+        for clave in estado:
+            estado[clave] -= 86401
+        with open(self.d.NOTIF_PHISHING_FILE, "w", encoding="utf-8") as f:
+            json.dump(estado, f)
+        self.d.notificar_phishing("p001")
+        self.assertEqual((len(globales), len(puntos)), (2, 2))
+
+    def test_barrido_ignora_firmas_phishing(self):
+        self.a.eve("p001", [_dash.alerta(src="10.0.0.8", firma="ET PHISHING Botnet CnC",
+                                         sid=9000051, hace=10) for _ in range(4)])
+        self.d.barrido_alto_rapido("p001")
+        self.assertEqual(self.d.cargar_enviados(), {})
+        self.assertEqual(self.routers_tocados(), set())
+
+    def test_aviso_agrupa_todos_los_puntos_del_ciclo(self):
+        def victima(pid, ip):
+            return {"pid": pid, "ip": ip, "dominios": [["ejemplo-phish.test", 1]], "visitas": 1, "ultima": int(time.time())}
+        uno = [victima("p001", "192.0.2.%d" % i) for i in range(1, 12)]
+        dos = [victima("p002", "198.51.100.1")]
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing_todas": uno})
+        self.a.salida("p002", "cuarentena.json", {"victimas_phishing_todas": dos})
+        globales, puntos = [], []
+        self.d.enviar_telegram = lambda texto: globales.append(texto) or True
+        self.d.enviar_telegram_punto = lambda pid, texto: puntos.append((pid, texto)) or True
+        self.d.notificar_phishing(["p001", "p002"])
+        self.d.notificar_phishing(["p001", "p002"])
+        self.assertEqual(len(globales), 1)
+        self.assertIn("y 2 más", globales[0])
+        self.assertEqual(len(puntos), 2)
+        self.assertNotIn("198.51.100.1", dict(puntos)["p001"])
+        self.assertIn("198.51.100.1", dict(puntos)["p002"])
+
+    def test_barrido_no_falla_con_alerta_feed_no_phishing(self):
+        eventos = [_dash.alerta(src="10.0.0.8", hace=10) for _ in range(4)]
+        evento = json.loads(_dash.alerta(src="10.0.0.9", firma="LOCAL DNS", sid=9000050, hace=10))
+        evento["dns"] = {"rrname": "ejemplo.test"}
+        eventos.append(json.dumps(evento, separators=(",", ":")))
+        self.a.eve("p001", eventos)
+        self.d.barrido_alto_rapido("p001")
+        self.assertIn("p001|10.0.0.8", self.d.cargar_enviados())
+
+    def test_aviso_reintenta_una_hora_y_no_repite_sin_visitas(self):
+        ultima = int(time.time()) - 20
+        victima = {"pid": "p001", "ip": "192.0.2.1", "ultima": ultima, "visitas": 1, "dominios": []}
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": [victima]})
+        llamados = []
+        def envio(texto):
+            self.assertTrue(self.d._NOTIF_LOCK.acquire(blocking=False))
+            self.d._NOTIF_LOCK.release()
+            llamados.append(texto)
+            return len(llamados) > 1
+        self.d.enviar_telegram = envio
+        self.d.enviar_telegram_punto = lambda pid, texto: None
+        self.d.notificar_phishing("p001")
+        self.d.notificar_phishing("p001")
+        self.assertEqual(len(llamados), 1)
+        with open(self.d.NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+            estado = json.load(f)
+        estado["p001|192.0.2.1|intento"] -= 3601
+        with open(self.d.NOTIF_PHISHING_FILE, "w", encoding="utf-8") as f:
+            json.dump(estado, f)
+        self.d.notificar_phishing("p001")
+        self.assertEqual(len(llamados), 2)
+        with open(self.d.NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+            estado = json.load(f)
+        estado["p001|192.0.2.1"] -= 86401
+        estado["p001|192.0.2.1|intento"] -= 86401
+        victima["ultima"] = estado["p001|192.0.2.1"] - 1
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": [victima]})
+        with open(self.d.NOTIF_PHISHING_FILE, "w", encoding="utf-8") as f:
+            json.dump(estado, f)
+        self.d.notificar_phishing("p001")
+        self.assertEqual(len(llamados), 2)
+
+    def test_excepcion_del_envio_no_interrumpe_otro_canal(self):
+        v = {"pid": "p001", "ip": "192.0.2.5", "ultima": int(time.time()), "dominios": [], "visitas": 1}
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": [v]})
+        punto = []
+        def fallar(texto):
+            raise RuntimeError("error de prueba")
+        self.d.enviar_telegram = fallar
+        self.d.enviar_telegram_punto = lambda pid, texto: punto.append(texto) or True
+        self.d.notificar_phishing("p001")
+        self.assertEqual(len(punto), 1)
+
 
 class Generador(Base):
     def test_generador_por_nodo_y_todos_de_uno_en_uno(self):

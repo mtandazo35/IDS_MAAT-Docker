@@ -613,6 +613,7 @@ _RE = {k: re.compile(p) for k, p in {
     "dest_ip": r'"dest_ip":"([^"]+)"', "src_port": r'"src_port":(\d+)',
     "dest_port": r'"dest_port":(\d+)', "proto": r'"proto":"([^"]+)"',
     "sig": r'"signature":"((?:[^"\\]|\\.)*)"', "sid": r'"signature_id":(\d+)',
+    "rrname": r'"rrname":"([^"]+)"',
 }.items()}
 # De que MikroTik vino una alerta ya no lo dice in_iface (dentro del contenedor es la misma
 # interfaz en todos los puntos): lo dice el DIRECTORIO del fichero, datos/<pid>/eve.json.
@@ -665,6 +666,7 @@ def _ipnum(s):
 # Traduccion de las firmas ET (ingles) a una descripcion en espanol. Se evalua en orden;
 # lo especifico antes que lo generico. Si no casa, se deja la firma original.
 _TRAD = [
+    (("phishing",), "Visita a sitio de phishing"),
     (("poor reputation", "cins", "compromised ip", "dshield", "spamhaus", "abuse.ch", "known attacker", "cinsscore"), "Mala reputacion"),
     (("tor exit", "tor node", "tor "), "Red Tor"),
     (("katana",), "Botnet Katana"),
@@ -6047,7 +6049,88 @@ def enviar_telegram(texto):
         return False
 
 NOTIF_CUAR_FILE = nodos.ruta("estado", "notif-cuarentena.json")   # dedupe de avisos de cuarentena (por pid|ip)
+NOTIF_PHISHING_FILE = nodos.ruta("estado", "notif-phishing.json")
 _NOTIF_LOCK = threading.Lock()
+
+def notificar_phishing(pids):
+    if not telegram_avisar_phishing():
+        return
+    if isinstance(pids, str):
+        pids = [pids]
+    victimas = []
+    for pid in pids:
+        reporte = _cargar_cuarentena(pid)
+        victimas.extend(v for v in reporte.get("victimas_phishing_todas", reporte.get("victimas_phishing", []))
+                        if v.get("pid") == pid and v.get("ip"))
+    ahora = time.time()
+    envios = []
+    with _NOTIF_LOCK:
+        try:
+            with open(NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+                estado = json.load(f)
+        except (OSError, ValueError):
+            estado = {}
+        canales = [("", victimas, enviar_telegram)]
+        canales.extend(("|tg", [v for v in victimas if v["pid"] == pid],
+                        lambda texto, pid=pid: enviar_telegram_punto(pid, texto)) for pid in pids)
+        for sufijo, candidatas, enviar in canales:
+            pendientes = []
+            for v in candidatas:
+                clave = v["pid"] + "|" + v["ip"] + sufijo
+                enviado = estado.get(clave, 0)
+                intento = estado.get(clave + "|intento", 0)
+                if (ahora - enviado >= 86400 and ahora - intento >= 3600
+                        and v.get("ultima", 0) > enviado):
+                    pendientes.append(v)
+            if not pendientes:
+                continue
+            lineas = []
+            for v in pendientes[:10]:
+                nombre = " (" + v["cliente"] + ")" if v.get("cliente") else ""
+                dominio = v["dominios"][0][0] if v.get("dominios") else "dominio desconocido"
+                lineas.append("%s: %s%s visitó %s (%d veces)." %
+                              (nodos.nombre(v["pid"]), v["ip"], nombre, dominio, v.get("visitas", 0)))
+            if len(pendientes) > 10:
+                lineas.append("y %d más" % (len(pendientes) - 10))
+            texto = ("🎣 Posibles víctimas de phishing:\n%s\n"
+                     "No es una infección: conviene avisar al cliente." % "\n".join(lineas))
+            for v in pendientes:
+                clave = v["pid"] + "|" + v["ip"] + sufijo
+                estado[clave + "|intento"] = int(ahora)
+            envios.append((sufijo, pendientes, enviar, texto))
+        estado = {k: v for k, v in estado.items() if ahora - v < 7 * 86400}
+        tmp = "%s.%d.tmp" % (NOTIF_PHISHING_FILE, os.getpid())
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(estado, f)
+        os.replace(tmp, NOTIF_PHISHING_FILE)
+    registrados = set()
+    for sufijo, pendientes, enviar, texto in envios:
+        try:
+            enviado = enviar(texto)
+        except Exception as error:
+            sys.stderr.write("notificar_phishing: fallo de envío: %s\n" % error)
+            continue
+        if not enviado:
+            continue
+        with _NOTIF_LOCK:
+            try:
+                with open(NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+                    estado = json.load(f)
+            except (OSError, ValueError):
+                estado = {}
+            for v in pendientes:
+                clave = v["pid"] + "|" + v["ip"]
+                estado[clave + sufijo] = int(ahora)
+            tmp = "%s.%d.tmp" % (NOTIF_PHISHING_FILE, os.getpid())
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(estado, f)
+            os.replace(tmp, NOTIF_PHISHING_FILE)
+        for v in pendientes:
+            clave = v["pid"] + "|" + v["ip"]
+            if clave not in registrados:
+                dominio = v["dominios"][0][0] if v.get("dominios") else ""
+                mk_log("PHISHING-AVISO", clave, "sistema", dominio, pid=v["pid"])
+                registrados.add(clave)
 
 def notificar_cuarentena(clave, tipo, lista, quien=""):
     """Aviso ACCIONABLE (Telegram) cuando un CPE va a cuarentena: cliente/abonado, confianza,
@@ -7106,6 +7189,12 @@ def barrido_alto_rapido(pid=None, maxbytes=4_000_000):
     if not lines:
         return
     reglas = cargar_exclusiones(); dest_ok = _dest_ok_set()
+    try:
+        with open(os.path.join(nodos.FEEDS, "phishing.lst"), encoding="utf-8") as f:
+            dominios_phishing = {linea.split("\t", 1)[0].strip().lower().rstrip(".")
+                                 for linea in f if linea.strip() and not linea.startswith(("#", ";"))}
+    except OSError:
+        dominios_phishing = set()
     corte = time.time() - evidencia_max_s()
     hits = {}; sids = {}; rep_hits = {}
     for line in lines:
@@ -7114,6 +7203,13 @@ def barrido_alto_rapido(pid=None, maxbytes=4_000_000):
         get = lambda k: (_RE[k].search(line).group(1) if _RE[k].search(line) else "")
         low = get("sig").lower()
         src_ip = get("src_ip"); dst = get("dest_ip"); dp = get("dest_port"); sid = get("sid")
+        if sid in ("9000051", "9000052") or "phishing" in low:
+            continue
+        if sid == "9000050":
+            rr = get("rrname").lower().rstrip(".")
+            partes = rr.split(".")
+            if any(".".join(partes[i:]) in dominios_phishing for i in range(len(partes) - 1)):
+                continue
         _es_cnc = any(k in low for k in _FAST_CNC)
         # el destino esta fichado? se mira SOLO si la firma no bastaba ya
         _cat = "" if _es_cnc else (rep_categoria(dst) if dst else "")
@@ -7498,7 +7594,7 @@ def _feeds_conf_set(clave, val):
     except OSError:
         return False
 
-def telegram_set(token=None, chat=None):
+def telegram_set(token=None, chat=None, avisar_phishing=None):
     """Guarda el token de Telegram (CIFRADO, asociado "report:TELEGRAM_TOKEN") y/o el chat
     en conf/report.conf. None = no tocar ese campo; "" = borrarlo. Lo lee informe_diario.py."""
     try:
@@ -7506,7 +7602,8 @@ def telegram_set(token=None, chat=None):
     except OSError:
         lineas = []
     out = list(lineas)
-    for clave, val in (("TELEGRAM_TOKEN", token), ("TELEGRAM_CHAT_ID", chat)):
+    for clave, val in (("TELEGRAM_TOKEN", token), ("TELEGRAM_CHAT_ID", chat),
+                       ("AVISAR_PHISHING", None if avisar_phishing is None else ("1" if avisar_phishing else "0"))):
         if val is None:
             continue
         out = [l for l in out if not l.strip().startswith(clave + "=")]
@@ -7521,6 +7618,16 @@ def telegram_set(token=None, chat=None):
         f.write("\n".join(out) + "\n")
     os.chmod(tmp, 0o600)
     os.replace(tmp, REPORT_CONF)
+    return True
+
+def telegram_avisar_phishing():
+    try:
+        with open(REPORT_CONF, encoding="utf-8") as f:
+            for linea in f:
+                if linea.strip().startswith("AVISAR_PHISHING="):
+                    return linea.split("=", 1)[1].strip() != "0"
+    except OSError:
+        pass
     return True
 
 def telegram_configurado():
@@ -11199,10 +11306,21 @@ def _conducta_nodo(pid):
         rep_ = conducta_recolectar(pid=pid)
     guardar_conducta(rep_, pid)
 
-def _ciclo_nodo(pid, vmin):
+def _ciclo_nodo(pid, vmin, reportes_nuevos=None):
     """Lo que en el heredado era el ciclo principal, para UN punto: generar su reporte y,
     con el reporte nuevo, reconciliar, evaluar y aplicar politicas SOLO sobre sus claves."""
+    try:
+        anterior = os.stat(cuarentena_json(pid)).st_ino
+    except OSError:
+        anterior = None
     dur = generar_reporte(pid, vmin)
+    try:
+        if os.stat(cuarentena_json(pid)).st_ino != anterior and reportes_nuevos is not None:
+            reportes_nuevos.append(pid)
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        sys.stderr.write("notificar_phishing(%s): %s\n" % (pid, error))
     # el cerrojo «politica» solo envuelve los pasos (no la generacion): el barrido rapido del
     # punto espera segundos, no lo que tarde el informe
     with cerrojo_operacion(pid, "politica", espera=GEN_TIMEOUT):
@@ -11400,7 +11518,12 @@ def _vuelta_refrescador(estado):
             # ventana del resumen en minutos (config VENTANA_MIN; por defecto 24h)
             vmin = ventana_actual()
             _t_gen = time.time()
-            _por_nodo(_ciclo_nodo, pids, vmin)
+            reportes_nuevos = []
+            _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos)
+            try:
+                notificar_phishing(reportes_nuevos)
+            except Exception as error:
+                sys.stderr.write("notificar_phishing: %s\n" % error)
             if not _PARAR.is_set():
                 generar_reporte(nodos.TODOS, vmin)   # la vista acumulada, al final y sola
             # «Todos mis puntos» de cada usuario limitado (bloque C): un grupo por conjunto de puntos
@@ -15719,7 +15842,10 @@ puerto, eso <b>sí</b> es un ataque y sigue saliendo como tal.</p>
 <p>El DNS del IDS es opcional para cada punto con túnel. En Ajustes &rarr; DNS del IDS puedes
 encenderlo por punto. Configura en el MikroTik la dirección indicada y siempre un DNS secundario de
 respaldo; antes de apagarlo, quita esa dirección del MikroTik.</p>
-<p>La zona bloquea los dominios vigentes de los feeds URLhaus y ThreatFox y las listas activas.
+<p>La zona bloquea los dominios vigentes de los feeds URLhaus y ThreatFox, los feeds de phishing
+OpenPhish y Phishing Army y las listas activas. La fuente de phishing puede desactivarse.
+Los dominios configurados en «nunca bloquear» y los dominios de serie del ISP protegen también sus
+subdominios; los sufijos públicos y plataformas originales solo protegen el nombre exacto.
 HaGeZi Threat Intelligence medium viene activada de serie. Puedes agregar listas por URL, activarlas,
 desactivarlas o quitar las propias. Se admiten formatos RPZ, hosts, adblock simple y dominio por línea.
 Las descargas se realizan en segundo plano, normalmente cada 12 horas, y puedes forzarlas con
@@ -15731,7 +15857,7 @@ descargan listas ni se escribe la zona: se hace al encender el primero. Nunca se
 los sufijos públicos (com, com.ec…) ni plataformas compartidas enteras (github.io, google.com…): cuentan
 como entradas inválidas; un subdominio concreto sí se bloquea. La zona tiene un límite de seguridad y avisa si se
 recorta; los dominios de los feeds entran siempre primero y lo que se recorta sale de las listas.
-Con HaGeZi cada DNS encendido usa unos 350 MB de memoria, que cuentan en la capacidad del servidor.
+Cada DNS encendido cuenta como 520 MB en la capacidad del servidor; la zona admite hasta 420.000 dominios.
 Los bloqueos no se escriben uno a uno en el registro: los cuenta el apartado <b>DNS</b>, que además
 avisa de un <b>posible ataque al DNS del punto</b> cuando las consultas por segundo se disparan.</p>
 
@@ -15832,6 +15958,15 @@ aparte, la rotación y los reinicios no le quitan días. Solo la primera vez, co
 vacío, lee los logs y sus rotados.</p>
 <p>Solo entran <b>tus abonados</b> (los rangos de <code>MIS_REDES</code>). Una IP de internet
 no es un CPE: llenaría la tabla de servidores ajenos y no serviría para decidir a quién cortar.</p>
+<p>Las <b>víctimas de phishing</b> aparecen aparte: visitar un sitio de phishing no demuestra
+una infección y no cuenta para cuarentena. Al terminar los reportes del ciclo se envía un aviso
+global agrupado de todos los puntos y otro a cada punto con sus víctimas, como máximo una vez
+cada 24 horas por abonado. El interruptor
+<code>avisar_phishing</code> de los ajustes de Telegram permite apagarlo.</p>
+<p>Si un dominio figura en ambos feeds, se trata como phishing y no cuenta para cuarentena.
+El historial de conducta conserva la firma 9000050 en sus agregados, sin distinguir el feed:
+no permite asociar de forma fiable cada firma con su dominio y no se reclasifica. La lista de víctimas procede
+del reporte reciente y no modifica esos datos históricos.</p>
 <p><b>Qué cuenta como alerta.</b> Igual que En vivo, el reporte <b>descarta el ruido</b>: las
 firmas informativas (<code>ET INFO</code>) y lo que no es abuso (videollamadas, chequeos de
 conectividad, anomalías de protocolo, User-Agents raros). Ni suman alertas ni sirven para poner
@@ -19027,7 +19162,7 @@ CONDUCTA_GUIA = {
 CD_NO_CUENTA = frozenset({"STUN (video)", "Chequeo de conectividad", "Anomalia QUIC",
                           "Anomalia TLS/SSL", "Anomalia HTTP", "Anomalia TCP", "Cliente HTTP Go",
                           "User-Agent raro", "User-Agent falso", "DNS dinamico",
-                          "Acceso denegado (403)"})
+                          "Acceso denegado (403)", "Visita a sitio de phishing"})
 
 def cd_es_ruido(firma):
     """True si esa firma no cuenta como actividad sospechosa en el Reporte."""
@@ -19823,6 +19958,13 @@ def datos_conducta(q="", pag=1, por=None):
             "actividad": sorted(filas, key=lambda f: -f["alertas"])[:10],
             "enpag": {c: [f for f in trozo if f["_cat"] == c] for c in orden}}
 
+def victimas_phishing_visibles():
+    nodo = nodos.nodo_actual() if nodos.hay_nodo() else nodos.TODOS
+    pids = nodos.pids() if nodo == nodos.TODOS else [nodo]
+    victimas = (v for pid in pids for v in _cargar_cuarentena(pid).get("victimas_phishing", [])
+                if v.get("pid") == pid)
+    return sorted(victimas, key=lambda v: v.get("ultima", 0), reverse=True)[:200]
+
 
 def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
     """Informe por categoria de abuso: primero lo que hay que cortar, al final el ruido."""
@@ -19972,7 +20114,16 @@ def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
         "Abonados con más actividad sospechosa",
         sub="Los %d primeros de los últimos %d días. Pasa el ratón por una barra para "
             "ver de que tipo es." % (min(10, len(filas)), dias))
-    return _cd_doc("<div class=inf id=informe>" + cab + barras + ruidosas_html(filas, esc)
+    victimas = victimas_phishing_visibles()
+    tabla_phishing = ("<div class=card><h2>Víctimas de phishing</h2>"
+                      "<p>No cuentan para cuarentena.</p><table><thead><tr>"
+                      "<th>Punto</th><th>IP</th><th>Cliente</th><th>Dominios</th><th>Visitas</th>"
+                      "</tr></thead><tbody>" + "".join(
+                          "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td></tr>" % (
+                              esc(v.get("pid", "")), esc(v.get("ip", "")), esc(v.get("cliente", "")),
+                              esc(", ".join(d[0] for d in v.get("dominios", []))), v.get("visitas", 0))
+                          for v in victimas) + "</tbody></table></div>")
+    return _cd_doc("<div class=inf id=informe>" + cab + tabla_phishing + barras + ruidosas_html(filas, esc)
                    + "".join(secciones) + pgr + "</div>")
 
 def atacantes_router_contexto():

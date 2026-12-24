@@ -19,6 +19,17 @@
       "error": ""
     },
     {
+      "id": "phishing",
+      "tipo": "feeds",
+      "nombre": "Feeds de phishing",
+      "detalle": "openphish, phishing-army",
+      "activa": true,
+      "dominios": 18420,
+      "actualizada": 1798041000,
+      "estado": "ok",
+      "error": ""
+    },
+    {
       "id": "hagezi-tif-medium",
       "tipo": "lista",
       "nombre": "HaGeZi Threat Intelligence (medium)",
@@ -47,6 +58,36 @@
       "de_serie": false,
       "agregada_por": "admin",
       "agregada": 1797868800
+    }
+  ],
+  "nunca": [
+    {
+      "dominio": "lgtvsdp.com",
+      "de_serie": true,
+      "agregado": null,
+      "por": "",
+      "nota": "Servicios Smart TV"
+    },
+    {
+      "dominio": "graph.instagram.com",
+      "de_serie": true,
+      "agregado": null,
+      "por": "",
+      "nota": "API de aplicación móvil"
+    },
+    {
+      "dominio": "portal-pago.example.com",
+      "de_serie": false,
+      "agregado": 1797955200,
+      "por": "admin",
+      "nota": "Pasarela de pagos del cliente"
+    },
+    {
+      "dominio": "tv-cliente.example.com",
+      "de_serie": false,
+      "agregado": 1798000000,
+      "por": "operador",
+      "nota": "Falso positivo en decodificador"
     }
   ],
   "puntos": [

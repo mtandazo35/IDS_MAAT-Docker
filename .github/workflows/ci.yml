@@ -125,9 +125,7 @@ jobs:
           if-no-files-found: ignore
 
   dns-memoria:
-    # v22: el DNS del IDS carga una zona RPZ con los feeds de dominios + HaGeZi TIF medium (~283.000
-    # dominios, dos registros cada uno). Mide cuánta memoria usa Unbound con esa zona real y si cabe en
-    # el mem_limit del contenedor (orquestador: plantilla del compose del dns).
+    # Mide la zona combinada de HaGeZi TIF medium y Phishing Army con el límite del contenedor.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -137,14 +135,17 @@ jobs:
         run: |
           mkdir -p zona
           curl -fsSL --retry 3 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt -o tif.txt
+          curl -fsSL --retry 3 https://phishing.army/download/phishing_army_blocklist.txt -o phishing.txt
           python3 - <<'PY'
           import sys, time
           sys.path.insert(0, "images/panel/rootfs/usr/local/lib/ids-panel")
           import dns_ids
           doms, inv = dns_ids.interpretar_lista(open("tif.txt", encoding="utf-8").read().splitlines())
+          phishing, inv_phishing = dns_ids.interpretar_lista(open("phishing.txt", encoding="utf-8").read().splitlines())
+          doms = set(sorted(doms | phishing)[:dns_ids.TOPE_PUBLICADOS])
           cuerpo = "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in sorted(doms))
           open("zona/ids.zone", "w").write("$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n@ NS localhost.\n" % time.time() + cuerpo)
-          print("dominios:", len(doms), "inválidos:", inv)
+          print("dominios:", len(doms), "inválidos:", inv + inv_phishing)
           PY
           chmod -R a+rX zona
           lim=$(sed -n 's/^MEM_DNS_LIMITE_MB = \([0-9][0-9]*\).*/\1/p' orquestador/ids_orq.py)

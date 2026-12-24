@@ -533,6 +533,7 @@ export interface TelegramRespuesta {
   ok: true
   tiene_clave: boolean
   chat: string
+  avisar_phishing?: boolean
 }
 
 export interface ChatTelegramDetectado {
@@ -559,6 +560,10 @@ export function obtenerTelegram() {
 
 export function guardarTelegram(token: string, chat: string) {
   return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/telegram', { token, chat })
+}
+
+export function cambiarAvisoPhishingTelegram(avisar_phishing: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/telegram', { avisar_phishing })
 }
 
 export function detectarChatsTelegram(token: string, chat: string) {
@@ -621,6 +626,14 @@ export interface PuntoDnsIds {
   fallo: string
 }
 
+export interface DominioNuncaDnsIds {
+  dominio: string
+  de_serie: boolean
+  agregado: number | null
+  por: string
+  nota: string
+}
+
 export interface DnsIdsRespuesta {
   ok: true
   activo: boolean
@@ -629,6 +642,7 @@ export interface DnsIdsRespuesta {
   estado?: Record<string, unknown>
   zona: ZonaDnsIds
   fuentes: FuenteDnsIds[]
+  nunca?: DominioNuncaDnsIds[]
 }
 
 export function obtenerDnsIds() {
@@ -664,6 +678,17 @@ export function eliminarListaDnsIds(id: string) {
 
 export function actualizarListasDnsIds() {
   return enviarApi<{ ok: boolean; mensaje: string }>('POST', '/api/v1/ajustes/dns-ids/listas/actualizar', {})
+}
+
+export function agregarNuncaDnsIds(dominio: string, nota: string) {
+  return enviarApi<{ ok: boolean }>('POST', '/api/v1/ajustes/dns-ids/nunca', { dominio, nota })
+}
+
+export function eliminarNuncaDnsIds(dominio: string) {
+  return enviarApi<{ ok: boolean }>(
+    'DELETE',
+    `/api/v1/ajustes/dns-ids/nunca/${encodeURIComponent(dominio)}`,
+  )
 }
 
 export function useDnsIds(habilitado = true) {

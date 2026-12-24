@@ -18,7 +18,7 @@ import nodos
 
 ARCHIVO = "dns-ids.json"
 URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"
-TOPE_PUBLICADOS = 350000   # medido (CI dns-memoria): 283.000 dominios = 339 MB en Unbound; mem_limit del dns 512m
+TOPE_PUBLICADOS = 420000
 MAX_BYTES = 40 * 1024 * 1024
 REINTENTO_ERROR_S = 3600   # tras una descarga fallida se reintenta a la hora, no a las intervalo_h
 PLAZO_SOCKET_S = 30        # sin datos durante este tiempo, se corta
@@ -37,6 +37,10 @@ NUNCA_BLOQUEAR = frozenset((
     "googleusercontent.com", "appspot.com", "wixsite.com", "godaddysites.com", "sharepoint.com",
     "google.com", "facebook.com", "instagram.com", "whatsapp.net", "apple.com", "microsoft.com",
     "lgtvsdp.com", "live.com", "office.com"))
+NUNCA_ISP = frozenset(("lgtvsdp.com", "lgtvcommon.com", "lgtvonline.lge.com",
+    "androidtvchannels-pa.googleapis.com", "tuplgpub.bangcdn.net", "graph.instagram.com",
+    "graph-fallback.instagram.com", "amazonsilk.com", "frontier.tiktokv.com", "we-stats.com",
+    "notifications.googleapis.com"))
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 NOMBRE_FEEDS = "Feeds de dominios (URLhaus, ThreatFox)"
 _lock = threading.RLock()
@@ -56,6 +60,59 @@ def dominio_valido(d):
         return False
     partes = d.split(".")
     return len(partes) >= 2 and not partes[-1].isdigit() and all(_etiqueta.fullmatch(p) for p in partes)
+
+
+_cache_nunca = (None, frozenset())
+
+def excluido(dominio):
+    global _cache_nunca
+    try:
+        stat = os.stat(ruta())
+        marca = (ruta(), stat.st_mtime_ns, stat.st_ino, stat.st_size)
+    except FileNotFoundError:
+        marca = (ruta(), None)
+    with _lock:
+        if _cache_nunca[0] != marca:
+            _cache_nunca = (marca, frozenset(NUNCA_ISP | {x["dominio"] for x in _cargar()["nunca"]}))
+        lista = _cache_nunca[1]
+    d = str(dominio or "").lower().rstrip(".")
+    partes = d.split(".")
+    return d in NUNCA_BLOQUEAR or any(".".join(partes[i:]) in lista for i in range(len(partes)))
+
+def nunca(st=None):
+    st = st or cargar()
+    return ([{"dominio": d, "de_serie": True, "agregado": None, "por": "", "nota": ""}
+             for d in sorted(NUNCA_BLOQUEAR | NUNCA_ISP)] +
+            [{**x, "de_serie": False} for x in sorted(st["nunca"], key=lambda x: x["dominio"])])
+
+def agregar_nunca(dominio, nota, usuario):
+    if not isinstance(dominio, str) or not isinstance(nota, str) or len(nota) > 200:
+        raise ValueError("Dominio o nota inválidos.")
+    d = dominio.strip().lower().removesuffix(".")
+    if d in NUNCA_BLOQUEAR or d in NUNCA_ISP:
+        raise ValueError("El dominio ya está en la lista de serie.")
+    if not dominio_valido(d):
+        raise ValueError("Dominio inválido.")
+    with _lock:
+        st = cargar()
+        if any(x["dominio"] == d for x in st["nunca"]):
+            raise ValueError("El dominio ya existe.")
+        st["nunca"].append({"dominio": d, "agregado": int(time.time()), "por": str(usuario or ""), "nota": nota})
+        guardar(st)
+    return d
+
+def borrar_nunca(dominio):
+    d = dominio.lower().removesuffix(".")
+    with _lock:
+        if d in NUNCA_BLOQUEAR or d in NUNCA_ISP:
+            raise ValueError("Un dominio de serie no se puede borrar.")
+        st = cargar()
+        entrada = next ( (x for x in st["nunca"] if x["dominio"] == d), None)
+        if entrada is None:
+            raise KeyError(d)
+        st["nunca"].remove(entrada)
+        guardar(st)
+    return d
 
 
 def interpretar_lista(lineas):
@@ -105,7 +162,7 @@ def _serie():
 
 
 def _vacio():
-    return {"activo": False, "dns_propio": False, "feeds_activa": True, "listas": [_serie()],
+    return {"activo": False, "dns_propio": False, "feeds_activa": True, "phishing_activa": True, "nunca": [], "listas": [_serie()],
             "zona": {"dominios": 0, "generada": None, "recortada": False}}
 
 
@@ -126,6 +183,11 @@ def _cargar():
     st["activo"] = datos.get("activo") is True
     st["dns_propio"] = datos.get("dns_propio", datos.get("propio")) is True
     st["feeds_activa"] = datos.get("feeds_activa", True) is True
+    st["phishing_activa"] = datos.get("phishing_activa", True) is True
+    if isinstance(datos.get("nunca"), list):
+        st["nunca"] = [x for x in datos["nunca"] if isinstance(x, dict) and dominio_valido(x.get("dominio"))
+                       and isinstance(x.get("nota"), str) and isinstance(x.get("por"), str)
+                       and isinstance(x.get("agregado"), int)]
     if isinstance(datos.get("zona"), dict):
         st["zona"].update({k: datos["zona"][k] for k in st["zona"] if k in datos["zona"]})
     if isinstance(datos.get("listas"), list):
@@ -269,7 +331,7 @@ def agregar(nombre, url, usuario):
             raise ValueError("Ya existe una lista con ese nombre.")
         normal = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()
         base = re.sub(r"[^a-z0-9]+", "-", normal).strip("-")[:60].strip("-") or "lista"
-        usado = {x["id"] for x in st["listas"]} | {"feeds", "actualizar"}
+        usado = {x["id"] for x in st["listas"]} | {"feeds", "phishing", "actualizar"}
         ident, n = base, 2
         while ident in usado:
             ident, n = "%s-%d" % (base, n), n + 1
@@ -285,12 +347,12 @@ def agregar(nombre, url, usuario):
 def cambiar_lista(ident, activa=None, borrar=False):
     with _lock:
         st = cargar()
-        if ident == "feeds":
+        if ident in ("feeds", "phishing"):
             if borrar:
                 raise ValueError("La fuente de feeds no se puede borrar.")
-            st["feeds_activa"] = activa
+            st[ident + "_activa"] = activa
             guardar(st)
-            return NOMBRE_FEEDS
+            return NOMBRE_FEEDS if ident == "feeds" else "Feeds de phishing"
         lista = next((x for x in st["listas"] if x["id"] == ident), None)
         if lista is None:
             raise KeyError(ident)
@@ -514,7 +576,15 @@ def fuentes(st=None):
             "detalle": "urlhaus, threatfox", "activa": st["feeds_activa"], "dominios": len(doms),
             "actualizada": meta.get("generated") or None, "estado": estado,
             "error": "Error en: " + ", ".join(fallidas) if fallidas else ""}
-    return [feed] + [_fuente_lista(x) for x in st["listas"]]
+    ph_meta = {k: v for k, v in meta.get("sources", {}).items() if k in ("openphish", "phishing-army")}
+    ph_doms = _leer(os.path.join(nodos.FEEDS, "phishing.lst"))
+    ph_fallidas = [k for k, v in ph_meta.items() if v.get("estado") == "error"]
+    phishing = {"id": "phishing", "tipo": "feeds", "nombre": "Feeds de phishing",
+                "detalle": "openphish, phishing-army", "activa": st["phishing_activa"],
+                "dominios": len(ph_doms), "actualizada": meta.get("generated") or None,
+                "estado": "error" if ph_fallidas else "ok" if ph_doms else "vacia",
+                "error": "Error en: " + ", ".join(ph_fallidas) if ph_fallidas else ""}
+    return [feed, phishing] + [_fuente_lista(x) for x in st["listas"]]
 
 
 def regenerar(ruta_zona=None):
@@ -523,10 +593,19 @@ def regenerar(ruta_zona=None):
     with _lock:
         st = cargar()
         # primero los feeds; si hay que recortar, se recorta de las listas, nunca de los feeds
-        feeds = sorted(_leer(os.path.join(nodos.FEEDS, "domains.lst"))) if st["feeds_activa"] else []
+        feeds = sorted(d for d in _leer(os.path.join(nodos.FEEDS, "domains.lst")) if not excluido(d)) if st["feeds_activa"] else []
         recortada = len(feeds) > TOPE_PUBLICADOS
         feeds = feeds[:TOPE_PUBLICADOS]
         de_feeds = set(feeds)
+        if st["phishing_activa"] and not recortada:
+            for d in sorted(_leer(os.path.join(nodos.FEEDS, "phishing.lst"))):
+                if d in de_feeds or excluido(d):
+                    continue
+                if len(feeds) >= TOPE_PUBLICADOS:
+                    recortada = True
+                    break
+                feeds.append(d)
+                de_feeds.add(d)
         hueco = TOPE_PUBLICADOS - len(feeds)
         de_listas = set()
         # se deja de acumular en cuanto se llena el hueco (no se cargan listas enteras de más)
@@ -536,7 +615,7 @@ def regenerar(ruta_zona=None):
             if not lista.get("activa"):
                 continue
             for d in _dominios_de(_ruta_lista(lista["id"])):
-                if d in de_feeds or d in de_listas:
+                if d in de_feeds or d in de_listas or excluido(d):
                     continue
                 if len(de_listas) >= hueco:
                     recortada = True

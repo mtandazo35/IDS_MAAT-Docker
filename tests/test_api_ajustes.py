@@ -150,6 +150,25 @@ class PerfilApi(unittest.TestCase):
             self.assertEqual(self.pedir(telegram + "/detectar", {}, "POST")[0], 200)
             self.assertEqual(self.pedir(telegram + "/prueba", {}, "POST")[0], 200)
             self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWXYZ", json.dumps(self.pedir(telegram, {}, "GET")[1]))
+            self.assertEqual(self.pedir(telegram, {"avisar_phishing": False})[0], 200)
+            self.assertFalse(self.pedir(telegram, {}, "GET")[1]["avisar_phishing"])
+            self.assertEqual(self.pedir(telegram, {"avisar_phishing": "no"})[0], 422)
+
+    def test_nunca_dns_ids(self):
+        ruta = "/api/v1/ajustes/dns-ids/nunca"
+        with patch.object(self.panel.d, "_dns_ids_recargar_async"), patch.object(self.panel.d, "bitacora") as bitacora:
+            codigo, datos = self.pedir(ruta, {"dominio": "google.com"}, "POST")
+            self.assertEqual(codigo, 422)
+            self.assertIn("ya está en la lista de serie", json.dumps(datos, ensure_ascii=False))
+            self.assertEqual(self.pedir(ruta, {"dominio": "Protegido.Ejemplo.Test.", "nota": "prueba"}, "POST")[0], 200)
+            self.assertEqual(self.pedir(ruta, {"dominio": "protegido.ejemplo.test"}, "POST")[0], 422)
+            self.assertEqual(self.pedir(ruta, {"dominio": "*.ejemplo.test"}, "POST")[0], 422)
+            self.assertEqual(self.pedir(ruta, {"dominio": "otro.ejemplo.test", "nota": "x" * 201}, "POST")[0], 422)
+            self.assertEqual(self.pedir(ruta + "/com", {}, "DELETE")[0], 422)
+            self.assertEqual(self.pedir(ruta + "/ausente.ejemplo.test", {}, "DELETE")[0], 404)
+            self.assertEqual(self.pedir(ruta + "/protegido.ejemplo.test", {}, "DELETE")[0], 200)
+            bitacora.assert_any_call("CONFIG-DNS-IDS", "nunca +protegido.ejemplo.test")
+            bitacora.assert_any_call("CONFIG-DNS-IDS", "nunca -protegido.ejemplo.test")
 
     def test_dns_ids_y_mikrotik(self):
         dns = "/api/v1/ajustes/dns-ids"
@@ -161,7 +180,8 @@ class PerfilApi(unittest.TestCase):
         self.assertIs(datos["estado"]["propio_real"], True)
         self.assertEqual(datos["puntos"], [punto])
         self.assertEqual(datos["fuentes"][0]["id"], "feeds")
-        self.assertEqual(datos["fuentes"][1]["id"], "hagezi-tif-medium")
+        self.assertEqual(datos["fuentes"][1]["id"], "phishing")
+        self.assertEqual(datos["fuentes"][2]["id"], "hagezi-tif-medium")
         self.assertEqual(self.pedir(dns + "/activo", {"activo": False})[0], 200)
         with patch.object(self.panel.d.puntos_web, "cliente") as cliente:
             cliente.return_value.pedir.return_value = {"ok": True}
@@ -180,12 +200,13 @@ class PerfilApi(unittest.TestCase):
             self.assertEqual(self.pedir(listas, {"nombre": "ejemplo", "url": "https://example.com"}, "POST")[0], 422)
             self.assertEqual(self.pedir(listas + "/" + ident, {"activa": False})[0], 200)
             self.assertEqual(self.pedir(listas + "/feeds", {"activa": False})[0], 200)
+            self.assertEqual(self.pedir(listas + "/phishing", {"activa": False})[0], 200)
             self.assertEqual(self.pedir(listas + "/hagezi-tif-medium", {}, "DELETE")[0], 422)
             self.assertEqual(self.pedir(listas + "/ausente", {}, "DELETE")[0], 404)
             self.assertEqual(self.pedir(listas + "/" + ident, {}, "DELETE")[0], 200)
             self.assertEqual(self.pedir(listas + "/actualizar", {}, "POST")[0], 200)
             descarga.assert_any_call(forzar=True)
-            self.assertEqual(recarga.call_count, 4)      # alta, 2 cambios y baja: sin esperar al DNS
+            self.assertEqual(recarga.call_count, 5)
             self.assertTrue(any("Ejemplo" in c.args[1] for c in bitacora.call_args_list if c.args[0] == "CONFIG-DNS-IDS"))
             # disco que no deja guardar: error controlado, no un 500 sin mensaje
             with patch.object(self.panel.d.dns_ids, "guardar", side_effect=OSError("solo lectura")):

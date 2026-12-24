@@ -79,6 +79,12 @@ class ReporteSinRuido(unittest.TestCase):
                 self.assertNotIn(NAVEGA, ips)       # antes: «Otros», 0 alertas
                 self.assertIn(INFECTADO, ips)
 
+    def test_phishing_no_sale_en_conducta_ni_csv(self):
+        self.a.eve("p001", [_dash.alerta(src=LIMPIO, firma="ET PHISHING ejemplo", sid=9000051)])
+        for rep in self.informes().values():
+            self.assertNotIn(LIMPIO, {f["ip"] for f in rep["filas"]})
+            self.assertNotIn(LIMPIO, self.d.conducta_csv(rep).decode("utf-8-sig"))
+
     def test_el_infectado_cuenta_solo_lo_real_y_es_botnet(self):
         for via, rep in self.informes().items():
             with self.subTest(via=via):

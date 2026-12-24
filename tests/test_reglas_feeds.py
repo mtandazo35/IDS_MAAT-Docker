@@ -81,7 +81,11 @@ class Validacion(unittest.TestCase):
 
     def test_tipo_desconocido(self):
         with self.assertRaises(R.ErrorReglas):
-            R.parsear_feed("a.example\n", "urls")
+            R.parsear_feed("a.example\n", "desconocido")
+
+    def test_urls(self):
+        texto = "https://Ejemplo-Phish.test:8443/ruta#fragmento\nhttp://192.0.2.1/x\nhttps://sub.github.com/x\nhttps://[::1]/\nhttps://mal.example:99999/\n"
+        self.assertEqual(R.parsear_feed(texto, "urls"), {"ejemplo-phish.test"})
 
     def test_html_no_es_una_lista(self):
         self.assertTrue(R.es_html(b"  <!DOCTYPE html><html>login</html>"))
@@ -109,7 +113,7 @@ class Generar(unittest.TestCase):
         c = cfg(fuente("urlhaus", "https://a.example/hosts"),
                 fuente("lista", "https://b.example/dom", "dominios"))
         bajar = Bajar({"https://a.example/hosts": HOSTS, "https://b.example/dom": DOMINIOS})
-        fuentes, n = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        fuentes, n, _ = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
         lst, ds = self.leer()
         self.assertEqual(lst, sorted({"malo.example.com", "otro-malo.example.net", "xn--bcher-kva.example",
                                       "c2.example.org", "comodin.example.org"}))
@@ -124,7 +128,10 @@ class Generar(unittest.TestCase):
         c = cfg(fuente("urlhaus", "https://a.example/hosts"), fuente("otra", "https://b.example/x"))
         bajar = Bajar({"https://a.example/hosts": R.ErrorReglas("HTTP 403"),
                        "https://b.example/x": OSError("sin red")})
-        fuentes, n = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        fuentes, n, phishing = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        self.assertEqual(phishing, 0)
+        self.assertEqual((self.feeds / "phishing.dataset").read_bytes(), b"")
+        self.assertEqual((self.feeds / "phishing.lst").read_bytes(), b"")
         self.assertTrue((self.feeds / "domains.dataset").is_file())
         self.assertEqual((self.feeds / "domains.dataset").read_bytes(), b"")
         self.assertEqual((self.feeds / "domains.lst").read_bytes(), b"")
@@ -134,7 +141,7 @@ class Generar(unittest.TestCase):
     def test_respuesta_html_cuenta_como_fallo(self):
         c = cfg(fuente("urlhaus", "https://a.example/hosts"))
         bajar = Bajar({"https://a.example/hosts": b"<!doctype html><title>Login</title>"})
-        _f, n = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        _f, n, _ = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
         self.assertEqual(n, 0)
         self.assertFalse((self.cache / "urlhaus.txt").exists())
 
@@ -143,10 +150,10 @@ class Generar(unittest.TestCase):
         R.generar_feeds(c, str(self.feeds), str(self.cache), Bajar({"https://a.example/hosts": HOSTS}), AHORA)
         os.utime(self.cache / "urlhaus.txt", (AHORA - 3600, AHORA - 3600))
         falla = Bajar({})
-        _f, n = R.generar_feeds(c, str(self.feeds), str(self.cache), falla, AHORA)
+        _f, n, _ = R.generar_feeds(c, str(self.feeds), str(self.cache), falla, AHORA)
         self.assertEqual(n, 3, "con la caché de hace 1 h se usan sus dominios")
         os.utime(self.cache / "urlhaus.txt", (AHORA - 49 * 3600, AHORA - 49 * 3600))
-        _f, n = R.generar_feeds(c, str(self.feeds), str(self.cache), falla, AHORA)
+        _f, n, _ = R.generar_feeds(c, str(self.feeds), str(self.cache), falla, AHORA)
         self.assertEqual(n, 0, "la caché de hace 49 h ha caducado")
         self.assertEqual((self.feeds / "domains.dataset").read_bytes(), b"")
 
@@ -155,10 +162,39 @@ class Generar(unittest.TestCase):
                 fuente("segunda", "https://a.example/2", "dominios"), tope=3)
         bajar = Bajar({"https://a.example/1": b"b.example\na.example\n",
                        "https://a.example/2": b"z.example\ny.example\nx.example\n"})
-        _f, n = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        _f, n, _ = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
         lst, _ds = self.leer()
         self.assertEqual(n, 3)
         self.assertEqual(lst, ["a.example", "b.example", "x.example"])
+
+    def test_separacion_y_tope_phishing(self):
+        ph = dict(fuente("ph", "https://a.example/ph", "urls"), categoria="phishing")
+        c = cfg(fuente("dom", "https://a.example/dom", "dominios"), ph)
+        c["max_phishing"] = 1
+        bajar = Bajar({"https://a.example/dom": b"normal.example\n", "https://a.example/ph": b"https://phish.example/\nhttps://otro.example/\n"})
+        _, n, p = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        self.assertEqual((n, p), (1, 1))
+        self.assertEqual(self.leer()[0], ["normal.example"])
+        lista = (self.feeds / "phishing.lst").read_text().splitlines()
+        self.assertEqual(lista, ["otro.example"])
+        self.assertEqual(base64.b64decode((self.feeds / "phishing.dataset").read_text()).decode(), lista[0])
+
+    def test_intervalo_evitar_descarga(self):
+        ph = dict(fuente("ph", "https://a.example/ph", "urls"), categoria="phishing", intervalo_horas=1)
+        c = cfg(ph)
+        R.generar_feeds(c, str(self.feeds), str(self.cache), Bajar({ph["url"]: b"https://phish.example/"}), AHORA)
+        os.utime(self.cache / "ph.txt", (AHORA - 30, AHORA - 30))
+        bajar = Bajar({})
+        _, _, n = R.generar_feeds(c, str(self.feeds), str(self.cache), bajar, AHORA)
+        self.assertEqual((n, bajar.urls), (1, []))
+
+    def test_intervalo_tras_fallo(self):
+        ph = dict(fuente("ph", "https://a.example/ph", "urls"), categoria="phishing", intervalo_horas=1)
+        bajar = Bajar({})
+        R.generar_feeds(cfg(ph), str(self.feeds), str(self.cache), bajar, AHORA)
+        R.generar_feeds(cfg(ph), str(self.feeds), str(self.cache), bajar, AHORA + 60)
+        self.assertEqual(bajar.urls, [ph["url"]])
+        self.assertEqual((self.feeds / "phishing.dataset").read_bytes(), b"")
 
 
 class FeedsJson(unittest.TestCase):
@@ -177,7 +213,7 @@ class FeedsJson(unittest.TestCase):
         c = R.cargar_feeds_json(str(A.SHARE / "feeds.json"))
         urls = [f["url"] for f in c["fuentes"]]
         self.assertFalse([u for u in urls if "abuse.ch/downloads" in u], urls)
-        self.assertEqual([f["nombre"] for f in c["fuentes"]], ["urlhaus-filter", "hagezi-tif-mini"])
+        self.assertEqual([f["nombre"] for f in c["fuentes"]], ["urlhaus-filter", "hagezi-tif-mini", "openphish", "phishing-army"])
 
     def test_rechaza_esquemas_malos(self):
         tmp = tempfile.mkdtemp()
@@ -198,6 +234,11 @@ class FeedsJson(unittest.TestCase):
     def test_solo_https_en_la_descarga_real(self):
         with self.assertRaises(R.ErrorReglas):
             R.bajar_url("http://a.example/x")
+
+    def test_phishing_excluye_plataformas_compartidas(self):
+        texto = "notifications.googleapis.com\nx.storage.googleapis.com\nejemplo-phish.test\n"
+        self.assertEqual(R.parsear_feed(texto, "dominios", "phishing"), {"ejemplo-phish.test"})
+        self.assertIn("x.storage.googleapis.com", R.parsear_feed(texto, "dominios"))
 
 
 if __name__ == "__main__":

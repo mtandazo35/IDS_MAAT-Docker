@@ -69,7 +69,9 @@ def entorno(tmp):
     ns = {"json": json, "os": os, "time": time, "glob": _glob, "io": io, "gzip": gzip,
           "sys": sys, "html": __import__("html"), "threading": __import__("threading"),
           "re": __import__("re"),
-          "es_mi_cpe": lambda ip: any(ip.startswith(m) for m in mias)}
+          "es_mi_cpe": lambda ip: any(ip.startswith(m) for m in mias),
+          # la tabla de víctimas de phishing sale del estado de cuarentena; aquí no hay
+          "victimas_phishing_visibles": lambda: []}
     ns["nodos"], ns["secretos"] = _comun.panel(tmp, nodo="p001")
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (

@@ -172,6 +172,7 @@ class Estructura(unittest.TestCase):
         self.assertEqual(self.cfg["logging"]["outputs"], [{"console": {"enabled": "yes"}}])
 
     def test_dataset_absoluto_solo_lectura(self):
+        self.assertEqual(self.cfg["datasets"]["defaults"], {"memcap": "128mb", "hashsize": "262144"})
         r = self.cfg["datasets"]["rules"]
         self.assertEqual(r["allow-absolute-filenames"], "yes")
         self.assertEqual(r["allow-write"], "no")
