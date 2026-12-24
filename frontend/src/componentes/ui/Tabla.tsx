@@ -753,7 +753,7 @@ export function Td({ className, valor, ancho, encoge = false, children, ...props
 
 export interface PropsEstadoVacio {
   titulo: string
-  descripcion?: string
+  descripcion?: React.ReactNode
   icono?: React.ComponentType<{ className?: string }>
 }
 
@@ -767,7 +767,7 @@ export function EstadoVacio({ titulo, descripcion, icono: Icono = Inbox }: Props
         <Icono className="size-5" />
       </div>
       <p className="text-sm font-medium text-ink">{titulo}</p>
-      {descripcion && <p className="mt-1 max-w-sm text-xs text-ink-2">{descripcion}</p>}
+      {descripcion && <div className="mt-1 max-w-sm text-xs text-ink-2">{descripcion}</div>}
     </div>
   )
 }
