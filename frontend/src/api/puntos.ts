@@ -1,5 +1,5 @@
 import { consultarApi, enviarApi } from './cliente'
-import { formatearFecha } from '../lib/fechas'
+import { aFecha, formatearFecha, formatearFechaHoraCorta } from '../lib/fechas'
 
 export interface EtapaSalud {
   id: string
@@ -22,9 +22,22 @@ export interface SituacionVpn {
 }
 
 export interface RetencionPunto {
-  desde: string | null
+  desde: number | string | null
+  dias?: number | null
   anticipado: boolean | null
+  ultimo_anticipado?: number | string | null
   fuente: string
+  bytes?: number | null
+  disco_total?: number | null
+  disco_libre?: number | null
+  pct_disco?: number | null
+}
+
+export interface DiscoIds {
+  srv_ids_libre_pct?: number
+  total: number
+  usado: number
+  libre: number
 }
 
 export interface PuntoListaItem {
@@ -66,6 +79,7 @@ export interface RespuestaListaPuntos {
   estado_actualizado: string | null
   totales: TotalesPuntos
   capacidad?: Record<string, number>
+  disco?: DiscoIds | null
 }
 
 export interface CoberturaPrefijos {
@@ -347,26 +361,79 @@ export function formatearEdadIso(iso: string | null | undefined, ahoraMs = Date.
   return `${Math.floor(seg / 86400)} días`
 }
 
+const UNIDADES_BYTES = ['B', 'KB', 'MB', 'GB', 'TB'] as const
+
+/** Formatea una cantidad de bytes en formato legible es-EC (p. ej. «4,2 GB», «200 GB»). */
+export function formatearBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—'
+  if (bytes < 1024) return `${Math.round(bytes).toLocaleString('es-EC')} B`
+  let valor = bytes
+  let idx = 0
+  while (valor >= 1024 && idx < UNIDADES_BYTES.length - 1) {
+    valor /= 1024
+    idx += 1
+  }
+  const texto = valor.toLocaleString('es-EC', {
+    maximumFractionDigits: idx <= 1 ? 0 : 1,
+  })
+  return `${texto} ${UNIDADES_BYTES[idx]}`
+}
+
 export function formatearRetencion(ret: RetencionPunto | undefined, ahoraMs = Date.now()): {
   texto: string
   dias: number | null
   avisoAnticipado: boolean
   bajoObjetivo: boolean
+  tituloAnticipado: string
+  bytesTexto: string | null
+  pctDisco: number | null
+  librePct: number | null
 } {
-  if (!ret?.desde) {
-    return { texto: 'Sin eventos todavía', dias: null, avisoAnticipado: false, bajoObjetivo: false }
+  const vacio = {
+    texto: 'Sin eventos todavía',
+    dias: null,
+    avisoAnticipado: false,
+    bajoObjetivo: false,
+    tituloAnticipado: '',
+    bytesTexto: null,
+    pctDisco: null,
+    librePct: null,
   }
-  const t = Date.parse(ret.desde)
-  if (Number.isNaN(t)) {
-    return { texto: 'Sin eventos todavía', dias: null, avisoAnticipado: false, bajoObjetivo: false }
-  }
-  const dias = Math.max(0, Math.floor((ahoraMs - t) / 86_400_000))
-  const fecha = formatearFecha(t, { unidad: 'ms' })
+  const d = aFecha(ret?.desde)
+  if (!d) return vacio
+
+  const dias =
+    typeof ret?.dias === 'number' && Number.isFinite(ret.dias)
+      ? Math.max(0, Math.floor(ret.dias))
+      : Math.max(0, Math.floor((ahoraMs - d.getTime()) / 86_400_000))
+  const fecha = formatearFecha(d)
+  const avisoAnticipado = Boolean(ret?.anticipado)
+  const fechaAnticipado = ret?.ultimo_anticipado ? formatearFechaHoraCorta(ret.ultimo_anticipado) : '—'
+  const tituloAnticipado = avisoAnticipado
+    ? fechaAnticipado !== '—'
+      ? `Hubo borrado anticipado por disco el ${fechaAnticipado}`
+      : 'Hubo borrado anticipado por disco'
+    : ''
+  const bytesTexto = ret?.bytes !== null && ret?.bytes !== undefined ? formatearBytes(ret.bytes) : null
+  const pctDisco =
+    typeof ret?.pct_disco === 'number' && Number.isFinite(ret.pct_disco) ? ret.pct_disco : null
+  const librePct =
+    typeof ret?.disco_total === 'number' &&
+    ret.disco_total > 0 &&
+    typeof ret?.disco_libre === 'number' &&
+    Number.isFinite(ret.disco_libre)
+      ? (ret.disco_libre / ret.disco_total) * 100
+      : null
+
   return {
     texto: `Desde ${fecha} (${dias} día${dias === 1 ? '' : 's'})`,
     dias,
-    avisoAnticipado: Boolean(ret.anticipado),
-    bajoObjetivo: !ret.anticipado && dias < RETENCION_OBJETIVO_DIAS,
+    avisoAnticipado,
+    bajoObjetivo: !avisoAnticipado && dias < RETENCION_OBJETIVO_DIAS,
+    tituloAnticipado,
+    bytesTexto,
+    pctDisco,
+    librePct,
   }
 }
 

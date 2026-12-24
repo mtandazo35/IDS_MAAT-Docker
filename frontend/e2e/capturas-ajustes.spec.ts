@@ -41,7 +41,7 @@ const SUBRUTAS: { ruta: string; nombre: string; titulo: string }[] = [
   { ruta: 'feeds', nombre: 'feeds', titulo: 'Feeds y reputación' },
   { ruta: 'dns', nombre: 'dns', titulo: 'DNS resolutores' },
   { ruta: 'telegram', nombre: 'telegram', titulo: 'Telegram' },
-  { ruta: 'dns-ids', nombre: 'dns-ids', titulo: 'Dominios para tu DNS' },
+  { ruta: 'dns-ids', nombre: 'dns-ids', titulo: 'DNS del IDS' },
   { ruta: 'mikrotik', nombre: 'mikrotik', titulo: 'MikroTik — cuarentena, reglas y listas' },
   { ruta: 'reglas', nombre: 'reglas', titulo: 'Reglas de Suricata' },
   { ruta: 'actualizar', nombre: 'actualizar', titulo: 'Actualizar el panel' },

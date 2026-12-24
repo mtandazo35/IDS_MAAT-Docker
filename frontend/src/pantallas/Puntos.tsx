@@ -16,6 +16,7 @@ import {
   accionServicioPunto,
   AVISOS_PUNTO,
   ESTADOS_PUNTO,
+  formatearBytes,
   formatearEdadIso,
   formatearRetencion,
   generarTokenOp,
@@ -166,6 +167,40 @@ export function Puntos() {
   }
 
   const puntos = datos?.puntos ?? []
+
+  const resumenDisco = React.useMemo(() => {
+    let total: number | null = null
+    let libre: number | null = null
+    let usado: number | null = null
+    let librePct: number | null = null
+
+    if (datos?.disco && datos.disco.total > 0) {
+      total = datos.disco.total
+      libre = datos.disco.libre
+      usado = datos.disco.usado
+      librePct =
+        typeof datos.disco.srv_ids_libre_pct === 'number'
+          ? Math.round(datos.disco.srv_ids_libre_pct)
+          : Math.round((libre / total) * 100)
+    } else {
+      const conDisco = puntos.find(
+        (p) =>
+          typeof p.retencion?.disco_total === 'number' &&
+          p.retencion.disco_total > 0 &&
+          typeof p.retencion?.disco_libre === 'number',
+      )
+      if (conDisco?.retencion?.disco_total && conDisco.retencion.disco_libre != null) {
+        total = conDisco.retencion.disco_total
+        libre = conDisco.retencion.disco_libre
+        usado = Math.max(0, total - libre)
+        librePct = Math.round((libre / total) * 100)
+      }
+    }
+
+    if (total === null || usado === null || librePct === null) return null
+    return `Disco del IDS: ${formatearBytes(usado)} de ${formatearBytes(total)} usados (${librePct.toLocaleString('es-EC')} % libre)`
+  }, [datos?.disco, puntos])
+
   const q = filtro.trim().toLowerCase()
   const filtrados = q
     ? puntos.filter(
@@ -285,6 +320,10 @@ export function Puntos() {
             tono="muted"
           />
         </div>
+      )}
+
+      {resumenDisco && (
+        <p className="text-xs font-medium text-ink-2">{resumenDisco}</p>
       )}
 
       <Tarjeta className="overflow-hidden">
@@ -419,11 +458,46 @@ export function Puntos() {
                         </Link>
                       </Td>
                       <Td valor={ret.dias ?? -1}>
-                        <div className="flex flex-col items-center gap-1 text-xs">
-                          <span className={ret.dias === null ? 'text-ink-3' : 'text-ink'}>{ret.texto}</span>
-                          {ret.avisoAnticipado && (
-                            <Chip variante="warn">Borrado anticipado</Chip>
+                        <div className="flex min-w-[11rem] flex-col items-center gap-1 text-xs">
+                          {ret.bytesTexto !== null && ret.pctDisco !== null && (
+                            <>
+                              <div
+                                className="h-1.5 w-full max-w-[11rem] overflow-hidden rounded-full bg-surface-2"
+                                aria-hidden="true"
+                              >
+                                <div
+                                  className={`h-full rounded-full ${
+                                    ret.librePct === null || ret.librePct >= 30
+                                      ? 'bg-ok'
+                                      : ret.librePct >= 15
+                                        ? 'bg-warn'
+                                        : 'bg-bad'
+                                  }`}
+                                  style={{
+                                    width: `${Math.min(100, Math.max(ret.pctDisco > 0 ? 3 : 0, ret.pctDisco))}%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="font-mono text-[11px] font-semibold text-ink">
+                                {ret.bytesTexto} ·{' '}
+                                {ret.pctDisco.toLocaleString('es-EC', {
+                                  minimumFractionDigits: 1,
+                                  maximumFractionDigits: 1,
+                                })}{' '}
+                                % del disco
+                              </span>
+                            </>
                           )}
+                          <div className="inline-flex items-center gap-1">
+                            <span className={ret.dias === null ? 'text-ink-3' : 'text-ink-2'}>
+                              {ret.texto}
+                            </span>
+                            {ret.avisoAnticipado && (
+                              <span title={ret.tituloAnticipado} aria-label={ret.tituloAnticipado}>
+                                <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden="true" />
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </Td>
                       <Td>

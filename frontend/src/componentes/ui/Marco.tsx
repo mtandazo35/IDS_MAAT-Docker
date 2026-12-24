@@ -17,6 +17,7 @@ import {
   Radio,
   ScrollText,
   Search,
+  Server,
   Settings,
   ShieldAlert,
   Sun,
@@ -64,6 +65,7 @@ export const SECCIONES_NAV: SeccionNav[] = [
     sinSelectorPunto: true,
   },
   { ruta: '/puntos', texto: 'Puntos', icono: Network, permiso: 'puntos.ver', sinSelectorPunto: true },
+  { ruta: '/dns', texto: 'DNS', icono: Server, permiso: 'dns.ver' },
   {
     ruta: '/registro',
     texto: 'Registro',
