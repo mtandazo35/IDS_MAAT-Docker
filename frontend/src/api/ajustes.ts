@@ -423,6 +423,12 @@ export interface EstadoClaveFeed {
   comprobada: string | null
 }
 
+export interface ModeloEstadoGroq {
+  ok: boolean | null
+  msg: string
+  comprobado: string | null
+}
+
 export interface FeedsRespuesta {
   ok: true
   tabla: string
@@ -431,7 +437,7 @@ export interface FeedsRespuesta {
   corriendo: boolean
   abusech: EstadoClaveFeed
   aidb: EstadoClaveFeed & { reportar: boolean }
-  groq: EstadoClaveFeed & { modelo: string }
+  groq: EstadoClaveFeed & { modelo: string; modelo_estado?: ModeloEstadoGroq | null }
 }
 
 export interface ProbarClaveRespuesta {
@@ -477,6 +483,22 @@ export interface ModelosGroqRespuesta {
 /** Modelos de chat de la cuenta de Groq (GET /openai/v1/models, filtrado en el panel). */
 export function listarModelosGroq(clave = '') {
   return enviarApi<ModelosGroqRespuesta>('POST', '/api/v1/ajustes/feeds/groq/modelos', { clave })
+}
+
+export interface ComprobarModeloGroqRespuesta {
+  ok: boolean
+  msg: string
+  ms: number
+}
+
+/** Prueba el modelo de chat de Groq con una llamada mínima. */
+export function comprobarModeloGroq(modelo?: string) {
+  const cuerpo = modelo ? { modelo } : {}
+  return enviarApi<ComprobarModeloGroqRespuesta>(
+    'POST',
+    '/api/v1/ajustes/feeds/groq/comprobar-modelo',
+    cuerpo,
+  )
 }
 
 export function probarClaveFeed(
@@ -707,6 +729,26 @@ export function eliminarNuncaDnsIds(dominio: string) {
     'DELETE',
     `/api/v1/ajustes/dns-ids/nunca/${encodeURIComponent(dominio)}`,
   )
+}
+
+export interface VeredictoIa {
+  veredicto: 'malicioso' | 'legitimo' | 'dudoso' | string
+  motivo: string
+  revisado: number
+  modelo: string
+}
+
+export interface RevisarIaRespuesta {
+  ok: boolean
+  dominio: string
+  veredicto: VeredictoIa | null
+  en_listas: string[]
+  nunca: boolean
+  msg: string
+}
+
+export function revisarDominioIa(dominio: string) {
+  return enviarApi<RevisarIaRespuesta>('POST', '/api/v1/ajustes/dns-ids/revisar-ia', { dominio })
 }
 
 export function useDnsIds(habilitado = true) {

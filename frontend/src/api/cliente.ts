@@ -50,6 +50,7 @@ interface RespuestaErrorJson {
   ok?: boolean
   codigo?: string
   mensaje?: string
+  msg?: string
   campos?: Record<string, string>
 }
 
@@ -86,7 +87,7 @@ async function ejecutarPeticion<T>(
     if (respuesta.status === 401 && !esLogin) {
       informarNoSesion()
     }
-    const mensaje = detalle?.mensaje || 'Error al consultar la API'
+    const mensaje = detalle?.mensaje || detalle?.msg || 'Error al consultar la API'
     throw new ErrorApi(mensaje, respuesta.status, false, detalle?.codigo, detalle?.campos)
   }
 

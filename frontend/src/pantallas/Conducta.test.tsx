@@ -164,4 +164,92 @@ describe('Conducta', () => {
     expect(screen.getByText('Firma')).toBeInTheDocument()
     expect(screen.getByText('DNS')).toBeInTheDocument()
   })
+
+  it('muestra la columna IA en víctimas de phishing y permite agregar a nunca bloquear con permiso ajustes.dnsids', async () => {
+    const sesionConDnsIds = {
+      ...sesionEjemplo,
+      permisos: [...sesionEjemplo.permisos, 'ajustes.dnsids'],
+    }
+    const conIa = {
+      ...conductaEjemplo,
+      victimas_phishing: [
+        {
+          pid: 'p001',
+          ip: '192.0.2.77',
+          cliente: 'Cliente Ejemplo',
+          dominios: [['telemetria.example.com', 3]],
+          visitas: 3,
+          primera: 1766510000,
+          ultima: 1766518000,
+          origen: ['dns'],
+          ia: {
+            'telemetria.example.com': {
+              veredicto: 'legitimo',
+              motivo: 'Telemetría oficial de Smart TV.',
+              revisado: 1766518000,
+              modelo: 'llama-3.3-70b-versatile',
+            },
+          },
+        },
+        {
+          pid: 'p001',
+          ip: '192.0.2.88',
+          cliente: 'Otro Cliente',
+          dominios: [['phish-real.test', 2]],
+          visitas: 2,
+          primera: 1766510000,
+          ultima: 1766518000,
+          origen: ['firma'],
+          ia: {
+            'phish-real.test': {
+              veredicto: 'malicioso',
+              motivo: 'Suplanta portal bancario.',
+              revisado: 1766518000,
+              modelo: 'llama-3.3-70b-versatile',
+            },
+          },
+        },
+      ],
+    }
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionConDnsIds))
+      if (url.startsWith('/api/v1/conducta')) return Promise.resolve(crearRespuesta(conIa))
+      if (url === '/api/v1/ajustes/dns-ids/nunca' && init?.method === 'POST') {
+        return Promise.resolve(crearRespuesta({ ok: true }))
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/conducta']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Parece legítimo')).toBeInTheDocument()
+    expect(screen.getByText('Malicioso')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar a nunca bloquear: telemetria.example.com' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Agregar a nunca bloquear' }))
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/ajustes/dns-ids/nunca',
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({
+            dominio: 'telemetria.example.com',
+            nota: 'IA: Telemetría oficial de Smart TV.',
+          }),
+        }),
+      )
+    })
+    expect(await screen.findByText('Dominio agregado a nunca bloquear')).toBeInTheDocument()
+  })
 })
