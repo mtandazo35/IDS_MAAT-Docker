@@ -93,6 +93,38 @@ class ConListaDeDominios(Entorno):
 
 
 class VictimasPhishing(Entorno):
+    def test_exclusiones_respetan_sufijos_y_plataformas(self):
+        self.global_("conf/dns-ids.json", {"nunca": [{"dominio": "seguro.example", "nota": "", "por": "", "agregado": 1}]})
+        self.global_("feeds/phishing.lst", "seguro.example\tf\nsub.github.io\tf\nlgtvsdp.com\tf\n")
+        self.eventos("p001", "dns.json", [consulta_dns("10.0.0.5", "x.seguro.example", hace_s=30),
+                                           consulta_dns("10.0.0.6", "x.lgtvsdp.com", hace_s=30),
+                                           consulta_dns("10.0.0.7", "sub.github.io", hace_s=30)])
+        self.ok("60", "--nodo", "p001")
+        victimas = self.salida("p001", "cuarentena.json")["victimas_phishing"]
+        self.assertEqual([v["ip"] for v in victimas], ["10.0.0.7"])
+
+    def test_dominio_en_ambos_feeds_gana_phishing(self):
+        self.global_("feeds/reputation.meta", {"generated": time.time(), "sources": {}})
+        self.global_("feeds/domains.lst", "ejemplo-phish.test\tmalware\n")
+        self.global_("feeds/phishing.lst", "ejemplo-phish.test\tphishing\n")
+        self.eventos("p001", "eve.json", feeds("10.0.0.5", "ejemplo-phish.test", 3))
+        self.eventos("p001", "dns.json", [consulta_dns("10.0.0.5", "ejemplo-phish.test", hace_s=30)])
+        self.ok("60", "--nodo", "p001")
+        cuar = self.salida("p001", "cuarentena.json")
+        self.assertEqual([v["ip"] for v in cuar["victimas_phishing"]], ["10.0.0.5"])
+        for campo in ("candidatos", "dns_candidatos", "top_riesgo"):
+            self.assertEqual(cuar[campo], [])
+
+    def test_reporte_conserva_todas_las_victimas_para_avisos(self):
+        eventos = [alerta("10.0.0.%d" % i, "192.0.2.53", sig="LOCAL phishing",
+                          sid=9000051, rrname="ejemplo-phish.test", hace_s=30)
+                   for i in range(1, 206)]
+        self.eventos("p001", "eve.json", eventos)
+        self.ok("60", "--nodo", "p001")
+        reporte = self.salida("p001", "cuarentena.json")
+        self.assertEqual(len(reporte["victimas_phishing"]), 200)
+        self.assertEqual(len(reporte["victimas_phishing_todas"]), 205)
+
     def test_firmas_y_consultas_no_entran_en_cuarentena(self):
         self.global_("feeds/phishing.lst", "ejemplo-phish.test\tfeed\n")
         self.eventos("p001", "eve.json", [

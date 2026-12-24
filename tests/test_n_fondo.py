@@ -180,6 +180,24 @@ class PorPunto(Base):
         self.assertEqual(self.d.cargar_enviados(), {})
         self.assertEqual(self.routers_tocados(), set())
 
+    def test_aviso_agrupa_todos_los_puntos_del_ciclo(self):
+        def victima(pid, ip):
+            return {"pid": pid, "ip": ip, "dominios": [["ejemplo-phish.test", 1]], "visitas": 1}
+        uno = [victima("p001", "192.0.2.%d" % i) for i in range(1, 12)]
+        dos = [victima("p002", "198.51.100.1")]
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing_todas": uno})
+        self.a.salida("p002", "cuarentena.json", {"victimas_phishing_todas": dos})
+        globales, puntos = [], []
+        self.d.enviar_telegram = lambda texto: globales.append(texto) or True
+        self.d.enviar_telegram_punto = lambda pid, texto: puntos.append((pid, texto)) or True
+        self.d.notificar_phishing(["p001", "p002"])
+        self.d.notificar_phishing(["p001", "p002"])
+        self.assertEqual(len(globales), 1)
+        self.assertIn("y 2 más", globales[0])
+        self.assertEqual(len(puntos), 2)
+        self.assertNotIn("198.51.100.1", dict(puntos)["p001"])
+        self.assertIn("198.51.100.1", dict(puntos)["p002"])
+
 
 class Generador(Base):
     def test_generador_por_nodo_y_todos_de_uno_en_uno(self):

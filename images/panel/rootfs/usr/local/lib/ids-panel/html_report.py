@@ -2644,14 +2644,16 @@ try:
         _sc, _bd, _c3, _d3 = riesgo(_s)
         vigiladas.append({"ip": ip_de(_s), "router": rid_de(_s), "ultima": _ultima(_s),
                           "riesgo": _sc, "banda": _bd, "alertas": by_src[_s]})
-    victimas_phishing = sorted(({"pid": rid_de(clave), "ip": ip_de(clave),
+    todas_victimas_phishing = sorted(({"pid": rid_de(clave), "ip": ip_de(clave),
                                  "cliente": cliente_de(clave), "dominios": dato["dominios"].most_common(),
                                  "visitas": dato["visitas"], "primera": dato["primera"],
                                  "ultima": dato["ultima"], "origen": sorted(dato["origen"])}
                                 for clave, dato in _victimas.items()),
-                               key=lambda dato: dato["ultima"], reverse=True)[:200]
+                               key=lambda dato: dato["ultima"], reverse=True)
+    victimas_phishing = todas_victimas_phishing[:200]
     _cq = {"generado": int(time.time()), "ventana_min": VENTANA_MIN,
            "victimas_phishing": victimas_phishing,
+           "victimas_phishing_todas": todas_victimas_phishing,
            "umbral": UMBRAL_INFECTADO, "umbral_dns": UMBRAL_DNS,
            "candidatos": cand, "dns_candidatos": cand_dns, "top_riesgo": top_r,
            "vigiladas": vigiladas,

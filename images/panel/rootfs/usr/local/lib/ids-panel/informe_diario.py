@@ -20,12 +20,17 @@ el contrato: RC_TELEGRAM solo si falla el envio GLOBAL; un fallo en el chat de u
 stderr y no corta los demas envios. Todo envio pasa por enviar_telegram(tok, chat, texto).
 """
 import argparse, gzip, io, json, os, re, stat, sys, time, urllib.request, urllib.parse, urllib.error
+import ipaddress
 from collections import Counter, defaultdict
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nodos  # noqa: E402
 import secretos  # noqa: E402
+try:
+    from dns_ids import excluido as dominio_excluido
+except ImportError:
+    dominio_excluido = lambda dominio: False
 
 CONF = os.path.join(nodos.CONF, "report.conf")
 EXCL_FILE = os.path.join(nodos.CONF, "exclusiones.json")
@@ -152,7 +157,41 @@ def analizar(pid, excl, cutoff, umbral):
     n1_sids = defaultdict(set)     # firmas CnC distintas por IP (SID o texto) -> contexto
     total = 0
     seen = 0
-    files = [f for _pid, f in nodos.ficheros_eventos(pid, ("eve.json*",))
+    try:
+        with open(os.path.join(nodos.FEEDS, "phishing.lst"), encoding="utf-8") as f:
+            phishing = {l.split("\t", 1)[0].strip().lower().rstrip(".")
+                        for l in f if l.strip() and not l.startswith(("#", ";"))}
+    except OSError:
+        phishing = set()
+    def en_phishing(dominio):
+        partes = dominio.split(".")
+        return any(".".join(partes[i:]) in phishing for i in range(len(partes) - 1))
+    redes_conf = ""
+    try:
+        with open(os.path.join(nodos.CONF, "panel.conf"), encoding="utf-8") as f:
+            for linea in f:
+                if linea.strip().startswith("MIS_REDES="):
+                    redes_conf = linea.split("=", 1)[1].strip().strip("\"'")
+    except OSError:
+        pass
+    redes_txt = redes_conf.replace(";", ",").split(",") if redes_conf else (
+        ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
+        + ((nodos.punto(pid) or {}).get("redes") or []))
+    redes = []
+    for texto in redes_txt:
+        try:
+            redes.append(ipaddress.ip_network(texto.strip(), strict=False))
+        except (ValueError, AttributeError):
+            continue
+    if not redes and redes_conf:
+        for texto in (["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"]
+                      + ((nodos.punto(pid) or {}).get("redes") or [])):
+            try:
+                redes.append(ipaddress.ip_network(texto.strip(), strict=False))
+            except (ValueError, AttributeError):
+                continue
+    victimas = set()
+    files = [f for _pid, f in nodos.ficheros_eventos(pid, ("eve.json*", "dns.json*"))
              if not os.path.islink(f)]
     files.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
     for p in files:
@@ -166,13 +205,13 @@ def analizar(pid, excl, cutoff, umbral):
                 seen += 1
                 if seen > MAX_LINES:
                     break
-                if '"event_type":"alert"' not in line:
+                if '"event_type":"alert"' not in line and '"event_type":"dns"' not in line:
                     continue
                 try:
                     e = json.loads(line)
                 except Exception:
                     continue
-                if not isinstance(e, dict) or e.get("event_type") != "alert":
+                if not isinstance(e, dict) or e.get("event_type") not in ("alert", "dns"):
                     continue
                 # por la marca de CADA evento, no solo por el mtime del fichero: el eve.json vivo
                 # trae tambien alertas de antes de las ultimas 24 h (A-25)
@@ -182,7 +221,26 @@ def analizar(pid, excl, cutoff, umbral):
                 a = e.get("alert") or {}
                 sig = str(a.get("signature", ""))
                 cat = a.get("category") or ""
-                if str(a.get("signature_id", "")) in ("9000051", "9000052") or "phishing" in sig.lower():
+                dns = e.get("dns") or {}
+                dominio = dns.get("rrname") or ""
+                for consulta in (dns.get("query") or dns.get("queries") or []):
+                    if not dominio and isinstance(consulta, dict):
+                        dominio = consulta.get("rrname") or ""
+                dominio = str(dominio or (e.get("tls") or {}).get("sni") or "").lower().rstrip(".")
+                sid = str(a.get("signature_id", ""))
+                es_phishing = (sid in ("9000051", "9000052") or "phishing" in sig.lower()
+                               or (sid == "9000050" and en_phishing(dominio))
+                               or (e.get("event_type") == "dns" and en_phishing(dominio)))
+                if es_phishing:
+                    src = str(e.get("src_ip", ""))
+                    try:
+                        ip = ipaddress.ip_address(src)
+                    except ValueError:
+                        continue
+                    if _t is not None and (not dominio or not dominio_excluido(dominio)) and any(ip in red for red in redes):
+                        victimas.add(src)
+                    continue
+                if e.get("event_type") != "alert":
                     continue
                 if sig.startswith("ET INFO") or "Not Suspicious" in cat or "Misc activity" in cat:
                     continue
@@ -211,7 +269,7 @@ def analizar(pid, excl, cutoff, umbral):
     grupos = defaultdict(list)
     for ip in by_src_total:
         grupos[by_src_nivel[ip]].append(ip)
-    return {"grupos": grupos, "total": total, "por_ip": by_src_total, "expl": by_src_expl,
+    return {"grupos": grupos, "total": total, "victimas_phishing": len(victimas), "por_ip": by_src_total, "expl": by_src_expl,
             "accion": by_src_accion}
 
 def seccion(pid, r):
@@ -220,13 +278,8 @@ def seccion(pid, r):
     n1 = len(grupos.get(1, [])); n2 = len(grupos.get(2, [])); n3 = len(grupos.get(3, []))
     L.append(f"== Nodo {nodos.nombre(pid)} ({pid}) ==")
     L.append(f"Infectados: {n1}   Atacando: {n2}   Sospechosos: {n3}   (alertas graves: {r['total']})")
-    try:
-        with open(nodos.salida("cuarentena.json", pid), encoding="utf-8") as f:
-            victimas = json.load(f).get("victimas_phishing", [])
-    except (OSError, ValueError):
-        victimas = []
-    if victimas:
-        L.append("Víctimas de phishing: %d" % len(victimas))
+    if r.get("victimas_phishing", 0):
+        L.append("Víctimas de phishing: %d" % r["victimas_phishing"])
     if not r["total"]:
         L.append("Sin alertas graves. Revisa que esté llegando tráfico del espejo.")
     for nivel in (1, 2, 3):

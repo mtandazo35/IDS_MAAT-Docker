@@ -6051,10 +6051,16 @@ NOTIF_CUAR_FILE = nodos.ruta("estado", "notif-cuarentena.json")   # dedupe de av
 NOTIF_PHISHING_FILE = nodos.ruta("estado", "notif-phishing.json")
 _NOTIF_LOCK = threading.Lock()
 
-def notificar_phishing(pid):
+def notificar_phishing(pids):
     if not telegram_avisar_phishing():
         return
-    victimas = _cargar_cuarentena(pid).get("victimas_phishing", [])
+    if isinstance(pids, str):
+        pids = [pids]
+    victimas = []
+    for pid in pids:
+        reporte = _cargar_cuarentena(pid)
+        victimas.extend(v for v in reporte.get("victimas_phishing_todas", reporte.get("victimas_phishing", []))
+                        if v.get("pid") == pid and v.get("ip"))
     ahora = time.time()
     with _NOTIF_LOCK:
         try:
@@ -6063,27 +6069,31 @@ def notificar_phishing(pid):
         except (OSError, ValueError):
             estado = {}
         registrados = set()
-        for sufijo, enviar in (("", enviar_telegram), ("|tg", lambda texto: enviar_telegram_punto(pid, texto))):
-            pendientes = [v for v in victimas if v.get("pid") == pid and v.get("ip")
-                          and ahora - estado.get(pid + "|" + v["ip"] + sufijo, 0) >= 86400]
+        canales = [("", victimas, enviar_telegram)]
+        canales.extend(("|tg", [v for v in victimas if v["pid"] == pid],
+                        lambda texto, pid=pid: enviar_telegram_punto(pid, texto)) for pid in pids)
+        for sufijo, candidatas, enviar in canales:
+            pendientes = [v for v in candidatas
+                          if ahora - estado.get(v["pid"] + "|" + v["ip"] + sufijo, 0) >= 86400]
             if not pendientes:
                 continue
             lineas = []
             for v in pendientes[:10]:
                 nombre = " (" + v["cliente"] + ")" if v.get("cliente") else ""
                 dominio = v["dominios"][0][0] if v.get("dominios") else "dominio desconocido"
-                lineas.append("%s%s visitó %s (%d veces)." % (v["ip"], nombre, dominio, v.get("visitas", 0)))
+                lineas.append("%s: %s%s visitó %s (%d veces)." %
+                              (nodos.nombre(v["pid"]), v["ip"], nombre, dominio, v.get("visitas", 0)))
             if len(pendientes) > 10:
                 lineas.append("y %d más" % (len(pendientes) - 10))
-            texto = ("🎣 Posibles víctimas de phishing en %s:\n%s\n"
-                     "No es una infección: conviene avisar al cliente." % (nodos.nombre(pid), "\n".join(lineas)))
+            texto = ("🎣 Posibles víctimas de phishing:\n%s\n"
+                     "No es una infección: conviene avisar al cliente." % "\n".join(lineas))
             if enviar(texto):
                 for v in pendientes:
-                    clave = pid + "|" + v["ip"]
+                    clave = v["pid"] + "|" + v["ip"]
                     estado[clave + sufijo] = int(ahora)
                     dominio = v["dominios"][0][0] if v.get("dominios") else ""
                     if clave not in registrados:
-                        mk_log("PHISHING-AVISO", clave, "sistema", dominio, pid=pid)
+                        mk_log("PHISHING-AVISO", clave, "sistema", dominio, pid=v["pid"])
                         registrados.add(clave)
         estado = {k: v for k, v in estado.items() if ahora - v < 7 * 86400}
         tmp = "%s.%d.tmp" % (NOTIF_PHISHING_FILE, os.getpid())
@@ -11265,7 +11275,7 @@ def _conducta_nodo(pid):
         rep_ = conducta_recolectar(pid=pid)
     guardar_conducta(rep_, pid)
 
-def _ciclo_nodo(pid, vmin):
+def _ciclo_nodo(pid, vmin, reportes_nuevos=None):
     """Lo que en el heredado era el ciclo principal, para UN punto: generar su reporte y,
     con el reporte nuevo, reconciliar, evaluar y aplicar politicas SOLO sobre sus claves."""
     try:
@@ -11274,8 +11284,8 @@ def _ciclo_nodo(pid, vmin):
         anterior = None
     dur = generar_reporte(pid, vmin)
     try:
-        if os.stat(cuarentena_json(pid)).st_ino != anterior:
-            notificar_phishing(pid)
+        if os.stat(cuarentena_json(pid)).st_ino != anterior and reportes_nuevos is not None:
+            reportes_nuevos.append(pid)
     except FileNotFoundError:
         pass
     except OSError as error:
@@ -11477,7 +11487,12 @@ def _vuelta_refrescador(estado):
             # ventana del resumen en minutos (config VENTANA_MIN; por defecto 24h)
             vmin = ventana_actual()
             _t_gen = time.time()
-            _por_nodo(_ciclo_nodo, pids, vmin)
+            reportes_nuevos = []
+            _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos)
+            try:
+                notificar_phishing(reportes_nuevos)
+            except OSError as error:
+                sys.stderr.write("notificar_phishing: %s\n" % error)
             if not _PARAR.is_set():
                 generar_reporte(nodos.TODOS, vmin)   # la vista acumulada, al final y sola
             # «Todos mis puntos» de cada usuario limitado (bloque C): un grupo por conjunto de puntos
@@ -15913,9 +15928,14 @@ vacío, lee los logs y sus rotados.</p>
 <p>Solo entran <b>tus abonados</b> (los rangos de <code>MIS_REDES</code>). Una IP de internet
 no es un CPE: llenaría la tabla de servidores ajenos y no serviría para decidir a quién cortar.</p>
 <p>Las <b>víctimas de phishing</b> aparecen aparte: visitar un sitio de phishing no demuestra
-una infección y no cuenta para cuarentena. Tras cada reporte del punto se envía un aviso agrupado
-por Telegram, como máximo una vez cada 24 horas por abonado. El interruptor
+una infección y no cuenta para cuarentena. Al terminar los reportes del ciclo se envía un aviso
+global agrupado de todos los puntos y otro a cada punto con sus víctimas, como máximo una vez
+cada 24 horas por abonado. El interruptor
 <code>avisar_phishing</code> de los ajustes de Telegram permite apagarlo.</p>
+<p>Si un dominio figura en ambos feeds, se trata como phishing y no cuenta para cuarentena.
+El historial de conducta conserva la firma 9000050 en sus agregados, sin distinguir el feed:
+no permite asociar de forma fiable cada firma con su dominio y no se reclasifica. La lista de víctimas procede
+del reporte reciente y no modifica esos datos históricos.</p>
 <p><b>Qué cuenta como alerta.</b> Igual que En vivo, el reporte <b>descarta el ruido</b>: las
 firmas informativas (<code>ET INFO</code>) y lo que no es abuso (videollamadas, chequeos de
 conectividad, anomalías de protocolo, User-Agents raros). Ni suman alertas ni sirven para poner
