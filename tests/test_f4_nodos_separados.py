@@ -904,18 +904,21 @@ class ConductaPuntoLimpio(Base):
 class SoloElUltimoReporte(Entorno):
     def test_borra_las_instantaneas_viejas(self):
         """Capacidad nueva (el user quito «Reportes guardados», 2026-10-12): el generador deja solo el
-        reporte mas nuevo del nodo, tambien los de esta misma hora."""
+        reporte mas nuevo del nodo, tambien los de esta misma hora; su JSON para la API, igual."""
         d = os.path.join(self.panel, "nodos", "p001")
         os.makedirs(d, exist_ok=True)
-        for nombre, hace in (("report-20261001-1000.html", 86400), ("report-20261012-0000.html", 120)):
+        for nombre, hace in (("report-20261001-1000.html", 86400), ("report-20261001-1000.json", 86400),
+                             ("report-20261012-0000.html", 120)):
             ruta = os.path.join(d, nombre)
             with open(ruta, "w", encoding="utf-8") as f:
                 f.write("<html></html>")
             os.utime(ruta, (time.time() - hace, time.time() - hace))
         self.tres_cnc("p001")
         self.ok("60", "--nodo", "p001")
-        self.assertEqual(len([n for n in os.listdir(d) if n.startswith("report-")]), 1)
-        self.assertNotIn("report-20261001-1000.html", os.listdir(d))
+        quedan = sorted(n for n in os.listdir(d) if n.startswith("report-"))
+        self.assertEqual([os.path.splitext(n)[1] for n in quedan], [".html", ".json"], quedan)
+        self.assertEqual(len({os.path.splitext(n)[0] for n in quedan}), 1, quedan)
+        self.assertNotIn("report-20261001-1000.html", quedan)
 
 if __name__ == "__main__":
     unittest.main()

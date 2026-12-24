@@ -29,7 +29,7 @@ DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
 PIEZAS = ("DNSBL_SENAL", "_DNSBL_SIN_CULPABLE", "senal_de_listas",
-          "culpables_por_senal", "datos_culpables_listado", "culpables_lista_html")
+          "culpables_por_senal", "datos_culpables", "datos_culpables_listado", "culpables_lista_html")
 
 fallos = 0
 

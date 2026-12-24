@@ -256,7 +256,9 @@ class Cli(Entorno):
         nombres = {os.path.basename(k) for k in nuevos if not k.startswith("lock" + os.sep)}
         for f in ("cuarentena.json", "metricas.json", "destinos-malos.json", "entrantes.json"):
             self.assertIn(f, nombres)
-        self.assertEqual(len([n for n in nombres if n.startswith("report-")]), 1)
+        reportes = sorted(n for n in nombres if n.startswith("report-"))      # el HTML y su JSON (API)
+        self.assertEqual([os.path.splitext(n)[1] for n in reportes], [".html", ".json"], reportes)
+        self.assertEqual(len({os.path.splitext(n)[0] for n in reportes}), 1, reportes)
         out = r.stdout.strip().splitlines()[-1]
         self.assertEqual(os.path.dirname(out), os.path.join(self.panel, "nodos", "p001"))
         self.assertTrue(os.path.isfile(out))

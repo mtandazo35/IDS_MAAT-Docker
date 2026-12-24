@@ -30,7 +30,7 @@ IMG_PANEL_REL = "ghcr.io/mtandazo35/ids-maat-panel@sha256:" + "e" * 64
 
 FALSO_DOCKER = """#!/bin/bash
 echo "docker $*" >> "$LLAMADAS"
-if [ "$1 $2" = "image ls" ]; then printf 'ids-maat-panel:main-aaaaaaa\\nids-maat-panel:%s\\n' "$ETIQUETA_ACTUAL"; fi
+if [ "$1 $2 $3" = "image ls ids-maat-panel" ]; then printf 'ids-maat-panel:main-aaaaaaa\\nids-maat-panel:%s\\n' "$ETIQUETA_ACTUAL"; fi
 exit 0
 """
 FALSO_SYSTEMCTL = """#!/bin/bash
@@ -170,6 +170,8 @@ class Actualizador(unittest.TestCase):
         self.assertTrue((self.R / "etc/systemd/system/ids-actualizar.service").is_file())
         ll = self.llamadas.read_text(encoding="utf-8")
         self.assertIn("-t ids-maat-panel:main-%s panel" % sha7, ll)
+        self.assertIn("-t ids-maat-dns:main-%s dns" % sha7, ll)
+        self.assertIn("-t ids-maat-web:main-%s -f web/Dockerfile" % sha7, ll)
         self.assertIn("systemctl daemon-reload", ll)
         self.assertIn("systemctl restart ids-orq", ll)
         self.assertIn("ids-orq estado", ll)
