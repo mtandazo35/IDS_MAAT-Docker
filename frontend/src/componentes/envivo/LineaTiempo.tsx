@@ -92,7 +92,7 @@ export function LineaTiempo({
   const cada = Math.max(1, Math.ceil(nBarras / maxMarcas))
   const marcas = valores.map((_, i) => i).filter((i) => (nBarras - 1 - i) % cada === 0)
 
-  const alMover = (e: React.PointerEvent<SVGSVGElement>) => {
+  const alMover = (e: React.MouseEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const i = Math.floor((e.clientX - r.left - izquierda) / paso)
     setActiva(i >= 0 && i < nBarras ? i : null)
@@ -128,9 +128,9 @@ export function LineaTiempo({
             className="block max-w-full touch-pan-y"
             role="img"
             aria-label={`Alertas por intervalo de tiempo: ${total.toLocaleString('es-EC')} en total, pico de ${maximo.toLocaleString('es-EC')}${pico >= 0 ? ` a las ${hora(pico)}` : ''}`}
-            onPointerMove={alMover}
-            onPointerDown={alMover}
-            onPointerLeave={() => setActiva(null)}
+            onMouseMove={alMover}
+            onClick={alMover}
+            onMouseLeave={() => setActiva(null)}
           >
             {guias.map((g) => (
               <g key={g}>

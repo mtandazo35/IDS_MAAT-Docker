@@ -22,9 +22,9 @@ describe('Línea de tiempo', () => {
     expect(barras[2]).toHaveAttribute('fill-opacity', '0.45')
     expect(barras[1]).toHaveAttribute('fill', '#e34948')
 
-    fireEvent.pointerMove(grafica, { clientX: 1000 })
+    fireEvent.mouseMove(grafica, { clientX: 1000 })
     expect(container.querySelector('[data-prueba="detalle-barra"]')).toHaveTextContent('8 alertas')
-    fireEvent.pointerLeave(grafica)
+    fireEvent.mouseLeave(grafica)
     expect(container.querySelector('[data-prueba="detalle-barra"]')).toBeNull()
   })
 
