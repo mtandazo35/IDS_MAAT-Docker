@@ -732,7 +732,8 @@ la lista global de destinos de confianza y denunciar a AbuseIPDB.
 ## 7. DNS del IDS
 
 En **Ajustes → DNS del IDS** se administran los dominios bloqueados por el resolutor de cada punto
-con túnel. La zona combina los dominios vigentes de URLhaus y ThreatFox con las listas activas.
+con túnel. La zona combina los dominios vigentes de URLhaus y ThreatFox, los feeds de phishing
+de OpenPhish y Phishing Army y las listas activas. La fuente de phishing puede desactivarse.
 HaGeZi Threat Intelligence medium viene activada de serie. Es posible agregar listas HTTP o HTTPS,
 activarlas o desactivarlas y quitar las propias; se admiten formatos RPZ, hosts, adblock simple y
 dominios por línea.
@@ -743,9 +744,12 @@ panel muestra el estado, los dominios y los inválidos. La zona elimina duplicad
 seguridad (los dominios de los feeds entran primero; lo que se recorta sale de las listas) y se recarga
 solo cuando cambia. Cada cambio de lista queda en la bitácora.
 
-Con HaGeZi, cada DNS encendido usa unos 350 MB (medido: 283.000 dominios = 339 MB en Unbound); el
-orquestador lo cuenta en la capacidad (`MEM_DNS_MB`) y el contenedor reserva 256 MB con límite de
-512 MB. Unbound no escribe cada bloqueo en el registro (`rpz-log: no`): las estadísticas del apartado
+Los dominios configurados en «nunca bloquear» y los dominios de serie del ISP excluyen también sus
+subdominios. Los sufijos públicos y plataformas de la lista original solo excluyen el nombre exacto.
+La zona admite hasta 420.000 dominios, con prioridad para feeds, phishing y listas, en ese orden.
+
+El orquestador cuenta 520 MB por DNS en la capacidad (`MEM_DNS_MB`) y el contenedor reserva 256 MB con límite de
+640 MB. Unbound no escribe cada bloqueo en el registro (`rpz-log: no`): las estadísticas del apartado
 **DNS** (`/srv/ids/run/dns-stats.json`, cada 60 s) ya los cuentan.
 
 Cada punto tiene su propio interruptor. Configura en su MikroTik la dirección del sensor y un DNS

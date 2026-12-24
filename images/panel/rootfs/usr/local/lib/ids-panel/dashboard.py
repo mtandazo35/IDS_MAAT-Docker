@@ -15719,7 +15719,10 @@ puerto, eso <b>sí</b> es un ataque y sigue saliendo como tal.</p>
 <p>El DNS del IDS es opcional para cada punto con túnel. En Ajustes &rarr; DNS del IDS puedes
 encenderlo por punto. Configura en el MikroTik la dirección indicada y siempre un DNS secundario de
 respaldo; antes de apagarlo, quita esa dirección del MikroTik.</p>
-<p>La zona bloquea los dominios vigentes de los feeds URLhaus y ThreatFox y las listas activas.
+<p>La zona bloquea los dominios vigentes de los feeds URLhaus y ThreatFox, los feeds de phishing
+OpenPhish y Phishing Army y las listas activas. La fuente de phishing puede desactivarse.
+Los dominios configurados en «nunca bloquear» y los dominios de serie del ISP protegen también sus
+subdominios; los sufijos públicos y plataformas originales solo protegen el nombre exacto.
 HaGeZi Threat Intelligence medium viene activada de serie. Puedes agregar listas por URL, activarlas,
 desactivarlas o quitar las propias. Se admiten formatos RPZ, hosts, adblock simple y dominio por línea.
 Las descargas se realizan en segundo plano, normalmente cada 12 horas, y puedes forzarlas con
@@ -15731,7 +15734,7 @@ descargan listas ni se escribe la zona: se hace al encender el primero. Nunca se
 los sufijos públicos (com, com.ec…) ni plataformas compartidas enteras (github.io, google.com…): cuentan
 como entradas inválidas; un subdominio concreto sí se bloquea. La zona tiene un límite de seguridad y avisa si se
 recorta; los dominios de los feeds entran siempre primero y lo que se recorta sale de las listas.
-Con HaGeZi cada DNS encendido usa unos 350 MB de memoria, que cuentan en la capacidad del servidor.
+Cada DNS encendido cuenta como 520 MB en la capacidad del servidor; la zona admite hasta 420.000 dominios.
 Los bloqueos no se escriben uno a uno en el registro: los cuenta el apartado <b>DNS</b>, que además
 avisa de un <b>posible ataque al DNS del punto</b> cuando las consultas por segundo se disparan.</p>
 
