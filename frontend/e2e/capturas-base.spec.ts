@@ -6,7 +6,7 @@ test('capturas de login (claro, oscuro y con error)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
 
   await ponerTema(page, 'light')
-  await page.goto('/app/login')
+  await page.goto('/login')
   await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible()
   await page.screenshot({ path: 'capturas/login-claro.png', fullPage: true })
 
@@ -17,7 +17,7 @@ test('capturas de login (claro, oscuro y con error)', async ({ page }) => {
   await page.screenshot({ path: 'capturas/login-error.png', fullPage: true })
 
   await ponerTema(page, 'dark')
-  await page.goto('/app/login')
+  await page.goto('/login')
   await expect(page.getByRole('button', { name: 'Entrar' })).toBeVisible()
   await page.screenshot({ path: 'capturas/login-oscuro.png', fullPage: true })
 })
@@ -30,13 +30,13 @@ test('capturas de En vivo en escritorio y teléfono (claro y oscuro)', async ({ 
     await ponerTema(page, tema)
 
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.goto('/app/')
+    await page.goto('/')
     await expect(page.getByText('342').first()).toBeVisible()
     await plegarMenu(page)
     await page.screenshot({ path: `capturas/envivo-escritorio-${sufijo}.png`, fullPage: true })
 
     await page.setViewportSize({ width: 390, height: 844 })
-    await page.goto('/app/')
+    await page.goto('/')
     await expect(page.getByText('342').first()).toBeVisible()
     await page.mouse.move(200, 400)
     await page.screenshot({ path: `capturas/envivo-movil-${sufijo}.png`, fullPage: true })
@@ -47,7 +47,7 @@ test('captura de En vivo pendiente (Generando)', async ({ page }) => {
   await mockApi(page, { autenticado: true, pendiente: true })
   await ponerTema(page, 'light')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/')
+  await page.goto('/')
   await expect(page.getByText('Generando…').first()).toBeVisible()
   await plegarMenu(page)
   await page.screenshot({ path: 'capturas/envivo-pendiente.png', fullPage: true })
@@ -57,7 +57,7 @@ test('capturas de menú desplegado, modal de confirmación y tabla con columnas'
   await mockApi(page, { autenticado: true })
   await ponerTema(page, 'light')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/')
+  await page.goto('/')
   await expect(page.getByText('342').first()).toBeVisible()
 
   await page.locator('aside').hover()

@@ -41,7 +41,7 @@ test('capturas de Cuarentena en escritorio, móvil, oscuro y modal de ficha', as
 
   await ponerTema(page, 'light')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/cuarentena')
+  await page.goto('/cuarentena')
   await expect(page.getByText('192.0.2.15').first()).toBeVisible()
   await capturar(page, 'proteccion-cuarentena-escritorio-claro')
 
@@ -52,13 +52,13 @@ test('capturas de Cuarentena en escritorio, móvil, oscuro y modal de ficha', as
   await page.keyboard.press('Escape')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/cuarentena')
+  await page.goto('/cuarentena')
   await expect(page.getByText('192.0.2.15').first()).toBeVisible()
   await capturar(page, 'proteccion-cuarentena-movil-claro')
 
   await ponerTema(page, 'dark')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/cuarentena')
+  await page.goto('/cuarentena')
   await expect(page.getByText('192.0.2.15').first()).toBeVisible()
   await capturar(page, 'proteccion-cuarentena-escritorio-oscuro')
 })
@@ -68,7 +68,7 @@ test('capturas de Reputación en escritorio, móvil y búsqueda de IP', async ({
   await ponerTema(page, 'light')
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/reputacion')
+  await page.goto('/reputacion')
   await expect(page.getByText('Tus IPs públicas')).toBeVisible()
   await capturar(page, 'proteccion-reputacion-escritorio-claro')
 
@@ -84,7 +84,7 @@ test('capturas de Reputación en escritorio, móvil y búsqueda de IP', async ({
   await capturar(page, 'proteccion-reputacion-busqueda-claro')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/reputacion')
+  await page.goto('/reputacion')
   await expect(page.getByText('Tus IPs públicas')).toBeVisible()
   await capturar(page, 'proteccion-reputacion-movil-claro')
 })
@@ -94,7 +94,7 @@ test('capturas de Exclusiones y sus modales (formulario, confirmar y aviso)', as
   await ponerTema(page, 'light')
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/exclusiones')
+  await page.goto('/exclusiones')
   await expect(page.getByText('203.0.113.53').first()).toBeVisible()
   await capturar(page, 'proteccion-exclusiones-escritorio-claro')
 
@@ -113,12 +113,12 @@ test('capturas de Exclusiones y sus modales (formulario, confirmar y aviso)', as
   await page.keyboard.press('Escape')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/exclusiones')
+  await page.goto('/exclusiones')
   await expect(page.getByText('203.0.113.53').first()).toBeVisible()
   await capturar(page, 'proteccion-exclusiones-movil-claro')
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/exclusiones')
+  await page.goto('/exclusiones')
   await expect(page.getByText('Nunca bloquear')).toBeVisible()
   await page.getByRole('button', { name: 'Guardar' }).click()
   await expect(page.getByText('Nunca bloquear guardado')).toBeVisible()

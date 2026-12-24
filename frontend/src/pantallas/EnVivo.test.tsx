@@ -60,40 +60,8 @@ const resumenEjemplo = {
   },
 }
 
-const topEjemplo = {
-  ok: true,
-  pendiente: false,
-  filas: [
-    {
-      identidad: 'p001|192.0.2.10',
-      ip: '192.0.2.10',
-      punto: 'Punto Norte',
-      alertas: 45,
-      riesgo: 75,
-      banda: 'ALTO',
-      cuarentena: false,
-      destinos: 2,
-      puertos: 2,
-      filas: [
-        {
-          puerto_origen: '51234',
-          destino: '198.51.100.20',
-          puerto_destino: '443',
-          protocolo: 'tcp',
-          alertas: 30,
-          dueno: { org: 'Ejemplo Cloud', legit: true, via: 'ptr', pendiente: false, fuente: '' },
-        },
-      ],
-    },
-  ],
-  destinos: [],
-  dominios: [],
-  entrantes: [],
-  resolutores: [],
-}
-
 describe('EnVivo', () => {
-  it('muestra KPIs, gráficas, top 5 y permite cambiar la ventana', async () => {
+  it('muestra KPIs y rankings en tabla, sin el desglose del Top 5, y permite cambiar la ventana', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
@@ -104,7 +72,6 @@ describe('EnVivo', () => {
         return Promise.resolve(crearRespuesta(resumenEjemplo.estado))
       }
       if (url.startsWith('/api/v1/resumen')) return Promise.resolve(crearRespuesta(resumenEjemplo))
-      if (url.startsWith('/api/v1/top')) return Promise.resolve(crearRespuesta(topEjemplo))
       if (url.includes('countries-110m.json')) {
         return Promise.resolve(crearRespuesta({ type: 'Topology', objects: { countries: { type: 'GeometryCollection', geometries: [] } }, arcs: [] }))
       }
@@ -126,7 +93,17 @@ describe('EnVivo', () => {
 
     expect(screen.getByText('Alertas graves')).toBeInTheDocument()
     expect(screen.getAllByText('192.0.2.10').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('Ejemplo Cloud')).toBeInTheDocument()
+    for (const nombre of ['Atacantes por puerto', 'IPs origen (atacantes)', 'IPs destino (objetivos)', 'Firmas más frecuentes']) {
+      expect(screen.getByRole('table', { name: nombre })).toBeInTheDocument()
+    }
+    const puertos = screen.getByRole('table', { name: 'Atacantes por puerto' })
+    expect(puertos).toHaveTextContent('23/TCP')
+    expect(puertos).toHaveTextContent('45')
+    // sin punto en los datos (un solo punto elegido) no hay columna vacía
+    expect(puertos).not.toHaveTextContent('Punto')
+    // el desglose por origen vive solo en «Top orígenes»
+    expect(screen.queryByText(/Top 5 IPs origen/)).not.toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).startsWith('/api/v1/top'))).toBe(false)
 
     const selectorVentana = screen.getByLabelText('Ventana de tiempo')
     fireEvent.change(selectorVentana, { target: { value: '60' } })

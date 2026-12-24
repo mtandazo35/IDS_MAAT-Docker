@@ -13,7 +13,7 @@ import { CuerpoDoc } from '../documentacion/CuerpoDoc'
 import { normalizarTextoDoc } from '../documentacion/tipos'
 import { cn } from '../lib/utils'
 
-/** Pantalla estática de Documentación (/app/documentacion): mismo índice y secciones, cero endpoints. */
+/** Pantalla estática de Documentación (/documentacion): mismo índice y secciones, cero endpoints. */
 export function Documentacion() {
   const { sesion } = useSesion()
   const [searchParams, setSearchParams] = useSearchParams()

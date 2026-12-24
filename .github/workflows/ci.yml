@@ -136,7 +136,27 @@ jobs:
       - name: la web arranca y responde sin el panel
         run: |
           docker run -d --name web -e IDS_WEB_UPSTREAM=http://192.0.2.1:5637 -p 8080:8080 ids-maat-web:ci
-          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/app/ >/dev/null && break; sleep 1; done
-          curl -fsS http://127.0.0.1:8080/app/ | grep -q '<div id="root"'
-          curl -fsS http://127.0.0.1:8080/app/ids-web.json
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8080/ | grep -q '<div id="root"'
+          curl -fsS http://127.0.0.1:8080/ids-web.json
+          for r in login eventos puntos/p001 ajustes/dns-ids; do curl -fsS "http://127.0.0.1:8080/$r" | grep -q '<div id="root"'; done
+          js=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/assets/[^"]+\.js' | head -1); curl -fsS "http://127.0.0.1:8080$js" >/dev/null
+          test "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' 'http://127.0.0.1:8080/app/eventos?nodo=p001')" = '302 http://127.0.0.1:8080/eventos?nodo=p001'
+          # con un panel falso: las pantallas las da Nginx; los POST a esas rutas y el resto, el panel
+          docker network create --subnet 198.18.0.0/24 redweb
+          docker run -d --name falso --network redweb --ip 198.18.0.2 python:3.13-slim python -c "
+          from http.server import BaseHTTPRequestHandler as B, HTTPServer
+          class H(B):
+              def r(s):
+                  n=int(s.headers.get('Content-Length') or 0); c=s.rfile.read(n)
+                  s.send_response(200); s.end_headers(); s.wfile.write(b'panel '+s.command.encode()+b' '+s.path.encode()+b' '+c)
+              do_GET=do_POST=r
+          HTTPServer(('',5637),H).serve_forever()"
+          docker run -d --name web2 --network redweb -e IDS_WEB_UPSTREAM=http://198.18.0.2:5637 -p 8081:8080 ids-maat-web:ci
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8081/api/x >/dev/null 2>&1 && break; sleep 1; done
+          test "$(curl -s 'http://127.0.0.1:8081/dns/ids-dominios.txt?token=x')" = 'panel GET /dns/ids-dominios.txt?token=x '
+          test "$(curl -s -d a=1 http://127.0.0.1:8081/login)" = 'panel POST /login a=1'
+          test "$(curl -s -d a=1 http://127.0.0.1:8081/exclusiones)" = 'panel POST /exclusiones a=1'
+          curl -fsS http://127.0.0.1:8081/exclusiones | grep -q '<div id="root"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -d a=1 http://127.0.0.1:8080/login)" = 503
           docker logs web

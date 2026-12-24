@@ -77,7 +77,7 @@ function leerCategoriaInicial(paramTipo: string | null, paramCat: string | null)
   return ''
 }
 
-/** Pantalla «Registro» (`/app/registro`): accesos, auditoría y todo junto, paginación por cursor y filtros. */
+/** Pantalla «Registro» (`/registro`): accesos, auditoría y todo junto, paginación por cursor y filtros. */
 export function Registro() {
   const { puede } = useSesion()
   const [searchParams, setSearchParams] = useSearchParams()

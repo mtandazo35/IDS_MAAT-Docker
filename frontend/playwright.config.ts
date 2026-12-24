@@ -6,7 +6,7 @@ export default defineConfig({
   retries: 0,
   reporter: 'list',
   use: {
-    baseURL: 'http://localhost:4173/app/',
+    baseURL: 'http://localhost:4173/',
     trace: 'off',
     reducedMotion: 'reduce',
     // fechas y selectores de fecha como los ve un usuario en Ecuador (el Chromium del CI arranca en inglés)
@@ -15,7 +15,7 @@ export default defineConfig({
   },
   webServer: {
     command: 'npm run preview',
-    url: 'http://localhost:4173/app/',
+    url: 'http://localhost:4173/',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },

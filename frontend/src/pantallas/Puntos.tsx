@@ -54,7 +54,7 @@ function leerTamanoInicial(): number {
   }
 }
 
-/** Pantalla principal de Puntos (`/app/puntos`): KPIs, cola del orquestador, tabla, alta y baja. */
+/** Pantalla principal de Puntos (`/puntos`): KPIs, cola del orquestador, tabla, alta y baja. */
 export function Puntos() {
   const { puede, sesion } = useSesion()
   const navigate = useNavigate()

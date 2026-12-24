@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
 if [ -f /tls/cert.pem ] && [ -f /tls/key.pem ]; then
-    exec curl --silent --show-error --fail --insecure --max-time 5 https://127.0.0.1:8080/app/
+    exec curl --silent --show-error --fail --insecure --max-time 5 https://127.0.0.1:8080/
 fi
-exec curl --silent --show-error --fail --max-time 5 http://127.0.0.1:8080/app/
+exec curl --silent --show-error --fail --max-time 5 http://127.0.0.1:8080/

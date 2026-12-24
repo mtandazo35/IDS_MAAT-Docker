@@ -40,7 +40,7 @@ cat > "$T/bin/curl" <<'SH'
 #!/bin/bash
 case "$*" in
   */api/v1/salud) [ "${API_CAIDA:-0}" = 0 ] || exit 22; echo '{"ok":true}' ;;
-  */app/) echo 'interfaz' ;;
+  */) echo 'interfaz' ;;
   *) exit 1 ;;
 esac
 SH

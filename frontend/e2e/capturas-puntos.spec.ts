@@ -72,7 +72,7 @@ test('capturas de Puntos (lista) en escritorio, teléfono, oscuro y modales', as
 
   await ponerTema(page, 'light')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/puntos')
+  await page.goto('/puntos')
   await expect(page.getByText('norte')).toBeVisible()
   await capturar(page, 'puntos-lista-escritorio-claro')
 
@@ -96,14 +96,14 @@ test('capturas de Puntos (lista) en escritorio, teléfono, oscuro y modales', as
 
   // Teléfono claro
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/puntos')
+  await page.goto('/puntos')
   await expect(page.getByText('norte')).toBeVisible()
   await capturar(page, 'puntos-lista-movil-claro')
 
   // Escritorio oscuro
   await ponerTema(page, 'dark')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/puntos')
+  await page.goto('/puntos')
   await expect(page.getByText('norte')).toBeVisible()
   await capturar(page, 'puntos-lista-escritorio-oscuro')
 })
@@ -113,7 +113,7 @@ test('capturas de Ficha de punto en escritorio, teléfono, oscuro y modales', as
 
   await ponerTema(page, 'light')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/puntos/p001')
+  await page.goto('/puntos/p001')
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
   await expect(page.getByText('p001-norte').first()).toBeVisible()
   await expect(page.getByText(/OpenVPN 2\.6\.9/)).toBeVisible()
@@ -137,14 +137,14 @@ test('capturas de Ficha de punto en escritorio, teléfono, oscuro y modales', as
 
   // Teléfono claro
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/puntos/p001')
+  await page.goto('/puntos/p001')
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
   await capturar(page, 'puntos-ficha-movil-claro')
 
   // Escritorio oscuro
   await ponerTema(page, 'dark')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/puntos/p001')
+  await page.goto('/puntos/p001')
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
   await capturar(page, 'puntos-ficha-escritorio-oscuro')
 })

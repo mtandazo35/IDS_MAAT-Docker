@@ -98,18 +98,6 @@ export interface TopOrigen {
   filas: FilaTopOrigen[]
 }
 
-export type TopRespuesta =
-  | { ok: true; pendiente: true }
-  | {
-      ok: true
-      pendiente: false
-      filas: TopOrigen[]
-      destinos: unknown[]
-      dominios: unknown[]
-      entrantes: unknown[]
-      resolutores: { ip: string; consultas: number; cpes: number }[]
-    }
-
 function sufijoNodo(nodo?: string | null) {
   return nodo ? `?nodo=${encodeURIComponent(nodo)}` : ''
 }
@@ -120,10 +108,6 @@ export function obtenerResumen(nodo?: string | null) {
 
 export function obtenerEstadoResumen(nodo?: string | null) {
   return consultarApi<EstadoVentana>(`/api/v1/resumen/estado${sufijoNodo(nodo)}`)
-}
-
-export function obtenerTop(nodo?: string | null) {
-  return consultarApi<TopRespuesta>(`/api/v1/top${sufijoNodo(nodo)}`)
 }
 
 export function cambiarVentanaResumen(min: number) {

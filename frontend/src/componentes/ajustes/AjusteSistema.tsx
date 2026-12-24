@@ -32,7 +32,7 @@ import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Ta
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
 import { formatearFechaHora } from '../../lib/fechas'
 
-/** Sub-ruta `/app/ajustes/reglas`: actualización inmediata de reglas de Suricata. */
+/** Sub-ruta `/ajustes/reglas`: actualización inmediata de reglas de Suricata. */
 export function AjusteReglas() {
   const { puede } = useSesion()
   const permitido = puede('ajustes.reglas')
@@ -140,7 +140,7 @@ function formatearEpoch(epochS: number | undefined): string {
   return formatearFechaHora(epochS, { vacio: '' })
 }
 
-/** Sub-ruta `/app/ajustes/actualizar`: versión instalada, búsqueda en GitHub, solicitud y avance con sondeo. */
+/** Sub-ruta `/ajustes/actualizar`: versión instalada, búsqueda en GitHub, solicitud y avance con sondeo. */
 export function AjusteActualizar() {
   const { sesion, puede } = useSesion()
   const navigate = useNavigate()
@@ -512,7 +512,7 @@ const OPCIONES_VENTANA = [
   { min: 1440, etiqueta: '24 horas', nota: 'Recomendada por defecto para detección completa' },
 ] as const
 
-/** Sub-ruta `/app/ajustes/ventana`: ventana temporal del resumen en vivo. */
+/** Sub-ruta `/ajustes/ventana`: ventana temporal del resumen en vivo. */
 export function AjusteVentana() {
   const { nodoActivo, puede } = useSesion()
   const queryClient = useQueryClient()

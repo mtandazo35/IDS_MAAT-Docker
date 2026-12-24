@@ -6,10 +6,7 @@ import {
   cambiarVentanaResumen,
   obtenerEstadoResumen,
   obtenerResumen,
-  obtenerTop,
-  type EtiquetaBarra,
   type ParBarra,
-  type TopOrigen,
 } from '../api/resumen'
 import { MapaDestinos } from '../componentes/envivo/MapaDestinos'
 import { Aviso } from '../componentes/ui/Aviso'
@@ -188,133 +185,102 @@ function LineaTiempoSvg({
   )
 }
 
-function formatearEtiquetaBarra(etq: EtiquetaBarra): { principal: string; secundaria: string } {
-  if (typeof etq === 'string') {
-    return { principal: etq, secundaria: '' }
-  }
-  const [ip, nodo, puerto, extra, flecha] = etq
-  const partesIzq = [ip, nodo].filter(Boolean).join(' · ')
-  const conFlecha = puerto ? `${flecha ?? '→'} ${puerto}` : ''
-  const sec = [conFlecha, extra].filter(Boolean).join(' ')
-  return { principal: partesIzq, secundaria: sec }
+interface FilaRanking {
+  principal: string
+  punto: string
+  puerto: string
+  /** «+N» puertos más, además del principal. */
+  otros: string
+  valor: number
 }
 
-function BarrasHorizontales({
+function filaRanking([etq, valor]: ParBarra): FilaRanking {
+  if (typeof etq === 'string') return { principal: etq, punto: '', puerto: '', otros: '', valor }
+  const [ip, punto, puerto, otros] = etq
+  return { principal: ip, punto, puerto, otros: otros ?? '', valor }
+}
+
+/** Los 10 primeros de un ranking en tabla. Punto y Puerto solo salen si el ranking los trae. */
+function TablaRanking({
+  id,
   titulo,
+  columna,
   datos,
-  vacioTexto = 'Sin datos en esta ventana.',
+  esIp = true,
 }: {
+  id: string
   titulo: string
+  columna: string
   datos: ParBarra[]
-  vacioTexto?: string
+  esIp?: boolean
 }) {
-  const filas = datos.slice(0, 10)
-  const maxVal = filas.reduce((m, [, v]) => (v > m ? v : m), 0) || 1
+  const filas = datos.slice(0, 10).map(filaRanking)
+  const maxVal = filas.reduce((m, f) => Math.max(m, f.valor), 0) || 1
+  const conPunto = filas.some((f) => f.punto)
+  const conPuerto = filas.some((f) => f.puerto)
 
   return (
-    <Tarjeta className="flex flex-col">
+    <Tarjeta className="flex min-w-0 flex-col overflow-hidden">
       <TarjetaCabecera>
         <TarjetaTitulo>{titulo}</TarjetaTitulo>
       </TarjetaCabecera>
-      <TarjetaCuerpo className="flex-1">
-        {filas.length === 0 ? (
-          <p className="py-6 text-center text-sm text-ink-2">{vacioTexto}</p>
-        ) : (
-          <ul className="space-y-2.5" aria-label={titulo}>
-            {filas.map(([etq, valor], i) => {
-              const anchoPct = Math.max(3, Math.round((valor / maxVal) * 100))
-              const { principal, secundaria } = formatearEtiquetaBarra(etq)
-              const textoCompleto = secundaria ? `${principal} ${secundaria}` : principal
-              const color = colorIntensidad(valor / maxVal)
-              return (
-                <li
-                  key={`${textoCompleto}-${i}`}
-                  title={`${textoCompleto}: ${valor.toLocaleString('es-EC')} alertas`}
-                  className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(140px,220px)_1fr_52px]"
-                >
-                  <span className="truncate text-[12.5px] font-medium text-ink sm:text-right">
-                    {textoCompleto}
-                  </span>
-                  <span className="text-right font-mono text-[12.5px] font-bold text-ink sm:order-3">
-                    {valor.toLocaleString('es-EC')}
-                  </span>
-                  <div className="col-span-2 h-4 overflow-hidden rounded-[4px] bg-surface-2 sm:col-span-1 sm:order-2 sm:h-5">
+      {filas.length === 0 ? (
+        <TarjetaCuerpo>
+          <p className="py-6 text-center text-sm text-ink-2">Sin datos en esta ventana.</p>
+        </TarjetaCuerpo>
+      ) : (
+        // las preferencias de columnas se guardan por número de columna: con y sin Punto son tablas distintas
+        <Tabla id={`envivo-${id}${conPunto ? '-punto' : ''}`} aria-label={titulo}>
+          <thead>
+            <tr>
+              <Th encoge={!esIp}>{columna}</Th>
+              {conPunto && <Th>Punto</Th>}
+              {conPuerto && <Th>Puerto</Th>}
+              <Th className="text-right">Alertas</Th>
+              <Th>Nivel</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {filas.map((f, i) => (
+              <tr key={`${f.principal}-${f.punto}-${f.puerto}-${i}`}>
+                <Td encoge={!esIp} title={f.principal}>
+                  {esIp ? <Copiar texto={f.principal} className="text-brand-ink" /> : f.principal}
+                </Td>
+                {conPunto && <Td>{f.punto || '—'}</Td>}
+                {conPuerto && (
+                  <Td className="font-mono">
+                    {f.puerto || '—'}
+                    {f.otros && (
+                      <span className="ml-1.5 text-ink-2" title={`${f.otros} puertos más`}>
+                        {f.otros}
+                      </span>
+                    )}
+                  </Td>
+                )}
+                <Td valor={f.valor} className="text-right font-mono font-semibold">
+                  {f.valor.toLocaleString('es-EC')}
+                </Td>
+                <Td valor={f.valor}>
+                  <div className="h-2 w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
                     <div
-                      className="h-full rounded-[4px] transition-[width] duration-300"
-                      style={{ width: `${anchoPct}%`, backgroundColor: color }}
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.max(3, Math.round((f.valor / maxVal) * 100))}%`,
+                        backgroundColor: colorIntensidad(f.valor / maxVal),
+                      }}
                     />
                   </div>
-                </li>
-              )
-            })}
-          </ul>
-        )}
-      </TarjetaCuerpo>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Tabla>
+      )}
     </Tarjeta>
   )
 }
 
-function TarjetaTopOrigen({ origen, puesto }: { origen: TopOrigen; puesto: number }) {
-  const varianteRiesgo =
-    origen.riesgo >= 70 ? 'bad' : origen.riesgo >= 40 ? 'warn' : 'ok'
-
-  return (
-    <Tarjeta className="overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-surface-2 px-4 py-3">
-        <span className="text-sm font-extrabold text-brand">#{puesto}</span>
-        <Copiar texto={origen.ip} className="text-sm font-bold text-ink" />
-        {origen.punto && <Chip variante="nodo">{origen.punto}</Chip>}
-        <Chip variante={varianteRiesgo}>
-          Riesgo {origen.riesgo} · {origen.banda}
-        </Chip>
-        <Chip variante="bad">{origen.alertas.toLocaleString('es-EC')} alertas</Chip>
-        {origen.cuarentena && <Chip variante="ok">✓ En cuarentena</Chip>}
-        <span className="ml-auto text-xs text-ink-2">
-          → {origen.destinos.toLocaleString('es-EC')} IP destino ·{' '}
-          {origen.puertos.toLocaleString('es-EC')} puertos
-        </span>
-      </div>
-      <Tabla id={`envivo-top-${puesto}`}>
-        <thead>
-          <tr>
-            <Th>Puerto origen</Th>
-            <Th>IP destino</Th>
-            <Th>Dueño / organización</Th>
-            <Th>Puerto destino</Th>
-            <Th>Protocolo</Th>
-            <Th className="text-right">Peticiones</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {origen.filas.map((f, idx) => (
-            <tr key={`${f.destino}-${f.puerto_destino}-${idx}`}>
-              <Td className="font-mono text-ink-2">{f.puerto_origen || '—'}</Td>
-              <Td>
-                <Copiar texto={f.destino} className="text-brand-ink" />
-              </Td>
-              <Td>
-                {f.dueno.fuente ? (
-                  <Chip variante="bad">⚠ {f.dueno.fuente}</Chip>
-                ) : f.dueno.org && f.dueno.org !== '-' && f.dueno.org !== 'sin PTR' ? (
-                  <Chip variante={f.dueno.legit ? 'ok' : 'warn'}>{f.dueno.org}</Chip>
-                ) : (
-                  <Chip variante="muted">{f.dueno.org || 'sin PTR'}</Chip>
-                )}
-              </Td>
-              <Td className="font-mono">{f.puerto_destino || '—'}</Td>
-              <Td className="font-mono uppercase">{f.protocolo || '—'}</Td>
-              <Td className="text-right font-mono font-semibold">
-                {f.alertas.toLocaleString('es-EC')}
-              </Td>
-            </tr>
-          ))}
-        </tbody>
-      </Tabla>
-    </Tarjeta>
-  )
-}
-
-/** Pantalla principal «En vivo» con KPIs, línea de tiempo, mapa, tops y sondeo cada 20 s. */
+/** Pantalla principal «En vivo» con KPIs, línea de tiempo, mapa, tablas y sondeo cada 20 s. */
 export function EnVivo() {
   const { nodoActivo, puede } = useSesion()
   const queryClient = useQueryClient()
@@ -324,11 +290,6 @@ export function EnVivo() {
   const consultaResumen = useQuery({
     queryKey: ['resumen', nodoActivo],
     queryFn: () => obtenerResumen(nodoActivo || undefined),
-  })
-
-  const consultaTop = useQuery({
-    queryKey: ['top', nodoActivo],
-    queryFn: () => obtenerTop(nodoActivo || undefined),
   })
 
   const consultaEstado = useQuery({
@@ -352,7 +313,6 @@ export function EnVivo() {
     const nuevaV = consultaEstado.data?.v
     if (nuevaV && versionVistaRef.current && nuevaV !== versionVistaRef.current) {
       void queryClient.invalidateQueries({ queryKey: ['resumen', nodoActivo] })
-      void queryClient.invalidateQueries({ queryKey: ['top', nodoActivo] })
     }
   }, [consultaEstado.data?.v, nodoActivo, queryClient])
 
@@ -489,45 +449,32 @@ export function EnVivo() {
 
           <MapaDestinos mapa={resumenData.resumen.mapa} />
 
-          <section aria-label="Gráficas de distribución" className="grid gap-4 lg:grid-cols-2">
-            <BarrasHorizontales
+          <section aria-label="Tablas de distribución" className="grid gap-4 lg:grid-cols-2">
+            <TablaRanking
+              id="puertos"
               titulo="Atacantes por puerto"
+              columna="IP origen"
               datos={resumenData.resumen.atacantes_puerto}
             />
-            <BarrasHorizontales
+            <TablaRanking
+              id="origenes"
               titulo="IPs origen (atacantes)"
+              columna="IP origen"
               datos={resumenData.resumen.origenes_top}
             />
-            <BarrasHorizontales
+            <TablaRanking
+              id="destinos"
               titulo="IPs destino (objetivos)"
+              columna="IP destino"
               datos={resumenData.resumen.destinos_top}
             />
-            <BarrasHorizontales
+            <TablaRanking
+              id="firmas"
               titulo="Firmas más frecuentes"
+              columna="Firma"
               datos={resumenData.resumen.firmas_top}
+              esIp={false}
             />
-          </section>
-
-          <section aria-label="Top 5 de orígenes" className="space-y-3">
-            <div>
-              <h3 className="text-base font-bold text-ink">Top 5 IPs origen que más peticionan</h3>
-              <p className="text-xs text-ink-2">
-                Desglose por puerto origen, IP destino, organización y protocolo.
-              </p>
-            </div>
-            {consultaTop.data && !consultaTop.data.pendiente && consultaTop.data.filas.length > 0 ? (
-              <div className="space-y-3">
-                {consultaTop.data.filas.slice(0, 5).map((origen, i) => (
-                  <TarjetaTopOrigen key={origen.identidad} origen={origen} puesto={i + 1} />
-                ))}
-              </div>
-            ) : (
-              <Tarjeta>
-                <TarjetaCuerpo>
-                  <EstadoVacio titulo="Sin orígenes destacados en la ventana" />
-                </TarjetaCuerpo>
-              </Tarjeta>
-            )}
           </section>
         </>
       )}

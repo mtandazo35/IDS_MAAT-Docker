@@ -55,7 +55,7 @@ import {
 const RANGO_ROL: Record<RolUsuario, number> = { lectura: 0, operador: 1, admin: 2 }
 const RE_USUARIO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
 
-/** Sub-ruta `/app/ajustes/usuarios`: gestión de usuarios, roles, puntos y permisos propios. */
+/** Sub-ruta `/ajustes/usuarios`: gestión de usuarios, roles, puntos y permisos propios. */
 export function AjusteUsuarios() {
   const { sesion, puede } = useSesion()
   const queryClient = useQueryClient()

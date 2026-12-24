@@ -4,7 +4,7 @@ import { ContenidoOperacion } from '../componentes/puntos/ModalOperacion'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 
-/** Página independiente de seguimiento de una operación (`/app/puntos/operaciones/:opId`). */
+/** Página independiente de seguimiento de una operación (`/puntos/operaciones/:opId`). */
 export function OperacionPunto() {
   const { opId = '' } = useParams()
   const { puede } = useSesion()

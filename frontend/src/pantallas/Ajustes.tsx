@@ -259,7 +259,7 @@ function IndiceAjustes() {
   )
 }
 
-/** Pantalla «Ajustes» (`/app/ajustes/*`): índice de tarjetas por permiso y sub-rutas independientes. */
+/** Pantalla «Ajustes» (`/ajustes/*`): índice de tarjetas por permiso y sub-rutas independientes. */
 export function Ajustes() {
   return (
     <Routes>

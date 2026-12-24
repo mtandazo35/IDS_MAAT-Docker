@@ -50,7 +50,7 @@ export function ipEnRed(ip: string, red: string): boolean {
   return Math.floor(nIp / bloque) === Math.floor(nBase / bloque)
 }
 
-/** Sub-ruta `/app/ajustes/confianza`: lista de IPs/CIDR de confianza para entrar al panel e IPs bloqueadas por fallos. */
+/** Sub-ruta `/ajustes/confianza`: lista de IPs/CIDR de confianza para entrar al panel e IPs bloqueadas por fallos. */
 export function AjusteConfianza() {
   const { puede, sesion } = useSesion()
   const queryClient = useQueryClient()

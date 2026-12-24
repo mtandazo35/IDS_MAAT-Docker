@@ -125,7 +125,7 @@ interface ModalReglasEstado {
   salida: SalidaTextoParseada
 }
 
-/** Sub-ruta `/app/ajustes/mikrotik`: listas, acciones, reglas RouterOS, políticas por clase y descargas `.rsc`. */
+/** Sub-ruta `/ajustes/mikrotik`: listas, acciones, reglas RouterOS, políticas por clase y descargas `.rsc`. */
 export function AjusteMikrotik() {
   const { sesion, nodoActivo, puede } = useSesion()
   const queryClient = useQueryClient()

@@ -135,8 +135,9 @@ si no, HTTP.
 
 | Ruta | Destino |
 |---|---|
-| `/app/assets/` | archivos de `dist/assets/` (caché larga, inmutables) |
-| `/app/` y sus subrutas | SPA: `dist/index.html` como respaldo de las rutas internas de React Router |
+| `/assets/`, `/mapa/`, `/logo.png`, `/favicon.png`, `/ids-web.json` | archivos de `dist/` (`/assets/` con caché larga, inmutables) |
+| `/` y cada pantalla del router (`/eventos`, `/puntos/p001`, `/ajustes/…`) | GET: SPA, `dist/index.html` sin caché. POST: al panel (formularios del panel anterior) |
+| `/app` y sus subrutas | `302` a la misma ruta en la raíz (la interfaz vivió ahí en la v0.1.20) |
 | `/api/` | proxy al panel; si no responde: `503` JSON `{"ok": false, "codigo": "SIN_SERVICIO"}` |
 | todo lo demás | proxy al panel (pantallas viejas mientras dura la migración); si no responde: `no-disponible.html` estática con `503` |
 
@@ -154,7 +155,7 @@ IPs de confianza y el bloqueo por intentos). Órdenes nuevas: `ids-orq web aplic
 `GET /api/v1/version` → `{"api": 1, "api_min": 1, "version": "<ORQ>"}` sin sesión; cualquier otra `/api/…`
 → `404` JSON. Respuestas `Content-Type: application/json; charset=utf-8` y `Cache-Control: no-store`.
 
-**Frontend (F1):** Vite + React + TypeScript (`strict`) + TanStack Query + React Router, `base: "/app/"`.
+**Frontend (F1):** Vite + React + TypeScript (`strict`) + TanStack Query + React Router, `base: "/"`.
 Cliente de API único (`src/api/`) que llama a rutas relativas `/api/v1/...`; ante error de red, `502`, `503` o
 `504` muestra un **modal** «API no disponible» y reintenta solo. Pantalla inicial que muestra la versión del
 backend. `dist/ids-web.json` con `{"api_requerida": 1, "version": "<package.json>"}`. Scripts `build`,
@@ -360,11 +361,11 @@ del IDS (`docs/separacion/aspecto-ids.md`). Los clientes ven un panel renovado c
 
 ### 11.1 Base común (bloque 1, antes de cualquier pantalla)
 
-- **Rutas** (React Router 7, `base` `/app/`): `/app/login`, `/app/` (En vivo), `/app/top`, `/app/detalle`,
-  `/app/eventos`, `/app/puntos`, `/app/puntos/:pid`, `/app/cuarentena`, `/app/reputacion`, `/app/historico`,
-  `/app/conducta`, `/app/exclusiones`, `/app/registro`, `/app/ajustes/*`, `/app/documentacion`. Nginx ya sirve
-  `/app/*` con vuelta a `index.html`.
-- **Sesión:** al arrancar, `GET /api/v1/sesion`; un 401 en cualquier consulta lleva a `/app/login?volver=…`.
+- **Rutas** (React Router 7, `base` `/`): `/login`, `/` (En vivo), `/top`, `/detalle`,
+  `/eventos`, `/puntos`, `/puntos/:pid`, `/cuarentena`, `/reputacion`, `/historico`,
+  `/conducta`, `/exclusiones`, `/registro`, `/ajustes/*`, `/documentacion`. Nginx ya sirve
+  esas rutas con vuelta a `index.html`.
+- **Sesión:** al arrancar, `GET /api/v1/sesion`; un 401 en cualquier consulta lleva a `/login?volver=…`.
   Login con `POST /api/v1/sesion`, salida con `DELETE`. Cuenta atrás de la sesión en el menú de usuario.
 - **Punto activo:** en la URL (`?nodo=`), con el último elegido en `localStorage` (`ids-nodo`); se pasa a cada
   consulta. Selector como el de hoy (sección «Barra» de `aspecto-ids.md`).
@@ -402,8 +403,11 @@ textos en español, avisos en modal, capturas en el CI. Orden y bloques:
 | 4 | Cuarentena, Reputación (con redes públicas), Exclusiones |
 | 5 | Registro, Ajustes (todas las tarjetas), Documentación |
 
-Mientras dure la fase 3 el panel viejo sigue en `/` y el nuevo en `/app/`; el cambio de `/` al nuevo es la
-fase 4 (sección 10, reglas 5 y 6).
+**La interfaz nueva es la principal desde el 2026-12-23** (decisión del dueño): sale en `/` y en cada pantalla, sin
+`/app`. El HTML viejo sigue en el backend (sección 10, reglas 5 y 6) y atiende lo que no es una pantalla nueva:
+enlaces de Telegram a `/cuarentena/ficha`, descargas, `/actualizando` y los formularios de pestañas abiertas. Para
+volver a las pantallas viejas: `rollback-frontend.sh`. Una pantalla nueva en `Router.tsx` se añade también a
+`images/web/…/nginx.conf`; `tests/test_imagen_web.py` falla si falta.
 
 ## 10. Migración de los clientes instalados (decisión del dueño, 2026-12-23)
 

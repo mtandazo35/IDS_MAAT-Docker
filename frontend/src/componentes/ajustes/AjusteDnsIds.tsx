@@ -24,7 +24,7 @@ import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './Cabece
 
 const TOPE_FILAS = 200
 
-/** Sub-ruta `/app/ajustes/dns-ids`: Dominios para tu DNS (RPZ Unbound y DNS del IDS). */
+/** Sub-ruta `/ajustes/dns-ids`: Dominios para tu DNS (RPZ Unbound y DNS del IDS). */
 export function AjusteDnsIds() {
   const { sesion, puede } = useSesion()
   const queryClient = useQueryClient()

@@ -56,7 +56,7 @@ const MODOS_ATACANTES: { valor: '' | 'auto' | 'manual'; texto: string }[] = [
   { valor: 'manual', texto: 'Solo a mano: con «Enviar ahora» (aquí o en Histórico)' },
 ]
 
-/** Ficha detallada de un punto (`/app/puntos/:pid`). */
+/** Ficha detallada de un punto (`/puntos/:pid`). */
 export function PuntoFicha() {
   const { pid = '' } = useParams()
   const { puede } = useSesion()

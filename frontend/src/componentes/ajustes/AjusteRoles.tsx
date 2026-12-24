@@ -24,7 +24,7 @@ import { Tarjeta, TarjetaCuerpo } from '../ui/Tarjeta'
 import { AcordeonPermisos } from './AcordeonPermisos'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 
-/** Sub-ruta `/app/ajustes/roles`: edición de permisos por grupo de `permisos.CATALOGO` (solo admin). */
+/** Sub-ruta `/ajustes/roles`: edición de permisos por grupo de `permisos.CATALOGO` (solo admin). */
 export function AjusteRoles() {
   const { sesion, puede } = useSesion()
   const queryClient = useQueryClient()

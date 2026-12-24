@@ -51,7 +51,7 @@ const SUBRUTAS: { ruta: string; nombre: string; titulo: string }[] = [
 test('capturas de Registro en escritorio, móvil y oscuro', async ({ page }) => {
   await preparar(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/registro')
+  await page.goto('/registro')
   await expect(page.getByText('203.0.113.77').first()).toBeVisible()
   await capturar(page, 'ajustes-registro-escritorio-claro')
 
@@ -60,7 +60,7 @@ test('capturas de Registro en escritorio, móvil y oscuro', async ({ page }) => 
   await capturar(page, 'ajustes-registro-fallos-escritorio-claro')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/registro')
+  await page.goto('/registro')
   await expect(page.getByText('203.0.113.77').first()).toBeVisible()
   await capturar(page, 'ajustes-registro-movil-claro')
 })
@@ -68,7 +68,7 @@ test('capturas de Registro en escritorio, móvil y oscuro', async ({ page }) => 
 test('capturas de Registro en oscuro', async ({ page }) => {
   await preparar(page, 'dark')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/registro')
+  await page.goto('/registro')
   await expect(page.getByText('203.0.113.77').first()).toBeVisible()
   await capturar(page, 'ajustes-registro-escritorio-oscuro')
 })
@@ -80,12 +80,12 @@ test('capturas del índice de Ajustes y cada tarjeta en escritorio y móvil', as
   for (const ancho of [1440, 390]) {
     const sufijo = ancho > 820 ? 'escritorio-claro' : 'movil-claro'
     await page.setViewportSize(ancho > 820 ? { width: 1440, height: 900 } : { width: 390, height: 844 })
-    await page.goto('/app/ajustes')
+    await page.goto('/ajustes')
     await expect(page.getByRole('heading', { level: 2, name: 'Ajustes', exact: true })).toBeVisible()
     await capturar(page, `ajustes-indice-${sufijo}`)
 
     for (const s of SUBRUTAS) {
-      await page.goto(`/app/ajustes/${s.ruta}`)
+      await page.goto(`/ajustes/${s.ruta}`)
       await expect(page.getByRole('heading', { level: 2, name: s.titulo, exact: true })).toBeVisible()
       await page.waitForLoadState('networkidle')
       await capturar(page, `ajustes-${s.nombre}-${sufijo}`)
@@ -96,7 +96,7 @@ test('capturas del índice de Ajustes y cada tarjeta en escritorio y móvil', as
 test('captura del índice de Ajustes en oscuro', async ({ page }) => {
   await preparar(page, 'dark')
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/ajustes/mikrotik')
+  await page.goto('/ajustes/mikrotik')
   await expect(page.getByRole('heading', { level: 2, name: 'MikroTik — cuarentena, reglas y listas' })).toBeVisible()
   await page.waitForLoadState('networkidle')
   await capturar(page, 'ajustes-mikrotik-escritorio-oscuro')
@@ -107,7 +107,7 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await page.setViewportSize({ width: 1440, height: 900 })
 
   // formulario: alta de usuario
-  await page.goto('/app/ajustes/usuarios')
+  await page.goto('/ajustes/usuarios')
   await expect(page.getByText('Lucía Lectura')).toBeVisible()
   await page.getByRole('button', { name: 'Nuevo usuario' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -123,7 +123,7 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await page.keyboard.press('Escape')
 
   // reglas RouterOS en bloque monoespaciado con Copiar
-  await page.goto('/app/ajustes/mikrotik')
+  await page.goto('/ajustes/mikrotik')
   await expect(page.getByRole('heading', { level: 2, name: 'MikroTik — cuarentena, reglas y listas' })).toBeVisible()
   await page.getByRole('button', { name: 'Ver reglas' }).nth(1).click()
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -140,7 +140,7 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
       body: JSON.stringify({ ok: true, mensaje: 'Quitada 198.51.100.20 de las IPs de confianza.' }),
     })
   })
-  await page.goto('/app/ajustes/confianza')
+  await page.goto('/ajustes/confianza')
   await expect(page.getByText('198.51.100.20').first()).toBeVisible()
   await page.getByRole('button', { name: 'Quitar: 198.51.100.20' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
@@ -153,18 +153,18 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
 test('capturas de Documentación en escritorio, móvil y guía completa', async ({ page }) => {
   await preparar(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/app/documentacion')
+  await page.goto('/documentacion')
   await expect(page.getByRole('heading', { level: 2, name: 'Cómo moverse por el panel' })).toBeVisible()
   await capturar(page, 'ajustes-documentacion-escritorio-claro', false)
 
-  await page.goto('/app/documentacion?p=reglas')
+  await page.goto('/documentacion?p=reglas')
   await expect(
     page.getByRole('heading', { level: 2, name: 'De dónde saca Suricata para confirmar (reglas) y cómo se actualiza' }),
   ).toBeVisible()
   await capturar(page, 'ajustes-documentacion-reglas-escritorio-claro', false)
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/app/documentacion?p=colores-de-gravedad')
+  await page.goto('/documentacion?p=colores-de-gravedad')
   await expect(page.getByRole('heading', { level: 2, name: 'Colores de gravedad' })).toBeVisible()
   await capturar(page, 'ajustes-documentacion-movil-claro', false)
 })

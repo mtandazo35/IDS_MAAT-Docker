@@ -145,7 +145,7 @@ salud() {
   esquema=http
   if [ -f "$R/srv/ids/tls/cert.pem" ] && [ -f "$R/srv/ids/tls/key.pem" ]; then esquema=https; fi
   url="$esquema://127.0.0.1:$puerto"
-  if curl -ksSf --max-time 10 "$url/app/" >/dev/null; then log "Nginx: responde"; else log "Nginx: no responde"; fallo=1; fi
+  if curl -ksSf --max-time 10 "$url/" >/dev/null; then log "Nginx: responde"; else log "Nginx: no responde"; fallo=1; fi
   if curl -ksSf --max-time 10 "$url/api/v1/salud" | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(d.get("ok") is not True)' ; then
     log "API: responde"
   else log "API: no responde"; fallo=1; fi

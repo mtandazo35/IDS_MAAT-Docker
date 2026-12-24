@@ -114,7 +114,7 @@ function varianteEstadoFuente(estado: string): VarianteChip {
   return 'muted'
 }
 
-/** Sub-ruta `/app/ajustes/feeds`: claves cifradas (nunca mostradas), comprobación y estado/sondeo de feeds. */
+/** Sub-ruta `/ajustes/feeds`: claves cifradas (nunca mostradas), comprobación y estado/sondeo de feeds. */
 export function AjusteFeeds() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()

@@ -10,7 +10,7 @@ import { Confirmar } from '../ui/Confirmar'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste, leerImagenRedimensionada } from './CabeceraAjuste'
 
-/** Sub-ruta `/app/ajustes/empresa`: nombre y logo de la empresa en la cabecera. */
+/** Sub-ruta `/ajustes/empresa`: nombre y logo de la empresa en la cabecera. */
 export function AjusteEmpresa() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()

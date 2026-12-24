@@ -20,7 +20,7 @@ import { Chip } from '../ui/Chip'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 
-/** Sub-ruta `/app/ajustes/dns`: lista de resolutores DNS conocidos. */
+/** Sub-ruta `/ajustes/dns`: lista de resolutores DNS conocidos. */
 export function AjusteDns() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()
@@ -151,7 +151,7 @@ export function AjusteDns() {
   )
 }
 
-/** Sub-ruta `/app/ajustes/telegram`: token cifrado del bot, Chat ID global, detección y prueba. */
+/** Sub-ruta `/ajustes/telegram`: token cifrado del bot, Chat ID global, detección y prueba. */
 export function AjusteTelegram() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()

@@ -176,7 +176,7 @@ export function RutasAplicacion() {
 
 export function Router() {
   return (
-    <BrowserRouter basename="/app">
+    <BrowserRouter>
       <RutasAplicacion />
     </BrowserRouter>
   )

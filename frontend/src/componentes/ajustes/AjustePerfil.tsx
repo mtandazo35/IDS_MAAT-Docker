@@ -22,7 +22,7 @@ import {
   leerImagenRedimensionada,
 } from './CabeceraAjuste'
 
-/** Sub-ruta `/app/ajustes/perfil`: foto de usuario y cambio de clave propia. */
+/** Sub-ruta `/ajustes/perfil`: foto de usuario y cambio de clave propia. */
 export function AjustePerfil() {
   const { sesion } = useSesion()
   const queryClient = useQueryClient()
