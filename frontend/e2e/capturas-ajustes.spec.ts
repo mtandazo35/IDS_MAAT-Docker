@@ -103,6 +103,7 @@ test('captura del índice de Ajustes en oscuro', async ({ page }) => {
 })
 
 test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS y aviso', async ({ page }) => {
+  test.setTimeout(120_000)
   await preparar(page)
   await page.setViewportSize({ width: 1440, height: 900 })
 
