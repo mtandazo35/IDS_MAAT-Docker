@@ -602,6 +602,8 @@ export interface FuenteDnsIds {
   actualizada: number | null
   estado: 'ok' | 'vacia' | 'error' | 'sin-clave' | 'pendiente' | string
   error: string
+  /** Aviso no grave (p. ej. lista recortada al tope de dominios). */
+  aviso?: string
   de_serie?: boolean
   agregada_por?: string
   agregada?: number | null

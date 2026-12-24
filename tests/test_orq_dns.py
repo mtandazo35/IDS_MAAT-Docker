@@ -617,6 +617,22 @@ class DNS(unittest.TestCase):
             est = viva.tick(5000)
         self.assertIn("puntos", est)
 
+    def test_cli_da_mas_plazo_a_dns_reconciliar(self):
+        """Corrección de defecto (revisión cruzada v22): la CLI de «Actualizar» no corta a los 60 s la
+        reconciliación del DNS de varios puntos."""
+        self.assertGreaterEqual(self.mod.PLAZOS_CLI["dns.reconciliar"], 360)
+        vistos = []
+        real = self.mod.llamar
+        try:
+            self.mod.llamar = lambda pet, ruta_sock=None, timeout=60: vistos.append((pet["orden"], timeout)) or {}
+            c = self.mod.Cliente(transporte=self.mod.llamar)
+            c.token = "t"
+            c.pedir("dns.reconciliar", {})
+            c.pedir("op.estado", {"op_id": "x"})
+        finally:
+            self.mod.llamar = real
+        self.assertEqual(vistos, [("dns.reconciliar", self.mod.PLAZOS_CLI["dns.reconciliar"]), ("op.estado", 60)])
+
     def test_bloqueadas_son_las_acciones_rpz_de_unbound(self):
         """Capacidad nueva: «bloqueadas» suma num.rpz.action.* de Unbound (salvo passthru y disabled)."""
         r = {}

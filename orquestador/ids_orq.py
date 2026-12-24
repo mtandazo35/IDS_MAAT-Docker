@@ -5800,6 +5800,12 @@ def orden_desde_args(a):
     raise ValueError("orden no reconocida")
 
 
+# Órdenes que pueden tardar más que el plazo por defecto del socket (60 s): dns.reconciliar recrea en
+# paralelo el dns de todos los puntos (docker inspect + compose up) y puede esperar al cerrojo del DNS si la
+# reconciliación del arranque está en curso (revisión cruzada v22).
+PLAZOS_CLI = {"dns.reconciliar": 420}
+
+
 class Cliente:
     """Transporte de la CLI hacia el servicio (las pruebas lo sustituyen)."""
 
@@ -5818,6 +5824,9 @@ class Cliente:
             self.token = leer_token()
         pet = {"v": 1, "op_id": op_id or str(uuid.uuid4()), "token": self.token, "orden": orden,
                "params": params, "quien": self.quien, "ip": "", "ts": ahora()}
+        plazo = PLAZOS_CLI.get(orden)
+        if plazo and self.transporte is llamar:
+            return llamar(pet, timeout=plazo)
         return self.transporte(pet)
 
     def seguir(self, op_id, delante=0):

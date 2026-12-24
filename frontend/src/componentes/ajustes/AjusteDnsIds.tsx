@@ -306,13 +306,14 @@ export function AjusteDnsIds() {
                         <Td
                           valor={est.texto}
                           title={
-                            [f.error, f.activa ? '' : 'Lista desactivada: no bloquea nada hasta que la actives']
+                            [f.error, f.aviso ?? '', f.activa ? '' : 'Lista desactivada: no bloquea nada hasta que la actives']
                               .filter(Boolean)
                               .join(' · ') || undefined
                           }
                         >
                           <Chip variante={f.activa ? est.variante : 'muted'} className={f.activa ? undefined : 'opacity-60'}>
                             {est.texto}
+                            {f.aviso ? ' ⚠' : ''}
                           </Chip>
                         </Td>
                         <Td valor={f.actualizada ?? 0} className="font-mono text-xs text-ink-2">

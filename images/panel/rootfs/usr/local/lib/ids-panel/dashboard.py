@@ -13624,6 +13624,7 @@ def _dns_ids_alguno_encendido():
 
 _DNS_IDS_RECARGA_LOCK = threading.Lock()
 _DNS_IDS_RECARGA_PENDIENTE = False
+_DNS_IDS_ZONA_GEN = 0      # sube con cada cambio de zona: una recarga solo da por hecha la generación que vio
 
 
 def _dns_ids_recargar(zona_basta=False):
@@ -13654,7 +13655,7 @@ def _dns_ids_recargar_async():
 def _dns_ids_zona():
     """Regenera la zona (y anota en la bitácora el fallo o el paso a recortada). Marca la recarga
     como pendiente si cambió."""
-    global _DNS_IDS_RECARGA_PENDIENTE
+    global _DNS_IDS_RECARGA_PENDIENTE, _DNS_IDS_ZONA_GEN
     try:
         antes_recortada = dns_ids.cargar()["zona"].get("recortada") is True
     except (OSError, KeyError, TypeError):
@@ -13665,6 +13666,8 @@ def _dns_ids_zona():
         return False
     if not antes_recortada and dns_ids.cargar()["zona"]["recortada"]:    # solo al pasar de no a sí
         bitacora("DNS-IDS-FALLO", "La zona alcanzó el límite de dominios", quien="panel")
+    if cambio:
+        _DNS_IDS_ZONA_GEN += 1
     _DNS_IDS_RECARGA_PENDIENTE = _DNS_IDS_RECARGA_PENDIENTE or cambio
     return True
 
@@ -13686,11 +13689,14 @@ def _dns_ids_enviar_recarga(zona_basta=False):
         return True
     if real is None:
         return True
+    gen = _DNS_IDS_ZONA_GEN
     r = puntos_web.cliente().pedir("dns.recargar", {})
     if not r.get("ok") or (r.get("datos") or {}).get("ok") is False:
         bitacora("DNS-IDS-FALLO", "No se pudo recargar la zona: " + str(r.get("mensaje") or r.get("codigo") or "error"), quien="panel")
         return zona_basta
-    _DNS_IDS_RECARGA_PENDIENTE = False
+    # si la zona cambió mientras se recargaba (otro hilo), sigue pendiente: la recarga vio la anterior
+    if _DNS_IDS_ZONA_GEN == gen:
+        _DNS_IDS_RECARGA_PENDIENTE = False
     return True
 
 
