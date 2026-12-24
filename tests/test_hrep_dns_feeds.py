@@ -11,6 +11,8 @@ Tipo: corrección de defecto; cada prueba falla sin su arreglo.
 Reusa el entorno de test_hrep_nodos (generador como subproceso, sin red). Datos RFC 5737 / 10.x.
 """
 import os
+import glob
+import json
 import sys
 import time
 import unittest
@@ -88,6 +90,28 @@ class ConListaDeDominios(Entorno):
         org = {d["dominio"]: (d["origen"], d["sid"]) for d in self.salida("p001", "dominios-malos.json")["dominios"]}
         self.assertEqual(org["malo.example"], ("feed", ""))            # Camino B: el feed del panel
         self.assertEqual(org["otro.example"], ("firma-feed", "9000050"))
+
+
+class VictimasPhishing(Entorno):
+    def test_firmas_y_consultas_no_entran_en_cuarentena(self):
+        self.global_("feeds/phishing.lst", "ejemplo-phish.test\tfeed\n")
+        self.eventos("p001", "eve.json", [
+            alerta("10.0.0.5", "192.0.2.53", sig="LOCAL DNS a dominio de phishing",
+                   sid=9000051, dport=53, rrname="ejemplo-phish.test", hace_s=30),
+            alerta("10.0.0.6", "192.0.2.53", sig="ET PHISHING Botnet CnC",
+                   sid=2012345, dport=53, rrname="ejemplo-phish.test", hace_s=30),
+        ] + feeds("10.0.0.7", "ejemplo-phish.test", 3))
+        self.eventos("p001", "dns.json", [consulta_dns("10.0.0.8", "ejemplo-phish.test", hace_s=30)])
+        self.ok("60", "--nodo", "p001")
+        cuar = self.salida("p001", "cuarentena.json")
+        self.assertEqual({v["ip"] for v in cuar["victimas_phishing"]},
+                         {"10.0.0.5", "10.0.0.6", "10.0.0.7", "10.0.0.8"})
+        reportes = glob.glob(os.path.join(self.panel, "nodos", "p001", "report-*.json"))
+        self.assertEqual(len(reportes), 1)
+        with open(reportes[0], encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["victimas_phishing"], cuar["victimas_phishing"])
+        for campo in ("candidatos", "dns_candidatos", "top_riesgo"):
+            self.assertEqual(cuar[campo], [])
 
 
 if __name__ == "__main__":

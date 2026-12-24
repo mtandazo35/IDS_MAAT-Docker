@@ -150,6 +150,9 @@ class PerfilApi(unittest.TestCase):
             self.assertEqual(self.pedir(telegram + "/detectar", {}, "POST")[0], 200)
             self.assertEqual(self.pedir(telegram + "/prueba", {}, "POST")[0], 200)
             self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWXYZ", json.dumps(self.pedir(telegram, {}, "GET")[1]))
+            self.assertEqual(self.pedir(telegram, {"avisar_phishing": False})[0], 200)
+            self.assertFalse(self.pedir(telegram, {}, "GET")[1]["avisar_phishing"])
+            self.assertEqual(self.pedir(telegram, {"avisar_phishing": "no"})[0], 422)
 
     def test_nunca_dns_ids(self):
         ruta = "/api/v1/ajustes/dns-ids/nunca"

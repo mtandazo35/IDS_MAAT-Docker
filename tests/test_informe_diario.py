@@ -67,6 +67,15 @@ class Base(unittest.TestCase):
 
 
 class PorNodo(Base):
+    def test_informe_incluye_victimas_del_reporte(self):
+        ruta = self.panel / "nodos" / "p001"
+        ruta.mkdir(parents=True, exist_ok=True)
+        (ruta / "cuarentena.json").write_text(json.dumps({"victimas_phishing": [
+            {"pid": "p001", "ip": "192.0.2.10"}]}), encoding="utf-8")
+        resultado = self.correr("--nodo", "p001")
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertIn("Víctimas de phishing: 1", resultado.stdout)
+
     def test_misma_ip_en_dos_nodos_va_en_secciones_separadas(self):
         """Caso obligatorio §10.5 «misma IP en dos puntos»: cada nodo tiene su sección, sus
         contadores y su fichero; nada se suma entre nodos. Cabecera con IDS_EMPRESA."""

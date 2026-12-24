@@ -182,6 +182,8 @@ def analizar(pid, excl, cutoff, umbral):
                 a = e.get("alert") or {}
                 sig = str(a.get("signature", ""))
                 cat = a.get("category") or ""
+                if str(a.get("signature_id", "")) in ("9000051", "9000052") or "phishing" in sig.lower():
+                    continue
                 if sig.startswith("ET INFO") or "Not Suspicious" in cat or "Misc activity" in cat:
                     continue
                 src = str(e.get("src_ip", "?")); dst = str(e.get("dest_ip", "?"))
@@ -218,6 +220,13 @@ def seccion(pid, r):
     n1 = len(grupos.get(1, [])); n2 = len(grupos.get(2, [])); n3 = len(grupos.get(3, []))
     L.append(f"== Nodo {nodos.nombre(pid)} ({pid}) ==")
     L.append(f"Infectados: {n1}   Atacando: {n2}   Sospechosos: {n3}   (alertas graves: {r['total']})")
+    try:
+        with open(nodos.salida("cuarentena.json", pid), encoding="utf-8") as f:
+            victimas = json.load(f).get("victimas_phishing", [])
+    except (OSError, ValueError):
+        victimas = []
+    if victimas:
+        L.append("Víctimas de phishing: %d" % len(victimas))
     if not r["total"]:
         L.append("Sin alertas graves. Revisa que esté llegando tráfico del espejo.")
     for nivel in (1, 2, 3):

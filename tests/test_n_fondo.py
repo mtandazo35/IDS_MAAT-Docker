@@ -147,6 +147,39 @@ class PorPunto(Base):
             self.d.notificar_cuarentena(_dash.IP, "prueba", "x")
         self.assertEqual(len(enviados), 2)
 
+    def test_aviso_phishing_agrupa_deduplica_y_se_puede_apagar(self):
+        victimas = [{"pid": "p001", "ip": "192.0.2.%d" % i, "cliente": "Cliente Ejemplo",
+                     "dominios": [["ejemplo-phish.test", 3]], "visitas": 3} for i in range(1, 4)]
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": victimas})
+        globales, puntos = [], []
+        self.d.enviar_telegram = lambda texto: globales.append(texto) or True
+        self.d.enviar_telegram_punto = lambda pid, texto: puntos.append((pid, texto)) or True
+        self.d.notificar_phishing("p001")
+        self.d.notificar_phishing("p001")
+        self.assertEqual((len(globales), len(puntos)), (1, 1))
+        self.assertIn("192.0.2.3", globales[0])
+        self.d.telegram_set(avisar_phishing=False)
+        victimas.append({"pid": "p001", "ip": "192.0.2.9", "dominios": [], "visitas": 1})
+        self.a.salida("p001", "cuarentena.json", {"victimas_phishing": victimas})
+        self.d.notificar_phishing("p001")
+        self.assertEqual((len(globales), len(puntos)), (1, 1))
+        self.d.telegram_set(avisar_phishing=True)
+        with open(self.d.NOTIF_PHISHING_FILE, encoding="utf-8") as f:
+            estado = json.load(f)
+        for clave in estado:
+            estado[clave] -= 86401
+        with open(self.d.NOTIF_PHISHING_FILE, "w", encoding="utf-8") as f:
+            json.dump(estado, f)
+        self.d.notificar_phishing("p001")
+        self.assertEqual((len(globales), len(puntos)), (2, 2))
+
+    def test_barrido_ignora_firmas_phishing(self):
+        self.a.eve("p001", [_dash.alerta(src="10.0.0.8", firma="ET PHISHING Botnet CnC",
+                                         sid=9000051, hace=10) for _ in range(4)])
+        self.d.barrido_alto_rapido("p001")
+        self.assertEqual(self.d.cargar_enviados(), {})
+        self.assertEqual(self.routers_tocados(), set())
+
 
 class Generador(Base):
     def test_generador_por_nodo_y_todos_de_uno_en_uno(self):

@@ -187,7 +187,18 @@ def accion_feeds(pet):
 
 def telegram(pet):
     if pet.metodo == "GET":
-        return 200, {"ok": True, "tiene_clave": pet.d.telegram_configurado(), "chat": pet.d.telegram_chat()}
+        return 200, {"ok": True, "tiene_clave": pet.d.telegram_configurado(), "chat": pet.d.telegram_chat(),
+                     "avisar_phishing": pet.d.telegram_avisar_phishing()}
+    if "avisar_phishing" in pet.cuerpo:
+        activo = pet.cuerpo["avisar_phishing"]
+        if not isinstance(activo, bool):
+            raise ErrorApi(422, "DATOS_INVALIDOS", "Indica el estado del aviso.",
+                           {"avisar_phishing": "Debe ser verdadero o falso."})
+        if len(pet.cuerpo) == 1:
+            pet.d.telegram_set(avisar_phishing=activo)
+            return 200, {"ok": True}
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Guarda el aviso por separado.",
+                       {"avisar_phishing": "Debe enviarse por separado."})
     return _telegram_accion(pet, "/telegram")
 
 
