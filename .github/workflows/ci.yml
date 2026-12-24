@@ -158,5 +158,7 @@ jobs:
           test "$(curl -s -d a=1 http://127.0.0.1:8081/login)" = 'panel POST /login a=1'
           test "$(curl -s -d a=1 http://127.0.0.1:8081/exclusiones)" = 'panel POST /exclusiones a=1'
           curl -fsS http://127.0.0.1:8081/exclusiones | grep -q '<div id="root"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' -d a=1 http://127.0.0.1:8080/login)" = 503
+          docker rm -f falso >/dev/null
+          test "$(curl -s -m 20 -o /dev/null -w '%{http_code}' -d a=1 http://127.0.0.1:8081/login)" = 503
+          test "$(curl -s -m 20 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/conducta.csv)" = 503
           docker logs web
