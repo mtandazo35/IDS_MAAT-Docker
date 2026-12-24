@@ -50,6 +50,9 @@ server:
     use-syslog: no
     logfile: ""
     verbosity: 1
+    extended-statistics: yes
+    statistics-cumulative: yes
+    statistics-interval: 0
     log-queries: no
     log-replies: no
     ratelimit: 1000

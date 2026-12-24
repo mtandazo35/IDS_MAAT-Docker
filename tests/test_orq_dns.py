@@ -25,6 +25,56 @@ class DNS(unittest.TestCase):
         orq._progreso = lambda ctx: None
         return self.mod.Contexto(orq, "prueba", "sistema.dns")
 
+    def test_estadisticas_y_reinicio(self):
+        parsear = self.mod.dns_parsear_stats
+        self.assertEqual(parsear("total.num.queries=120\nnum.query.type.A=30\nmal=x\n"),
+                         {"total.num.queries": 120, "num.query.type.A": 30})
+        r = {}
+        self.mod.dns_actualizar(r, {"total.num.queries": 100, "time.up": 100}, 100)
+        self.mod.dns_actualizar(r, {"total.num.queries": 220, "total.num.cachehits": 60,
+                                    "num.query.type.A": 120, "time.up": 160}, 160)
+        self.assertEqual(r["muestras"][-1]["qps"], 2)
+        self.assertEqual(r["muestras"][-1]["cache"], 50)
+        self.assertEqual(r["muestras"][-1]["tipos"], {"A": 120})
+        self.mod.dns_actualizar(r, {"total.num.queries": 10, "time.up": 10}, 220)
+        self.assertEqual(len(r["muestras"]), 1)
+
+    def test_recolector_publica_y_tolera_fallo(self):
+        orq = object.__new__(self.mod.Orquestador)
+        orq._dns_stats = None
+        orq.puntos = lambda: [dict(punto3(self.mod), deseado="activo")]
+        self.entorno.ruta("/srv/ids/estado").mkdir(parents=True)
+        resultado = self.mod.Resultado(0, "total.num.queries=120\ntime.up=60\n", "")
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", return_value=resultado) as ejecutar:
+            orq._recoger_dns(100)
+            ejecutar.assert_called_once_with(["docker", "exec", "ids-p003-dns", "unbound-control", "stats_noreset"], timeout=5)
+        archivo = self.entorno.ruta("/srv/ids/estado/dns-stats.json")
+        copia = self.entorno.ruta("/srv/ids/run/dns-stats.json")
+        self.assertEqual(archivo.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(json.loads(archivo.read_text()), json.loads(copia.read_text()))
+        with patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar", return_value=self.mod.Resultado(124, "", "tiempo agotado")):
+            orq._recoger_dns(160)
+        self.assertEqual(json.loads(copia.read_text())["puntos"]["p003"]["estado"], "error")
+
+    def test_ataque_y_limite_serie(self):
+        r = {}
+        actualizar = self.mod.dns_actualizar
+        actualizar(r, {"total.num.queries": 0}, 1)
+        for i in range(1, 1442):
+            actualizar(r, {"total.num.queries": i * 60}, 1 + i * 60)
+        self.assertEqual(len(r["muestras"]), 1440)
+        self.assertFalse(r["ataque"]["activo"])
+        base = 1441 * 60
+        for i in range(1, 4):
+            actualizar(r, {"total.num.queries": base + i * 60000}, 1 + (1441 + i) * 60)
+            self.assertEqual(r["ataque"]["activo"], i == 3)
+        actualizar(r, {"total.num.queries": base + 180060}, 1 + 1445 * 60)
+        self.assertFalse(r["ataque"]["activo"])
+        actualizar(r, {"total.num.queries": base + 180120, "total.requestlist.exceeded": 1}, 1 + 1446 * 60)
+        self.assertTrue(r["ataque"]["activo"])
+
     def test_render_y_directo(self):
         p = punto3(self.mod)
         apagado = self.mod.render_compose(p, self.imgs, "0.1.0", 4, dns_activo=False)
@@ -261,6 +311,16 @@ class DNS(unittest.TestCase):
         self.assertEqual(estado.read_text(encoding="utf-8"), '{"v":1,"activo":false}\n')
         self.assertEqual(len(llamadas), 4)
         self.assertTrue(all("ids-" + p["pid"] in cmd for p, cmd in zip(puntos, llamadas[2:])))
+
+    def test_bloqueadas_son_las_acciones_rpz_de_unbound(self):
+        """Capacidad nueva: «bloqueadas» suma num.rpz.action.* de Unbound (salvo passthru y disabled)."""
+        r = {}
+        base = {"total.num.queries": 100, "time.up": 100, "num.rpz.action.nxdomain": 10,
+                "num.rpz.action.passthru": 5}
+        self.mod.dns_actualizar(r, dict(base), 100)
+        self.mod.dns_actualizar(r, dict(base, **{"total.num.queries": 160, "num.rpz.action.nxdomain": 22,
+                                                 "num.rpz.action.nodata": 3, "num.rpz.action.passthru": 9}), 160)
+        self.assertEqual(r["muestras"][-1]["bloqueadas"], 15)
 
     def test_recarga_continua_tras_error(self):
         orq = object.__new__(self.mod.Orquestador)

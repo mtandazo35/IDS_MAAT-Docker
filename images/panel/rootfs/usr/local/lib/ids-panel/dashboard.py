@@ -15287,6 +15287,8 @@ def documentacion_page(embed=False, pagina=""):
     refresh_meta = "<meta http-equiv=refresh content='15;url=/documentacion?p=reglas'>" if UPDATE["running"] else ""
     art = f"""<!--CAT:Primeros pasos--><h2>Las pestañas del menú</h2>
 <table><tr><th>Pestaña</th><th>Qué hace</th></tr>
+<tr><td><b>DNS</b></td><td>Las estadísticas DNS muestran por punto las consultas, los bloqueos,
+la caché y los posibles ataques durante las últimas 24 horas. Requieren el permiso dns.ver.</td></tr>
 <tr><td><b>En vivo</b></td><td>Vista principal. Arriba, el <b>resumen de las últimas 24h</b>:
 atacantes por puerto (qué IP golpea qué puerto), IPs origen (atacantes), IPs destino (objetivos), las
 firmas más frecuentes (el tipo de ataque, en español y con el nombre entero; la regla propia de los
