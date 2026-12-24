@@ -142,7 +142,7 @@ export function AjusteRoles() {
                     </Td>
                     <Td
                       valor={ROL_DESCRIPCION[rol]}
-                      className="text-xs text-ink-2"
+                      className="min-w-72 whitespace-normal! text-xs text-ink-2"
                       title={ROL_DESCRIPCION[rol]}
                     >
                       {ROL_DESCRIPCION[rol]}

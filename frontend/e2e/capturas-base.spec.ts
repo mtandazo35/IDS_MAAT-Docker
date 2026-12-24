@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { mockApi, plegarMenu, ponerTema } from './ayudas'
+import { capturar, mockApi, plegarMenu, ponerTema } from './ayudas'
 
 test('capturas de login (claro, oscuro y con error)', async ({ page }) => {
   await mockApi(page, { autenticado: false })
@@ -32,14 +32,13 @@ test('capturas de En vivo en escritorio y teléfono (claro y oscuro)', async ({ 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
     await expect(page.getByText('342').first()).toBeVisible()
-    await plegarMenu(page)
-    await page.screenshot({ path: `capturas/envivo-escritorio-${sufijo}.png`, fullPage: true })
+    await capturar(page, `envivo-escritorio-${sufijo}`)
 
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await expect(page.getByText('342').first()).toBeVisible()
     await page.mouse.move(200, 400)
-    await page.screenshot({ path: `capturas/envivo-movil-${sufijo}.png`, fullPage: true })
+    await capturar(page, `envivo-movil-${sufijo}`)
   }
 })
 

@@ -20,7 +20,7 @@ export function TablaDnsPuntos({
       <thead>
         <tr>
           <Th peso={1.7}>Cliente</Th>
-          <Th peso={1.6}>DNS para su MikroTik</Th>
+          <Th peso={1.6} title="El DNS que se pone en su MikroTik">IP del DNS</Th>
           <Th peso={1.4}>Estado</Th>
           <Th peso={1.2} sinOrden>Acción</Th>
         </tr>
