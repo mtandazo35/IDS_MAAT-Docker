@@ -92,8 +92,9 @@ class Actualizador(unittest.TestCase):
             shutil.copy2(REPO / rel, r / rel)
         for sub in ("orquestador/plantillas", "host/systemd"):
             shutil.copytree(REPO / sub, r / sub)
-        (r / "images" / "panel").mkdir(parents=True)
-        (r / "images" / "panel" / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+        for img in ("panel", "dns", "web"):   # dns (2026-12-22) y web (separación F1) los exige «validar»
+            (r / "images" / img).mkdir(parents=True)
+            (r / "images" / img / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
         git(self.d, "init", "-q", str(r))
         git(r, "add", "-A")
         git(r, "commit", "-q", "-m", "Lo instalado")

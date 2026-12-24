@@ -75,7 +75,8 @@ class CiInstala(unittest.TestCase):
         workflows y del compose. Desde 2026-10-15 el CI solo hace lint; las obligatorias se
         comprueban en la VPS (`IDS_OBLIGATORIAS=linux|root bash tests/run.sh`)."""
         self.assertRegex(self.ci, r'PYYAML_CI: "\d+\.\d+\.\d+"')
-        self.assertEqual(len(re.findall(r'"pyyaml==\$\{PYYAML_CI\}"', self.ci)), 1)
+        # lint y pruebas-separacion (F3) usan la misma versión fijada
+        self.assertEqual(len(re.findall(r'"pyyaml==\$\{PYYAML_CI\}"', self.ci)), 2)
         self.assertIn("test_f3_ci.YamlReal", self.ci)
 
 

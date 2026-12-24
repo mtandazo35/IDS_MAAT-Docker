@@ -52,7 +52,7 @@ def piezas(nombres, extra=None):
 def main():
     td = tempfile.mkdtemp()
     ns = piezas(("dom_cnt", "dom_src", "dom_por", "dom_res", "dom_org", "dom_sid", "dom_fcnt", "dom_fsrc", "dom_fpor", "SID_FEEDS_DOMINIOS",
-                 "MAX_DOM", "MAX_CARD", "_apuntar_dominio", "esc", "dominios_section"),
+                 "MAX_DOM", "MAX_CARD", "_apuntar_dominio", "esc", "dominios_datos", "dominios_section"),
                 {"ip_de": lambda k: k.split("|")[-1], "VENTANA_MIN": 360})
     ns["DOMINIOS_FILE"] = os.path.join(td, "dom.json")
     ap = ns["_apuntar_dominio"]

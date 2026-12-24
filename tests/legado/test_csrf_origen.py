@@ -72,7 +72,7 @@ def clase(nod):
     cls = next(n for n in ARBOL.body if isinstance(n, ast.ClassDef) and n.name == "H")
     metodos = {}
     for m in cls.body:
-        if isinstance(m, ast.FunctionDef) and m.name in ("do_POST", "_post_mismo_origen", "_seguro",
+        if isinstance(m, ast.FunctionDef) and m.name in ("do_POST", "_post_mismo_origen", "_motivo_origen_ajeno", "_seguro",
                                                            "_peer_ip", "_proxy_confiable",
                                                            "_limpiar_ctx"):
             exec(compile(ast.Module(body=[m], type_ignores=[]), "<H.%s>" % m.name, "exec"), ns)

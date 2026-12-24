@@ -11432,6 +11432,7 @@ def informe_diario_hilo():
 
 import puntos_web   # noqa: E402  (apartado Puntos; importa nodos y idspanel, no el dashboard)
 import eventos_web  # noqa: E402  (pagina Eventos; tampoco importa el dashboard)
+import api_v1       # noqa: E402  (API /api/v1; carga sus rutas al primer uso, no al importarse)
 import dns_ids      # noqa: E402  (el IDS alimenta tu DNS: dominios propuestos/aprobados y su lista)
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
@@ -23229,7 +23230,6 @@ class H(BaseHTTPRequestHandler):
 
     def _api_otro_metodo(self):
         if self.path.split("?", 1)[0].startswith("/api/"):
-            import api_v1
             return api_v1.atender(self, self.command)
         self.send_error(405)
 
@@ -23238,7 +23238,6 @@ class H(BaseHTTPRequestHandler):
         # solo cuentan si los pone un proxy de confianza: de cualquier otro los escribe el
         # cliente, y valdrian para hacer pasar un Origin ajeno por el del panel.
         if self.path.split("?", 1)[0].startswith("/api/"):
-            import api_v1
             return api_v1.atender(self, "POST")
         motivo = self._motivo_origen_ajeno()
         if motivo:
@@ -23345,7 +23344,6 @@ class H(BaseHTTPRequestHandler):
     def _get(self):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/"):
-            import api_v1
             return api_v1.atender(self, "GET")
         if path == DNS_IDS_RUTA:
             return self._dns_ids_lista()
@@ -23761,7 +23759,6 @@ class H(BaseHTTPRequestHandler):
     def _post(self):
         ruta = self.path.split("?", 1)[0]
         if ruta.startswith("/api/"):
-            import api_v1
             return api_v1.atender(self, "POST")
         # Antes de leer el cuerpo: IP de confianza, sesion (salvo el login) y tope de tamano.
         # Se leia entero, sin tope, antes de comprobar nada (auditoria B-15). El cuerpo no

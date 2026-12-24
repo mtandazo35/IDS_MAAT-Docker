@@ -5,6 +5,7 @@ import ipaddress
 import re
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -155,6 +156,10 @@ class Compose(unittest.TestCase):
         self.mod = A.cargar_orq()
         self.imgs = {"vpn": "ghcr.io/mtandazo35/ids-maat-vpn@sha256:<digest>",
                      "suricata": "ghcr.io/mtandazo35/ids-maat-suricata@sha256:<digest>"}
+        # sin IDS_RAIZ, estado_dns() leería el /srv/ids/estado/dns.json del servidor que corre las pruebas
+        sin_dns = patch.object(self.mod, "estado_dns", return_value=False)
+        sin_dns.start()
+        self.addCleanup(sin_dns.stop)
 
     def test_texto_exacto_del_contrato(self):
         txt = self.mod.render_compose(punto3(self.mod), self.imgs, "0.1.0", nc=4)

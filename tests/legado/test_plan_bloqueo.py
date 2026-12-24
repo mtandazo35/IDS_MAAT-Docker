@@ -38,7 +38,7 @@ PIEZAS = ("PUERTOS_NOMBRE", "que_es_puerto", "perfil_abuso", "plan_bloqueo_html"
           "ia_plan_bloqueo", "ia_activa", "_RE_IP", "_ia_huella", "_ia_cache",
           "_ia_guardar_cache", "_ia_estado", "_ia_guardar_estado", "_ia_apuntar",
           "ia_restantes", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "IA_TIMEOUT",
-          "IA_CACHE_MAX", "_IA_LOCK", "GROQ_URL", "ros_lista", "_RE_ROS_RARO")
+          "IA_CACHE_MAX", "_IA_LOCK", "GROQ_URL", "ros_lista", "_RE_ROS_RARO", "datos_plan_bloqueo")
 
 fallos = 0
 
