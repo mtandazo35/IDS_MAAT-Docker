@@ -116,6 +116,10 @@ MAX_PETICIONES_MIN = 240
 RELEASES_A_CONSERVAR = 3
 MAX_RESPALDOS_FW = 20
 RETENCION_DIAS = 30                  # CONTRATO-F2 §9: objetivo de días de eve.json/dns.json por punto
+# dns.json crudo (todas las consultas de los abonados, la mitad del disco): solo 3 días. Lo que
+# lo lee mira menos (Conducta 3 días, el informe 1) y el histórico de 30 días ya lo guarda el
+# panel en nodos/<pid>/historial.db, que lo ingiere cada 5 min (2026-12-23).
+RETENCION_DNS_DIAS = 3
 DISCO_MIN_LIBRE_PCT = 15             # por debajo, se borran antes de tiempo los rotados más viejos
 INTERVALO_PODA_S = 86400             # poda por fecha: una vez al día (y al arrancar)
 ALERTAS_VENTANA_S = 86400            # alertas_24h de estado.json (§5.10)
@@ -3829,14 +3833,16 @@ class Orquestador:
             return []
 
     def podar_por_fecha(self, t):
-        """Borra los rotados cuyo último evento posible tiene más de RETENCION_DIAS."""
+        """Borra los rotados cuyo último evento posible tiene más de RETENCION_DIAS (los dns.json,
+        más de RETENCION_DNS_DIAS)."""
         limite = int(t) - RETENCION_DIAS * 86400
+        limite_dns = int(t) - RETENCION_DNS_DIAS * 86400
         total = 0
         for pid in self._pids_datos():
             borrados = 0
             for cota, f in rotados(pid):
-                if cota >= limite:
-                    break
+                if cota >= (limite_dns if f.name.startswith("dns.json") else limite):
+                    continue
                 try:
                     f.unlink()
                     borrados += 1

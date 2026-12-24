@@ -24,7 +24,6 @@ const TIPOS_EVENTO = [
   { valor: 'alert', etiqueta: 'Alertas' },
   { valor: 'dns', etiqueta: 'DNS' },
   { valor: 'http', etiqueta: 'HTTP' },
-  { valor: 'tls', etiqueta: 'TLS' },
   { valor: 'stats', etiqueta: 'Estadísticas' },
   { valor: 'todos', etiqueta: 'Todos' },
 ]
@@ -230,7 +229,7 @@ export function Eventos() {
       <div>
         <h2 className="text-[22px] font-extrabold tracking-tight text-ink">Eventos</h2>
         <p className="mt-1 text-xs text-ink-2">
-          Eventos de Suricata (alertas, DNS, HTTP, TLS, estadísticas), más recientes primero.
+          Eventos de Suricata (alertas, DNS, HTTP, estadísticas), más recientes primero.
         </p>
         {data?.disponible_desde && data.disponible_desde.length > 0 && (
           <p className="mt-1 text-xs text-ink-3" data-prueba="retencion-eventos">

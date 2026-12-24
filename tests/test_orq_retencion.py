@@ -64,7 +64,7 @@ class PorFecha(Base):
         """Capacidad nueva: un rotado se borra cuando hasta su último evento posible (la fecha de
         rotación) tiene más de 30 días; uno rotado hace 29 días con eventos de hace 40 se queda."""
         viejo = self.rotado("p001", "eve.json", 31, 32)
-        limite = self.rotado("p001", "dns.json", 29, 40)
+        limite = self.rotado("p001", "eve.json", 29, 40)
         nuevo = self.rotado("p002", "eve.json", 2, 3, gz=False)
         vivo = self.vivo("p001", 1)
         self.assertEqual(self.orq.podar_por_fecha(self.t), 1)
@@ -73,6 +73,19 @@ class PorFecha(Base):
             self.assertTrue(f.exists(), f.name)
         ev = [x for x in self.diario() if x.get("evento") == "poda.fecha"]
         self.assertEqual([(x["pid"], x["ficheros"]) for x in ev], [("p001", 1)])
+
+    def test_dns_json_crudo_solo_3_dias(self):
+        """Capacidad nueva (2026-12-23): el dns.json crudo (todas las consultas, la mitad del disco)
+        se poda a los 3 días; el eve.json sigue con sus 30 y el vivo no se toca."""
+        self.assertEqual(self.mod.RETENCION_DNS_DIAS, 3)
+        dns_viejo = self.rotado("p001", "dns.json", 4, 5)
+        dns_nuevo = self.rotado("p001", "dns.json", 2, 3)
+        eve = self.rotado("p001", "eve.json", 10, 11)
+        vivo = self.vivo("p001", 1)
+        self.assertEqual(self.orq.podar_por_fecha(self.t), 1)
+        self.assertFalse(dns_viejo.exists())
+        for f in (dns_nuevo, eve, vivo):
+            self.assertTrue(f.exists(), f.name)
 
     def test_rotacion_por_tamano_no_corta_dias(self):
         """Corrección de defecto: con `rotate 4` y rotación por tamaño, un punto con mucho tráfico

@@ -204,6 +204,9 @@ Respuestas al documento «Suricata IDS Lab: definición de la evolución multiso
   visible por nodo** (desde qué fecha hay eventos) en Puntos y en Eventos; nunca se promete 30 días si hubo
   borrado anticipado. Las bases derivadas del panel (historial, conducta, métricas) se podan a 30 días como mínimo y
   siguen sus tiempos actuales si son mayores.
+  **Desde la v0.1.21** el `dns.json` crudo se poda a **3 días** (`RETENCION_DNS_DIAS`; el histórico de 30 días
+  de DNS queda en `historial.db` del panel) y Suricata ya no escribe eventos `tls` en el `eve.json` (eran el
+  91 % del fichero; las alertas TLS siguen en `alert`).
 - **Fuera de esta versión:** IPv6 y el respaldo/restauración por sonda (basta el respaldo del VPS).
 - Todo se prueba en el VPS de laboratorio.
 

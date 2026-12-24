@@ -76,7 +76,7 @@ DISP_SEGUNDOS = 1.0
 CONCURRENCIA = 2                   # busquedas/detalles a la vez (cada una: TOPE_BYTES y TOPE_SEGUNDOS)
 ESPERA_OCUPADO = 2.0               # segundos que espera una consulta a que quede una plaza libre
 
-TIPOS = (("alert", "Alertas"), ("dns", "DNS"), ("http", "HTTP"), ("tls", "TLS"),
+TIPOS = (("alert", "Alertas"), ("dns", "DNS"), ("http", "HTTP"),
          ("stats", "Estadísticas"), ("todos", "Todos"))
 DIRS_IP = (("", "origen o destino"), ("src", "origen"), ("dst", "destino"))
 CAMPOS_FILTRO = ("desde", "hasta", "tipo", "firma", "sev", "ip", "ipdir", "puerto", "pdir", "proto", "por")
@@ -1424,7 +1424,7 @@ def _pagina(consulta, nodo):
     """Cuerpo HTML de la pagina Eventos."""
     pids_ = nodos.nodos_de(nodo)
     todos = nodos.es_todos(nodo)
-    cab = ("<h1>Eventos</h1><p class='sub'>%s · eventos de Suricata (alertas, DNS, HTTP, TLS, "
+    cab = ("<h1>Eventos</h1><p class='sub'>%s · eventos de Suricata (alertas, DNS, HTTP, "
            "estadísticas), más recientes primero.</p>" % (_e(nodos.nombre(nodo)) if todos else _nodo_html(nodo)))
     try:
         f = filtros(consulta)
