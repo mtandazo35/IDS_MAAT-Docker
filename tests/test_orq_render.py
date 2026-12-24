@@ -49,7 +49,8 @@ services:
       - /srv/ids/run/p003:/run/ids
       - /srv/ids/ctl/p003/vpn:/run/ids-ctl
     logging: { driver: journald, options: { tag: ids-vpn } }
-    cpuset: "0-1"
+    # sin fijar CPU: con todas las VPN atadas a las CPU 0-1, 8 puntos las saturaban y tzsp-decap
+    # perdía el espejo (RcvbufErrors) con el resto de CPU libres (2026-12-23)
     # memoria compartida (decision del user, 2026-10-16): sin tope duro; reserva blanda y la VPN
     # protegida si el VPS se queda sin memoria (sin ella el punto queda ciego)
     mem_reservation: 192m
@@ -196,6 +197,13 @@ class Compose(unittest.TestCase):
         self.assertNotIn("cpuset", txt)
         self.assertIn("    cpus: 1\n", txt)
 
+    def test_la_vpn_no_se_fija_a_ninguna_cpu(self):
+        """2026-12-23: 8 VPN en las CPU 0-1 las saturaban y se perdía hasta la mitad del espejo."""
+        txt = self.mod.render_compose(punto3(self.mod), self.imgs, "0.1.0", nc=8)
+        vpn, suricata = txt.split("\n  suricata:\n")
+        self.assertNotIn("cpuset: ", vpn)
+        self.assertIn('    cpuset: "2"\n', suricata)
+
     def test_perfil_completo_y_8728(self):
         txt = self.mod.render_compose(punto3(self.mod, perfil="completo", hilos=2, api_puerto=8728,
                                              cpuset_suricata="2-3"), self.imgs, "0.1.0", nc=8)
@@ -216,8 +224,6 @@ class CpusetYCapacidad(unittest.TestCase):
 
     def test_cpuset(self):
         m = self.mod
-        self.assertIsNone(m.cpuset_vpn(3))
-        self.assertEqual(m.cpuset_vpn(4), "0-1")
         self.assertIsNone(m.cpuset_suricata(2, 1, set()))
         self.assertEqual(m.cpuset_suricata(4, 1, set()), "2")
         self.assertEqual(m.cpuset_suricata(4, 1, {2}), "3")

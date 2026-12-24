@@ -547,10 +547,6 @@ def leer_cpus(txt):
     return out
 
 
-def cpuset_vpn(nc):
-    return "0-1" if nc >= 4 else None
-
-
 def cpuset_suricata(nc, hilos, ocupadas):
     """Las `hilos` CPU libres más bajas a partir de la 2; si no quedan, 2-<nc-1> compartido."""
     if nc <= 2:
@@ -742,7 +738,6 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     """p: dict del punto (pid, n, puerto, tun_net, sensor, mk, api_puerto, perfil, hilos,
     cpuset_suricata, subred)."""
     prefijo = "" if raiz_host in ("/", "") else raiz_host.replace("\\", "/").rstrip("/")
-    vpn_cpu = cpuset_vpn(nc)
     sur_cpu = p.get("cpuset_suricata")
     directo = es_directo(p)
     dns_activo = estado_dns() if dns_activo is None else dns_activo
@@ -784,7 +779,6 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     # necesita /dev/net/tun y le dice al contenedor el modo y la IP del MikroTik en la LAN
     lineas = {
         "BLOQUE_DNS": bloque_dns,
-        "LINEA_CPUSET_VPN": '    cpuset: "%s"' % vpn_cpu if vpn_cpu else None,
         "LINEA_CPUSET_SURICATA": '    cpuset: "%s"' % sur_cpu if sur_cpu else None,
         "LINEA_DEVICES": None if directo else '    devices: ["/dev/net/tun:/dev/net/tun"]',
         "LINEA_PUERTOS": ('    ports: ["%s:%s/udp"]' % (p["puerto"], TZSP_PUERTO) if directo
