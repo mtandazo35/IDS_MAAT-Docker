@@ -39,6 +39,12 @@ esperar 0 "argumentos del ejemplo del contrato"            bash install.sh --sol
 esperar 0 "con --tun-base 198.18 y --dueno-ip"             bash install.sh --solo-validar "${V[@]}" --tun-base 198.18 --dueno-ip 203.0.113.20
 esperar 0 "formato --opcion=valor"                         bash install.sh --solo-validar --version=v0.1.0 --nombre=ids.empresa.example --gestion=192.0.2.0/25 --proxy=203.0.113.50
 esperar 0 "proxy /28 y dos proxies"                        bash install.sh --solo-validar "${V[@]}" --proxy 203.0.113.48/28,203.0.113.70
+esperar 0 "SSL propio: --dominio y --correo"               bash install.sh --solo-validar "${V[@]}" --dominio IDS.example.net --correo noc@example.net
+esperar 0 "SSL propio: --sin-dominio"                      bash install.sh --solo-validar "${V[@]}" --sin-dominio
+esperar 1 "--dominio sin punto"                            bash install.sh --solo-validar "${V[@]}" --dominio sinpunto
+esperar 1 "--dominio con «;»"                              bash install.sh --solo-validar "${V[@]}" --dominio "a.example.net;x"
+esperar 1 "--dominio y --sin-dominio a la vez"             bash install.sh --solo-validar "${V[@]}" --dominio ids.example.net --sin-dominio
+esperar 1 "--correo no válido"                             bash install.sh --solo-validar "${V[@]}" --dominio ids.example.net --correo noc
 esperar 0 "--help"                                         bash install.sh --help
 if grep -q "zona horaria del servidor" "$T/salida" && grep -q "ni hace flush ruleset" "$T/salida" \
    && ! grep -q "pipefail" "$T/salida"; then

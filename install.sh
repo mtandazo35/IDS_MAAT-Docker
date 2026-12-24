@@ -1347,7 +1347,7 @@ principal() {
   if [ "$SOLO_VALIDAR" = 1 ]; then
     comprobar_tun_base
     elegir_zona
-    echo "argumentos válidos: nombre=$NOMBRE gestion=$GESTION proxy=$PROXY panel=$PANEL tun-base=$TUN_BASE zona=$ZONA version=$VERSION"
+    echo "argumentos válidos: nombre=$NOMBRE gestion=$GESTION proxy=$PROXY panel=$PANEL tun-base=$TUN_BASE zona=$ZONA version=$VERSION${DOMINIO:+ dominio=$DOMINIO}"
     return 0
   fi
   comprobar_sistema
