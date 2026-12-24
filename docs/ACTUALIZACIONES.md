@@ -147,7 +147,22 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
         QA T-03). Recién subido un commit, el botón falla unos minutos hasta que el CI termina;
    2. **validar**: están los ficheros que hacen falta, `ids_orq.py --help` arranca y
       `bash -n` del script;
-   3. **construir** `ids-maat-panel:main-<sha7>` en el servidor, con `images/build.sh` y sin firma;
+   3. **construir**, con `images/build.sh` y sin firma, **solo las imágenes que cambiaron**. Panel, DNS y
+      web son independientes. La etiqueta `main-<sha7>` de la imagen instalada dice de qué commit salió;
+      si entre ese commit y el pedido no cambió nada de lo suyo, conserva su imagen:
+
+      | Cambió | Se hace |
+      |---|---|
+      | `images/panel/` | construir y recrear el panel |
+      | `frontend/`, `images/web/` | construir y recrear la web |
+      | `images/dns/` | construir la imagen DNS (los puntos la toman al reconfigurarlos) |
+      | `orquestador/ids_orq.py`, sus plantillas o su unidad | reiniciar `ids-orq` |
+      | `images/base.env`, `images/build.sh` | construir las tres |
+      | solo `docs/` o `tests/` | nada que construir ni reiniciar |
+
+      Se construye también si la instalada es de una release o ya no está en Docker. Pedir el commit ya
+      instalado («Actualizar de todos modos») lo rehace todo. Por eso `imagenes.json` puede tener
+      etiquetas distintas por imagen: la versión instalada es su `commit`;
    4. **respaldo** en `/root/backups/ids-maat-actualizar-<ts>.tar.gz`:
       - lleva `/etc/ids-maat` sin `master.key`, el orquestador, `conf/` y `estado/` del panel,
         `estado`, `pki`, `puntos`, `fw` y las unidades;
@@ -155,9 +170,9 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
       - además, una copia de lo instalado en `/root/ids-maat/actualizar/anterior`;
    5. **instalar el orquestador** del commit: `ids_orq.py`, el propio script, las plantillas, las
       unidades y `logrotate.conf`. Después `imagenes.json` queda con `dev: true`,
-      `version: main-<sha7>`, `commit` y la imagen nueva del panel;
-   6. **reiniciar `ids-orq`** y esperar a que `ids-orq estado` conteste;
-   7. **recrear el panel** (`ids-orq panel aplicar`, que espera a sano).
+      `version: main-<sha7>`, `commit` y las imágenes nuevas (las demás no cambian);
+   6. **reiniciar `ids-orq`**, solo si cambió, y esperar a que `ids-orq estado` conteste;
+   7. **recrear** el panel o la web, solo lo que cambió (`ids-orq panel aplicar` y `web aplicar`, que esperan a sano).
 5. Si falla un paso antes del respaldo, no se cambia nada. Si fallan 5, 6 o 7, se restaura
    `anterior`, se reinicia el orquestador y se recrea el panel: queda «revertida». Las imágenes
    `main-*` que no son la nueva ni la anterior se borran.

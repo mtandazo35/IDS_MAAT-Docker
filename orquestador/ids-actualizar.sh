@@ -14,11 +14,13 @@
 # Lleva el PANEL y el ORQUESTADOR al commit pedido de la rama main de GitHub:
 #   1. descarga el commit en /root/ids-maat/actualizar/src y comprueba que es de main;
 #   2. valida que trae lo necesario y que ids_orq.py arranca;
-#   3. construye la imagen del panel en este servidor (ids-maat-panel:main-<sha7>, sin firma);
+#   3. construye en este servidor SOLO las imágenes que cambiaron (ids-maat-<parte>:main-<sha7>, sin
+#      firma): panel, dns y web son independientes. La que no cambió conserva la suya;
 #   4. respaldo verificado en /root/backups (sin la clave maestra) y copia de lo instalado;
 #   5. instala el orquestador de ese commit (plantillas, unidades, logrotate y este script);
-#   6. reinicia ids-orq y comprueba que contesta;
-#   7. recrea el panel con la imagen nueva y espera a que esté sano.
+#   6. reinicia ids-orq, solo si el orquestador cambió, y comprueba que contesta;
+#   7. recrea el panel o la web, solo el que cambió, y espera a que estén sanos.
+# Repetir el commit ya instalado (reparar) lo rehace todo.
 # Si 5, 6 o 7 fallan, vuelve a lo que había. Los puntos (vpn y suricata) no se tocan: siguen con
 # su imagen y su configuración hasta un `punto reconfigurar`.
 # El avance queda en /srv/ids/run/actualizacion.json (el panel lo lee), el detalle en
@@ -44,11 +46,12 @@ GID_PANEL=10500
 TS=$(date -u +%Y%m%dT%H%M%SZ)
 LOG="$GUARDA/$TS.log"
 
-NOMBRES=("descargar el commit" "validar" "construir las imágenes del panel y DNS" "respaldo"
+NOMBRES=("descargar el commit" "validar" "construir las imágenes" "respaldo"
          "instalar el orquestador" "reiniciar el orquestador" "recrear el panel")
 ESTADOS=(pendiente pendiente pendiente pendiente pendiente pendiente pendiente)
 P=0
 COMMIT="" QUIEN="" ID="" DESDE="" SHA7="" IMG="" IMG_ANTES="" IMG_DNS="" DNS_ANTES="" RESPALDO=""
+IMG_WEB="" WEB_ANTES="" CONSTRUIR=() ORQ_CAMBIA=1
 INICIO=$(date +%s)
 
 uso() { sed -n '2,25p' "$0"; }
@@ -213,6 +216,59 @@ print((json.load(open(sys.argv[1], encoding="utf-8")).get("imagenes") or {}).get
 PY
 }
 
+# ¿Hay que construir esta parte? La etiqueta main-<sha7> de la imagen instalada dice de qué commit
+# salió: si entre ese commit y el pedido no cambió nada de lo que entra en ella, vale la que hay. Se
+# compara con el commit de CADA imagen, no con el instalado: tras varias actualizaciones parciales son
+# distintos. Ante la duda (release firmada, commit desconocido, imagen que ya no está) se construye.
+hay_que_construir() {   # $1 = panel | dns | web ; $2 = referencia instalada
+  local origen rutas=("images/$1" images/base.env images/build.sh)
+  [ "$1" = web ] && rutas+=(frontend)
+  [ "$DESDE" != "$COMMIT" ] || return 0
+  [[ "$2" =~ ^ids-maat-$1:main-([0-9a-f]{7})$ ]] || return 0
+  origen=$(git -C "$SRC" rev-parse -q --verify "${BASH_REMATCH[1]}^{commit}" 2>/dev/null) || return 0
+  docker image inspect "$2" >/dev/null 2>&1 || return 0
+  ! git -C "$SRC" diff --quiet "$origen" "$COMMIT" -- "${rutas[@]}" 2>>"$LOG"
+}
+
+# ¿Cambia algo de lo que ids-orq carga (él, sus plantillas o su unidad)? Se comparan los ficheros
+# instalados, no los commits. Los demás ficheros se instalan igual, pero no piden reiniciarlo.
+orq_cambia() {
+  local f
+  [ "$DESDE" != "$COMMIT" ] || return 0
+  cmp -s "$SRC/orquestador/ids_orq.py" "$LIB/ids_orq.py" || return 0
+  cmp -s "$SRC/host/systemd/ids-orq.service" "$SD/ids-orq.service" || return 0
+  for f in "$SRC"/orquestador/plantillas/*.tmpl; do
+    cmp -s "$f" "$LIB/plantillas/${f##*/}" || return 0
+  done
+  return 1
+}
+
+se_construye() { [[ " ${CONSTRUIR[*]} " == *" $1 "* ]]; }
+
+decidir_partes() {   # fija CONSTRUIR, las referencias que se instalan y los nombres de los pasos
+  local parte lista
+  CONSTRUIR=()
+  if hay_que_construir panel "$IMG_ANTES"; then CONSTRUIR+=(panel); else IMG="$IMG_ANTES"; fi
+  if hay_que_construir dns "$DNS_ANTES"; then CONSTRUIR+=(dns); else IMG_DNS="$DNS_ANTES"; fi
+  if hay_que_construir web "$WEB_ANTES"; then CONSTRUIR+=(web); else IMG_WEB="$WEB_ANTES"; fi
+  if orq_cambia; then ORQ_CAMBIA=1; else ORQ_CAMBIA=0; fi
+  for parte in panel dns web; do
+    se_construye "$parte" && log "$parte: cambió, se construye" || log "$parte: sin cambios, sigue con su imagen"
+  done
+  lista="${CONSTRUIR[*]}"
+  if [ -n "$lista" ]; then NOMBRES[2]="construir solo lo que cambió: ${lista// /, }"
+  else NOMBRES[2]="construir: nada, las imágenes no cambian"; fi
+  [ "$lista" = "panel dns web" ] && NOMBRES[2]="construir las imágenes: panel, dns, web"
+  if [ "$ORQ_CAMBIA" = 0 ]; then
+    NOMBRES[4]="instalar los ficheros (el orquestador no cambia)"
+    NOMBRES[5]="orquestador sin cambios: no se reinicia"
+  fi
+  if se_construye panel && se_construye web; then NOMBRES[6]="recrear el panel y la web"
+  elif se_construye panel; then NOMBRES[6]="recrear el panel"
+  elif se_construye web; then NOMBRES[6]="recrear la web"
+  else NOMBRES[6]="comprobar el panel y la web"; fi
+}
+
 respaldar() {
   local f="$BACKUPS/ids-maat-actualizar-${TS}.tar.gz" rutas=() r
   install -d -m 0700 "$BACKUPS" || return 1
@@ -343,6 +399,7 @@ host_pendiente() {
 podar_imagenes() {   # quedan la imagen nueva y la anterior (para volver atrás a mano)
   local img parte nueva anterior
   for parte in panel dns web; do
+    se_construye "$parte" || continue   # sin cambios: se deja también la anterior
     case "$parte" in
       panel) nueva="$IMG"; anterior="$IMG_ANTES" ;;
       dns) nueva="$IMG_DNS"; anterior="$DNS_ANTES" ;;
@@ -421,19 +478,16 @@ done
 ls "$SRC"/orquestador/plantillas/*.tmpl >/dev/null 2>&1 || abortar "al commit le faltan las plantillas del orquestador"
 python3 "$SRC/orquestador/ids_orq.py" --help >/dev/null 2>>"$LOG" || abortar "el ids_orq.py del commit no arranca"
 bash -n "$SRC/orquestador/ids-actualizar.sh" 2>>"$LOG" || abortar "el ids-actualizar.sh del commit tiene errores de sintaxis"
+decidir_partes
 hecho
 
 # 3. construir ------------------------------------------------------------------------------
 empezar 2
-log "construyendo $IMG (unos minutos)"
-VERSION="main-$SHA7" bash "$SRC/images/build.sh" panel "main-$SHA7" >>"$LOG" 2>&1 \
-  || abortar "falló la construcción de la imagen del panel (detalle en $LOG)"
-log "construyendo $IMG_DNS (unos minutos)"
-VERSION="main-$SHA7" bash "$SRC/images/build.sh" dns "main-$SHA7" >>"$LOG" 2>&1 \
-  || abortar "falló la construcción de la imagen DNS (detalle en $LOG)"
-log "construyendo $IMG_WEB (unos minutos)"
-VERSION="main-$SHA7" bash "$SRC/images/build.sh" web "main-$SHA7" >>"$LOG" 2>&1 \
-  || abortar "falló la construcción de la imagen web (detalle en $LOG)"
+for parte in ${CONSTRUIR[@]+"${CONSTRUIR[@]}"}; do
+  log "construyendo ids-maat-$parte:main-$SHA7"
+  VERSION="main-$SHA7" bash "$SRC/images/build.sh" "$parte" "main-$SHA7" >>"$LOG" 2>&1 \
+    || abortar "falló la construcción de la imagen $parte (detalle en $LOG)"
+done
 hecho
 
 # 4. respaldo -------------------------------------------------------------------------------
@@ -447,10 +501,10 @@ empezar 4
 instalar_commit || revertir "no se pudo instalar el orquestador nuevo"
 hecho
 empezar 5
-reiniciar_orq || revertir "ids-orq no contesta con el orquestador nuevo"
+[ "$ORQ_CAMBIA" = 0 ] || reiniciar_orq || revertir "ids-orq no contesta con el orquestador nuevo"
 hecho
 empezar 6
-aplicar_panel || revertir "el panel nuevo no quedó sano"
+aplicar_panel || revertir "el panel o la web no quedaron sanos"
 hecho
 
 podar_imagenes

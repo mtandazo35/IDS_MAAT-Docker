@@ -487,7 +487,7 @@ export function AjusteActualizar() {
           if (confirmarCommit) mutPedir.mutate(confirmarCommit)
         }}
         titulo="Actualizar el panel y el orquestador"
-        mensaje="Se descargará la versión seleccionada de GitHub, se construirá la imagen en el servidor con respaldo previo en /root/backups y se reiniciarán el panel y el orquestador. Los puntos (VPN y Suricata) siguen funcionando. Si algo falla, vuelve solo a la versión actual."
+        mensaje="Se descargará la versión seleccionada de GitHub, se construirá en el servidor solo lo que haya cambiado (panel, web o DNS), con respaldo previo en /root/backups, y se reiniciará solo eso. Los puntos (VPN y Suricata) siguen funcionando. Si algo falla, vuelve solo a la versión actual."
         textoConfirmar="Actualizar"
         ocupado={mutPedir.isPending}
       />

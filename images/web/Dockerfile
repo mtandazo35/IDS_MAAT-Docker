@@ -1,8 +1,10 @@
 ARG BASE_IMAGE
 FROM node:22-bookworm-slim AS compilacion
 WORKDIR /compilacion
-COPY frontend/ ./
+# las dependencias, en su propia capa: solo se reinstalan (unos 3 min) si cambia package*.json
+COPY frontend/package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+COPY frontend/ ./
 RUN npm run build
 
 FROM ${BASE_IMAGE}

@@ -11970,8 +11970,8 @@ def _act_form(objetivo, fid, etiqueta="&#8681; Actualizar ahora", clase="updgo")
     panel (_ASK) en lugar del dialogo del navegador."""
     return (f"<form id={fid} method=post action='/actualizar-panel' style='margin:0' "
             "onsubmit=\"return ask(this,'Actualizar el panel y el orquestador',"
-            "'Se descarga la última versión de GitHub, se construye el panel en el servidor (unos minutos) "
-            "y se reinician el panel y el orquestador. Los puntos (VPN y Suricata) siguen funcionando. "
+            "'Se descarga la última versión de GitHub, se construye en el servidor solo lo que cambió "
+            "(panel, web o DNS) y se reinicia solo eso. Los puntos (VPN y Suricata) siguen funcionando. "
             "Si algo falla, vuelve solo a la versión de ahora.','Actualizar')\">"
             f"<input type=hidden name=commit value='{html.escape(objetivo)}'>"
             f"<button class={clase} type=submit>{etiqueta}</button></form>")
@@ -12139,8 +12139,8 @@ def actualizando_page(op=""):
         ".acts a{background:#2a78d6;color:#fff;text-decoration:none;padding:10px 18px;border-radius:9px;font-weight:600}"
         "</style></head><body><div class=wrap>"
         "<div class=spin id=spin></div><h2 id=tit>Actualizando el panel&hellip;</h2>"
-        "<p class=sub id=sub>Se descarga la versión nueva, se construye el panel y se reinician el panel y "
-        "el orquestador. Los puntos siguen funcionando. Puedes cerrar esta página: la actualización sigue "
+        "<p class=sub id=sub>Se descarga la versión nueva, se construye solo lo que cambió y se reinicia "
+        "solo eso. Los puntos siguen funcionando. Puedes cerrar esta página: la actualización sigue "
         "en el servidor.</p>"
         "<ul class=pasos id=pasos></ul><div id=fin></div>"
         "<div class=acts id=acts hidden><a href='/ajustes#update'>Volver a Ajustes</a></div>"
@@ -12251,8 +12251,8 @@ def tarjeta_version():
         "<hr class=versep>" + estado + aviso_err + lista_mej + acciones + _act_ultima(av) + tabla
         + "<p class=sub2 style='margin-top:14px;color:#8a8a86'>Actualiza el <b>panel</b> y el "
         "<b>orquestador</b> a la última versión de la rama main de GitHub: el servidor descarga el "
-        "código, construye el panel (unos minutos; sin firma, como el laboratorio) y reinicia los "
-        "dos. Antes deja un respaldo en <code>/root/backups</code> y, si el orquestador o el panel no "
+        "código, construye solo lo que cambió (panel, web o DNS; sin firma, como el laboratorio) y reinicia "
+        "solo eso. Antes deja un respaldo en <code>/root/backups</code> y, si el orquestador o el panel no "
         "quedan sanos, vuelve solo a la versión anterior. Los <b>puntos</b> (VPN y Suricata) no se "
         "tocan: siguen con su versión hasta que se recreen en el servidor "
         "(<code>ids-orq punto reconfigurar &lt;punto&gt;</code>). Tu configuración no depende de la versión."
@@ -17061,12 +17061,12 @@ servidor (<code>ids-orq punto reconfigurar &lt;punto&gt;</code>).</p>
 sigue aunque cierres la página. Pasos:</p>
 <ol>
 <li>descarga ese commit y comprueba que es de <code>main</code>;</li>
-<li>construye la imagen del panel en el propio servidor, sin firma, como el laboratorio (tarda unos
-minutos);</li>
+<li>construye en el propio servidor, sin firma, <b>solo lo que cambió</b>: el panel, la web o el DNS. Lo
+que no cambió sigue con su imagen;</li>
 <li>deja un respaldo en <code>/root/backups/ids-maat-actualizar-&lt;fecha&gt;.tar.gz</code>, sin la clave
 maestra;</li>
-<li>instala el orquestador nuevo y lo reinicia;</li>
-<li>recrea el panel.</li>
+<li>instala el orquestador y lo reinicia, solo si cambió;</li>
+<li>recrea el panel o la web, solo el que cambió. «Actualizar de todos modos» lo rehace todo.</li>
 </ol>
 <p>Mientras tanto, la página <b>Actualizando…</b> enseña cada paso. Cuando el panel se reinicia deja
 de contestar unos segundos: es lo normal. Si todo va bien, al terminar te lleva a <b>En vivo</b>; si

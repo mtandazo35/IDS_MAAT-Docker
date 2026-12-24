@@ -30,6 +30,7 @@ IMG_PANEL_REL = "ghcr.io/mtandazo35/ids-maat-panel@sha256:" + "e" * 64
 
 FALSO_DOCKER = """#!/bin/bash
 echo "docker $*" >> "$LLAMADAS"
+if [ "$1 $2" = "image inspect" ] && [ "$3" = "${IMAGEN_AUSENTE:-}" ]; then exit 1; fi
 if [ "$1 $2 $3" = "image ls ids-maat-panel" ]; then printf 'ids-maat-panel:main-aaaaaaa\\nids-maat-panel:%s\\n' "$ETIQUETA_ACTUAL"; fi
 exit 0
 """
@@ -234,7 +235,7 @@ class Actualizador(unittest.TestCase):
         self.assertEqual(av["estado"], "revertida", av)
         self.assertIn("recrear el panel", av["mensaje"])
         estados = {p["nombre"]: p["estado"] for p in av["pasos"]}
-        self.assertEqual(estados["recrear el panel"], "fallo")
+        self.assertEqual(estados["recrear el panel y la web"], "fallo")
         self.assertEqual(estados["instalar el orquestador"], "revertido")
         self.assertEqual(json.loads(self.leer("etc/ids-maat/imagenes.json")), self.imagenes)
         self.assertEqual(self.leer("usr/local/lib/ids-orq/ids_orq.py"), "# orquestador viejo\n")
@@ -243,6 +244,93 @@ class Actualizador(unittest.TestCase):
         self.assertEqual(ll.count("ids-orq panel aplicar"), 2)                  # el nuevo y el de vuelta
         self.assertEqual(ll.count("systemctl restart ids-orq"), 2)
         self.assertEqual(json.loads(self.leer("srv/ids/estado/orq.jsonl").splitlines()[-1])["codigo"], "REVERTIDA")
+
+    # ---- solo se rehace lo que cambió (2026-12-23): panel, web, DNS y orquestador, independientes ----
+    def _instalado_por_partes(self, **origen):
+        """Deja instalado c2 entero; `origen` pone otro commit de procedencia a una imagen."""
+        d = json.loads(self.leer("etc/ids-maat/imagenes.json"))
+        d.update(dev=True, version="main-" + self.c2[:7], commit=self.c2)
+        for parte in ("panel", "dns", "web"):
+            d["imagenes"][parte] = "ids-maat-%s:main-%s" % (parte, origen.get(parte, self.c2)[:7])
+        (self.R / "etc/ids-maat/imagenes.json").write_text(json.dumps(d), encoding="utf-8")
+        lib = self.R / "usr/local/lib/ids-orq"
+        shutil.copy2(self.repo / "orquestador/ids_orq.py", lib / "ids_orq.py")
+        shutil.copytree(self.repo / "orquestador/plantillas", lib / "plantillas", dirs_exist_ok=True)
+        shutil.copytree(self.repo / "host/systemd", self.R / "etc/systemd/system", dirs_exist_ok=True)
+        return d["imagenes"]
+
+    def _commit(self, *rutas):
+        for rel in rutas:
+            p = self.repo / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            with open(p, "a", encoding="utf-8", newline="\n") as f:
+                f.write("# cambio\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "Cambio en " + rutas[0])
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def _parcial(self, commit, construidas, reinicia):
+        antes = json.loads(self.leer("etc/ids-maat/imagenes.json"))["imagenes"]
+        r = self.correr(commit, "ana")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        ll = self.llamadas.read_text(encoding="utf-8")
+        d = json.loads(self.leer("etc/ids-maat/imagenes.json"))
+        self.assertEqual(d["commit"], commit)
+        for parte in ("panel", "dns", "web"):
+            nueva = "ids-maat-%s:main-%s" % (parte, commit[:7])
+            self.assertEqual("-t %s " % nueva in ll, parte in construidas, (parte, ll))
+            self.assertEqual(d["imagenes"][parte], nueva if parte in construidas else antes[parte])
+        self.assertEqual("systemctl restart ids-orq" in ll, reinicia, ll)
+        self.assertEqual({p["estado"] for p in self.avance()["pasos"]}, {"ok"})
+        return [p["nombre"] for p in self.avance()["pasos"]]
+
+    def test_solo_frontend_construye_solo_la_web(self):
+        self._instalado_por_partes()
+        pasos = self._parcial(self._commit("frontend/src/App.tsx"), {"web"}, False)
+        self.assertIn("construir solo lo que cambió: web", pasos)
+        self.assertIn("recrear la web", pasos)
+
+    def test_solo_backend_construye_solo_el_panel(self):
+        self._instalado_por_partes()
+        pasos = self._parcial(self._commit("images/panel/rootfs/x.py"), {"panel"}, False)
+        self.assertIn("recrear el panel", pasos)
+
+    def test_solo_dns(self):
+        self._instalado_por_partes()
+        self._parcial(self._commit("images/dns/rootfs/x"), {"dns"}, False)
+
+    def test_solo_orquestador_no_construye_nada(self):
+        self._instalado_por_partes()
+        self._parcial(self._commit("orquestador/ids_orq.py"), set(), True)
+
+    def test_plantilla_del_orquestador_lo_reinicia(self):
+        self._instalado_por_partes()
+        self._parcial(self._commit("orquestador/plantillas/core.yml.tmpl"), set(), True)
+
+    def test_solo_documentos_no_construye_ni_reinicia(self):
+        self._instalado_por_partes()
+        self._parcial(self._commit("docs/x.md", "tests/x.py"), set(), False)
+
+    def test_la_base_comun_lo_construye_todo(self):
+        self._instalado_por_partes()
+        self._parcial(self._commit("images/base.env"), {"panel", "dns", "web"}, False)
+
+    def test_cada_imagen_se_compara_con_su_propio_commit(self):
+        # la web se quedó en un commit anterior a un cambio suyo: aunque el nuevo no la toque, toca
+        viejo = self.c2
+        self.c2 = self._commit("frontend/src/App.tsx")
+        self._instalado_por_partes(web=viejo, panel=viejo)
+        self._parcial(self._commit("docs/x.md"), {"web"}, False)
+
+    def test_imagen_que_ya_no_esta_se_construye(self):
+        imgs = self._instalado_por_partes()
+        os.environ["IMAGEN_AUSENTE"] = imgs["dns"]
+        self.addCleanup(os.environ.pop, "IMAGEN_AUSENTE", None)
+        self._parcial(self._commit("docs/x.md"), {"dns"}, False)
+
+    def test_repetir_el_commit_instalado_lo_rehace_todo(self):
+        self._instalado_por_partes()
+        self._parcial(self.c2, {"panel", "dns", "web"}, True)
 
     def test_un_commit_que_no_es_de_main_no_se_instala(self):
         r = self.correr(self.c_rama, "ana")

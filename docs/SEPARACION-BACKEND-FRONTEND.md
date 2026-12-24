@@ -162,7 +162,7 @@ backend. `dist/ids-web.json` con `{"api_requerida": 1, "version": "<package.json
 `typecheck`, `lint`, `test` (Vitest). Sin secretos ni URLs absolutas.
 
 **Release y actualización:** `web` es la 5.ª imagen, **opcional** como `dns` (una release sin `web` sigue
-instalando). `ids-actualizar.sh` y `lab-actualizar.sh` construyen `web` del mismo commit.
+instalando). `ids-actualizar.sh` construye solo las partes que cambiaron; `lab-actualizar.sh` construye `web` del mismo commit.
 
 **Scripts** (`scripts/despliegue/`, en el servidor, como root, sobre `ids-orq` e `imagenes.json`):
 `deploy-backend.sh`, `deploy-frontend.sh`, `deploy-all.sh`, `rollback-backend.sh`, `rollback-frontend.sh`,

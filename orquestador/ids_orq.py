@@ -4856,7 +4856,7 @@ class Orquestador:
     def o_actualizar(self, ctx, prm):
         """sistema.actualizar (botón «Actualizar» del panel, ACTUALIZACIONES.md §4): deja el pedido
         en ACTUALIZAR_PEDIDO y arranca ids-actualizar.service, que trae ese commit de main,
-        construye la imagen del panel, instala el orquestador y reinicia los dos, con respaldo y
+        construye y reinicia solo lo que cambió (panel, web, DNS, orquestador), con respaldo y
         vuelta atrás. Los puntos no se tocan. La orden acaba al lanzar la unidad; el avance lo
         escribe la unidad en /srv/ids/run/actualizacion.json (con el op_id de esta orden) y,
         mientras corre, la cola no empieza nada (_cola_en_pausa)."""
@@ -4880,8 +4880,8 @@ class Orquestador:
                 self._actualizando = None
                 raise
             ctx.registrar("%s arrancada para %s" % (ACTUALIZAR_UNIDAD, prm["commit"]))
-        ctx.mensaje = ("actualización lanzada: el panel y el orquestador se reinician en unos "
-                       "minutos; los puntos siguen igual")
+        ctx.mensaje = ("actualización lanzada: se construye y reinicia solo lo que cambió; "
+                       "los puntos siguen igual")
         return {"commit": prm["commit"], "unidad": ACTUALIZAR_UNIDAD}
 
     def o_reconciliar(self, ctx, prm):
