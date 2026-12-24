@@ -155,17 +155,6 @@ export function Puntos() {
     return partes.join(' · ')
   }, [datos?.cola, datos?.capacidad])
 
-  if (!puedeVer) {
-    return (
-      <Tarjeta className="p-6">
-        <h2 className="text-lg font-bold text-ink">Sin permiso</h2>
-        <p className="mt-1 text-sm text-ink-2">
-          Tus permisos no incluyen el apartado de Puntos. Si lo necesitas, pídeselo a un administrador.
-        </p>
-      </Tarjeta>
-    )
-  }
-
   const puntos = datos?.puntos ?? []
 
   const resumenDisco = React.useMemo(() => {
@@ -200,6 +189,17 @@ export function Puntos() {
     if (total === null || usado === null || librePct === null) return null
     return `Disco del IDS: ${formatearBytes(usado)} de ${formatearBytes(total)} usados (${librePct.toLocaleString('es-EC')} % libre)`
   }, [datos?.disco, puntos])
+
+  if (!puedeVer) {
+    return (
+      <Tarjeta className="p-6">
+        <h2 className="text-lg font-bold text-ink">Sin permiso</h2>
+        <p className="mt-1 text-sm text-ink-2">
+          Tus permisos no incluyen el apartado de Puntos. Si lo necesitas, pídeselo a un administrador.
+        </p>
+      </Tarjeta>
+    )
+  }
 
   const q = filtro.trim().toLowerCase()
   const filtrados = q

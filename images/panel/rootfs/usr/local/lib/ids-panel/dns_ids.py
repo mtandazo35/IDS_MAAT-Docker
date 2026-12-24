@@ -15,7 +15,7 @@ import nodos
 
 ARCHIVO = "dns-ids.json"
 URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"
-TOPE_PUBLICADOS = 1000000
+TOPE_PUBLICADOS = 350000   # medido (CI dns-memoria): 283.000 dominios = 339 MB en Unbound; mem_limit del dns 512m
 MAX_BYTES = 40 * 1024 * 1024
 _lock = threading.RLock()
 _descargas = threading.Lock()

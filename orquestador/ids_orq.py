@@ -773,7 +773,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     volumes:
       - @@RAIZ@@/srv/ids/dns:/dns:ro
     logging: { driver: journald, options: { tag: ids-dns } }
-    mem_limit: 128m
+    mem_limit: 512m
     mem_reservation: 48m
     pids_limit: 32
     healthcheck: { test: ["CMD", "/usr/local/bin/salud-dns"], interval: 30s, timeout: 10s, retries: 3, start_period: 30s, start_interval: 5s }'''
