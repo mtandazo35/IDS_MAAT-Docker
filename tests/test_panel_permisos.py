@@ -541,7 +541,7 @@ class AcordeonUsuarios(A.Base):
         """Capacidad nueva: Ajustes › Usuarios trae el acordeón «Permisos» con la sección Puntos, su
         «Activos X/Y» y una casilla por permiso; la fila lleva los permisos del usuario."""
         h = self.get("/ajustes", "ana").texto
-        self.esta("name=perm_grupos value='resumen,cuarentena,reputacion,puntos,usuarios,ajustes'", h, "ajustes")
+        self.esta("name=perm_grupos value='resumen,dns,cuarentena,reputacion,puntos,usuarios,ajustes'", h, "ajustes")
         self.esta("class=pgrp data-g='cuarentena'", h, "ajustes")
         self.esta("class=pgrp data-g='reputacion'", h, "ajustes")
         self.esta("class=pgrp data-g='puntos'", h, "ajustes")
