@@ -2,6 +2,18 @@
 # Se construye con images/build.sh (pasa BASE_IMAGE desde images/base.env). Sin BASE_IMAGE
 # el build falla a propósito: la base va siempre fijada por digest.
 ARG BASE_IMAGE
+
+# tzsp-decap en Go (images/vpn/tzsp): se formatea, se revisa y se prueba aquí mismo; un fallo
+# para el build. Binario estático, sin cgo.
+FROM golang:1.24-bookworm AS tzsp
+WORKDIR /src
+COPY tzsp/ ./
+RUN set -eux; \
+    test -z "$(gofmt -l .)"; \
+    go vet ./...; \
+    go test ./...; \
+    CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /tzsp-decap-go .
+
 FROM ${BASE_IMAGE}
 
 ARG VERSION=dev
@@ -41,10 +53,11 @@ RUN set -eux; \
     rm -f /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-x86_64.tar.xz
 
 COPY rootfs/ /
+COPY --from=tzsp /tzsp-decap-go /usr/local/bin/tzsp-decap-go
 
 # Bits de ejecución explícitos: git en Windows no los guarda de forma fiable (§1).
 RUN set -eux; \
-    chmod 0755 /usr/local/bin/tzsp-decap /usr/local/bin/ovpn-auth /usr/local/bin/salud-vpn \
+    chmod 0755 /usr/local/bin/tzsp-decap /usr/local/bin/tzsp-decap-go /usr/local/bin/ovpn-auth /usr/local/bin/salud-vpn \
                /usr/local/lib/ids-vpn/render.py \
                /etc/s6-overlay/scripts/init-env /etc/s6-overlay/scripts/init-nft \
                /etc/s6-overlay/scripts/init-veth /etc/s6-overlay/scripts/init-mon \

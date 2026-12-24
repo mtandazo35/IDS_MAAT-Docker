@@ -16,4 +16,9 @@ TZSP_ESTADO=/run/ids/tzsp.json
 TZSP_BYTES="${TZSP_BYTES:-}"
 export TZSP_PORT TZSP_ALLOW TZSP_OUT_IF TZSP_ESTADO TZSP_BYTES
 unset TZSP_MAP
+# El receptor en Go (2026-12-24, por CPU: el de Python ocupaba ~1,8 núcleos con 8 puntos) hace lo
+# mismo con el mismo entorno; TZSP_IMPL=python vuelve al de Python, que se queda de reserva.
+if [ "${TZSP_IMPL:-go}" != python ] && [ -x /usr/local/bin/tzsp-decap-go ]; then
+  exec /usr/local/bin/tzsp-decap-go
+fi
 exec python3 -u /usr/local/bin/tzsp-decap

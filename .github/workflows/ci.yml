@@ -60,6 +60,22 @@ jobs:
           docker run --rm --cap-add NET_ADMIN -v "$RUNNER_TEMP/nft:/nft:ro" "$base" sh -ec \
             'apt-get update -qq; apt-get install -y -qq --no-install-recommends nftables iproute2 >/dev/null; ip link add ids-mon type dummy; for f in /nft/*.nft; do echo "nft -c $f"; nft -c -f "$f"; done'
 
+  tzsp-go:
+    # tzsp-decap en Go: formato, vet y pruebas propias; igual que el de Python datagrama a datagrama
+    # (tests/test_vpn_tzsp_go.py) y con sockets de verdad, midiendo la CPU de los dos (tests/tzsp_banco.py)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: gofmt, vet, go test y build (golang:1.24-bookworm, la misma imagen que el Dockerfile)
+        run: |
+          docker run --rm -v "$PWD/images/vpn/tzsp:/src" -w /src -e CGO_ENABLED=0 golang:1.24-bookworm sh -c \
+            'test -z "$(gofmt -l .)" && go vet ./... && go test -v ./... && go build -trimpath -o /src/tzsp-decap-go .'
+          ls -la images/vpn/tzsp/tzsp-decap-go
+      - name: igual que el de Python (vectores)
+        run: cd tests && TZSP_GO_BIN="$PWD/../images/vpn/tzsp/tzsp-decap-go" python3 -m unittest -v test_vpn_tzsp_go
+      - name: banco con sockets reales (veth) y CPU de cada uno
+        run: sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go"
+
   pruebas-separacion:
     runs-on: ubuntu-24.04
     steps:
