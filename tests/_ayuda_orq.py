@@ -144,6 +144,7 @@ class SistemaFalso:
         self.imagenes_faltan = set()   # referencias que `docker image inspect` no encuentra
         self.modos_vpn = "vpn,directo"  # etiqueta ids-maat.modos de la imagen vpn ("" = anterior)
         self.api_puerto_vpn = "libre"   # etiqueta ids-maat.api-puerto de la imagen vpn ("" = anterior)
+        self.dns_vpn = "1"              # etiqueta ids-maat.dns de la imagen vpn ("" = anterior)
         self.baneadas = set()          # IPs baneadas en la jaula ids-vpn (fail2ban-client simulado)
 
     def __call__(self, args, entrada=None, timeout=600):
@@ -292,6 +293,8 @@ class SistemaFalso:
                 return 0, self.modos_vpn + "\n", ""
             if any("ids-maat.api-puerto" in x for x in a):   # cualquier puerto para la API (2026-10-20)
                 return 0, self.api_puerto_vpn + "\n", ""
+            if any("ids-maat.dns" in x for x in a):          # reglas nft del DNS del IDS (v0.1.20)
+                return 0, self.dns_vpn + "\n", ""
             return 0, "sha256:" + "d" * 64 + "\n", ""
         if sub == "create":
             return 0, "id\n", ""

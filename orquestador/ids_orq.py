@@ -1245,6 +1245,15 @@ def imagen_admite_api_libre(imagen):
     return r.rc == 0 and r.out.strip() == "libre"
 
 
+def imagen_admite_dns(imagen):
+    """¿La imagen vpn trae las reglas nft del DNS del IDS (entrada al 53 desde el MikroTik y salida
+    de la recursión)? Lo dice su etiqueta `ids-maat.dns=1` (desde la v0.1.20). Con una anterior el
+    contenedor dns arranca sano pero no resuelve nada: la salida del punto sigue en policy drop."""
+    r = ejecutar(["docker", "image", "inspect", "--format", '{{index .Config.Labels "ids-maat.dns"}}', imagen],
+                 timeout=60)
+    return r.rc == 0 and r.out.strip() == "1"
+
+
 def digest12(imagen):
     m = re.search(r"@sha256:([0-9a-f]{64})$", imagen)
     if m:
@@ -2972,6 +2981,12 @@ class Orquestador:
         if activo and not imgs.get("dns"):
             raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
         puntos = [p for p in self.puntos() if not es_directo(p)]
+        if activo:
+            viejos = [p["pid"] for p in puntos if not imagen_admite_dns(p.get("imagen_vpn") or imgs["vpn"])]
+            if viejos:
+                raise ErrorOrden("FALLO", "la imagen vpn de %s no trae las reglas del DNS (etiqueta ids-maat.dns): "
+                                 "pásalos a la imagen nueva con «ids-orq punto reconfigurar <pid>» y vuelve a "
+                                 "encenderlo" % ", ".join(viejos))
         cfg = config()
         ctx.total = 3 + len(puntos)
         with ctx.paso("generar composes DNS"):

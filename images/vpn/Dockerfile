@@ -16,7 +16,8 @@ LABEL org.opencontainers.image.source="https://github.com/mtandazo35/IDS_MAAT-Do
       org.opencontainers.image.version="${VERSION}" \
       ids-maat.componente="vpn" \
       ids-maat.modos="vpn,directo" \
-      ids-maat.api-puerto="libre"
+      ids-maat.api-puerto="libre" \
+      ids-maat.dns="1"
 
 ENV S6_KEEP_ENV=1 \
     S6_BEHAVIOUR_IF_STAGE2_FAILS=2 \
