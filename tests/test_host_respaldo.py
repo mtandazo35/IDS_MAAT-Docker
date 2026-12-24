@@ -104,7 +104,24 @@ class Respaldo(unittest.TestCase):
         ult = self.diario()[-1]
         self.assertEqual(ult["codigo"], "FALLO")
         self.assertIn("libres", ult["mensaje"])
-        self.assertFalse([p for p in (self.R / "root/backups").iterdir() if p.name.startswith(".ids-respaldo")])
+        self.assertFalse(list((self.R / "root/backups").iterdir()))
+
+    @unittest.skipUnless(LINUX and getattr(os, "geteuid", lambda: 1)() == 0, "hay que ser root para crear bases de otro usuario")
+    def test_base_de_otro_usuario_con_root_cerrado(self):
+        """Corrección de defecto (2026-12-24): con /root 0700, como en un servidor real, ids-panel no
+        llegaba al temporal de /root/backups y el diario fallaba siempre."""
+        self.d.chmod(0o755)
+        (self.R / "root").mkdir(mode=0o700, exist_ok=True)
+        (self.R / "root").chmod(0o700)
+        nodo = self.R / "srv/ids/panel/nodos/p001"
+        for p in [nodo, *nodo.iterdir()]:
+            os.chown(p, 10500, 10500)
+        r = self.correr()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        [f] = self.respaldos()
+        with tarfile.open(f) as t:
+            self.assertIn("bd/srv/ids/panel/nodos/p001/historial.db", t.getnames())
+        self.assertEqual(list((self.R / "var/tmp").iterdir()), [])       # no deja copias por ahí
 
     def test_ayuda_y_sintaxis(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(SCRIPT)]).returncode, 0)

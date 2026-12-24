@@ -72,7 +72,16 @@ if [ $(( libre_mb - 2 * estimado_mb )) -lt "$LIBRE_MB" ]; then
   fallar "no se hizo el respaldo diario: quedan ${libre_mb} MB libres en $DIR y harían falta unos $(( 2 * estimado_mb )) MB más el margen de ${LIBRE_MB} MB"
 fi
 
-TMP=$(mktemp -d "$DIR/.ids-respaldo-XXXXXX") || fallar "no se pudo crear el temporal en $DIR"
+# El temporal NO puede ir en $DIR: cada base se copia como su dueño (ids-panel) y /root es 0700, así que
+# ese usuario no llega y SQLite da «unable to open database file» (el diario no se hizo nunca hasta
+# el 2026-12-24). /var/tmp está en disco, no en RAM; lo de dentro solo lo lee el dueño de cada base.
+TMPB="$R/var/tmp"
+install -d -m 1777 "$TMPB" || fallar "no se pudo crear $TMPB"
+libre_mb=$(df -Pm "$TMPB" | awk 'NR==2 {print $4}')
+if [ $(( libre_mb - 2 * estimado_mb )) -lt "$LIBRE_MB" ]; then
+  fallar "no se hizo el respaldo diario: quedan ${libre_mb} MB libres en $TMPB para las copias"
+fi
+TMP=$(mktemp -d "$TMPB/ids-respaldo-XXXXXX") || fallar "no se pudo crear el temporal en $TMPB"
 chmod 0711 "$TMP"
 
 # --- bases SQLite: API de respaldo, como su dueño ----------------------------------------------
