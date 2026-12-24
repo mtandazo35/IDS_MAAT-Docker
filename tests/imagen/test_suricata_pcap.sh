@@ -33,11 +33,33 @@ REL="$TMP/reglas/releases/$TS"
 mkdir -p "$REL/reducido" "$REL/feeds" "$TMP/conf"
 ln -s "releases/$TS" "$TMP/reglas/current"
 grep -F 'sid:2100498;' "$FIX/et/rules/emerging-attack_response.rules" > "$REL/reducido/suricata.rules"
-sed "s#@@DATASET@@#/reglas/releases/$TS/feeds/domains.dataset#" \
+sed -e "s#@@DATASET@@#/reglas/releases/$TS/feeds/domains.dataset#g" \
+  -e "s#@@DATASET_PHISHING@@#/reglas/releases/$TS/feeds/phishing.dataset#g" \
   "$REPO/images/suricata/rootfs/usr/share/ids-maat/local.rules.tmpl" > "$REL/reducido/local.rules"
 : > "$REL/feeds/domains.dataset"
+printf 'ZWplbXBsby1waGlzaC50ZXN0\n' > "$REL/feeds/phishing.dataset"
 docker run --rm --entrypoint cat "$IMG" /etc/suricata/classification.config > "$REL/reducido/classification.config"
+if ! grep -qE '^[[:space:]]*config[[:space:]]+classification:[[:space:]]*social-engineering[[:space:]]*,' "$REL/reducido/classification.config"; then
+  sed -i 's/classtype:social-engineering;/classtype:policy-violation;/g' "$REL/reducido/local.rules"
+fi
 chmod -R a+rX "$TMP/reglas"
+
+# Consulta DNS inventada con UDP sin checksum y dirección de origen en HOME_NET.
+"$PY" - "$TMP/phishing.pcap" <<'PY'
+import socket, struct, sys
+dns = struct.pack('!HHHHHH', 1, 0x0100, 1, 0, 0, 0) + b'\x0dejemplo-phish\x04test\x00' + struct.pack('!HH', 1, 1)
+udp = struct.pack('!HHHH', 12345, 53, 8 + len(dns), 0) + dns
+ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(udp), 1, 0, 64, 17, 0, socket.inet_aton('10.0.0.10'), socket.inet_aton('192.0.2.53'))
+suma = sum(struct.unpack('!10H', ip))
+suma = (suma & 0xffff) + (suma >> 16)
+suma = (suma & 0xffff) + (suma >> 16)
+ip = ip[:10] + struct.pack('!H', (~suma) & 0xffff) + ip[12:]
+eth = bytes.fromhex('0200000000020200000000010800')
+packet = eth + ip + udp
+with open(sys.argv[1], 'wb') as f:
+    f.write(struct.pack('<IHHIIII', 0xa1b2c3d4, 2, 4, 0, 0, 65535, 1))
+    f.write(struct.pack('<IIII', 1, 0, len(packet), len(packet)) + packet)
+PY
 
 # --- yaml del punto con la plantilla de la imagen (no la del repo: la que va a correr)
 docker run --rm --entrypoint cat "$IMG" /usr/share/ids-maat/suricata.yaml.tmpl > "$TMP/plantilla.tmpl"
@@ -65,6 +87,8 @@ mkdir -p /run/suricata
 /usr/bin/suricata -c /etc/ids/suricata/suricata.yaml -r /pcap/alerta-2100498.pcap \
   -l /var/log/suricata --runmode single --pidfile /run/suricata.pid > /tmp/suricata.out 2>&1
 rc=$?
+[ "$rc" -ne 0 ] || /usr/bin/suricata -c /etc/ids/suricata/suricata.yaml -r /extra/phishing.pcap \
+  -l /var/log/suricata --runmode single --pidfile /run/suricata.pid >> /tmp/suricata.out 2>&1 || rc=$?
 echo "=== RC $rc"
 [ "$rc" -eq 0 ] || cat /tmp/suricata.out
 echo "=== MODO $(stat -c %a /var/log/suricata/eve.json)"
@@ -76,14 +100,14 @@ set +e
 docker run --rm --network none --read-only \
   --tmpfs /tmp:size=64m --tmpfs /run:size=8m --tmpfs /var/log/suricata:size=64m,mode=2750 \
   --cap-drop ALL --security-opt no-new-privileges:true \
-  -v "$TMP/reglas:/reglas:ro" -v "$TMP/conf:/etc/ids/suricata:ro" -v "$FIX:/pcap:ro" \
+  -v "$TMP/reglas:/reglas:ro" -v "$TMP/conf:/etc/ids/suricata:ro" -v "$FIX:/pcap:ro" -v "$TMP:/extra:ro" \
   --entrypoint /bin/sh "$IMG" -c "$DENTRO" > "$TMP/salida.txt" 2>&1
 set -e
 
 grep -E '^=== (RC|MODO)' "$TMP/salida.txt" || true
 grep -q '^=== RC 0$' "$TMP/salida.txt" || { cat "$TMP/salida.txt"; fallo "suricata -r falló"; }
 grep -q '^=== MODO 640$' "$TMP/salida.txt" || fallo "eve.json no sale 0640"
-"$PY" - "$TMP/salida.txt" <<'PY' || fallo "no está la alerta 2100498 con host p003"
+"$PY" - "$TMP/salida.txt" <<'PY' || fallo "faltan las alertas 2100498 y 9000051 con host p003"
 import json, sys
 eve = open(sys.argv[1], encoding="utf-8").read().split("=== EVE\n", 1)[1]
 alertas = []
@@ -95,7 +119,7 @@ for l in eve.splitlines():
     if ev.get("event_type") == "alert":
         alertas.append((ev["alert"]["signature_id"], ev.get("host")))
 print("alertas:", alertas)
-sys.exit(0 if (2100498, "p003") in alertas else 1)
+sys.exit(0 if {(2100498, "p003"), (9000051, "p003")} <= set(alertas) else 1)
 PY
 
 echo "OK test_suricata_pcap"

@@ -38,6 +38,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 RAIZ = "/reglas"
 SHARE = "/usr/share/ids-maat"
@@ -46,9 +47,10 @@ PERFILES = ("completo", "reducido")
 SID_E2E = 2100498
 RE_TS = re.compile(r"^\d{8}T\d{6}Z$")
 RE_NOMBRE_FUENTE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
-TIPOS_FEED = ("hosts", "dominios")
+TIPOS_FEED = ("hosts", "dominios", "urls")
 MAX_BYTES_FEED = 64 * 1024 * 1024
 MAX_DOMINIOS = 100000
+MAX_PHISHING = 200000
 TIMEOUT_FEED = 30
 TIMEOUT_SURICATA_UPDATE = 1800
 AGENTE = "ids-maat-reglas/1"
@@ -100,6 +102,11 @@ def sha256_fichero(ruta):
 # --------------------------------------------------------------------------- dominios
 _RE_ETIQUETA = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _NO_DOMINIOS = {"localhost", "localhost.localdomain", "local", "broadcasthost", "localdomain"}
+_COMPARTIDOS = ("github.com", "githubusercontent.com", "gitlab.com", "bitbucket.org", "google.com",
+                "googleusercontent.com", "googleapis.com", "discordapp.com", "discord.com", "dropbox.com",
+                "dropboxusercontent.com", "microsoft.com", "live.com", "sharepoint.com", "onedrive.com",
+                "1drv.ms", "mediafire.com", "telegram.org", "t.me", "apple.com", "icloud.com",
+                "amazon.com", "facebook.com", "whatsapp.net", "cloudflare.com")
 
 
 def dominio_valido(texto):
@@ -126,11 +133,21 @@ def parsear_feed(texto, tipo):
         raise ErrorReglas("tipo de feed desconocido: %s" % tipo)
     out = set()
     for linea in texto.splitlines():
-        linea = linea.split("#", 1)[0].strip()
+        linea = linea.strip() if tipo == "urls" else linea.split("#", 1)[0].strip()
         if not linea or linea[0] in "!;[":
             continue
         partes = linea.split()
-        if tipo == "hosts":
+        if tipo == "urls":
+            try:
+                url = urllib.parse.urlsplit(linea)
+                host = url.hostname
+                if url.scheme.lower() not in ("http", "https") or not host:
+                    continue
+                url.port
+            except ValueError:
+                continue
+            candidatos = [host]
+        elif tipo == "hosts":
             if len(partes) < 2:
                 continue
             candidatos = partes[1:]
@@ -138,7 +155,7 @@ def parsear_feed(texto, tipo):
             candidatos = partes[:1]
         for c in candidatos:
             d = dominio_valido(c)
-            if d:
+            if d and (tipo != "urls" or not any(d == c or d.endswith("." + c) for c in _COMPARTIDOS)):
                 out.add(d)
     return out
 
@@ -191,6 +208,32 @@ def obtener_feed(fuente, dir_cache, bajar, ahora):
     (ttl_horas); si no, (None, None, motivo)."""
     nombre = fuente["nombre"]
     cache = os.path.join(dir_cache, nombre + ".txt")
+    intervalo = float(fuente.get("intervalo_horas", 0)) * 3600
+    marca = os.path.join(dir_cache, nombre + ".intento")
+    try:
+        with open(marca, encoding="ascii") as f:
+            ultimo_intento = float(f.read())
+    except (FileNotFoundError, ValueError):
+        ultimo_intento = None
+    if intervalo and ultimo_intento is not None and 0 <= ahora - ultimo_intento < intervalo:
+        try:
+            if 0 <= ahora - os.path.getmtime(cache) < float(fuente.get("ttl_horas", 48)) * 3600:
+                with open(cache, "rb") as f:
+                    datos = f.read()
+                return datos, hashlib.sha256(datos).hexdigest(), "cache"
+        except FileNotFoundError:
+            pass
+        return None, None, "intervalo de descarga aún vigente"
+    try:
+        edad = ahora - os.path.getmtime(cache)
+        if 0 <= edad < intervalo and edad < float(fuente.get("ttl_horas", 48)) * 3600:
+            with open(cache, "rb") as f:
+                datos = f.read()
+            return datos, hashlib.sha256(datos).hexdigest(), "cache"
+    except FileNotFoundError:
+        pass
+    if intervalo:
+        escribir(marca, str(ahora))
     try:
         datos = bajar(fuente["url"])
         if es_html(datos):
@@ -219,10 +262,13 @@ def generar_feeds(cfg, dir_feeds, dir_cache, bajar, ahora):
     """Escribe domains.lst y domains.dataset (SIEMPRE, vacío si todo falla).
     Devuelve (fuentes_manifest, n_dominios)."""
     os.makedirs(dir_cache, exist_ok=True)
-    tope = int(cfg.get("max_dominios", MAX_DOMINIOS))
-    elegidos = set()
+    topes = {"domains": int(cfg.get("max_dominios", MAX_DOMINIOS)),
+             "phishing": int(cfg.get("max_phishing", MAX_PHISHING))}
+    conjuntos = {"domains": set(), "phishing": set()}
     fuentes = []
     for fu in cfg["fuentes"]:
+        categoria = "phishing" if fu.get("categoria") == "phishing" else "domains"
+        elegidos, tope = conjuntos[categoria], topes[categoria]
         datos, sha, _origen = obtener_feed(fu, dir_cache, bajar, ahora)
         fuentes.append({"nombre": fu["nombre"], "url": fu["url"], "sha256": sha})
         if datos is None:
@@ -234,12 +280,13 @@ def generar_feeds(cfg, dir_feeds, dir_cache, bajar, ahora):
             log("feed %s: tope de %d dominios; se descartan %d" % (fu["nombre"], tope, len(nuevos) - hueco))
             nuevos = nuevos[:hueco]
         elegidos.update(nuevos)
-    lista = sorted(elegidos)
-    lst = "".join(d + "\n" for d in lista)
-    dataset = "".join(base64.b64encode(d.encode("ascii")).decode("ascii") + "\n" for d in lista)
-    escribir(os.path.join(dir_feeds, "domains.lst"), lst)
-    escribir(os.path.join(dir_feeds, "domains.dataset"), dataset)
-    return fuentes, len(lista)
+    for categoria, elegidos in conjuntos.items():
+        lista = sorted(elegidos)
+        lst = "".join(d + "\n" for d in lista)
+        dataset = "".join(base64.b64encode(d.encode("ascii")).decode("ascii") + "\n" for d in lista)
+        escribir(os.path.join(dir_feeds, categoria + ".lst"), lst)
+        escribir(os.path.join(dir_feeds, categoria + ".dataset"), dataset)
+    return fuentes, len(conjuntos["domains"]), len(conjuntos["phishing"])
 
 
 # --------------------------------------------------------------------------- reglas
@@ -382,15 +429,20 @@ def completar_perfil(rel, perfil, share, ts, raiz):
         raise ErrorReglas("%s: falta el sid %d (prueba de extremo a extremo)" % (perfil, SID_E2E))
     dataset = "/".join((raiz.rstrip("/"), "releases", ts, "feeds", "domains.dataset"))
     with open(os.path.join(share, "local.rules.tmpl"), encoding="utf-8") as f:
-        local = f.read().replace("@@DATASET@@", dataset)
+        local = f.read().replace("@@DATASET@@", dataset).replace(
+            "@@DATASET_PHISHING@@", "/".join((raiz.rstrip("/"), "releases", ts, "feeds", "phishing.dataset")))
     if "@@" in local:
         raise ErrorReglas("local.rules.tmpl: queda un marcador sin sustituir")
-    escribir(os.path.join(d, "local.rules"), local)
     clas = os.path.join(d, "classification.config")
     if not os.path.isfile(clas):
         if not os.path.isfile(CLASIFICACION_SISTEMA):
             raise ErrorReglas("%s: no hay classification.config" % perfil)
         shutil.copyfile(CLASIFICACION_SISTEMA, clas)
+    with open(clas, encoding="utf-8") as f:
+        clasificaciones = f.read()
+    if not re.search(r"^\s*config\s+classification:\s*social-engineering\s*,", clasificaciones, re.M):
+        local = local.replace("classtype:social-engineering;", "classtype:policy-violation;")
+    escribir(os.path.join(d, "local.rules"), local)
     for nombre in os.listdir(d):
         os.chmod(os.path.join(d, nombre), 0o644)
     os.chmod(d, 0o755)
@@ -425,7 +477,7 @@ def descargar(ts, raiz=RAIZ, share=SHARE, ejecutar=subprocess.run, bajar=bajar_u
         dir_feeds = os.path.join(rel, "feeds")
         os.makedirs(dir_feeds, 0o755, exist_ok=True)
         cfg = cargar_feeds_json(os.path.join(share, "feeds.json"))
-        fuentes, n_dom = generar_feeds(cfg, dir_feeds, os.path.join(raiz, "cache", "feeds"),
+        fuentes, n_dom, n_phishing = generar_feeds(cfg, dir_feeds, os.path.join(raiz, "cache", "feeds"),
                                        bajar, ahora())
         conteo = {p: completar_perfil(rel, p, share, ts, raiz) for p in PERFILES}
         if imagen is None:
@@ -433,7 +485,7 @@ def descargar(ts, raiz=RAIZ, share=SHARE, ejecutar=subprocess.run, bajar=bajar_u
                 "ghcr.io/mtandazo35/ids-maat-suricata:%s" % (os.environ.get("IDS_MAAT_VERSION") or "dev"))
         manifest = {"v": 1, "ts": ts, "suricata_version": version, "imagen": imagen,
                     "fuentes": [{"nombre": "et-open", "url": url_et, "sha256": sha_et}] + fuentes,
-                    "reglas": conteo, "dominios": n_dom}
+                    "reglas": conteo, "dominios": n_dom, "phishing": n_phishing}
         escribir(os.path.join(rel, "MANIFEST.json"), json.dumps(manifest, indent=2) + "\n")
         for d in (rel, dir_feeds):
             fsync_dir(d)

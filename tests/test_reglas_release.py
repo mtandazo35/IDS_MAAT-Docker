@@ -21,7 +21,7 @@ AHORA = 1760090000.0
 # lo que sirven las fuentes de feeds.json: listas de dominios, uno por línea (desde 2026-12-21 ya no
 # hay fuentes «hosts»: las de abuse.ch se retiraron); la IP suelta no es un dominio y se descarta
 HOSTS = b"# lista\nmalo.example.com\notro.example.net\n192.0.2.1\n"
-CLAVES_MANIFEST = {"v", "ts", "suricata_version", "imagen", "fuentes", "reglas", "dominios"}
+CLAVES_MANIFEST = {"v", "ts", "suricata_version", "imagen", "fuentes", "reglas", "dominios", "phishing"}
 
 
 def bajar_todo(datos=HOSTS):
@@ -83,7 +83,7 @@ class ReleaseBuena(Base):
         rel = self.rel()
         for p in ("completo/suricata.rules", "completo/local.rules", "completo/classification.config",
                   "reducido/suricata.rules", "reducido/local.rules", "reducido/classification.config",
-                  "feeds/domains.dataset", "feeds/domains.lst", "MANIFEST.json", "LISTO"):
+                  "feeds/domains.dataset", "feeds/domains.lst", "feeds/phishing.dataset", "feeds/phishing.lst", "MANIFEST.json", "LISTO"):
             self.assertTrue((rel / p).is_file(), p)
         sobrantes = [p for p in rel.rglob("*.tmp")]
         self.assertEqual(sobrantes, [])
@@ -104,6 +104,7 @@ class ReleaseBuena(Base):
         self.assertEqual((m["v"], m["ts"], m["suricata_version"]), (1, TS, "7.0.10"))
         self.assertTrue(m["imagen"].startswith("ghcr.io/mtandazo35/ids-maat-suricata@sha256:"))
         self.assertEqual(m["dominios"], 2)
+        self.assertEqual(m["phishing"], 2)
         et = m["fuentes"][0]
         self.assertEqual(et["nombre"], "et-open")
         self.assertEqual(et["url"], self.falso.url)
@@ -150,6 +151,9 @@ class ReleaseBuena(Base):
             local = (self.rel() / perfil / "local.rules").read_text(encoding="utf-8")
             self.assertNotIn("@@", local)
             self.assertIn("load %s;" % dataset, local)
+            self.assertIn("load %s/releases/%s/feeds/phishing.dataset;" % (str(self.raiz), TS), local)
+            self.assertTrue(R.sid_activo(local, 9000051))
+            self.assertTrue(R.sid_activo(local, 9000052))
             self.assertNotIn("save", local.split("dataset:", 1)[1].split(";", 1)[0])
 
     def test_dataset_presente_aunque_fallen_los_feeds(self):
@@ -157,6 +161,8 @@ class ReleaseBuena(Base):
         ds = self.rel() / "feeds" / "domains.dataset"
         self.assertTrue(ds.is_file())
         self.assertEqual(ds.read_bytes(), b"")
+        self.assertEqual((self.rel() / "feeds" / "phishing.dataset").read_bytes(), b"")
+        self.assertEqual(self.ultima["phishing"], 0)
         self.assertEqual(self.ultima["dominios"], 0)
         self.assertTrue(all(f["sha256"] is None for f in self.ultima["fuentes"][1:]))
 
@@ -173,6 +179,20 @@ class ReleaseBuena(Base):
         for perfil in ("completo", "reducido"):
             self.assertEqual((self.rel() / perfil / "classification.config").read_text(),
                              sistema.read_text())
+
+    def test_clasificacion_se_elige_segun_release(self):
+        self.assertEqual(self.descargar(), 0, self.err)
+        for perfil in ("completo", "reducido"):
+            local = (self.rel() / perfil / "local.rules").read_text()
+            for linea in R.reglas_activas(local):
+                if R.sid_activo(linea, 9000051) or R.sid_activo(linea, 9000052):
+                    self.assertIn("classtype:policy-violation;", linea)
+            clas = self.rel() / perfil / "classification.config"
+            with clas.open("a") as f:
+                f.write("\nconfig classification: social-engineering,Engaño,2\n")
+            R.completar_perfil(str(self.rel()), perfil, str(self.share), TS, str(self.raiz))
+            local = (self.rel() / perfil / "local.rules").read_text()
+            self.assertEqual(local.count("classtype:social-engineering;"), 2)
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "modos POSIX")
     def test_modos(self):

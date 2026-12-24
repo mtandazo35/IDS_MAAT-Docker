@@ -51,7 +51,7 @@ assert ultima["ok"] is True, ultima
 listo = json.loads(open(os.path.join(rel, "LISTO"), encoding="utf-8").read())
 assert listo == ultima
 m = json.load(open(os.path.join(rel, "MANIFEST.json"), encoding="utf-8"))
-assert set(m) == {"v", "ts", "suricata_version", "imagen", "fuentes", "reglas", "dominios"}, m
+assert set(m) == {"v", "ts", "suricata_version", "imagen", "fuentes", "reglas", "dominios", "phishing"}, m
 assert m["suricata_version"].startswith("7.0."), m["suricata_version"]
 assert m["fuentes"][0]["nombre"] == "et-open" and m["fuentes"][0]["sha256"], m["fuentes"][0]
 assert m["reglas"]["completo"] > m["reglas"]["reducido"] > 1000, m["reglas"]
@@ -62,6 +62,7 @@ for p in completo reducido; do
   [ -f "$REL/$p/classification.config" ] || fallo "$p sin classification.config"
 done
 [ -f "$REL/feeds/domains.dataset" ] || fallo "falta domains.dataset"
+[ -f "$REL/feeds/phishing.dataset" ] || fallo "falta phishing.dataset"
 
 # --- validación con suricata -T de los dos perfiles (como hace el orquestador)
 docker run --rm --entrypoint cat "$IMG" /usr/share/ids-maat/suricata.yaml.tmpl > "$TMP/plantilla.tmpl"

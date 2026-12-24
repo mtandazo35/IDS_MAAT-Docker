@@ -12,6 +12,8 @@
 # repetía la consulta dio 48.257 de las 48.918 alertas de un informe de 3 días. Solo lleva
 # contador la IP que consulta un dominio fichado, no cada IP de la red.
 alert dns $HOME_NET any -> any any (msg:"LOCAL DNS a dominio fichado en feeds de reputacion"; dns.query; dataset:isset,feeds-dominios,type string,load @@DATASET@@; threshold:type limit, track by_src, count 1, seconds 60; classtype:trojan-activity; sid:9000050; rev:2;)
+alert dns $HOME_NET any -> any any (msg:"LOCAL DNS a dominio de phishing"; dns.query; dataset:isset,feeds-phishing,type string,load @@DATASET_PHISHING@@; threshold:type limit, track by_src, count 1, seconds 300; classtype:social-engineering; sid:9000051; rev:1;)
+alert tls $HOME_NET any -> any any (msg:"LOCAL TLS a dominio de phishing"; tls.sni; dataset:isset,feeds-phishing,type string,load @@DATASET_PHISHING@@; threshold:type limit, track by_src, count 1, seconds 300; classtype:social-engineering; sid:9000052; rev:1;)
 
 # Puertos típicos de botnets IoT y gusanos (Mirai y familia) hacia afuera.
 alert tcp $HOME_NET any -> $EXTERNAL_NET [23,2323] (msg:"LOCAL CPE escanea Telnet saliente (botnet IoT/Mirai)"; flags:S,12; flow:to_server; threshold:type both, track by_src, count 15, seconds 60; classtype:attempted-recon; sid:9000010; rev:1;)
