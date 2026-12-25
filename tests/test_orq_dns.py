@@ -227,7 +227,7 @@ class DNS(unittest.TestCase):
 
     def test_dns_clientes_parado_no_arranca(self):
         orq = object.__new__(self.mod.Orquestador)
-        p = dict(punto3(self.mod), usuario="vpnprueba", ros_version=7, compat_v6="no",
+        p = dict(punto3(self.mod), usuario="vpn0a1b2c", ros_version=7, compat_v6="no",
                  deseado="parado", estado="parado", imagen_vpn="vpn:anterior")
         orq._p_o_noexiste = lambda pid: p
         orq.x = lambda sql, args: p.update(imagen_vpn=args[0])
@@ -246,7 +246,7 @@ class DNS(unittest.TestCase):
 
     def test_dns_clientes_restaura_si_falla_recreacion(self):
         orq = object.__new__(self.mod.Orquestador)
-        p = dict(punto3(self.mod), usuario="vpnprueba", ros_version=7, compat_v6="no",
+        p = dict(punto3(self.mod), usuario="vpn0a1b2c", ros_version=7, compat_v6="no",
                  deseado="activo", estado="activo", imagen_vpn="vpn:anterior")
         orq._p_o_noexiste = lambda pid: p
         orq.x = lambda sql, args: p.update(imagen_vpn=args[0])
