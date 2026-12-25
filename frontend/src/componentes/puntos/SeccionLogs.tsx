@@ -103,7 +103,7 @@ export function SeccionLogs({ pid, directo }: PropsSeccionLogs) {
                 {copiado ? 'Copiado' : 'Copiar logs'}
               </Boton>
             </div>
-            <pre className="max-h-[420px] overflow-auto rounded-[10px] bg-[#0f1720] p-3 font-mono text-xs leading-relaxed text-[#e6edf3]">
+            <pre className="max-h-[420px] overflow-auto rounded-[10px] border border-transparent bg-[#0f1720] p-3 dark:border-line font-mono text-xs leading-relaxed text-[#e6edf3]">
               {textoLogs}
             </pre>
           </>

@@ -87,7 +87,7 @@ export function BloqueComandos({
           {copiado ? 'Copiado' : 'Copiar comandos'}
         </Boton>
       </div>
-      <pre className="max-h-[380px] overflow-auto rounded-[10px] bg-[#0f1720] p-3 font-mono text-xs leading-relaxed text-[#e6edf3]">
+      <pre className="max-h-[380px] overflow-auto rounded-[10px] border border-transparent bg-[#0f1720] p-3 dark:border-line font-mono text-xs leading-relaxed text-[#e6edf3]">
         {texto}
       </pre>
     </div>

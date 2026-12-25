@@ -562,7 +562,7 @@ export function SeccionApi({ punto, puedeEditar }: PropsSeccionApi) {
                       </span>
                       <Copiar texto={modalPrueba.prueba.ordenes} className="text-xs text-brand-ink" />
                     </div>
-                    <pre className="overflow-x-auto rounded-[8px] bg-[#0f1720] p-3 font-mono text-xs text-[#e6edf3]">
+                    <pre className="overflow-x-auto rounded-[8px] border border-transparent bg-[#0f1720] p-3 dark:border-line font-mono text-xs text-[#e6edf3]">
                       {modalPrueba.prueba.ordenes}
                     </pre>
                   </div>

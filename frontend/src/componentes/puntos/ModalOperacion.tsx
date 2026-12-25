@@ -328,7 +328,7 @@ export function ContenidoOperacion({
           {estado.terminada && !estado.ok && estado.logs && estado.logs.length > 0 && (
             <details className="rounded-[10px] border border-line bg-surface-2 p-3 text-xs">
               <summary className="cursor-pointer font-semibold text-ink">Ver los últimos logs</summary>
-              <pre className="mt-2 max-h-[300px] overflow-auto rounded-[8px] bg-[#0f1720] p-3 font-mono text-[11.5px] leading-relaxed text-[#e6edf3]">
+              <pre className="mt-2 max-h-[300px] overflow-auto rounded-[8px] border border-transparent bg-[#0f1720] p-3 dark:border-line font-mono text-[11.5px] leading-relaxed text-[#e6edf3]">
                 {estado.logs.join('\n')}
               </pre>
             </details>

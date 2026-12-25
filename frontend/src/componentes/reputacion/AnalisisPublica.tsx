@@ -161,7 +161,7 @@ function BloqueSalida({ salida }: { salida: SalidaListas }) {
                 Cortan la salida de esos puertos <b>solo a los abonados ya fichados</b>, no a toda la red. Para el
                 corte general, quita el <code className="font-mono">src-address-list</code>.
               </p>
-              <pre className="overflow-x-auto rounded-[8px] bg-[#0f1720] p-2.5 font-mono text-[11.5px] text-[#e6edf3]">
+              <pre className="overflow-x-auto rounded-[8px] border border-transparent bg-[#0f1720] p-2.5 dark:border-line font-mono text-[11.5px] text-[#e6edf3]">
                 {plan.reglas}
               </pre>
             </details>
