@@ -893,6 +893,63 @@ PY
   return 0
 }
 
+p_ajustar_docker0() {
+  mkdir -p "$IDS_RAIZ/etc/docker"
+  echo '{"live-restore": true, "bip": "10.254.0.9/29"}' > "$IDS_RAIZ/etc/docker/daemon.json"
+  echo "10.254.0.9/29" > "$T/d0"
+  sleep() { :; }
+  esperar_socket_orq() { echo "socket" >> "$LLAMADAS"; }
+  ip() {
+    case "$*" in
+      "-4 -o addr show dev docker0") echo "8: docker0    inet $(cat "$T/d0") brd x scope global docker0" ;;
+      "link del docker0") echo "ip link del docker0" >> "$LLAMADAS" ;;
+    esac
+  }
+  systemctl() {
+    echo "systemctl $*" >> "$LLAMADAS"
+    case "$*" in
+      "stop docker.service docker.socket")
+        grep -q '"live-restore": false' "$IDS_RAIZ/etc/docker/daemon.json" || echo "PARADA-CON-LIVE-RESTORE" >> "$LLAMADAS" ;;
+      "start docker.socket docker.service") echo "10.254.0.9/29" > "$T/d0" ;;
+    esac
+    return 0
+  }
+  docker() {
+    case "$1 $2" in
+      "ps -q") printf 'c-vpn\nc-dns\nc-panel\n' ;;
+      "ps --format") echo "Up 1 minute (healthy)" ;;
+      "inspect -f")
+        case "$3 $4" in
+          "{{.HostConfig.NetworkMode}} c-dns") echo "container:c-vpn" ;;
+          "{{.HostConfig.NetworkMode}} "*) echo "ids-p001_red" ;;
+          *) echo false ;;
+        esac ;;
+      "start "*) echo "docker start $2" >> "$LLAMADAS" ;;
+      "info "*|"info") return 0 ;;
+    esac
+  }
+  # 1. docker0 ya en el bip: no toca nada
+  ajustar_docker0 >/dev/null 2>&1 || return 1
+  [ ! -s "$LLAMADAS" ] || return 2
+  # 2. docker0 en la red vieja: reinicio con live-restore apagado y vuelta atrás
+  echo "10.210.254.1/24" > "$T/d0"
+  ajustar_docker0 > "$T/d0.out" 2>&1 || { cat "$T/d0.out"; return 3; }
+  grep -q PARADA-CON-LIVE-RESTORE "$LLAMADAS" && return 4
+  $PY - "$IDS_RAIZ/etc/docker/daemon.json" <<'PY' || return 5
+import json, sys
+assert json.load(open(sys.argv[1]))["live-restore"] is True
+PY
+  [ -f "$IDS_RAIZ/etc/docker/daemon.json.antes-docker0" ] || return 6
+  local esperado
+  esperado=$(printf '%s\n' "systemctl stop docker.service docker.socket" "ip link del docker0" \
+    "systemctl start docker.socket docker.service" "systemctl reload docker" \
+    "docker start c-vpn" "docker start c-panel" "docker start c-dns" \
+    "systemctl start ids-orq.service" "socket")
+  [ "$(cat "$LLAMADAS")" = "$esperado" ] || { cat "$LLAMADAS"; return 7; }
+  grep -q "docker0 en 10.254.0.9/29" "$T/d0.out" || return 8
+  return 0
+}
+
 p_instalar_orquestador() {
   HOST_DIR="$CHECKOUT"
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
@@ -1391,6 +1448,7 @@ esperar 0 "líneas de §5.13 = fixture de C"                en_instalador p_line
 esperar 0 "journald: límites instalados y respaldados"    en_instalador p_journald
 if [ -n "$PY" ]; then
   esperar 0 "daemon.json: fusión y comprobaciones"        en_instalador p_daemon_json
+  esperar 0 "docker0: bip aplicado con live-restore apagado" en_instalador p_ajustar_docker0
   esperar 0 "imagenes.json de laboratorio (con panel)"    en_instalador p_imagenes_lab
   esperar 0 "imagenes.json sin DNS"                       en_instalador p_imagenes_sin_dns
   esperar 0 "release sin DNS"                             en_instalador p_release_dns sin

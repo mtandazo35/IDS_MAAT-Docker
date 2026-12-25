@@ -598,6 +598,18 @@ sufijo `.antes-redes` y recrea las redes de cada punto y del núcleo en `10.254.
 corte de unos minutos por punto; el MikroTik no se toca porque los túneles no cambian. La orden es
 idempotente.
 
+Después, si `docker0` no tiene el `bip` de `daemon.json` (`10.254.0.9/29`), `install.sh` reinicia
+dockerd **una vez** con `live-restore` apagado. Con `live-restore` activo y contenedores en marcha,
+dockerd conserva la red `bridge` guardada y no aplica el `bip` nuevo, ni siquiera borrando
+`docker0`. Ese reinicio corta **todos** los contenedores entre 1 y 3 minutos.
+- El instalador arranca primero los que tienen red propia (VPN, panel, web) y luego DNS y Suricata,
+  que usan la red de su VPN.
+- Relanza `ids-orq`, que se para con Docker.
+- Vuelve a activar `live-restore` con `systemctl reload docker`, sin otro corte.
+- Deja la copia `daemon.json.antes-docker0`.
+
+Compruébalo con `ip -4 addr show docker0`.
+
 Comprueba el núcleo y el panel:
 
 ```sh

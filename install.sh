@@ -70,7 +70,7 @@ POOL_DOCKER=10.254.0.0/24
 VENTANA_REVERSION=300
 UNIDAD_REVERSION=ids-maat-revertir-acceso
 ZONA_DEFECTO=America/Guayaquil   # zona del servidor y del panel sin --zona (los clientes son ISP de Ecuador)
-VERSION_DEFECTO=v0.1.25          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
+VERSION_DEFECTO=v0.1.26          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
 ABIERTO=0.0.0.0/0                # gestión o panel sin --gestion/--panel/--proxy: cualquier IP
 R="${IDS_RAIZ:-}"            # prefijo de rutas para las pruebas; vacío en producción
 R="${R%/}"
@@ -1125,15 +1125,72 @@ migrar_redes() {
     || fallar "falló la migración de redes Docker; el respaldo de cada compose quedó con sufijo .antes-redes"
 }
 
-arrancar() {
-  systemctl enable ids-orq.service >/dev/null
-  systemctl restart ids-orq.service
+esperar_socket_orq() {
   for _ in $(seq 1 30); do
     [ -S "${R}/run/ids-orq/orq.sock" ] && break
     sleep 1
   done
   [ -S "${R}/run/ids-orq/orq.sock" ] || fallar "ids-orq no abrió su socket (journalctl -u ids-orq)"
+}
+
+docker0_actual() { ip -4 -o addr show dev docker0 2>/dev/null | awk '{print $4; exit}'; }
+bip_deseado() {
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("bip",""))' \
+    "${R}/etc/docker/daemon.json" 2>/dev/null
+}
+
+# docker0 con el bip de daemon.json. Con live-restore y contenedores en marcha, dockerd restaura
+# la red «bridge» de su base y NO aplica un bip nuevo (ni borrando docker0). Hace falta UN reinicio
+# de dockerd con live-restore apagado: corta todos los contenedores 1-3 minutos. Después:
+# - los contenedores no siempre vuelven solos (unless-stopped), se arrancan uno a uno;
+# - primero los que tienen red propia (vpn, panel, web) y luego los que comparten la red de otro
+#   (dns y suricata usan network_mode service:vpn y no arrancan si su vpn está parada);
+# - ids-orq.service tiene Requires=docker.service: se para con Docker y hay que relanzarlo.
+ajustar_docker0() {
+  local bip actual dj="${R}/etc/docker/daemon.json" vivos c red i
+  bip=$(bip_deseado); actual=$(docker0_actual)
+  [ -n "$bip" ] && [ "$actual" != "$bip" ] || return 0
+  vivos=$(docker ps -q 2>/dev/null)
+  log "docker0: ${actual:-sin dirección} -> $bip (reinicio de dockerd; $(echo "$vivos" | grep -c .) contenedores se cortan 1-3 min)"
+  cp -a "$dj" "${dj}.antes-docker0"
+  python3 - "$dj" <<'PY' || fallar "no se pudo apagar live-restore en daemon.json"
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); d["live-restore"] = False
+open(p, "w").write(json.dumps(d, indent=2) + "\n")
+PY
+  systemctl stop docker.service docker.socket
+  ip link del docker0 2>/dev/null || true
+  systemctl start docker.socket docker.service
+  cp -a "${dj}.antes-docker0" "$dj"
+  systemctl reload docker      # live-restore se recarga sin reiniciar
+  docker info >/dev/null || fallar "dockerd no responde tras ajustar docker0 (respaldo: ${dj}.antes-docker0)"
+  for red in propia compartida; do
+    for c in $vivos; do
+      case "$(docker inspect -f '{{.HostConfig.NetworkMode}}' "$c" 2>/dev/null)" in
+        container:*) [ "$red" = compartida ] || continue ;;
+        *) [ "$red" = propia ] || continue ;;
+      esac
+      [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] \
+        || docker start "$c" >/dev/null || aviso "no arrancó el contenedor $c"
+    done
+    [ "$red" = compartida ] || sleep 5
+  done
+  systemctl start ids-orq.service
+  esperar_socket_orq
+  for i in $(seq 1 60); do
+    [ -z "$(docker ps --format '{{.Status}}' | grep -E 'starting|unhealthy')" ] && break
+    sleep 5
+  done
+  [ "$(docker0_actual)" = "$bip" ] || aviso "docker0 sigue en $(docker0_actual) (esperado $bip)"
+  log "docker0 en $(docker0_actual); $(docker ps -q | grep -c .) contenedores en marcha"
+}
+
+arrancar() {
+  systemctl enable ids-orq.service >/dev/null
+  systemctl restart ids-orq.service
+  esperar_socket_orq
   migrar_redes
+  ajustar_docker0
   log "reglas: primera descarga y validación (unos minutos)"
   "${R}/usr/local/bin/ids-orq" reglas actualizar || fallar "ids-orq reglas actualizar falló"
   systemctl enable --now ids-reglas.timer ids-logrotate.timer ids-respaldo.timer >/dev/null

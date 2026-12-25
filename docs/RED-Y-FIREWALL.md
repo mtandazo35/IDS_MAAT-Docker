@@ -34,6 +34,8 @@ Ejemplos: VPS `203.0.113.10` (nombre `ids.empresa.example`), redes de gestión `
 - **`bip`.** El `docker0` por defecto queda fijo en `10.254.0.9/29`. El único bloque interno es
   `10.254.0.0/24`: `ids-core` usa `10.254.0.0/29`, `docker0` usa `10.254.0.8/29`, el pool
   automático ocupa `10.254.0.16/28` y los puntos reciben un /29 desde `10.254.0.32`.
+  En un servidor que ya tenía contenedores, el `bip` solo se aplica reiniciando dockerd con
+  `live-restore` apagado. `install.sh` lo hace una vez en `ajustar_docker0` (ver OPERACION).
 - Se usa un solo /24 poco frecuente porque los abonados de un ISP pueden ocupar todo `10.0.0.0/8`;
   el antiguo /16 interno podía solaparse con sus redes y desviar o perder tráfico.
 
