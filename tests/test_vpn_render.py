@@ -77,6 +77,23 @@ class TextoNft(unittest.TestCase):
     def test_ids_punto_exacto(self):
         esperado = (ay.FIXTURES / "ids_punto_p003.nft").read_text(encoding="utf-8")
         self.assertEqual(render.nft_punto(render.validar(entorno())), esperado)
+        self.assertEqual(render.nft_punto(render.validar(entorno(REDES_CLIENTES=""))), esperado)
+
+    def test_dns_abonados(self):
+        txt = render.nft_punto(render.validar(entorno(REDES_CLIENTES="192.0.2.0/24,198.51.100.0/24")))
+        regla = ('iifname "tun0" ip saddr { 192.0.2.0/24, 198.51.100.0/24 } '
+                 'meta l4proto { udp, tcp } th dport 53 limit rate 3000/second burst 6000 packets '
+                 'accept comment "DNS del IDS: abonados"')
+        self.assertIn(regla, txt)
+        self.assertLess(txt.index('comment "DNS del IDS"'), txt.index(regla))
+        self.assertLess(txt.index(regla), txt.index('comment "resto"'))
+        self.assertNotIn("abonados", txt.split("chain output", 1)[1])
+
+    def test_redes_clientes_invalidas(self):
+        for valor in ("192.0.2.1/24", "192.0.2.0/7", "192.0.2.0", "::/32", "192.0.2.0/24,",
+                      ",".join(["192.0.2.0/24"] * 65)):
+            with self.subTest(valor=valor), self.assertRaises(render.ErrorEntorno):
+                render.validar(entorno(REDES_CLIENTES=valor))
 
     def test_ids_punto_usa_el_entorno(self):
         txt = render.nft_punto(render.validar(entorno(

@@ -397,11 +397,12 @@ table netdev ids_mon {
 }
 ```
 
-- Las dos reglas del DNS del IDS van en la **imagen vpn** (desde la v0.1.20, etiqueta `ids-maat.dns=1`).
+- La cadena `input` de `ids_punto` admite DNS desde las redes de abonados configuradas por `tun0`, con límite de 3000 consultas por segundo y ráfaga de 6000 paquetes.
+- Las reglas del DNS del IDS van en la **imagen vpn** (desde la v0.1.20, etiqueta `ids-maat.dns=1`).
   Un punto con una imagen anterior no las tiene: `ids-orq dns activar [pid]` se niega y pide pasarlo antes a la
   imagen nueva con `ids-orq punto reconfigurar <pid>` (recrea vpn y suricata; el túnel se corta unos segundos).
 - Con «DNS de clientes» aplicado al punto, el firewall también admite consultas DNS de sus redes
-  privadas y CGNAT; los prefijos públicos adicionales todavía no se admiten. En puntos creados antes,
+  privadas y CGNAT. En puntos creados antes,
   el administrador ejecuta `ids-orq punto dns-clientes <punto>` o `ids-orq punto dns-clientes --todos`;
   la VPN afectada se reinicia unos segundos. El ejemplo anterior muestra el acceso del MikroTik.
 - Por la VPN **solo entran el espejo, el ping, las consultas DNS autorizadas y las respuestas** a lo que abre el

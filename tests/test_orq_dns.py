@@ -177,7 +177,10 @@ class DNS(unittest.TestCase):
     def test_render_y_directo(self):
         p = punto3(self.mod)
         apagado = self.mod.render_compose(p, self.imgs, "0.1.0", 4, dns_activo=False)
-        self.assertEqual(apagado, COMPOSE_CONTRATO)
+        redes_vpn = ",".join(self.mod.redes_por_defecto(self.mod.config()))
+        esperado = COMPOSE_CONTRATO.replace('      TUN_MK: "100.64.3.2"\n',
+                                            '      TUN_MK: "100.64.3.2"\n      REDES_CLIENTES: "%s"\n' % redes_vpn)
+        self.assertEqual(apagado, esperado)
         activo = self.mod.render_compose(p, self.imgs, "0.1.0", 4, dns_activo=True)
         redes = " ".join(self.mod.redes_por_defecto(self.mod.config()))
         self.assertIn('REDES_CLIENTES: "%s"' % redes, activo)
@@ -191,8 +194,10 @@ class DNS(unittest.TestCase):
     def test_dns_clientes_migracion_idempotente(self):
         orq = object.__new__(self.mod.Orquestador)
         p = dict(punto3(self.mod), usuario="vpnaabbcc", ros_version=7, compat_v6="no",
-                 deseado="activo", estado="activo")
+                 deseado="activo", estado="activo", imagen_vpn="vpn:anterior")
         orq._p_o_noexiste = lambda pid: p
+        orq.x = lambda sql, args: p.update(imagen_vpn=args[0])
+        orq._esperar_tolerante = lambda ctx, nombres, limite: llamadas_salud.append(nombres)
         ctx = self.contexto(orq)
         base = self.entorno.ruta("/srv/ids/puntos/p003")
         ccd = base / "vpn" / "ccd" / p["usuario"]
@@ -203,6 +208,7 @@ class DNS(unittest.TestCase):
         servidor.write_text(self.mod.render_server_conf("p003", p["tun_red"], 7, "no"), encoding="utf-8")
         compose.write_text("anterior\n", encoding="utf-8")
         llamadas = []
+        llamadas_salud = []
         with patch.object(self.mod, "imagenes", return_value=self.imgs), \
              patch.object(self.mod, "estado_dns", return_value=True), \
              patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: llamadas.append(args)):
@@ -213,11 +219,55 @@ class DNS(unittest.TestCase):
         self.assertIn("REDES_CLIENTES", compose.read_text(encoding="utf-8"))
         for path in (ccd, servidor, compose):
             self.assertTrue(path.with_name(path.name + ".antes-dns-clientes").exists())
-        self.assertEqual(len(llamadas), 2)
-        self.assertIn("/run/service/openvpn", llamadas[0])
-        self.assertEqual(llamadas[1][-1], "dns")
-        self.assertIn("--no-deps", llamadas[1])
+        self.assertEqual(len(llamadas), 1)
+        self.assertIn("--force-recreate", llamadas[0])
+        self.assertEqual(llamadas_salud, [["ids-p003-vpn", "ids-p003-suricata", "ids-p003-dns"]])
+        self.assertEqual(p["imagen_vpn"], self.imgs["vpn"])
         self.assertIn("ya al día", ctx.mensaje)
+
+    def test_dns_clientes_parado_no_arranca(self):
+        orq = object.__new__(self.mod.Orquestador)
+        p = dict(punto3(self.mod), usuario="vpnprueba", ros_version=7, compat_v6="no",
+                 deseado="parado", estado="parado", imagen_vpn="vpn:anterior")
+        orq._p_o_noexiste = lambda pid: p
+        orq.x = lambda sql, args: p.update(imagen_vpn=args[0])
+        ctx = self.contexto(orq)
+        base = self.entorno.ruta("/srv/ids/puntos/p003")
+        ccd = base / "vpn" / "ccd" / p["usuario"]
+        ccd.parent.mkdir(parents=True)
+        for path in (ccd, base / "vpn" / "server.conf", base / "compose.yml"):
+            path.write_text("anterior\n", encoding="utf-8")
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar_ok") as ejecutar:
+            orq.o_dns_clientes(ctx, {"pid": "p003"})
+        ejecutar.assert_not_called()
+        self.assertEqual(p["imagen_vpn"], self.imgs["vpn"])
+
+    def test_dns_clientes_restaura_si_falla_recreacion(self):
+        orq = object.__new__(self.mod.Orquestador)
+        p = dict(punto3(self.mod), usuario="vpnprueba", ros_version=7, compat_v6="no",
+                 deseado="activo", estado="activo", imagen_vpn="vpn:anterior")
+        orq._p_o_noexiste = lambda pid: p
+        orq.x = lambda sql, args: p.update(imagen_vpn=args[0])
+        orq._esperar_tolerante = lambda ctx, nombres, limite: None
+        ctx = self.contexto(orq)
+        base = self.entorno.ruta("/srv/ids/puntos/p003")
+        ccd = base / "vpn" / "ccd" / p["usuario"]
+        ccd.parent.mkdir(parents=True)
+        archivos = (ccd, base / "vpn" / "server.conf", base / "compose.yml")
+        for path in archivos:
+            path.write_text("anterior\n", encoding="utf-8")
+        fallo = self.mod.ErrorOrden("FALLO", "error simulado")
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=[fallo, None]) as ejecutar:
+            with self.assertRaises(self.mod.ErrorOrden):
+                orq.o_dns_clientes(ctx, {"pid": "p003"})
+        self.assertEqual(ejecutar.call_count, 2)
+        self.assertEqual(p["imagen_vpn"], "vpn:anterior")
+        for path in archivos:
+            self.assertEqual(path.read_text(encoding="utf-8"), "anterior\n")
 
     def test_validacion(self):
         self.assertEqual(self.mod.validar_params("sistema.dns", {"activo": True}, None), {"activo": True})

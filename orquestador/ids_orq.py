@@ -837,6 +837,8 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
                           else '    ports: ["%s:1194/tcp"]' % p["puerto"]),
         "LINEA_MODO": '      MODO: "directo"' if directo else None,
         "LINEA_MK_IP": '      MK_IP: "%s"' % p["mk_ip"] if directo else None,
+        "LINEA_REDES_CLIENTES": ('      REDES_CLIENTES: "%s"' % ",".join(redes_por_defecto(config()))
+                                 if not directo else None),
     }
     return renderizar(leer_plantilla("compose.yml.tmpl"), valores, lineas)
 
@@ -5207,7 +5209,8 @@ class Orquestador:
                 if not RE_USUARIO.fullmatch(usuario):
                     raise ErrorOrden("FALLO", "%s no tiene un usuario VPN válido" % pid)
                 base = ruta("/srv/ids/puntos/%s" % pid)
-                propias = dict(imgs, vpn=p.get("imagen_vpn") or imgs["vpn"],
+                imagen_anterior = p.get("imagen_vpn")
+                propias = dict(imgs, vpn=imgs["vpn"],
                                suricata=p.get("imagen_suricata") or imgs["suricata"])
                 dns = estado_dns(pid)
                 textos = {
@@ -5219,11 +5222,18 @@ class Orquestador:
                 }
                 escritos = []
                 vpn_reiniciada = False
+                recreacion_iniciada = False
+                imagen_guardada = False
+                partes = list(nombres_contenedores(pid).values())
+                if dns:
+                    partes.append("ids-%s-dns" % pid)
                 try:
                     anteriores = {path: path.read_bytes() for path in textos}
                     cambios = [path for path, texto in textos.items()
                                if anteriores[path] != texto.encode("utf-8")]
-                    if not cambios:
+                    imagen_cambia = imagen_anterior != imgs["vpn"]
+                    recrear = base / "compose.yml" in cambios or imagen_cambia
+                    if not cambios and not imagen_cambia:
                         ctx.registrar("%s: ya al día" % pid)
                         continue
                     for path in cambios:
@@ -5233,19 +5243,37 @@ class Orquestador:
                         escribir_atomico(path, textos[path], modo=stat.S_IMODE(info.st_mode),
                                          uid=info.st_uid, gid=info.st_gid)
                         escritos.append(path)
+                    if imagen_cambia:
+                        self.x("UPDATE punto SET imagen_vpn=?, actualizado=? WHERE pid=?",
+                               (imgs["vpn"], ahora(), pid))
+                        imagen_guardada = True
                     if p["deseado"] == "activo":
-                        ejecutar_ok(["docker", "exec", nombres_contenedores(pid)["vpn"],
-                                     "/command/s6-svc", "-r", "/run/service/openvpn"], timeout=60)
-                        vpn_reiniciada = True
-                        if dns:
-                            ejecutar_ok(compose_args(pid, "up", "-d", "--pull", "never", "--no-deps",
-                                                     "--force-recreate", "dns"), timeout=300)
+                        if recrear:
+                            recreacion_iniciada = True
+                            ejecutar_ok(compose_args(pid, "up", "-d", "--pull", "never", "--force-recreate"),
+                                        timeout=600)
+                            self._esperar_tolerante(ctx, partes, limite_salud(None))
+                        else:
+                            vpn_reiniciada = True
+                            ejecutar_ok(["docker", "exec", nombres_contenedores(pid)["vpn"],
+                                         "/command/s6-svc", "-r", "/run/service/openvpn"], timeout=60)
                 except (OSError, ErrorOrden) as e:
                     # Restaurar permite reintentar también si falló la aplicación en Docker.
                     for path in escritos:
                         copia = path.with_name(path.name + ".antes-dns-clientes")
                         if copia.exists():
                             shutil.copy2(copia, path)
+                    if imagen_guardada:
+                        self.x("UPDATE punto SET imagen_vpn=?, actualizado=? WHERE pid=?",
+                               (imagen_anterior, ahora(), pid))
+                    if recreacion_iniciada:
+                        try:
+                            ejecutar_ok(compose_args(pid, "up", "-d", "--pull", "never", "--force-recreate"),
+                                        timeout=600)
+                            self._esperar_tolerante(ctx, partes, limite_salud(None))
+                        except (OSError, ErrorOrden) as restauracion:
+                            self._marcar_error(pid, "dns-clientes: no se pudo restaurar el punto: %s" % restauracion)
+                            ctx.registrar("%s: no se pudo restaurar el punto: %s" % (pid, restauracion))
                     if vpn_reiniciada:
                         try:
                             ejecutar_ok(["docker", "exec", nombres_contenedores(pid)["vpn"],

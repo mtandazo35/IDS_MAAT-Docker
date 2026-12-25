@@ -163,7 +163,10 @@ class Compose(unittest.TestCase):
 
     def test_texto_exacto_del_contrato(self):
         txt = self.mod.render_compose(punto3(self.mod), self.imgs, "0.1.0", nc=4)
-        self.assertEqual(txt, COMPOSE_CONTRATO)
+        redes = ",".join(self.mod.redes_por_defecto(self.mod.config()))
+        esperado = COMPOSE_CONTRATO.replace('      TUN_MK: "100.64.3.2"\n',
+                                            '      TUN_MK: "100.64.3.2"\n      REDES_CLIENTES: "%s"\n' % redes)
+        self.assertEqual(txt, esperado)
 
     def test_sin_ipfrag_low_thresh(self):
         # runc escribe los sysctls en orden de mapa (aleatorio): low (48 MB) antes que high daba

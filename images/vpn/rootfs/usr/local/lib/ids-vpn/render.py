@@ -103,6 +103,21 @@ def validar(env):
     elif env.get("MK_IP"):
         raise ErrorEntorno("MK_IP solo vale con MODO=directo")
 
+    redes_txt = env.get("REDES_CLIENTES", "")
+    redes = []
+    if redes_txt:
+        partes = redes_txt.split(",")
+        if len(partes) > 64:
+            raise ErrorEntorno("REDES_CLIENTES admite como máximo 64 redes")
+        for parte in partes:
+            try:
+                red = ipaddress.IPv4Network(parte, strict=True)
+            except ValueError:
+                raise ErrorEntorno(f"REDES_CLIENTES={parte!r} no es un CIDR IPv4 válido") from None
+            if "/" not in parte or not 8 <= red.prefixlen <= 32:
+                raise ErrorEntorno(f"REDES_CLIENTES={parte!r} debe tener prefijo 8-32")
+            redes.append(red)
+
     return {
         "punto": punto,
         "n": n,
@@ -114,6 +129,7 @@ def validar(env):
         "tzsp_bytes": tzsp_bytes,
         "modo": modo,
         "mk_ip": mk_ip,
+        "redes_clientes": redes,
     }
 
 
@@ -132,6 +148,11 @@ def nft_punto(cfg):
     if cfg.get("modo") == "directo":
         return nft_punto_directo(cfg)
     mk = cfg["tun_mk"]
+    redes = cfg.get("redes_clientes", [])
+    regla_clientes = (
+        '    iifname "tun0" ip saddr { ' + ", ".join(map(str, redes)) +
+        ' } meta l4proto { udp, tcp } th dport 53 limit rate 3000/second burst 6000 packets accept comment "DNS del IDS: abonados"\n'
+    ) if redes else ""
     return (
         "table inet ids_punto\n"
         "delete table inet ids_punto\n"
@@ -146,6 +167,7 @@ def nft_punto(cfg):
         # solo echo-request y desde su IP del tunel, con tope. La respuesta sale por established.
         f'    iifname "tun0" ip saddr {mk} icmp type echo-request limit rate 5/second accept comment "ping del MikroTik"\n'
         f'    iifname "tun0" ip saddr {mk} meta l4proto {{ udp, tcp }} th dport 53 limit rate 300/second burst 600 packets accept comment "DNS del IDS"\n'
+        + regla_clientes +
         '    counter comment "resto"\n'
         "  }\n"
         "  chain output {\n"
