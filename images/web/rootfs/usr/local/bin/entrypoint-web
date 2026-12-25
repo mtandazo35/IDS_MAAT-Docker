@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-upstream=${IDS_WEB_UPSTREAM:-http://10.210.255.2:5637}
+upstream=${IDS_WEB_UPSTREAM:-http://10.254.0.2:5637}
 # Solo se admite una dirección IPv4 y un puerto numérico válidos.
 direccion=${upstream#http://}
 if [ "$direccion" = "$upstream" ]; then

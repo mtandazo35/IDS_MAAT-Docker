@@ -102,7 +102,7 @@ REDES_GESTION=192.0.2.0/25,198.51.100.0/26
 IPS_PROXY=203.0.113.50
 IGNOREIP_DUENO=203.0.113.20
 PUERTO_PANEL=5637
-POOL_DOCKER=10.210.0.0/16
+POOL_DOCKER=10.254.0.0/24
 EOF
 PANEL=0
 if [ -n "${IDS_IMG_PANEL:-}" ] && docker image inspect "$IDS_IMG_PANEL" >/dev/null 2>&1 && command -v curl >/dev/null 2>&1; then
@@ -289,8 +289,8 @@ else
   sesion() { grep -E $'\tsid\t[^[:space:]]+$' "$J" >/dev/null 2>&1; }
   urlq() { python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$1"; }
   if "${ORQ[@]}" panel aplicar > "$R/panel.log" 2>&1; then ok "ids-orq panel aplicar: ids-core-panel healthy"; else mal "panel aplicar"; cat "$R/panel.log"; fi
-  [ "$(docker inspect -f '{{(index .NetworkSettings.Networks "ids-core").IPAddress}}' ids-core-panel 2>/dev/null)" = 10.210.255.2 ] \
-    && ok "panel en 10.210.255.2 (red ids-core)" || mal "el panel no está en 10.210.255.2"
+  [ "$(docker inspect -f '{{(index .NetworkSettings.Networks "ids-core").IPAddress}}' ids-core-panel 2>/dev/null)" = 10.254.0.2 ] \
+    && ok "panel en 10.254.0.2 (red ids-core)" || mal "el panel no está en 10.254.0.2"
   [ "$(docker inspect -f '{{.Config.User}}' ids-core-panel 2>/dev/null)" = "10500:10500" ] && ok "panel como 10500" || mal "panel no corre como 10500"
   # CONTRATO-F2 §10.3: la clave maestra montada solo lectura y legible por el panel (sin capacidades)
   if docker exec ids-core-panel python3 -c 'import sys; sys.path.insert(0, "/usr/local/lib/ids-panel"); import secretos; sys.exit(0 if secretos.disponible() and secretos.descifrar(secretos.cifrar("x", "e2e"), "e2e") == "x" else 1)' 2>/dev/null; then

@@ -62,8 +62,8 @@ class Ficheros(unittest.TestCase):
         d = json.loads((H / "docker" / "daemon.json").read_text(encoding="utf-8"))
         self.assertEqual(d, {"userland-proxy": False, "live-restore": True, "no-new-privileges": True,
                              "log-driver": "local", "log-opts": {"max-size": "10m", "max-file": "3"},
-                             "default-address-pools": [{"base": "10.210.0.0/16", "size": 28}],
-                             "bip": "10.210.254.1/24"})
+                             "default-address-pools": [{"base": "10.254.0.16/28", "size": 29}],
+                             "bip": "10.254.0.9/29"})
 
     def test_logrotate_exacto(self):
         txt = (H / "logrotate" / "ids-maat.conf").read_text(encoding="utf-8")

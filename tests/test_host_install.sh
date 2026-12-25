@@ -80,7 +80,8 @@ esperar 1 "gestión 0.0.0.0/1 (ancha, no abierta)"          bash install.sh --so
 esperar 1 "gestión solapa con la base 100.64"              bash install.sh --solo-validar "${V[@]}" --gestion 100.64.5.0/24
 esperar 1 "gestión solapa con la base 198.18"              bash install.sh --solo-validar "${V[@]}" --gestion 198.18.0.0/24 --tun-base 198.18
 esperar 0 "198.18 en gestión vale con base 100.64"         bash install.sh --solo-validar "${V[@]}" --gestion 198.18.0.0/24
-esperar 1 "gestión solapa con el pool de Docker"           bash install.sh --solo-validar "${V[@]}" --gestion 10.210.8.0/24
+esperar 1 "gestión solapa con el pool de Docker"           bash install.sh --solo-validar "${V[@]}" --gestion 10.254.0.0/24
+esperar 0 "gestión fuera del pool de Docker"               bash install.sh --solo-validar "${V[@]}" --gestion 10.254.1.0/24
 esperar 1 "dos redes de gestión que se solapan"            bash install.sh --solo-validar "${V[@]}" --gestion 192.0.2.0/25,192.0.2.64/26
 esperar 1 "gestión con octeto > 255"                       bash install.sh --solo-validar "${V[@]}" --gestion 192.0.300.0/24
 esperar 1 "proxy más ancho que /28"                        bash install.sh --solo-validar "${V[@]}" --proxy 203.0.113.0/24
@@ -172,7 +173,7 @@ p_helpers() {
   [ "$(cidr_norm 192.0.2.77/25)" = 192.0.2.0/25 ] || return 1
   [ "$(cidr_norm 203.0.113.50)" = 203.0.113.50 ] || return 1
   [ "$(cidr_norm 010.001.002.003/32)" = 10.1.2.3 ] || return 1      # sin octal
-  solapan 10.0.0.0/8 10.210.0.0/16 || return 1
+  solapan 10.0.0.0/8 10.254.0.0/24 || return 1
   solapan 192.0.2.0/25 192.0.2.128/25 && return 1
   ip_en_lista 198.51.100.7 192.0.2.0/25,198.51.100.0/26 || return 1
   ip_en_lista 198.51.100.70 192.0.2.0/25,198.51.100.0/26 && return 1
@@ -205,7 +206,7 @@ IPS_PROXY=203.0.113.50
 REDES_PANEL=
 IGNOREIP_DUENO=203.0.113.20
 PUERTO_PANEL=5637
-POOL_DOCKER=10.210.0.0/16
+POOL_DOCKER=10.254.0.0/24
 ZONA_HORARIA=America/Guayaquil
 EOF
   diff "$T/ids.conf.esperado" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 8
@@ -880,9 +881,9 @@ p_daemon_json() {
 import json, sys
 d = json.load(open(sys.argv[1]))
 assert d["debug"] is True, d
-assert d["bip"] == "10.210.254.1/24", d
+assert d["bip"] == "10.254.0.9/29", d
 assert d["live-restore"] is True and d["userland-proxy"] is False, d
-assert d["default-address-pools"] == [{"base": "10.210.0.0/16", "size": 28}], d
+assert d["default-address-pools"] == [{"base": "10.254.0.16/28", "size": 29}], d
 PY
   : > "$LLAMADAS"
   docker_daemon >/dev/null || return 4
@@ -1175,7 +1176,9 @@ orq_falso() {
   cat > "$IDS_RAIZ/usr/local/bin/ids-orq" <<EOF
 #!/bin/bash
 echo "\$*" >> "$T/orq"
+[ "\$*" != "redes migrar" ] || echo migrar >> "$T/orden-redes"
 case "\$*" in
+  "redes migrar") exit \${ORQ_MIGRAR_RC:-0} ;;
   "panel aplicar") exit \${ORQ_APLICAR_RC:-0} ;;
   "panel crear-admin --usuario admin")
     rc=\${ORQ_CREAR_RC:-0}
@@ -1191,6 +1194,44 @@ EOF
   chmod 0755 "$IDS_RAIZ/usr/local/bin/ids-orq"
   : > "$T/orq"
   ip() { echo "192.0.2.1 via 203.0.113.1 dev eth0 src 203.0.113.10 uid 0"; }
+}
+
+p_migracion_redes() {
+  local paso anterior caso
+  for paso in comprobar_sistema comprobar_tun_base comprobar_acceso_ssh respaldo paquetes zona_host \
+              obtener_release docker_ce modulos_sysctl_hora usuario_y_arbol secretos pki \
+              armar_reversion firewall fail2ban_jaulas esperar_confirmacion imagenes arrancar panel \
+              ssl_propio al_dia_con_main resumen; do
+    eval "$paso() { :; }"
+  done
+  docker_daemon() { echo docker_daemon >> "$T/orden-redes"; }
+  instalar_orquestador() { echo instalar_orquestador >> "$T/orden-redes"; orq_falso; }
+  arrancar() { echo arrancar >> "$T/orden-redes"; }
+  panel() { echo panel >> "$T/orden-redes"; }
+  escribir_ids_conf() { echo "POOL_DOCKER=$POOL_DOCKER" > "$IDS_RAIZ/etc/ids-maat/ids.conf"; }
+  mkdir -p "$IDS_RAIZ/etc/ids-maat"
+  for caso in anterior actual nueva; do
+    case "$caso" in
+      anterior) anterior=10.210.0.0/16 ;;
+      actual) anterior=10.254.0.0/24 ;;
+      nueva) anterior= ;;
+    esac
+    rm -f "$IDS_RAIZ/etc/ids-maat/ids.conf"
+    [ -z "$anterior" ] || echo "POOL_DOCKER=$anterior" > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+    : > "$T/orden-redes"
+    ( principal "${V[@]}" ) > "$T/migracion" 2>&1 || return 1
+    if [ "$caso" = anterior ]; then
+      grep -qx 'redes migrar' "$T/orq" || return 2
+      grep -qF 'redes Docker: 10.210.0.0/16 -> 10.254.0.0/24' "$T/migracion" || return 3
+      [ "$(cat "$T/orden-redes")" = "$(printf 'docker_daemon\ninstalar_orquestador\nmigrar\narrancar\npanel')" ] || return 7
+    else
+      [ ! -s "$T/orq" ] || return 4
+    fi
+  done
+  echo 'POOL_DOCKER=10.210.0.0/16' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+  ( export ORQ_MIGRAR_RC=1; principal "${V[@]}" ) > "$T/migracion" 2>&1 && return 5
+  grep -qF '.antes-redes' "$T/migracion" || return 6
+  return 0
 }
 
 preparar_resumen() {
@@ -1213,7 +1254,7 @@ p_panel_nuevo_resumen_y_log_enmascarado() {
   grep -qF "solo se abre desde las IP de --proxy: 203.0.113.50" "$r" || return 7
   grep -qF "cifrado           HTTPS por el proxy de --proxy" "$r" || { cat "$r"; return 16; }
   grep -qF "SIN CIFRAR" "$r" && return 17                                  # con proxy, sin el aviso
-  grep -qF "ssh -L 5637:10.210.255.2:5637 root@ids.empresa.example" "$r" || return 8
+  grep -qF "ssh -L 5637:10.254.0.2:5637 root@ids.empresa.example" "$r" || return 8
   grep -qx "  usuario           admin" "$r" || return 9
   grep -qx "  clave             $CLAVE_PRUEBA" "$r" || return 10
   grep -qF "ids-orq panel restablecer admin" "$r" || return 11
@@ -1323,6 +1364,7 @@ p_principal_zona_en_su_sitio() {
 }
 
 echo "== install.sh: trozos con órdenes simuladas"
+esperar 0 "migración del pool Docker al reinstalar"      en_instalador p_migracion_redes
 esperar 0 "helpers de direcciones IPv4"                   en_instalador p_helpers
 esperar 0 "PKI: la CA vale desde 2 días antes (openssl)"   en_instalador p_pki_ca_retrofechada
 esperar 0 "árbol, ids.conf y secretos (idempotentes)"     en_instalador p_arbol_conf_secretos

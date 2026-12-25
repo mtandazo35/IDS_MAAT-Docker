@@ -4,6 +4,6 @@
   "no-new-privileges": true,
   "log-driver": "local",
   "log-opts": { "max-size": "10m", "max-file": "3" },
-  "default-address-pools": [ { "base": "10.210.0.0/16", "size": 28 } ],
-  "bip": "10.210.254.1/24"
+  "default-address-pools": [ { "base": "10.254.0.16/28", "size": 29 } ],
+  "bip": "10.254.0.9/29"
 }

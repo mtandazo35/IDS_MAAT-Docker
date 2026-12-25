@@ -66,7 +66,7 @@ DOCKER_MAYOR=28
 GID_PANEL=10500
 UID_PANEL=10500
 PUERTO_PANEL=5637
-POOL_DOCKER=10.210.0.0/16
+POOL_DOCKER=10.254.0.0/24
 VENTANA_REVERSION=300
 UNIDAD_REVERSION=ids-maat-revertir-acceso
 ZONA_DEFECTO=America/Guayaquil   # zona del servidor y del panel sin --zona (los clientes son ISP de Ecuador)
@@ -82,7 +82,7 @@ SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA=""
 DOMINIO="" CORREO="" SIN_DOMINIO=0
 HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" IMG_WEB="" DEV=false TS="" T0_REVERSION="" ZONA=""
 USUARIO_PANEL=admin PANEL_ESTADO="" CLAVE_PANEL="" LOG_INSTALL=""
-PANEL_IP=10.210.255.2      # IP fija del panel en la red ids-core (túnel SSH de emergencia)
+PANEL_IP=10.254.0.2      # IP fija del panel en la red ids-core (túnel SSH de emergencia)
 
 # El log del instalador (/root/ids-maat/install-<ts>.log, 0600) recibe lo mismo que log/aviso/
 # fallar y el resumen con la clave del panel ENMASCARADA. La clave solo va a la terminal.
@@ -1129,7 +1129,7 @@ arrancar() {
   systemctl enable --now ids-reglas.timer ids-logrotate.timer ids-respaldo.timer >/dev/null
 }
 
-# Núcleo: ids-orq renderiza /srv/ids/core/compose.yml (proyecto ids-core, panel en 10.210.255.2),
+# Núcleo: ids-orq renderiza /srv/ids/core/compose.yml (proyecto ids-core, panel en 10.254.0.2),
 # lo levanta y espera a sano. Si no hay usuarios, crea «admin» con un contenedor de un solo uso
 # y guarda la clave SOLO en una variable para el resumen. En una reinstalación no la toca.
 panel() {
@@ -1338,6 +1338,7 @@ resumen() {
 }
 
 principal() {
+  local pool_anterior
   parsear_args "$@"
   if [ "$CONFIRMAR" = 1 ]; then
     confirmar_acceso
@@ -1368,10 +1369,16 @@ principal() {
   docker_daemon              # 4
   modulos_sysctl_hora        # 5
   usuario_y_arbol            # 6
+  pool_anterior=$(valor_conf POOL_DOCKER)
   escribir_ids_conf          # 6
   secretos                   # 6
   pki                        # 7
   instalar_orquestador       # 11
+  if [ -n "$pool_anterior" ] && [ "$pool_anterior" != "$POOL_DOCKER" ]; then
+    log "redes Docker: $pool_anterior -> $POOL_DOCKER"
+    "${R}/usr/local/bin/ids-orq" redes migrar \
+      || fallar "falló la migración de redes Docker; el respaldo de cada compose quedó con sufijo .antes-redes"
+  fi
   armar_reversion            # modo seguro
   firewall                   # 8
   fail2ban_jaulas            # 10
