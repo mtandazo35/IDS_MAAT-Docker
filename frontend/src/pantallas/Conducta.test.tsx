@@ -59,6 +59,8 @@ const conductaEjemplo = {
       dias: 3,
       ultima: 1766518000,
       destinos_n: 12,
+      malos: [['malo.example.com', 10]],
+      dominios: [['malo.example.com', 10]],
       _cat: 'botnet',
     },
   ],
