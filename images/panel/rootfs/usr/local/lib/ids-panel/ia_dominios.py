@@ -101,7 +101,9 @@ def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar):
                              "messages": [{"role": "system", "content": SISTEMA},
                                           {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}).encode("utf-8")
         req = urllib.request.Request(url + "/chat/completions", data=cuerpo,
-                                     headers={"Authorization": "Bearer " + key, "Content-Type": "application/json"})
+                                     headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                                              # sin él, el cortafuegos de Groq da 403 «error code: 1010»
+                                              "User-Agent": "suricata-panel/1.0"})
         nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
         try:
             with urllib.request.urlopen(req, timeout=timeout) as respuesta:

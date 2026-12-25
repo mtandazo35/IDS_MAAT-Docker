@@ -22,6 +22,8 @@ class RevisionDominios(unittest.TestCase):
             llamadas = []
 
             def abrir(req, timeout):
+                # el cortafuegos de Groq da 403 «error code: 1010» al User-Agent de Python (2026-12-24)
+                self.assertNotIn("python", (req.get_header("User-agent") or "python").lower())
                 mensaje = json.loads(json.loads(req.data)["messages"][1]["content"])
                 llamadas.append(mensaje["dominios"])
                 datos = {d: {"veredicto": "dudoso", "motivo": "Sin certeza"} for d in mensaje["dominios"]}

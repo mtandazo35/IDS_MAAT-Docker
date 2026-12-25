@@ -10251,9 +10251,13 @@ def groq_probar_modelo(modelo, key=""):
         cuerpo = json.dumps({"model": modelo, "max_tokens": 20, "temperature": 0,
                              "response_format": {"type": "json_object"},
                              "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
+        # User-Agent propio SIEMPRE: el cortafuegos de Groq (Cloudflare) rechaza el de Python
+        # («Python-urllib») con un 403 «error code: 1010» sin JSON; la lista de modelos lo llevaba
+        # y por eso la clave salia «válida» y el modelo «no responde» (el user, 2026-12-24)
         req = urllib.request.Request(GROQ_URL + "/chat/completions", data=cuerpo,
                                      headers={"Authorization": "Bearer " + (key or groq_key()),
-                                              "Content-Type": "application/json"})
+                                              "Content-Type": "application/json",
+                                              "User-Agent": "suricata-panel/1.0"})
         try:
             with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as respuesta:
                 contenido = json.load(respuesta)["choices"][0]["message"]["content"]
@@ -10263,11 +10267,17 @@ def groq_probar_modelo(modelo, key=""):
             ok = True
         except urllib.error.HTTPError as error:
             try:
-                detalle = json.loads(error.read().decode("utf-8")).get("error", {}).get("message", "")
-            except (ValueError, UnicodeError, AttributeError, http.client.HTTPException):
+                crudo = error.read().decode("utf-8", "replace")
+            except (AttributeError, OSError, http.client.HTTPException):
+                crudo = ""
+            try:
+                detalle = json.loads(crudo).get("error", {}).get("message", "")
+            except (ValueError, AttributeError):
                 detalle = ""
+            if not detalle and "error code: 1010" in crudo:
+                detalle = "el cortafuegos de Groq rechazó la petición (no es la clave)"
             detalle = str(detalle).replace(key or groq_key(), "[oculto]")
-            mensaje = "Groq respondió HTTP %s: %s" % (error.code, detalle[:160])
+            mensaje = "Groq respondió HTTP %s%s" % (error.code, (": " + detalle[:160]) if detalle else "")
         except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
             mensaje = "El modelo respondió pero no en JSON"
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):

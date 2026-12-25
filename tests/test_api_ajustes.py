@@ -72,6 +72,18 @@ class PerfilApi(unittest.TestCase):
                 self.assertIn("HTTP 400: modelo incorrecto", d.groq_probar_modelo("modelo")["msg"])
             with patch.object(d.urllib.request, "urlopen", return_value=io.BytesIO(b"no es json")):
                 self.assertIn("no en JSON", d.groq_probar_modelo("modelo")["msg"])
+            # Corrección de defecto (el user, 2026-12-24): «Comprobar modelo» salía «HTTP 403:» con la
+            # clave válida. La petición iba con el User-Agent de Python y el cortafuegos de Groq la
+            # rechaza («error code: 1010»). Ahora lleva el propio y, si pasa, el mensaje lo explica.
+            vistos = []
+            bloqueo = urllib.error.HTTPError("https://example.com", 403, "Forbidden", {}, io.BytesIO(b"error code: 1010"))
+            def abrir(req, timeout=None):
+                vistos.append(req.get_header("User-agent"))
+                raise bloqueo
+            with patch.object(d.urllib.request, "urlopen", side_effect=abrir):
+                msg = d.groq_probar_modelo("modelo")["msg"]
+            self.assertEqual(vistos, ["suricata-panel/1.0"])
+            self.assertIn("HTTP 403: el cortafuegos de Groq", msg)
             with patch.object(d.urllib.request, "urlopen", side_effect=TimeoutError):
                 self.assertFalse(d.groq_probar_modelo("modelo")["ok"])
             with patch.object(d.urllib.request, "urlopen", side_effect=http.client.IncompleteRead(b"datos")):
