@@ -17,11 +17,12 @@ class Web(unittest.TestCase):
 
     def test_compose_sin_web_igual_al_anterior(self):
         texto = self.mod.render_core(self.cfg, A.IMG_PANEL, "0.1.0")
+        redes = self.mod.disposicion(self.cfg.pool)   # ids.conf de prueba: el /16 heredado
         valores = {"IMAGEN_PANEL": A.IMG_PANEL, "VERSION": "0.1.0", "RAIZ": "",
                    "PUERTO_PANEL": self.cfg.puerto_panel, "PUERTO_CONTENEDOR": self.mod.PANEL_PUERTO,
                    "UID": self.mod.UID_PANEL, "GID": self.mod.GID_PANEL,
-                   "MEM_PANEL": "%dm" % self.mod.RESERVA_PANEL_MB, "PANEL_IP": self.mod.PANEL_IP,
-                   "PANEL_RED": self.mod.PANEL_RED, "PANEL_PUERTA": self.mod.PANEL_PUERTA,
+                   "MEM_PANEL": "%dm" % self.mod.RESERVA_PANEL_MB, "PANEL_IP": redes["panel_ip"],
+                   "PANEL_RED": redes["panel_red"], "PANEL_PUERTA": redes["panel_puerta"],
                    "CONTENEDOR": self.mod.PANEL_CONTENEDOR, "PROYECTO": self.mod.CORE_PROYECTO}
         entorno = "\n".join('      %s: "%s"' % kv for kv in self.mod.entorno_panel(self.cfg).items())
         anterior = self.mod.renderizar(self.mod.leer_plantilla("core.yml.tmpl"), valores,
