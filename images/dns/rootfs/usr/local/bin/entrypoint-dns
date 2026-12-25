@@ -19,6 +19,24 @@ ipv4_valida "${TUN_MK:-}" || { echo "DNS: TUN_MK debe contener una IPv4 válida"
 [ -n "${PUNTO:-}" ] || { echo "DNS: falta PUNTO" >&2; exit 1; }
 [ -f /dns/ids.zone ] && [ -r /dns/ids.zone ] || { echo "DNS: falta o no se puede leer /dns/ids.zone" >&2; exit 1; }
 
+reglas_clientes=
+cantidad_redes=0
+set -f
+for red in ${REDES_CLIENTES:-}; do
+    cantidad_redes=$((cantidad_redes + 1))
+    [ "$cantidad_redes" -le 64 ] || { echo "DNS: REDES_CLIENTES admite como máximo 64 redes" >&2; exit 1; }
+    case "$red" in */*) direccion=${red%/*}; prefijo=${red##*/} ;; *)
+        echo "DNS: red IPv4 CIDR inválida en REDES_CLIENTES: $red" >&2; exit 1 ;;
+    esac
+    case "$prefijo" in 8|9|[12][0-9]|3[0-2]) ;; *)
+        echo "DNS: prefijo inválido en REDES_CLIENTES: $red" >&2; exit 1 ;;
+    esac
+    ipv4_valida "$direccion" || { echo "DNS: red IPv4 CIDR inválida en REDES_CLIENTES: $red" >&2; exit 1; }
+    reglas_clientes="${reglas_clientes}
+    access-control: ${red} allow"
+done
+set +f
+
 mkdir -p /run/unbound
 chmod 1777 /run /run/unbound
 cat > /run/unbound/unbound.conf <<EOF
@@ -30,7 +48,7 @@ server:
     do-ip6: no
     access-control: 0.0.0.0/0 refuse
     access-control: ${TUN_MK}/32 allow
-    access-control: ${TUN_SENSOR}/32 allow
+    access-control: ${TUN_SENSOR}/32 allow${reglas_clientes}
     access-control: 127.0.0.0/8 allow
     username: "ids-dns"
     chroot: ""

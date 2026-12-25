@@ -179,12 +179,45 @@ class DNS(unittest.TestCase):
         apagado = self.mod.render_compose(p, self.imgs, "0.1.0", 4, dns_activo=False)
         self.assertEqual(apagado, COMPOSE_CONTRATO)
         activo = self.mod.render_compose(p, self.imgs, "0.1.0", 4, dns_activo=True)
+        redes = " ".join(self.mod.redes_por_defecto(self.mod.config()))
+        self.assertIn('REDES_CLIENTES: "%s"' % redes, activo)
         inicio, fin = activo.index("  dns:\n"), activo.index("\nnetworks:")
         self.assertIn("network_mode: \"service:vpn\"", activo[inicio:fin])
         self.assertEqual(activo[:inicio] + activo[fin + 1:], apagado)
         directo = dict(p, modo="directo", mk_ip="192.0.2.1")
         self.assertEqual(self.mod.render_compose(directo, self.imgs, "0.1.0", 4, dns_activo=True),
                          self.mod.render_compose(directo, self.imgs, "0.1.0", 4, dns_activo=False))
+
+    def test_dns_clientes_migracion_idempotente(self):
+        orq = object.__new__(self.mod.Orquestador)
+        p = dict(punto3(self.mod), usuario="vpnaabbcc", ros_version=7, compat_v6="no",
+                 deseado="activo", estado="activo")
+        orq._p_o_noexiste = lambda pid: p
+        ctx = self.contexto(orq)
+        base = self.entorno.ruta("/srv/ids/puntos/p003")
+        ccd = base / "vpn" / "ccd" / p["usuario"]
+        ccd.parent.mkdir(parents=True)
+        servidor = base / "vpn" / "server.conf"
+        compose = base / "compose.yml"
+        ccd.write_text(self.mod.render_ccd(p["mk"]), encoding="utf-8")
+        servidor.write_text(self.mod.render_server_conf("p003", p["tun_red"], 7, "no"), encoding="utf-8")
+        compose.write_text("anterior\n", encoding="utf-8")
+        llamadas = []
+        with patch.object(self.mod, "imagenes", return_value=self.imgs), \
+             patch.object(self.mod, "estado_dns", return_value=True), \
+             patch.object(self.mod, "ejecutar_ok", side_effect=lambda args, timeout: llamadas.append(args)):
+            orq.o_dns_clientes(ctx, {"pid": "p003"})
+            orq.o_dns_clientes(ctx, {"pid": "p003"})
+        self.assertIn("iroute ", ccd.read_text(encoding="utf-8"))
+        self.assertIn("route ", servidor.read_text(encoding="utf-8"))
+        self.assertIn("REDES_CLIENTES", compose.read_text(encoding="utf-8"))
+        for path in (ccd, servidor, compose):
+            self.assertTrue(path.with_name(path.name + ".antes-dns-clientes").exists())
+        self.assertEqual(len(llamadas), 2)
+        self.assertIn("/run/service/openvpn", llamadas[0])
+        self.assertEqual(llamadas[1][-1], "dns")
+        self.assertIn("--no-deps", llamadas[1])
+        self.assertIn("ya al día", ctx.mensaje)
 
     def test_validacion(self):
         self.assertEqual(self.mod.validar_params("sistema.dns", {"activo": True}, None), {"activo": True})

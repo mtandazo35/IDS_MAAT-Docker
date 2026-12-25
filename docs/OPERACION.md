@@ -794,3 +794,16 @@ El orquestador cuenta 520 MB por DNS en la capacidad (`MEM_DNS_MB`) y el contene
 Cada punto tiene su propio interruptor. Configura en su MikroTik la dirección del sensor y un DNS
 secundario de respaldo; antes de apagarlo, retira la dirección del sensor del MikroTik. El estado de
 listas se guarda en `conf/dns-ids.json` y las descargas en `feeds/src/rpz-<id>.lst`.
+
+Hay dos maneras de usar el DNS del IDS desde el MikroTik:
+
+- Los abonados consultan directamente a `100.64.N.1`: anuncia esa dirección por DHCP con
+  `dns-server` o redirige el puerto 53 mediante dst-nat hacia ella. El IDS ve la IP de cada
+  abonado y puede bloquear y contar por abonado.
+- El MikroTik actúa como resolvedor con `/ip dns set servers=100.64.N.1`: funciona, pero el DNS
+  solo ve al MikroTik.
+
+La consulta directa requiere tener «DNS de clientes» aplicado al punto. En puntos creados antes,
+el administrador del servidor ejecuta `ids-orq punto dns-clientes <punto>` o
+`ids-orq punto dns-clientes --todos`; la VPN de cada punto afectado se reinicia unos segundos.
+Se aceptan las redes privadas y el CGNAT del punto; los prefijos públicos adicionales todavía no.

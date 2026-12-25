@@ -400,7 +400,11 @@ table netdev ids_mon {
 - Las dos reglas del DNS del IDS van en la **imagen vpn** (desde la v0.1.20, etiqueta `ids-maat.dns=1`).
   Un punto con una imagen anterior no las tiene: `ids-orq dns activar [pid]` se niega y pide pasarlo antes a la
   imagen nueva con `ids-orq punto reconfigurar <pid>` (recrea vpn y suricata; el túnel se corta unos segundos).
-- Por la VPN **solo entran el espejo, el ping y las consultas DNS del MikroTik, y las respuestas** a lo que abre el
+- Con «DNS de clientes» aplicado al punto, el firewall también admite consultas DNS de sus redes
+  privadas y CGNAT; los prefijos públicos adicionales todavía no se admiten. En puntos creados antes,
+  el administrador ejecuta `ids-orq punto dns-clientes <punto>` o `ids-orq punto dns-clientes --todos`;
+  la VPN afectada se reinicia unos segundos. El ejemplo anterior muestra el acceso del MikroTik.
+- Por la VPN **solo entran el espejo, el ping, las consultas DNS autorizadas y las respuestas** a lo que abre el
   sensor, que es la API. No se llega al panel, al SSH ni a otros puntos.
 - **La API sale a dos puertos del MikroTik:** el del punto (`API_PUERTO`, relé `api.sock`) y el
   8728 (relé claro, `api-claro.sock`, §4), en una regla con el conjunto en orden ascendente

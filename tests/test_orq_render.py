@@ -259,6 +259,13 @@ class ServerConf(unittest.TestCase):
     def test_v7_exacto(self):
         self.assertEqual(self.mod.render_server_conf("p003", "100.64.3.0", 7, "no"), SERVER_CONTRATO)
 
+    def test_rutas_clientes(self):
+        texto = self.mod.render_server_conf("p003", "100.64.3.0", 7, "no", ["10.0.0.0/9", "198.51.100.0/24"])
+        self.assertEqual(texto, SERVER_CONTRATO.replace(
+            "server 100.64.3.0 255.255.255.0\n",
+            "server 100.64.3.0 255.255.255.0\nroute 10.0.0.0 255.128.0.0\n"
+            "route 198.51.100.0 255.255.255.0\n"))
+
     def test_solo_ipv4_e_igual_al_fixture_de_la_imagen(self):
         # el netns del contenedor no tiene IPv6: tcp-server (dual stack) no sirve, tcp4-server sí
         txt = self.mod.render_server_conf("p003", "100.64.3.0", 7, "no")
@@ -312,6 +319,9 @@ class Usuarios(unittest.TestCase):
 
     def test_ccd_y_threshold(self):
         self.assertEqual(self.mod.render_ccd("100.64.3.2"), "ifconfig-push 100.64.3.2 255.255.255.0\n")
+        self.assertEqual(self.mod.render_ccd("100.64.3.2", ["10.0.0.0/9", "198.51.100.0/24"]),
+                         "ifconfig-push 100.64.3.2 255.255.255.0\niroute 10.0.0.0 255.128.0.0\n"
+                         "iroute 198.51.100.0 255.255.255.0\n")
         self.assertEqual(self.mod.render_threshold("p003"), "# ids-maat p003 — generado por ids-orq; no editar\n")
 
 

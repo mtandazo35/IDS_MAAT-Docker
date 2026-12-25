@@ -43,9 +43,28 @@ class ImagenDns(unittest.TestCase):
             script = script.replace("/run", str(raiz / "run")).replace("/dns/ids.zone", str(raiz / "dns/ids.zone"))
             entorno = dict(os.environ, PATH=str(binario) + os.pathsep + os.environ["PATH"],
                            PUNTO="p001", TUN_SENSOR="100.64.1.1", TUN_MK="100.64.1.2")
+            entorno.pop("REDES_CLIENTES", None)
             resultado = subprocess.run(["sh", "-c", script], env=entorno, capture_output=True, text=True)
             self.assertEqual(resultado.returncode, 0, resultado.stderr)
             config = (raiz / "run/unbound/unbound.conf").read_text(encoding="utf-8")
+            vacio = subprocess.run(["sh", "-c", script], env=dict(entorno, REDES_CLIENTES=""),
+                                   capture_output=True, text=True)
+            self.assertEqual(vacio.returncode, 0, vacio.stderr)
+            self.assertEqual(config, (raiz / "run/unbound/unbound.conf").read_text(encoding="utf-8"))
+            redes = "192.0.2.0/24 198.51.100.0/24"
+            valido = subprocess.run(["sh", "-c", script], env=dict(entorno, REDES_CLIENTES=redes),
+                                    capture_output=True, text=True)
+            self.assertEqual(valido.returncode, 0, valido.stderr)
+            config_redes = (raiz / "run/unbound/unbound.conf").read_text(encoding="utf-8")
+            for red in redes.split():
+                self.assertIn("access-control: " + red + " allow", config_redes)
+            for redes_invalidas in ("texto", "192.0.2.0/33", "0.0.0.0/0", "192.0.2.0/4",
+                                    "192.0.2.0/08", " ".join(["192.0.2.0/24"] * 65)):
+                resultado = subprocess.run(["sh", "-c", script],
+                                           env=dict(entorno, REDES_CLIENTES=redes_invalidas),
+                                           capture_output=True, text=True)
+                self.assertNotEqual(resultado.returncode, 0)
+                self.assertIn("REDES_CLIENTES", resultado.stderr)
             for linea in ("interface: 100.64.1.1", "access-control: 100.64.1.2/32 allow",
                           "access-control: 100.64.1.1/32 allow", "name: rpz-ids.local",
                           "zonefile: " + str(raiz / "dns/ids.zone"), "ip-freebind: yes"):

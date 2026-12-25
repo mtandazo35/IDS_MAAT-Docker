@@ -173,7 +173,7 @@ PASOS_CREAR = ["validar", "asignar", "admisión de RAM", "directorios", "certifi
 
 ORDENES_COLA = {"punto.crear", "punto.borrar", "punto.arrancar", "punto.parar",
                 "punto.reiniciar", "punto.ajustar", "punto.vpn.regenerar", "punto.threshold",
-                "punto.reconfigurar", "reglas.actualizar", "sistema.reconciliar",
+                "punto.reconfigurar", "punto.dns-clientes", "reglas.actualizar", "sistema.reconciliar",
                 "sistema.actualizar", "sistema.dns"}
 ORDENES_LECTURA = {"punto.estado", "punto.logs", "punto.comandos", "punto.api.huella",
                    "punto.medir", "logs.reabrir", "sistema.estado", "sistema.capacidad",
@@ -807,7 +807,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     security_opt: ["no-new-privileges:true"]
     read_only: true
     tmpfs: ["/run:size=8m", "/tmp:size=4m"]
-    environment: { PUNTO: "@@PID@@", TUN_SENSOR: "@@TUN_SENSOR@@", TUN_MK: "@@TUN_MK@@", TZ: "UTC" }
+    environment: { PUNTO: "@@PID@@", TUN_SENSOR: "@@TUN_SENSOR@@", TUN_MK: "@@TUN_MK@@", REDES_CLIENTES: "@@REDES_CLIENTES@@", TZ: "UTC" }
     volumes:
       - @@RAIZ@@/srv/ids/dns:/dns:ro
     logging: { driver: journald, options: { tag: ids-dns } }
@@ -825,6 +825,7 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
         "SUBRED": p["subred"],
         "IMAGEN_DNS": imgs.get("dns") or "",
         "MEM_DNS": "%dm" % MEM_DNS_LIMITE_MB,
+        "REDES_CLIENTES": " ".join(redes_por_defecto(config())) if bloque_dns else "",
     }
     # un punto directo no lleva túnel: publica su puerto UDP del espejo en vez del de OpenVPN, no
     # necesita /dev/net/tun y le dice al contenedor el modo y la IP del MikroTik en la LAN
@@ -840,8 +841,9 @@ def render_compose(p, imgs, version, nc, raiz_host="/", dns_activo=None):
     return renderizar(leer_plantilla("compose.yml.tmpl"), valores, lineas)
 
 
-def render_server_conf(pid, tun_red, ros_version, compat_v6):
+def render_server_conf(pid, tun_red, ros_version, compat_v6, redes=()):
     lineas = {
+        "RUTAS_CLIENTES": "\n".join(_rutas_openvpn("route", redes)),
         "LINEA_TLS_CIPHER": 'tls-cipher "DEFAULT:@SECLEVEL=0"' if compat_v6 in ("seclevel0", "legacy") else None,
         "LINEA_TLS_CERT_PROFILE": "tls-cert-profile legacy" if compat_v6 == "legacy" else None,
     }
@@ -850,8 +852,16 @@ def render_server_conf(pid, tun_red, ros_version, compat_v6):
     return renderizar(leer_plantilla("server.conf.tmpl"), valores, lineas)
 
 
-def render_ccd(mk):
-    return "ifconfig-push %s 255.255.255.0\n" % mk
+def _rutas_openvpn(directiva, redes):
+    for red in redes:
+        net = ipaddress.IPv4Network(str(red))
+        yield "%s %s %s" % (directiva, net.network_address, net.netmask)
+
+
+def render_ccd(mk, redes=()):
+    # OpenVPN descarta orígenes sin iroute; los abonados consultan con su IP (2026-12-24).
+    lineas = ["ifconfig-push %s 255.255.255.0" % mk]
+    return "\n".join(lineas + list(_rutas_openvpn("iroute", redes))) + "\n"
 
 
 def render_usuarios(pid, usuario, hash_txt):
@@ -2603,6 +2613,13 @@ def validar_params(orden, params, cfg_fn):
     if orden == "punto.threshold":
         _solo(params, {"pid", "contenido"}, ("pid", "contenido"))
         return {"pid": _pid(params["pid"]), "contenido": validar_threshold(params["contenido"])}
+    if orden == "punto.dns-clientes":
+        _solo(params, {"pid", "todos"})
+        if params.get("todos") is True and "pid" not in params:
+            return {"todos": True}
+        if "pid" in params and "todos" not in params:
+            return {"pid": _pid(params["pid"])}
+        raise _inv("indica un pid o --todos")
     if orden in ("punto.vpn.regenerar", "punto.comandos", "punto.api.huella", "punto.medir",
                  "punto.reconfigurar"):
         _solo(params, {"pid"}, ("pid",))
@@ -3199,7 +3216,7 @@ class Orquestador:
             "punto.arrancar": self.o_arrancar, "punto.parar": self.o_parar,
             "punto.reiniciar": self.o_reiniciar, "punto.ajustar": self.o_ajustar,
             "punto.vpn.regenerar": self.o_regenerar, "punto.threshold": self.o_threshold,
-            "punto.reconfigurar": self.o_reconfigurar,
+            "punto.reconfigurar": self.o_reconfigurar, "punto.dns-clientes": self.o_dns_clientes,
             "reglas.actualizar": self.o_reglas,
             "sistema.reconciliar": self.o_reconciliar,
             "sistema.actualizar": self.o_actualizar,
@@ -4666,7 +4683,7 @@ class Orquestador:
                 usuario = nuevo_usuario()
                 clave = nueva_clave()
                 self.escribir_usuarios(p, usuario, clave)
-                escribir_atomico(ruta("/srv/ids/puntos/%s/vpn/ccd/%s" % (pid, usuario)), render_ccd(der["mk"]),
+                escribir_atomico(ruta("/srv/ids/puntos/%s/vpn/ccd/%s" % (pid, usuario)), render_ccd(der["mk"], redes_por_defecto(cfg)),
                                  modo=0o644)
                 self.x("UPDATE punto SET usuario=? WHERE pid=?", (usuario, pid))
                 self.guardar_clave_vpn(pid, clave)
@@ -4676,7 +4693,7 @@ class Orquestador:
                 ctx.registrar("punto directo: sin OpenVPN")
             else:
                 escribir_atomico(ruta("/srv/ids/puntos/%s/vpn/server.conf" % pid),
-                                 render_server_conf(pid, der["tun_red"], prm["ros_version"], prm["compat_v6"]),
+                                 render_server_conf(pid, der["tun_red"], prm["ros_version"], prm["compat_v6"], redes_por_defecto(cfg)),
                                  modo=0o644)
         with ctx.paso("suricata.yaml"):
             info_tmpl = plantilla_suricata(imgs["suricata"])
@@ -4997,7 +5014,7 @@ class Orquestador:
             with ctx.paso("server.conf"):
                 hecho.add("ficheros")
                 escribir_atomico(ruta("/srv/ids/puntos/%s/vpn/server.conf" % pid),
-                                 render_server_conf(pid, p["tun_red"], nuevo["ros_version"], nuevo["compat_v6"]),
+                                 render_server_conf(pid, p["tun_red"], nuevo["ros_version"], nuevo["compat_v6"], redes_por_defecto(cfg)),
                                  modo=0o644)
             with ctx.paso("reiniciar openvpn"):
                 if p["deseado"] == "activo":
@@ -5088,7 +5105,7 @@ class Orquestador:
             info_tmpl = plantilla_suricata(imgs["suricata"])
             # un punto directo no tiene server.conf (None: ni se compara ni se escribe)
             textos = {"server.conf": None if es_directo(p) else
-                      render_server_conf(pid, p["tun_red"], p["ros_version"], p["compat_v6"]),
+                      render_server_conf(pid, p["tun_red"], p["ros_version"], p["compat_v6"], redes_por_defecto(cfg)),
                       "suricata.yaml": self.render_yaml(nuevo, imgs["suricata"], info_tmpl),
                       "compose.yml": render_compose(nuevo, imgs, cfg.version, ncpu(), raiz_host=raiz())}
             actuales = {}
@@ -5171,6 +5188,79 @@ class Orquestador:
                                                  "; el punto está parado: se aplica al arrancar")
         return {"recreado": recreado, "cambios": cambios}
 
+    def o_dns_clientes(self, ctx, prm):
+        cfg = config()
+        redes = redes_por_defecto(cfg)
+        imgs = imagenes()
+        puntos = self.puntos() if prm.get("todos") else [self._p_o_noexiste(prm["pid"])]
+        if not prm.get("todos") and es_directo(puntos[0]):
+            raise ErrorOrden("INVALIDO", "%s es un punto directo: no tiene VPN" % puntos[0]["pid"])
+        puntos = [p for p in puntos if not es_directo(p)]
+        ctx.total = len(puntos)
+        cambiados = []
+        for p in puntos:
+            pid = p["pid"]
+            with ctx.paso("DNS de clientes en %s" % pid):
+                if p["estado"] in ("creando", "borrando"):
+                    raise ErrorOrden("CONFLICTO", "%s está en %s" % (pid, p["estado"]))
+                usuario = p.get("usuario") or ""
+                if not RE_USUARIO.fullmatch(usuario):
+                    raise ErrorOrden("FALLO", "%s no tiene un usuario VPN válido" % pid)
+                base = ruta("/srv/ids/puntos/%s" % pid)
+                propias = dict(imgs, vpn=p.get("imagen_vpn") or imgs["vpn"],
+                               suricata=p.get("imagen_suricata") or imgs["suricata"])
+                dns = estado_dns(pid)
+                textos = {
+                    base / "vpn" / "ccd" / usuario: render_ccd(p["mk"], redes),
+                    base / "vpn" / "server.conf": render_server_conf(
+                        pid, p["tun_red"], p["ros_version"], p["compat_v6"], redes),
+                    base / "compose.yml": render_compose(p, propias, cfg.version, ncpu(),
+                                                        raiz_host=raiz(), dns_activo=dns),
+                }
+                escritos = []
+                vpn_reiniciada = False
+                try:
+                    anteriores = {path: path.read_bytes() for path in textos}
+                    cambios = [path for path, texto in textos.items()
+                               if anteriores[path] != texto.encode("utf-8")]
+                    if not cambios:
+                        ctx.registrar("%s: ya al día" % pid)
+                        continue
+                    for path in cambios:
+                        shutil.copy2(path, path.with_name(path.name + ".antes-dns-clientes"))
+                    for path in cambios:
+                        info = path.stat()
+                        escribir_atomico(path, textos[path], modo=stat.S_IMODE(info.st_mode),
+                                         uid=info.st_uid, gid=info.st_gid)
+                        escritos.append(path)
+                    if p["deseado"] == "activo":
+                        ejecutar_ok(["docker", "exec", nombres_contenedores(pid)["vpn"],
+                                     "/command/s6-svc", "-r", "/run/service/openvpn"], timeout=60)
+                        vpn_reiniciada = True
+                        if dns:
+                            ejecutar_ok(compose_args(pid, "up", "-d", "--pull", "never", "--no-deps",
+                                                     "--force-recreate", "dns"), timeout=300)
+                except (OSError, ErrorOrden) as e:
+                    # Restaurar permite reintentar también si falló la aplicación en Docker.
+                    for path in escritos:
+                        copia = path.with_name(path.name + ".antes-dns-clientes")
+                        if copia.exists():
+                            shutil.copy2(copia, path)
+                    if vpn_reiniciada:
+                        try:
+                            ejecutar_ok(["docker", "exec", nombres_contenedores(pid)["vpn"],
+                                         "/command/s6-svc", "-r", "/run/service/openvpn"], timeout=60)
+                        except (OSError, ErrorOrden) as restauracion:
+                            ctx.registrar("%s: no se pudo recargar OpenVPN restaurado: %s" %
+                                          (pid, restauracion))
+                    raise ErrorOrden("FALLO", "%s: no se pudo aplicar DNS de clientes: %s" % (pid, e)) from e
+                cambiados.append(pid)
+                ctx.registrar("%s: archivos actualizados%s" %
+                              (pid, "" if p["deseado"] == "activo" else "; se aplican al arrancar"))
+        ctx.mensaje = ("DNS de clientes actualizado: " + ", ".join(cambiados) if cambiados
+                       else "DNS de clientes: ya al día")
+        return {"actualizados": cambiados}
+
     def o_regenerar(self, ctx, prm):
         """Clave VPN nueva. Si el certificado de servidor del punto es de antes de VPN-01 (sin
         NOMBRE_DNS), se renueva también y se reinicia OpenVPN para que lo cargue: el script nuevo
@@ -5195,7 +5285,7 @@ class Orquestador:
             self.escribir_usuarios(p, usuario, clave)
             ccd = ruta("/srv/ids/puntos/%s/vpn/ccd/%s" % (pid, usuario))
             if not ccd.exists():
-                escribir_atomico(ccd, render_ccd(p["mk"]), modo=0o644)
+                escribir_atomico(ccd, render_ccd(p["mk"], redes_por_defecto(cfg)), modo=0o644)
             self.x("UPDATE punto SET usuario=?, actualizado=? WHERE pid=?", (usuario, ahora(), pid))
             self.guardar_clave_vpn(pid, clave)
         if renovar:
@@ -5753,6 +5843,10 @@ def construir_parser():
     x = ps.add_parser("reconfigurar", parents=[comun],
                       help="pasa el punto a las plantillas e imágenes actuales (recrea y, si falla, vuelve atrás)")
     x.add_argument("pid")
+    x = ps.add_parser("dns-clientes", parents=[comun], help="aplica las rutas DNS de abonados")
+    g = x.add_mutually_exclusive_group(required=True)
+    g.add_argument("pid", nargs="?")
+    g.add_argument("--todos", action="store_true")
     lg = ps.add_parser("logs", parents=[comun])
     lg.add_argument("pid")
     lg.add_argument("--parte", choices=("vpn", "suricata"), default="vpn")
@@ -5856,6 +5950,8 @@ def orden_desde_args(a):
             return "punto.medir", {"pid": a.pid}
         if s == "reconfigurar":
             return "punto.reconfigurar", {"pid": a.pid}
+        if s == "dns-clientes":
+            return "punto.dns-clientes", {"todos": True} if a.todos else {"pid": a.pid}
         if s == "logs":
             return "punto.logs", {"pid": a.pid, "parte": a.parte, "lineas": a.lineas}
     if a.cmd == "reglas":
