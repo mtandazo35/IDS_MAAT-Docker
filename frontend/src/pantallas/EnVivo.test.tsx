@@ -111,7 +111,7 @@ describe('EnVivo', () => {
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
         '/api/v1/resumen/ventana',
-        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ min: 60 }) }),
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ min: 60, nodo: 'p001' }) }),
       )
     })
   })
