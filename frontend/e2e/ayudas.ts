@@ -123,10 +123,50 @@ export async function mockApi(
   })
 }
 
+/** IDS_TEMA=dark repite TODAS las capturas en oscuro (el CI las corre dos veces: claro y oscuro). */
+const TEMA_FORZADO = process.env.IDS_TEMA === 'dark' ? 'dark' : null
+
 export async function ponerTema(page: Page, tema: 'light' | 'dark') {
   await page.addInitScript((t) => {
     localStorage.setItem('ids-theme', t)
-  }, tema)
+  }, TEMA_FORZADO ?? tema)
+}
+
+/**
+ * Opciones de <select> que no se leerían al abrir la lista: el sistema la pinta con el fondo de la
+ * opción (si es transparente, blanco en Windows) y la letra heredada. Exige fondo opaco y contraste
+ * de 4,5:1 entre letra y fondo de cada opción.
+ */
+export async function opcionesIlegibles(page: Page) {
+  return page.evaluate(() => {
+    const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number)
+    const lum = ([r, g, b]: number[]) => {
+      const f = (v: number) => {
+        const s = v / 255
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+      }
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+    }
+    const fallos: string[] = []
+    for (const sel of document.querySelectorAll('select')) {
+      const nombre = sel.getAttribute('aria-label') || sel.name || sel.id || 'select'
+      for (const op of sel.querySelectorAll('option')) {
+        const cs = getComputedStyle(op)
+        const fondo = rgb(cs.backgroundColor)
+        if (fondo.length < 3 || (fondo.length === 4 && fondo[3] < 1)) {
+          fallos.push(`${nombre}: opción «${op.textContent?.trim()}» sin fondo opaco`)
+          break
+        }
+        const [a, b] = [lum(rgb(cs.color)), lum(fondo)].sort((x, y) => y - x)
+        const contraste = (a + 0.05) / (b + 0.05)
+        if (contraste < 4.5) {
+          fallos.push(`${nombre}: opción «${op.textContent?.trim()}» contraste ${contraste.toFixed(1)}`)
+          break
+        }
+      }
+    }
+    return fallos
+  })
 }
 
 /** Espera a que terminen las transiciones y animaciones finitas (las infinitas, como un spinner, no cuentan). */
@@ -240,4 +280,5 @@ export async function capturar(page: Page, nombre: string, completa = true) {
   if ((page.viewportSize()?.width ?? 0) >= 1280) {
     expect.soft(await tablasMalAjustadas(page), `tablas en ${nombre}`).toEqual([])
   }
+  expect.soft(await opcionesIlegibles(page), `desplegables en ${nombre}`).toEqual([])
 }

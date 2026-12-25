@@ -138,7 +138,14 @@ jobs:
         run: |
           if [ -f playwright.config.ts ]; then
             npx playwright install --with-deps chromium
-            npx playwright test
+            # dos pasadas: claro (lo de siempre) y oscuro (todas las pantallas con IDS_TEMA=dark)
+            rc=0
+            npx playwright test || rc=$?
+            mv capturas capturas-claro
+            IDS_TEMA=dark npx playwright test || rc=$?
+            mv capturas capturas-oscuro
+            mkdir capturas && mv capturas-claro capturas/claro && mv capturas-oscuro capturas/oscuro
+            exit $rc
           else
             echo "sin playwright.config.ts todavía"
           fi

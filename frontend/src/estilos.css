@@ -78,6 +78,15 @@
   border-color: var(--ids-line);
 }
 
+/* La lista que abre un <select> la pinta el sistema: con el select de fondo transparente, Windows la abre
+   blanca y las opciones heredan la letra clara del tema oscuro (2026-12-25, selector de puntos ilegible).
+   Fondo y letra explícitos en cada opción, de los tokens del tema. */
+select option,
+select optgroup {
+  background-color: var(--ids-surface);
+  color: var(--ids-ink);
+}
+
 html {
   font-size: 14px;
 }
