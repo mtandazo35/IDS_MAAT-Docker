@@ -11,7 +11,7 @@
 #
 # Sin opciones instala todo (la release de este instalador, reglas, timers y panel) con el nombre =
 # la IP pública del VPS, la zona America/Guayaquil y el acceso ABIERTO: SSH y panel desde cualquier
-# IP (fail2ban sigue activo). Para cerrarlo, volver a ejecutarlo con --gestion y --panel (o --proxy):
+# IP (fail2ban sigue activo). Para cerrarlo, volver a ejecutarlo con --gestion y --panel:
 #   bash /root/ids-maat-install.sh --gestion 192.0.2.0/25,198.51.100.0/26 --panel 192.0.2.0/25,198.51.100.0/26
 #
 # Al terminar imprime la URL del panel, el usuario «admin» y su clave (UNA sola vez; en el log
@@ -31,9 +31,6 @@
 #   --gestion          redes desde las que se entra por SSH (hasta /16); sin ella, abierto
 #   --panel            redes desde las que se abre el panel directamente (hasta /16); el panel no se fía
 #                      de sus cabeceras X-Forwarded-*
-#   --proxy            IP o /28 del proxy inverso del panel: abre el panel y el panel se fía de sus
-#                      X-Forwarded-*. Sin --panel ni --proxy, el panel queda abierto
-#                      (sin proxy de confianza)
 #   --tun-base         100.64 (por defecto) o 198.18
 #   --dueno-ip         IP que fail2ban nunca banea
 #   --zona             zona horaria del servidor y de lo que se muestra (panel, informes); por defecto
@@ -52,7 +49,7 @@
 #   --forzar-acceso    sigue aunque la IP de tu sesión SSH no esté en --gestion o no se pueda
 #                      averiguar
 #
-# Idempotente: volver a ejecutarlo cambia gestión, panel y proxy. Respaldo en /root/backups antes de tocar
+# Idempotente: volver a ejecutarlo cambia gestión y panel. Respaldo en /root/backups antes de tocar
 # firewall, Docker o fail2ban. No toca sshd: el SSH admite contraseña o clave, como lo tenga el
 # servidor. Nunca instala iptables-persistent ni ufw ni hace flush ruleset.
 set -euo pipefail
@@ -71,12 +68,12 @@ VENTANA_REVERSION=300
 UNIDAD_REVERSION=ids-maat-revertir-acceso
 ZONA_DEFECTO=America/Guayaquil   # zona del servidor y del panel sin --zona (los clientes son ISP de Ecuador)
 VERSION_DEFECTO=v0.1.26          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
-ABIERTO=0.0.0.0/0                # gestión o panel sin --gestion/--panel/--proxy: cualquier IP
+ABIERTO=0.0.0.0/0                # gestión o panel sin --gestion/--panel: cualquier IP
 R="${IDS_RAIZ:-}"            # prefijo de rutas para las pruebas; vacío en producción
 R="${R%/}"
 
-GESTION_ABIERTA=0 PROXY_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
-VERSION="" NOMBRE="" GESTION="" PROXY="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
+GESTION_ABIERTA=0 PANEL_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
+VERSION="" NOMBRE="" GESTION="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
 DESDE_REPO="" IMAGENES="" SOLO_VALIDAR=0 CONFIRMAR=0 SIN_REVERSION=0 FORZAR_ACCESO=0
 SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA="" POOL_ANTERIOR=""
 DOMINIO="" CORREO="" SIN_DOMINIO=0
@@ -170,7 +167,8 @@ parsear_args() {
       --solo-release) SOLO_RELEASE=1; shift; continue ;;
       --sin-dominio) SIN_DOMINIO=1; shift; continue ;;
       -h|--help) uso; exit 0 ;;
-      --version|--nombre|--gestion|--proxy|--panel|--tun-base|--dueno-ip|--desde-repo|--imagenes|--zona|--dominio|--correo)
+      --proxy) fallar "--proxy ya no existe: el panel no va detrás de un proxy; para abrirlo a una red usa --panel" ;;
+      --version|--nombre|--gestion|--panel|--tun-base|--dueno-ip|--desde-repo|--imagenes|--zona|--dominio|--correo)
         if [ -z "$val" ]; then
           [ $# -ge 2 ] || fallar "falta el valor de $op"
           val="$2"; shift
@@ -182,7 +180,6 @@ parsear_args() {
       --version) VERSION="$val"; VERSION_DADA=1 ;;
       --nombre) NOMBRE="$val" ;;
       --gestion) GESTION="$val" ;;
-      --proxy) PROXY="$val" ;;
       --panel) PANEL="$val" ;;
       --tun-base) TUN_BASE="$val"; TUN_BASE_DADO=1 ;;
       --dueno-ip) DUENO="$val" ;;
@@ -223,13 +220,13 @@ texto_acceso() {   # texto_acceso <lista>: «abierto a cualquier IP» o «solo d
   if [ "$1" = "$ABIERTO" ]; then echo "abierto a cualquier IP"; else echo "solo desde $1"; fi
 }
 
-panel_desde() {   # quién llega al panel (el set @proxy del firewall): --panel y --proxy, o abierto
-  if [ "$PROXY_ABIERTO" = 1 ]; then echo "$ABIERTO"; else echo "${PANEL}${PANEL:+${PROXY:+,}}${PROXY}"; fi
+panel_desde() {   # quién llega al panel
+  if [ "$PANEL_ABIERTO" = 1 ]; then echo "$ABIERTO"; else echo "$PANEL"; fi
 }
 
 validar_args() {
-  local c norm lista="" lista_proxy="" lista_panel="" otro tun len anchas="" estrechas=""
-  local proxy_dado="$PROXY" panel_dado="$PANEL"
+  local c norm lista="" lista_panel="" otro tun proxy_heredado=""
+  local panel_dado="$PANEL"
   # Sin --nombre: el de la instalación anterior y, en una nueva, la IP pública (la del certificado
   # del servidor OpenVPN y la que reciben los MikroTik en sus órdenes, así que tiene que alcanzarse).
   # Con la IP de la ruta por defecto privada no se para (el dueño, 2026-10-19: «instalar en cualquier
@@ -267,9 +264,9 @@ validar_args() {
   if [ -n "$CORREO" ]; then
     [[ "$CORREO" =~ ^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}$ ]] || fallar "--correo no es un correo válido"
   fi
-  # Sin --gestion ni --proxy (o con 0.0.0.0/0): lo de la instalación anterior y, en una nueva,
+  # Sin --gestion ni --panel (o con 0.0.0.0/0): lo de la instalación anterior y, en una nueva,
   # abierto. El dueño lo pidió así (2026-10-15): instalar sin preguntas y cerrar después volviendo
-  # a ejecutarlo con --gestion y --proxy. Una reinstalación sin ellas no reabre lo cerrado.
+  # a ejecutarlo con --gestion y --panel. Una reinstalación sin ellas no reabre lo cerrado.
   [ -n "$GESTION" ] || GESTION=$(valor_conf REDES_GESTION)
   if [ -z "$GESTION" ] || [ "$GESTION" = "$ABIERTO" ]; then
     GESTION="$ABIERTO" GESTION_ABIERTA=1
@@ -288,41 +285,21 @@ validar_args() {
   fi
   # con el SSH abierto el firewall no puede dejar a nadie fuera: no hay nada que revertir
   if [ "$GESTION_ABIERTA" = 1 ]; then SIN_REVERSION=1; fi
-  # Panel: --panel son redes que lo abren directamente (solo firewall, hasta /16); --proxy es el proxy
-  # inverso (firewall y cabeceras X-Forwarded-*, hasta /28). Separadas desde 2026-10-15: el dueño
-  # entra desde sus /25 y /26, que como proxy no cabían y harían que el panel se fiara de toda la red.
-  # La que falta conserva lo de ids.conf; sin ninguna de las dos, abierto (instalación nueva).
-  [ -n "$PROXY" ] || PROXY=$(valor_conf IPS_PROXY)
-  [ -n "$PANEL" ] || PANEL=$(valor_conf REDES_PANEL)
-  # dar una cierra la otra si venía abierta de ids.conf (si no, cerrar con --panel no cerraría nada)
-  if [ -n "$panel_dado" ] && [ -z "$proxy_dado" ] && [ "$PROXY" = "$ABIERTO" ]; then PROXY=""; fi
-  if [ -n "$proxy_dado" ] && [ -z "$panel_dado" ] && [ "$PANEL" = "$ABIERTO" ]; then PANEL=""; fi
-  # IPS_PROXY de ids.conf con redes de más de /28 (abiertas por consola, OPERACION §4, antes de que
-  # existiera --panel): son redes que abren el panel, no proxies. Pasan a REDES_PANEL.
-  if [ -z "$proxy_dado" ] && [ -n "$PROXY" ] && [ "$PROXY" != "$ABIERTO" ]; then
-    for c in ${PROXY//,/ }; do
-      len=$(cidr_rango "$c" | cut -d' ' -f3) || len=""
-      if [ -n "$len" ] && [ "$len" -lt 28 ]; then anchas="${anchas:+$anchas,}$c"; else estrechas="${estrechas:+$estrechas,}$c"; fi
-    done
-    if [ -n "$anchas" ]; then
-      aviso "IPS_PROXY de ids.conf tiene redes de más de /28 ($anchas): pasan a REDES_PANEL (abren el panel) y el panel deja de fiarse de sus cabeceras X-Forwarded-*"
-      PANEL="${PANEL:+$PANEL,}$anchas" PROXY="$estrechas"
+  # El panel conserva las redes anteriores salvo que --panel las sustituya.
+  if [ -z "$panel_dado" ]; then
+    PANEL=$(valor_conf REDES_PANEL)
+    proxy_heredado=$(valor_conf IPS_PROXY)
+    if [ -n "$proxy_heredado" ]; then
+      aviso "IPS_PROXY de ids.conf ya no se usa: $proxy_heredado pasan a REDES_PANEL (abren el panel; sus cabeceras X-Forwarded-* ya no cuentan)"
+      if [ "$proxy_heredado" = "$ABIERTO" ] || [ "$PANEL" = "$ABIERTO" ]; then
+        PANEL="$ABIERTO"
+      else
+        PANEL="${PANEL:+$PANEL,}$proxy_heredado"
+      fi
     fi
   fi
-  [ -n "$PROXY$PANEL" ] || PROXY="$ABIERTO"
-  if [ "$PROXY" = "$ABIERTO" ] || [ "$PANEL" = "$ABIERTO" ]; then PROXY_ABIERTO=1; fi
-  if [ -n "$PROXY" ] && [ "$PROXY" != "$ABIERTO" ]; then
-    for c in ${PROXY//,/ }; do
-      norm=$(cidr_norm "$c") || fallar "--proxy: '$c' no es una IP o CIDR IPv4"
-      [ "$(cidr_rango "$c" | cut -d' ' -f3)" -ge 28 ] \
-        || fallar "--proxy: '$c' es más ancha que /28: --proxy es el proxy inverso; para abrir el panel a una red, --panel"
-      for otro in ${lista_proxy//,/ }; do
-        solapan "$c" "$otro" && fallar "--proxy: '$c' se solapa con '$otro'"
-      done
-      lista_proxy="${lista_proxy:+$lista_proxy,}$norm"
-    done
-    PROXY="$lista_proxy"
-  fi
+  [ -n "$PANEL" ] || PANEL="$ABIERTO"
+  if [ "$PANEL" = "$ABIERTO" ]; then PANEL_ABIERTO=1; else PANEL_ABIERTO=0; fi
   if [ -n "$PANEL" ] && [ "$PANEL" != "$ABIERTO" ]; then
     for c in ${PANEL//,/ }; do
       norm=$(cidr_norm "$c") || fallar "--panel: '$c' no es un CIDR IPv4"
@@ -695,7 +672,6 @@ VERSION=${VERSION#v}
 NOMBRE_DNS=$NOMBRE
 TUN_BASE=$TUN_BASE
 REDES_GESTION=$GESTION
-IPS_PROXY=$PROXY
 REDES_PANEL=$PANEL
 IGNOREIP_DUENO=$DUENO
 PUERTO_PANEL=$PUERTO_PANEL
@@ -1272,9 +1248,8 @@ ip_publica() {   # IP de origen de la ruta por defecto (sin enviar nada); vacío
   ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' || true
 }
 
-sin_proxy_https() {   # sin un proxy de --proxy (el que pone el HTTPS) ni SSL propio, el panel solo se ve en HTTP plano
-  if tls_activo; then return 1; fi
-  [ -z "$PROXY" ] || [ "$PROXY" = "$ABIERTO" ]
+sin_ssl_propio() {   # sin SSL propio, el panel va en HTTP plano
+  ! tls_activo
 }
 
 tls_activo() {   # SSL propio: dominio en ids.conf y certificado instalado en la web
@@ -1331,7 +1306,7 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
   elif [ "$SIN_REVERSION" = 1 ]; then
     echo "  modo seguro       no (--sin-reversion)"
   else
-    echo "  modo seguro       acceso confirmado; al cambiar --gestion, --panel o --proxy se vuelve a pedir"
+    echo "  modo seguro       acceso confirmado; al cambiar --gestion o --panel se vuelve a pedir"
     echo "                    (bash /root/ids-maat-install.sh --confirmar desde una sesión SSH NUEVA)"
   fi
   echo "  respaldo          /root/backups/ids-maat-install-${TS}.tar.gz"
@@ -1344,31 +1319,17 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
   else
     echo "  URL               http://$NOMBRE:$PUERTO_PANEL${ip:+   (o http://$ip:$PUERTO_PANEL)}"
   fi
-  if [ "$PROXY_ABIERTO" = 1 ]; then
-    echo "                    abierto a cualquier IP (sin --panel ni --proxy)"
+  if [ "$PANEL_ABIERTO" = 1 ]; then
+    echo "                    abierto a cualquier IP"
   else
-    if [ -n "$PANEL" ]; then
-      echo "                    se abre desde las redes de --panel: $PANEL"
-      [ -n "$PROXY" ] && echo "                    y desde el proxy de --proxy: $PROXY"
-    else
-      echo "                    solo se abre desde las IP de --proxy: $PROXY"
-    fi
-    echo "                    sin proxy, desde gestión: ssh -L $PUERTO_PANEL:$PANEL_IP:5637 root@$NOMBRE"
+    echo "                    se abre desde las redes de --panel: $PANEL"
+    echo "                    desde gestión: ssh -L $PUERTO_PANEL:$PANEL_IP:5637 root@$NOMBRE"
     echo "                    y en el navegador http://localhost:$PUERTO_PANEL"
   fi
-  if [ -n "$PROXY" ] && [ "$PROXY" != "$ABIERTO" ]; then
-    echo "  proxy de confianza $PROXY   (el panel solo se fía de las X-Forwarded-* que vienen de ahí)"
-  else
-    echo "  proxy de confianza ninguno   (el panel no hace caso de ninguna cabecera X-Forwarded-*)"
-  fi
-  # F2/F3 del escaneo: el panel solo habla HTTP; el HTTPS lo pone un proxy de fuera. No se cierra
-  # nada (el acceso lo decide el cliente): se dice claro para que lo decida sabiendo
   if tls_activo; then
     echo "  cifrado           HTTPS propio (Let's Encrypt); ids-orq tls estado muestra la caducidad"
-  elif sin_proxy_https; then
-    echo "  cifrado           NINGUNO: HTTP plano (la clave y la sesión viajan en claro por la red)"
   else
-    echo "  cifrado           HTTPS por el proxy de --proxy; quien entre directo o por túnel, HTTP"
+    echo "  cifrado           NINGUNO: HTTP plano (la clave y la sesión viajan en claro por la red)"
   fi
   echo "  usuario           $USUARIO_PANEL"
   if [ "$PANEL_ESTADO" = nuevo ]; then
@@ -1378,17 +1339,15 @@ resumen_texto() {   # resumen_texto <clave tal como se muestra>
     echo "  clave             se conserva la existente (reinstalación)"
   fi
   echo "  restablecer       ids-orq panel restablecer $USUARIO_PANEL   (imprime CLAVE=<nueva>)"
-  if [ "$GESTION_ABIERTA" = 1 ] || [ "$PROXY_ABIERTO" = 1 ]; then
+  if [ "$GESTION_ABIERTA" = 1 ] || [ "$PANEL_ABIERTO" = 1 ]; then
     echo
-    echo "AVISO: acceso ABIERTO ($([ "$GESTION_ABIERTA" = 1 ] && echo 'SSH')$([ "$GESTION_ABIERTA$PROXY_ABIERTO" = 11 ] && echo ' y ')$([ "$PROXY_ABIERTO" = 1 ] && echo 'panel') desde cualquier IP; fail2ban activo). Para cerrarlo:"
+    echo "AVISO: acceso ABIERTO ($([ "$GESTION_ABIERTA" = 1 ] && echo 'SSH')$([ "$GESTION_ABIERTA$PANEL_ABIERTO" = 11 ] && echo ' y ')$([ "$PANEL_ABIERTO" = 1 ] && echo 'panel') desde cualquier IP; fail2ban activo). Para cerrarlo:"
     echo "  bash /root/ids-maat-install.sh --gestion <redes de gestión> --panel <redes que abren el panel>"
   fi
-  if sin_proxy_https; then
+  if sin_ssl_propio; then
     echo
-    echo "AVISO: el panel va SIN CIFRAR (HTTP). Para HTTPS: --dominio <nombre DNS> (certificado propio de"
-    echo "  Let's Encrypt) o un proxy inverso delante con su certificado"
-    echo "  (NPM, Caddy…) que reenvíe a http://$NOMBRE:$PUERTO_PANEL y vuelve a ejecutar el instalador con"
-    echo "  --proxy <IP del proxy>; o entra solo por un túnel SSH. Ejemplo: docs/OPERACION.md, sección 4.2"
+    echo "AVISO: el panel va SIN CIFRAR (HTTP). Para HTTPS usa --dominio <nombre DNS>"
+    echo "  o entra por un túnel SSH. Ejemplo: docs/OPERACION.md, sección 4.2"
   fi
   echo
   echo "Siguiente paso:  entra al panel, o desde SSH: ids-orq punto crear --nombre norte --redes 10.0.0.0/24"
@@ -1414,7 +1373,7 @@ principal() {
   if [ "$SOLO_VALIDAR" = 1 ]; then
     comprobar_tun_base
     elegir_zona
-    echo "argumentos válidos: nombre=$NOMBRE gestion=$GESTION proxy=$PROXY panel=$PANEL tun-base=$TUN_BASE zona=$ZONA version=$VERSION${DOMINIO:+ dominio=$DOMINIO}"
+    echo "argumentos válidos: nombre=$NOMBRE gestion=$GESTION panel=$PANEL tun-base=$TUN_BASE zona=$ZONA version=$VERSION${DOMINIO:+ dominio=$DOMINIO}"
     return 0
   fi
   comprobar_sistema
@@ -1425,7 +1384,7 @@ principal() {
   install -d -m 0700 "${R}/root/ids-maat"
   LOG_INSTALL="${R}/root/ids-maat/install-${TS}.log"
   (umask 077; : > "$LOG_INSTALL")
-  registrar "install.sh $VERSION: nombre=$NOMBRE gestion=$GESTION proxy=$PROXY panel=$PANEL tun-base=$TUN_BASE zona=$ZONA"
+  registrar "install.sh $VERSION: nombre=$NOMBRE gestion=$GESTION panel=$PANEL tun-base=$TUN_BASE zona=$ZONA"
   respaldo                   # 2
   paquetes                   # 3
   zona_host                  # 5 (adelantado: recién instalado tzdata; fuera del modo seguro y antes de

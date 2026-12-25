@@ -32,13 +32,12 @@ echo "== install.sh: sintaxis"
 if bash -n install.sh; then ok "bash -n install.sh"; else mal "bash -n install.sh"; fi
 
 echo "== install.sh: argumentos (--solo-validar)"
-V=(--version v0.1.0 --nombre ids.empresa.example --gestion "192.0.2.0/25,198.51.100.0/26" --proxy 203.0.113.50)
+V=(--version v0.1.0 --nombre ids.empresa.example --gestion "192.0.2.0/25,198.51.100.0/26")
 export IDS_RAIZ="$T/vacio"
 mkdir -p "$IDS_RAIZ"
 esperar 0 "argumentos del ejemplo del contrato"            bash install.sh --solo-validar "${V[@]}"
 esperar 0 "con --tun-base 198.18 y --dueno-ip"             bash install.sh --solo-validar "${V[@]}" --tun-base 198.18 --dueno-ip 203.0.113.20
-esperar 0 "formato --opcion=valor"                         bash install.sh --solo-validar --version=v0.1.0 --nombre=ids.empresa.example --gestion=192.0.2.0/25 --proxy=203.0.113.50
-esperar 0 "proxy /28 y dos proxies"                        bash install.sh --solo-validar "${V[@]}" --proxy 203.0.113.48/28,203.0.113.70
+esperar 0 "formato --opcion=valor"                         bash install.sh --solo-validar --version=v0.1.0 --nombre=ids.empresa.example --gestion=192.0.2.0/25 --panel=203.0.113.50
 esperar 0 "SSL propio: --dominio y --correo"               bash install.sh --solo-validar "${V[@]}" --dominio IDS.example.net --correo noc@example.net
 esperar 0 "SSL propio: --sin-dominio"                      bash install.sh --solo-validar "${V[@]}" --sin-dominio
 esperar 1 "--dominio sin punto"                            bash install.sh --solo-validar "${V[@]}" --dominio sinpunto
@@ -52,10 +51,10 @@ if grep -q "zona horaria del servidor" "$T/salida" && grep -q "ni hace flush rul
 else
   mal "--help: la cabecera sale cortada, de más o sin --zona del servidor"; sed 's/^/        /' "$T/salida"
 fi
-esperar 0 "sin --gestion: SSH abierto"                     bash install.sh --solo-validar --version v0.1.0 --nombre ids.empresa.example --proxy 203.0.113.50
-esperar 0 "sin --proxy: panel abierto"                     bash install.sh --solo-validar --version v0.1.0 --nombre ids.empresa.example --gestion 192.0.2.0/25
+esperar 0 "sin --gestion: SSH abierto"                     bash install.sh --solo-validar --version v0.1.0 --nombre ids.empresa.example
+esperar 0 "sin --panel: panel abierto"                     bash install.sh --solo-validar --version v0.1.0 --nombre ids.empresa.example --gestion 192.0.2.0/25
 esperar 0 "sin opciones salvo --nombre: todo abierto"      bash install.sh --solo-validar --nombre ids.empresa.example
-if grep -qF "gestion=0.0.0.0/0 proxy=0.0.0.0/0" "$T/salida" && grep -qF "zona=America/Guayaquil version=v" "$T/salida"; then
+if grep -qF "gestion=0.0.0.0/0 panel=0.0.0.0/0" "$T/salida" && grep -qF "zona=America/Guayaquil version=v" "$T/salida"; then
   ok "sin opciones: abierto, Ecuador y la release del instalador"
 else
   mal "sin opciones: no sale abierto, en Ecuador y con la release del instalador"; sed 's/^/        /' "$T/salida"
@@ -63,18 +62,24 @@ fi
 esperar 1 "gestión más ancha que /16"                      bash install.sh --solo-validar "${V[@]}" --gestion 10.0.0.0/8
 esperar 0 "gestión 0.0.0.0/0 = abierto"                    bash install.sh --solo-validar "${V[@]}" --gestion 0.0.0.0/0
 esperar 0 "--panel con una /25 y una /26"                  bash install.sh --solo-validar "${V[@]}" --panel 198.51.100.0/25,192.0.2.128/26
-if grep -qF "proxy=203.0.113.50 panel=198.51.100.0/25,192.0.2.128/26" "$T/salida"; then
-  ok "--panel: redes del panel aparte del proxy"
+if grep -qF "panel=198.51.100.0/25,192.0.2.128/26" "$T/salida"; then
+  ok "--panel: redes del panel"
 else
-  mal "--panel: no salen aparte del proxy"; sed 's/^/        /' "$T/salida"
+  mal "--panel: no salen las redes"; sed 's/^/        /' "$T/salida"
 fi
 esperar 1 "--panel más ancha que /16"                      bash install.sh --solo-validar "${V[@]}" --panel 10.0.0.0/8
 esperar 1 "--panel con dos redes que se solapan"           bash install.sh --solo-validar "${V[@]}" --panel 198.51.100.0/25,198.51.100.64/26
-esperar 1 "--proxy /25: es una red, va en --panel"         bash install.sh --solo-validar "${V[@]}" --proxy 198.51.100.0/25
-if grep -qF "para abrir el panel a una red, --panel" "$T/salida"; then
-  ok "--proxy ancho: el error dice que va en --panel"
+esperar 1 "--proxy eliminado" bash install.sh --solo-validar "${V[@]}" --proxy 203.0.113.50
+if grep -qF -- "--proxy ya no existe: el panel no va detrás de un proxy; para abrirlo a una red usa --panel" "$T/salida"; then
+  ok "--proxy: mensaje de eliminación"
 else
-  mal "--proxy ancho: el error no lleva a --panel"; sed 's/^/        /' "$T/salida"
+  mal "--proxy: falta el mensaje de eliminación"
+fi
+esperar 1 "--proxy=valor eliminado" bash install.sh --solo-validar "${V[@]}" --proxy=203.0.113.50
+if grep -qF -- "--proxy ya no existe: el panel no va detrás de un proxy; para abrirlo a una red usa --panel" "$T/salida"; then
+  ok "--proxy=valor: mensaje de eliminación"
+else
+  mal "--proxy=valor: falta el mensaje de eliminación"
 fi
 esperar 1 "gestión 0.0.0.0/1 (ancha, no abierta)"          bash install.sh --solo-validar "${V[@]}" --gestion 0.0.0.0/1
 esperar 1 "gestión solapa con la base 100.64"              bash install.sh --solo-validar "${V[@]}" --gestion 100.64.5.0/24
@@ -84,8 +89,6 @@ esperar 1 "gestión solapa con el pool de Docker"           bash install.sh --so
 esperar 0 "gestión fuera del pool de Docker"               bash install.sh --solo-validar "${V[@]}" --gestion 10.254.1.0/24
 esperar 1 "dos redes de gestión que se solapan"            bash install.sh --solo-validar "${V[@]}" --gestion 192.0.2.0/25,192.0.2.64/26
 esperar 1 "gestión con octeto > 255"                       bash install.sh --solo-validar "${V[@]}" --gestion 192.0.300.0/24
-esperar 1 "proxy más ancho que /28"                        bash install.sh --solo-validar "${V[@]}" --proxy 203.0.113.0/24
-esperar 1 "proxy inválido"                                 bash install.sh --solo-validar "${V[@]}" --proxy 203.0.113.500
 esperar 1 "tun-base inválida"                              bash install.sh --solo-validar "${V[@]}" --tun-base 10.0
 esperar 1 "nombre con espacio"                             bash install.sh --solo-validar "${V[@]}" --nombre "ids empresa"
 esperar 1 "nombre sin dominio"                             bash install.sh --solo-validar "${V[@]}" --nombre ids
@@ -93,8 +96,8 @@ esperar 1 "versión sin v"                                  bash install.sh --so
 esperar 1 "dueño inválido"                                 bash install.sh --solo-validar "${V[@]}" --dueno-ip 203.0.113
 esperar 1 "--imagenes sin --desde-repo"                    bash install.sh --solo-validar "${V[@]}" --imagenes vpn=a,suricata=b
 esperar 1 "opción desconocida"                             bash install.sh --solo-validar "${V[@]}" --nada
-esperar 1 "opción sin valor"                               bash install.sh --solo-validar "${V[@]}" --proxy
-LAB=(--nombre ids.empresa.example --gestion 192.0.2.0/25 --proxy 203.0.113.50 --desde-repo "$CHECKOUT")
+esperar 1 "opción sin valor"                               bash install.sh --solo-validar "${V[@]}" --panel
+LAB=(--nombre ids.empresa.example --gestion 192.0.2.0/25 --desde-repo "$CHECKOUT")
 IMGS_CI="vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,panel=ids-maat-panel:ci,dns=ids-maat-dns:ci"
 esperar 0 "laboratorio --desde-repo (versión del repo)"    bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI"
 esperar 0 "laboratorio: panel= en cualquier orden"         bash install.sh --solo-validar "${LAB[@]}" --imagenes dns=ids-maat-dns:ci,panel=ids-maat-panel:ci,vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci
@@ -107,7 +110,7 @@ esperar 1 "laboratorio con web peligroso"                  bash install.sh --sol
 esperar 1 "laboratorio sin panel=: no sigue"               bash install.sh --solo-validar "${LAB[@]}" --imagenes vpn=ids-maat-vpn:ci,suricata=ids-maat-suricata:ci,dns=ids-maat-dns:ci
 esperar 1 "--imagenes con una parte desconocida"           bash install.sh --solo-validar "${LAB[@]}" --imagenes "$IMGS_CI,otra=x"
 esperar 1 "--desde-repo sin --imagenes"                    bash install.sh --solo-validar "${LAB[@]}"
-esperar 1 "--desde-repo que no es el repo"                 bash install.sh --solo-validar --nombre ids.empresa.example --gestion 192.0.2.0/25 --proxy 203.0.113.50 --desde-repo "$T" --imagenes vpn=a,suricata=b,panel=c
+esperar 1 "--desde-repo que no es el repo"                 bash install.sh --solo-validar --nombre ids.empresa.example --gestion 192.0.2.0/25 --desde-repo "$T" --imagenes vpn=a,suricata=b,panel=c
 esperar 1 "--imagenes con referencia peligrosa"            bash install.sh --solo-validar "${LAB[@]}" --imagenes 'vpn=-v /:/x,suricata=b,panel=c'
 esperar 1 "--imagenes con panel peligroso"                 bash install.sh --solo-validar "${LAB[@]}" --imagenes 'vpn=a,suricata=b,panel=--privileged'
 esperar 0 "--zona Región/Ciudad"                           bash install.sh --solo-validar "${V[@]}" --zona America/Guayaquil
@@ -202,8 +205,7 @@ VERSION=0.1.0
 NOMBRE_DNS=ids.empresa.example
 TUN_BASE=100.64
 REDES_GESTION=192.0.2.0/25,198.51.100.0/26
-IPS_PROXY=203.0.113.50
-REDES_PANEL=
+REDES_PANEL=0.0.0.0/0
 IGNOREIP_DUENO=203.0.113.20
 PUERTO_PANEL=5637
 POOL_DOCKER=10.254.0.0/24
@@ -528,15 +530,15 @@ p_sin_confirmacion_falla() {
   return 0
 }
 
-p_acceso_abierto() {   # sin --gestion ni --proxy en una instalación nueva: abierto y sin modo seguro
+p_acceso_abierto() {   # sin --gestion ni --panel en una instalación nueva: abierto y sin modo seguro
   parsear_args --nombre ids.empresa.example && validar_args || return 1
-  [ "$GESTION:$PROXY" = "0.0.0.0/0:0.0.0.0/0" ] || { echo "$GESTION:$PROXY"; return 2; }
-  [ "$GESTION_ABIERTA$PROXY_ABIERTO$SIN_REVERSION" = 111 ] || return 3
+  [ "$GESTION:$PANEL" = "0.0.0.0/0:0.0.0.0/0" ] || { echo "$GESTION:$PANEL"; return 2; }
+  [ "$GESTION_ABIERTA$PANEL_ABIERTO$SIN_REVERSION" = 111 ] || return 3
   [ "$VERSION" = "$VERSION_DEFECTO" ] || return 4
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
   escribir_ids_conf || return 5
   grep -qx "REDES_GESTION=0.0.0.0/0" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 6
-  grep -qx "IPS_PROXY=0.0.0.0/0" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 7
+  grep -qx "REDES_PANEL=0.0.0.0/0" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 7
   grep -qx "ZONA_HORARIA=America/Guayaquil" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 8
   [ "$(texto_acceso "$GESTION")" = "abierto a cualquier IP" ] || return 9
   [ "$(texto_acceso 192.0.2.0/25)" = "solo desde 192.0.2.0/25" ] || return 10
@@ -549,13 +551,13 @@ p_reinstalacion_conserva_acceso_y_nombre() {   # sin opciones no reabre lo cerra
     > "$IDS_RAIZ/etc/ids-maat/ids.conf"
   ip() { echo "192.0.2.1 via 203.0.113.1 dev eth0 src 203.0.113.10 uid 0"; }
   parsear_args && validar_args || return 1
-  [ "$NOMBRE:$GESTION:$PROXY" = "ids.empresa.example:192.0.2.0/25:203.0.113.50" ] || { echo "$NOMBRE:$GESTION:$PROXY"; return 2; }
-  [ "$GESTION_ABIERTA$PROXY_ABIERTO$SIN_REVERSION$NOMBRE_AUTO" = 0000 ] || return 3
+  [ "$NOMBRE:$GESTION:$PANEL" = "ids.empresa.example:192.0.2.0/25:203.0.113.50" ] || { echo "$NOMBRE:$GESTION:$PANEL"; return 2; }
+  [ "$GESTION_ABIERTA$PANEL_ABIERTO$SIN_REVERSION$NOMBRE_AUTO" = 0000 ] || return 3
   # cerrar una instalación abierta: --gestion nueva, con modo seguro
   printf 'NOMBRE_DNS=203.0.113.10\nREDES_GESTION=0.0.0.0/0\nIPS_PROXY=0.0.0.0/0\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
-  GESTION_ABIERTA=0 PROXY_ABIERTO=0 SIN_REVERSION=0 NOMBRE="" GESTION="" PROXY=""
+  GESTION_ABIERTA=0 PANEL_ABIERTO=0 SIN_REVERSION=0 NOMBRE="" GESTION="" PANEL=""
   parsear_args --gestion 198.51.100.0/26 && validar_args || return 4
-  [ "$GESTION:$PROXY:$SIN_REVERSION:$PROXY_ABIERTO" = "198.51.100.0/26:0.0.0.0/0:0:1" ] || { echo "$GESTION:$PROXY:$SIN_REVERSION"; return 5; }
+  [ "$GESTION:$PANEL:$SIN_REVERSION:$PANEL_ABIERTO" = "198.51.100.0/26:0.0.0.0/0:0:1" ] || { echo "$GESTION:$PANEL:$SIN_REVERSION"; return 5; }
   return 0
 }
 
@@ -683,53 +685,56 @@ p_resumen_abierto() {
   grep -qx "  SSH (22/tcp)      abierto a cualquier IP" "$r" || { cat "$r"; return 3; }
   grep -qF "modo seguro       no (SSH abierto: no hay nada que revertir)" "$r" || return 4
   grep -qx "  URL               http://203.0.113.10:5637" "$r" || { cat "$r"; return 5; }   # sin «(o …)» repetido
-  grep -qF "abierto a cualquier IP (sin --panel ni --proxy)" "$r" || return 6
-  grep -qF "proxy de confianza ninguno" "$r" || return 10
+  grep -qF "abierto a cualquier IP" "$r" || return 6
   grep -qF "AVISO: acceso ABIERTO (SSH y panel desde cualquier IP; fail2ban activo)" "$r" || { cat "$r"; return 7; }
   grep -qF -- "--gestion <redes de gestión> --panel <redes que abren el panel>" "$r" || return 8
-  grep -qF "ssh -L" "$r" && return 9                                       # el túnel solo con proxy
+  grep -qF "ssh -L" "$r" && return 9                                       # el panel abierto no necesita túnel
   grep -qx "  cifrado           NINGUNO: HTTP plano (la clave y la sesión viajan en claro por la red)" "$r" || { cat "$r"; return 11; }
   grep -qF "AVISO: el panel va SIN CIFRAR (HTTP)" "$r" || return 12          # F2/F3: dicho, no cerrado
-  grep -qF -- "--proxy <IP del proxy>; o entra solo por un túnel SSH" "$r" || return 13
+  grep -qF -- "o entra por un túnel SSH" "$r" || return 13
   return 0
 }
 
-p_reinstalacion_mueve_proxy_ancho_a_panel() {   # .152/.157-.159: IPS_PROXY con /25 y /26 abiertos por consola
+p_reinstalacion_mueve_proxy_ancho_a_panel() {
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
-  printf 'NOMBRE_DNS=ids.empresa.example\nREDES_GESTION=192.0.2.0/25\nIPS_PROXY=198.51.100.0/25,192.0.2.128/26,203.0.113.50\n' \
-    > "$IDS_RAIZ/etc/ids-maat/ids.conf"
-  parsear_args && validar_args 2> "$T/avisos" || { cat "$T/avisos"; return 1; }
-  [ "$PANEL|$PROXY|$PROXY_ABIERTO" = "198.51.100.0/25,192.0.2.128/26|203.0.113.50|0" ] || { echo "$PANEL|$PROXY|$PROXY_ABIERTO"; return 2; }
-  grep -qF "pasan a REDES_PANEL" "$T/avisos" || { cat "$T/avisos"; return 3; }
+  printf 'NOMBRE_DNS=ids.empresa.example\nREDES_GESTION=192.0.2.0/25\nREDES_PANEL=198.51.100.0/25,192.0.2.128/26\nIPS_PROXY=203.0.113.50\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+  parsear_args && validar_args 2> "$T/avisos" || return 1
+  [ "$PANEL" = "198.51.100.0/25,192.0.2.128/26,203.0.113.50" ] || return 2
+  grep -qF "IPS_PROXY de ids.conf ya no se usa: 203.0.113.50 pasan a REDES_PANEL (abren el panel; sus cabeceras X-Forwarded-* ya no cuentan)" "$T/avisos" || return 3
   escribir_ids_conf || return 4
-  grep -qx "REDES_PANEL=198.51.100.0/25,192.0.2.128/26" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 5
-  grep -qx "IPS_PROXY=203.0.113.50" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 6
-  [ "$(panel_desde)" = "198.51.100.0/25,192.0.2.128/26,203.0.113.50" ] || { panel_desde; return 7; }
-  # la siguiente reinstalación ya no avisa ni cambia nada
-  PANEL="" PROXY="" GESTION="" NOMBRE="" PROXY_ABIERTO=0
+  grep -qx "REDES_PANEL=198.51.100.0/25,192.0.2.128/26,203.0.113.50" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 5
+  grep -q '^IPS_PROXY=' "$IDS_RAIZ/etc/ids-maat/ids.conf" && return 6
+  [ "$(panel_desde)" = "$PANEL" ] || return 7
+  PANEL="" GESTION="" NOMBRE="" PANEL_ABIERTO=0
   parsear_args && validar_args 2> "$T/avisos" || return 8
-  [ "$PANEL|$PROXY" = "198.51.100.0/25,192.0.2.128/26|203.0.113.50" ] || { echo "$PANEL|$PROXY"; return 9; }
-  grep -qF "REDES_PANEL" "$T/avisos" && return 10
-  # solo con redes anchas (el caso real): sin proxy de confianza
-  printf 'NOMBRE_DNS=ids.empresa.example\nREDES_GESTION=192.0.2.0/25\nIPS_PROXY=198.51.100.0/25,192.0.2.128/26\n' \
-    > "$IDS_RAIZ/etc/ids-maat/ids.conf"
-  PANEL="" PROXY="" GESTION="" NOMBRE="" PROXY_ABIERTO=0
-  parsear_args && validar_args 2>/dev/null || return 11
-  [ "$PANEL|$PROXY|$PROXY_ABIERTO" = "198.51.100.0/25,192.0.2.128/26||0" ] || { echo "$PANEL|$PROXY|$PROXY_ABIERTO"; return 12; }
+  grep -qF "IPS_PROXY" "$T/avisos" && return 9
+  printf 'NOMBRE_DNS=ids.empresa.example\nIPS_PROXY=198.51.100.0/25,192.0.2.128/26\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+  PANEL="" GESTION="" NOMBRE="" PANEL_ABIERTO=0
+  parsear_args && validar_args 2> "$T/avisos" || return 10
+  [ "$PANEL" = "198.51.100.0/25,192.0.2.128/26" ] || return 11
   return 0
 }
 
-p_panel_cierra_lo_abierto() {   # instalación abierta (IPS_PROXY=0.0.0.0/0) que se cierra con --panel
+p_panel_cierra_lo_abierto() {
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
   printf 'NOMBRE_DNS=203.0.113.10\nREDES_GESTION=0.0.0.0/0\nIPS_PROXY=0.0.0.0/0\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
-  parsear_args --gestion 198.51.100.0/25 --panel 198.51.100.0/25 && validar_args || return 1
-  [ "$PANEL|$PROXY|$PROXY_ABIERTO|$GESTION_ABIERTA" = "198.51.100.0/25||0|0" ] || { echo "$PANEL|$PROXY|$PROXY_ABIERTO|$GESTION_ABIERTA"; return 2; }
-  [ "$(panel_desde)" = "198.51.100.0/25" ] || return 3
-  # y al revés: --proxy cierra un panel que estaba abierto con REDES_PANEL=0.0.0.0/0
-  printf 'NOMBRE_DNS=203.0.113.10\nREDES_GESTION=0.0.0.0/0\nIPS_PROXY=\nREDES_PANEL=0.0.0.0/0\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
-  PANEL="" PROXY="" GESTION="" PROXY_ABIERTO=0 GESTION_ABIERTA=0
-  parsear_args --proxy 203.0.113.50 && validar_args || return 4
-  [ "$PANEL|$PROXY|$PROXY_ABIERTO" = "|203.0.113.50|0" ] || { echo "$PANEL|$PROXY|$PROXY_ABIERTO"; return 5; }
+  parsear_args && validar_args 2> "$T/avisos" || return 1
+  [ "$PANEL|$PANEL_ABIERTO" = "0.0.0.0/0|1" ] || return 2
+  grep -qF "IPS_PROXY de ids.conf ya no se usa: 0.0.0.0/0" "$T/avisos" || return 3
+  escribir_ids_conf || return 4
+  grep -qx 'REDES_PANEL=0.0.0.0/0' "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 5
+  grep -q '^IPS_PROXY=' "$IDS_RAIZ/etc/ids-maat/ids.conf" && return 6
+  printf 'NOMBRE_DNS=203.0.113.10\nREDES_GESTION=0.0.0.0/0\nIPS_PROXY=0.0.0.0/0\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+  PANEL="" GESTION="" NOMBRE="" PANEL_ABIERTO=0 GESTION_ABIERTA=0
+  parsear_args --gestion 198.51.100.0/25 --panel 198.51.100.0/25 && validar_args 2> "$T/avisos" || return 7
+  [ "$PANEL|$PANEL_ABIERTO|$GESTION_ABIERTA" = "198.51.100.0/25|0|0" ] || return 8
+  [ "$(panel_desde)" = "198.51.100.0/25" ] || return 9
+  grep -qF "IPS_PROXY" "$T/avisos" && return 10
+  printf 'NOMBRE_DNS=203.0.113.10\nIPS_PROXY=\nREDES_PANEL=203.0.113.50\n' > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+  PANEL="" GESTION="" NOMBRE="" PANEL_ABIERTO=0
+  parsear_args && validar_args 2> "$T/avisos" || return 11
+  [ "$PANEL" = "203.0.113.50" ] || return 12
+  grep -qF "IPS_PROXY" "$T/avisos" && return 13
   return 0
 }
 
@@ -742,10 +747,8 @@ p_resumen_panel_sin_proxy() {
   resumen_texto "" > "$T/resumen" 2>&1
   local r="$T/resumen"
   grep -qF "se abre desde las redes de --panel: 198.51.100.0/25,192.0.2.128/26" "$r" || { cat "$r"; return 2; }
-  grep -qF "proxy de confianza ninguno" "$r" || { cat "$r"; return 3; }
-  grep -qF "solo se abre desde las IP de --proxy" "$r" && return 4
   grep -qF "AVISO: acceso ABIERTO" "$r" && return 5
-  grep -qF "AVISO: el panel va SIN CIFRAR (HTTP)" "$r" || { cat "$r"; return 6; }   # --panel sin proxy: HTTP
+  grep -qF "AVISO: el panel va SIN CIFRAR (HTTP)" "$r" || { cat "$r"; return 6; }   # sin SSL propio: HTTP
   return 0
 }
 
@@ -1301,16 +1304,16 @@ preparar_resumen() {
 }
 
 p_panel_nuevo_resumen_y_log_enmascarado() {
-  preparar_resumen || return 1
+  preparar_resumen --panel 203.0.113.50 || return 1
   panel > "$T/panel" 2>&1 || { cat "$T/panel"; return 2; }
   [ "$(cat "$T/orq")" = "$(printf 'panel aplicar\npanel crear-admin --usuario admin')" ] || { cat "$T/orq"; return 3; }
   grep -qF "$CLAVE_PRUEBA" "$T/panel" && return 4                       # no antes del resumen
   resumen > "$T/resumen" 2>&1 || return 5
   local r="$T/resumen"
   grep -qF "URL               http://ids.empresa.example:5637   (o http://203.0.113.10:5637)" "$r" || { cat "$r"; return 6; }
-  grep -qF "solo se abre desde las IP de --proxy: 203.0.113.50" "$r" || return 7
-  grep -qF "cifrado           HTTPS por el proxy de --proxy" "$r" || { cat "$r"; return 16; }
-  grep -qF "SIN CIFRAR" "$r" && return 17                                  # con proxy, sin el aviso
+  grep -qF "se abre desde las redes de --panel: 203.0.113.50" "$r" || return 7
+  grep -qF "cifrado           NINGUNO: HTTP plano" "$r" || { cat "$r"; return 16; }
+  grep -qF "SIN CIFRAR" "$r" || return 17
   grep -qF "ssh -L 5637:10.254.0.2:5637 root@ids.empresa.example" "$r" || return 8
   grep -qx "  usuario           admin" "$r" || return 9
   grep -qx "  clave             $CLAVE_PRUEBA" "$r" || return 10
@@ -1472,7 +1475,7 @@ esperar 0 "panel nuevo: URL, admin y clave; log sin clave" en_instalador p_panel
 esperar 0 "panel: reinstalación conserva la clave"        en_instalador p_panel_reinstalacion_conserva_la_clave
 esperar 0 "panel: crear-admin dice que ya existía"        en_instalador p_panel_admin_ya_existia
 esperar 0 "panel: si falla, no sigue"                     en_instalador p_panel_falla_no_dice_instalado
-esperar 0 "acceso abierto sin --gestion ni --proxy"      en_instalador p_acceso_abierto
+esperar 0 "acceso abierto sin --gestion ni --panel"      en_instalador p_acceso_abierto
 esperar 0 "reinstalación: conserva acceso y nombre"      en_instalador p_reinstalacion_conserva_acceso_y_nombre
 esperar 0 "sin --nombre: IP pública, la del NAT o la privada" en_instalador p_nombre_por_defecto_ip_publica
 esperar 0 "versión del instalador = release = README"    en_instalador p_version_del_instalador_es_la_de_la_release
@@ -1483,7 +1486,7 @@ esperar 0 "al día con main: si falla, queda en la release" en_instalador p_al_d
 esperar 0 "al día con main: sin GitHub, aviso y sigue"    en_instalador p_al_dia_sin_github_no_rompe
 esperar 0 "resumen con el acceso abierto"                en_instalador p_resumen_abierto
 esperar 0 "reinstalación: IPS_PROXY ancho pasa a REDES_PANEL" en_instalador p_reinstalacion_mueve_proxy_ancho_a_panel
-esperar 0 "--panel cierra un panel abierto (y --proxy)"  en_instalador p_panel_cierra_lo_abierto
+esperar 0 "--panel cierra un panel abierto"  en_instalador p_panel_cierra_lo_abierto
 esperar 0 "resumen con --panel y sin proxy"              en_instalador p_resumen_panel_sin_proxy
 esperar 0 "resumen sin modo seguro y sin IP de ruta"      en_instalador p_sin_reversion_en_el_resumen
 esperar 0 "principal completo: clave en pantalla, no en el log" en_instalador p_principal_completo_log_sin_clave
