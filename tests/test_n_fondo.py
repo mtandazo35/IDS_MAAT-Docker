@@ -266,7 +266,7 @@ class Generador(Base):
         reemplazos = {"pids_activos": lambda: [], "ventana_actual": lambda: 60,
                       "ventana_generada": lambda _: 60, "grupos_en_uso": lambda: {},
                       "newest_report": lambda _: None, "mk_sync_enviados": lambda: None,
-                      "refrescar_abonados": lambda: None, "_por_nodo": lambda *a: None,
+                      "refrescar_abonados": lambda: None, "_por_nodo": lambda *a, **k: None,
                       "cargar_usuarios": lambda: []}
         with ExitStack() as pila:
             for nombre, funcion in reemplazos.items():
