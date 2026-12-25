@@ -160,7 +160,7 @@ def _buscar_inicio(f, corte, parse_ts):
         f.readline()
 
 
-def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=3_000_000, parse_ts=None):
+def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, parse_ts=None):
     """Ingiere novedades de los ficheros y devuelve las estadísticas de la pasada."""
     ahora = time.time() if ahora is None else ahora
     parse_ts = parse_ts or _parse_ts
@@ -172,6 +172,10 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=3_000_000, p
             primera = not offsets
             marcas = {f: float(v) if v is not None else None for f in ('eve', 'dns')
                       for v in [_estado(con, 'marca_' + f)]}
+            # el umbral de un archivo NUEVO (un rotado recien comprimido, con lineas ya leidas del vivo)
+            # es la marca de ANTES de esta pasada: lo que se lea en ella del vivo es posterior a la
+            # rotacion y no debe tapar la cola que aun no se habia leido del vivo viejo
+            marcas_inicio = dict(marcas)
             pendientes, conjuntos, nuevas_ips = {}, {}, {}
 
             def volcar():
@@ -192,7 +196,31 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=3_000_000, p
                         archivos.append((st.st_mtime, ruta))
                 except OSError:
                     continue
-            for _, ruta in sorted(archivos):
+            # Orden: primero lo vivo (lo mas nuevo) y despues los rotados del mas nuevo al mas viejo.
+            # Con el tope de lineas, una carga atrasada (la primera: 25 h) rellena hacia atras y el
+            # informe de una ventana corta sale completo ya en la primera vuelta. Al reves (lo viejo
+            # primero) la primera prueba en el .149 se quedo en lo de ayer con la ventana vacia.
+            archivos.sort(key=lambda a: (a[1].endswith('.gz'), -a[0]))
+            if primera:
+                # Se apuntan TODOS como conocidos y sin umbral: si el tope corta, los que falten se
+                # siguen leyendo enteros en las pasadas siguientes (sin esto, al no estar apuntados,
+                # se tomarian por rotados nuevos y su contenido, mas viejo que la marca, se saltaria).
+                for mtime, ruta in archivos:
+                    try:
+                        st = os.stat(ruta, follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if ruta.endswith('.gz') and mtime < ahora - CONSERVAR_S:
+                        continue
+                    try:
+                        with _abrir(ruta) as _f:
+                            _h = zlib.crc32(_f.read(min(512, st.st_size)))
+                    except _ERRORES_ARCHIVO:
+                        continue
+                    offsets['%d:%d' % (st.st_dev, st.st_ino)] = dict(
+                        pos=0, tam=st.st_size, huella=_h, fin=False, umbral=None,
+                        corte=ahora - CONSERVAR_S, bisecar=not ruta.endswith('.gz'))
+            for _, ruta in archivos:
                 if resultado['leidas'] >= limite_lineas:
                     resultado['cortado'] = True
                     break
@@ -215,7 +243,7 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=3_000_000, p
                             continue
                         nuevo = previo is None
                         # El umbral se conserva si una lectura se interrumpe a mitad del archivo.
-                        umbral = marcas[familia] if nuevo and not conocido else (previo.get('umbral') if previo else None)
+                        umbral = marcas_inicio[familia] if nuevo and not conocido else (previo.get('umbral') if previo else None)
                         corte = (ahora - CONSERVAR_S if primera else None) if nuevo else previo.get('corte')
                         pos = 0 if nuevo else previo['pos']
                         bruto.seek(0)
@@ -223,7 +251,7 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=3_000_000, p
                         try:
                             if pos:
                                 flujo.seek(pos)
-                            elif primera and not gz:
+                            elif previo and previo.get('bisecar') and not gz:
                                 _buscar_inicio(flujo, ahora - CONSERVAR_S, parse_ts)
                             pos = flujo.tell()
                             fin = False

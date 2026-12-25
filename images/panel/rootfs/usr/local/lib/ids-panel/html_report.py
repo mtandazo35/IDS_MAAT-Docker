@@ -961,18 +961,27 @@ if os.environ.get("IDS_TRAMOS", "1") != "0":
     for _pid, _ruta in nodos.ficheros_eventos(NODO, ("eve.json*", "dns.json*")):
         if not os.path.islink(_ruta):
             _por_punto[_pid].append(_ruta)
+    # Solo el informe de UN punto ingiere (lo nuevo de sus logs). «Todos» y los grupos solo LEEN las
+    # bases: la primera prueba en el .149 (2026-12-24) ingeria los 8 puntos dentro de «Todos» y tardaba
+    # 312 s frente a 80. Un punto sin base todavia se lee de sus logs como antes.
+    _ingiere = NODO != nodos.TODOS
     for _pid in nodos.nodos_de(NODO):
         try:
             nodos.exigir_pid(_pid)
             if tramos is None:
                 raise ImportError(_aviso_import_tramos)
             _dir_base = os.path.join(nodos.NODOS, _pid)
-            os.makedirs(_dir_base, mode=0o700, exist_ok=True)
             _db = os.path.join(_dir_base, "tramos.db")
-            _resultado = tramos.ingerir(
-                _db, _por_punto[_pid],
-                lambda d: dominio_phishing(d) or (DOM_OK and dominio_malo(d)),
-                parse_ts=parse_ts)
+            if _ingiere:
+                os.makedirs(_dir_base, mode=0o700, exist_ok=True)
+                _resultado = tramos.ingerir(
+                    _db, _por_punto[_pid],
+                    lambda d: dominio_phishing(d) or (DOM_OK and dominio_malo(d)),
+                    parse_ts=parse_ts)
+            elif not os.path.isfile(_db):
+                raise OSError("sin base de tramos todavia")
+            else:
+                _resultado = {}
             _inicio, _marca = tramos.cobertura(_db)
             if (_inicio is not None and _inicio > cutoff) or _resultado.get("cortado"):
                 _cobertura_parcial = True
