@@ -1206,7 +1206,7 @@ p_migracion_redes() {
   done
   docker_daemon() { echo docker_daemon >> "$T/orden-redes"; }
   instalar_orquestador() { echo instalar_orquestador >> "$T/orden-redes"; orq_falso; }
-  arrancar() { echo arrancar >> "$T/orden-redes"; }
+  arrancar() { echo arrancar >> "$T/orden-redes"; migrar_redes; }
   panel() { echo panel >> "$T/orden-redes"; }
   escribir_ids_conf() { echo "POOL_DOCKER=$POOL_DOCKER" > "$IDS_RAIZ/etc/ids-maat/ids.conf"; }
   mkdir -p "$IDS_RAIZ/etc/ids-maat"
@@ -1223,7 +1223,7 @@ p_migracion_redes() {
     if [ "$caso" = anterior ]; then
       grep -qx 'redes migrar' "$T/orq" || return 2
       grep -qF 'redes Docker: 10.210.0.0/16 -> 10.254.0.0/24' "$T/migracion" || return 3
-      [ "$(cat "$T/orden-redes")" = "$(printf 'docker_daemon\ninstalar_orquestador\nmigrar\narrancar\npanel')" ] || return 7
+      [ "$(cat "$T/orden-redes")" = "$(printf 'docker_daemon\ninstalar_orquestador\narrancar\nmigrar\npanel')" ] || return 7
     else
       [ ! -s "$T/orq" ] || return 4
     fi

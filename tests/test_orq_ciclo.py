@@ -84,7 +84,9 @@ class Asignacion(unittest.TestCase):
         server = self.e.ruta("/srv/ids/puntos/p001/vpn/server.conf").read_text(encoding="utf-8")
         self.assertIn("server 198.18.12.0 255.255.255.0", server)
         ccd = self.e.ruta("/srv/ids/puntos/p001/vpn/ccd").iterdir().__next__()
-        self.assertEqual(ccd.read_text(encoding="utf-8"), "ifconfig-push 198.18.12.2 255.255.255.0\n")
+        # desde el DNS por abonado el ccd lleva también los iroute de las redes de abonados
+        self.assertEqual(ccd.read_text(encoding="utf-8"),
+                         self.mod.render_ccd("198.18.12.2", self.mod.redes_por_defecto(self.mod.config())))
 
     def test_puerto_ocupado_conflicto_puerto(self):
         self.s.puertos_ocupados.add(1194)

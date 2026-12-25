@@ -1116,6 +1116,15 @@ imagenes() {
   done
 }
 
+# Redes internas heredadas (10.210.0.0/16): se migran al /24 nuevo con el orquestador ya
+# reiniciado (la orden la atiende el demonio, que hasta arrancar() seguía con el código viejo)
+migrar_redes() {
+  [ -n "$POOL_ANTERIOR" ] && [ "$POOL_ANTERIOR" != "$POOL_DOCKER" ] || return 0
+  log "redes Docker: $POOL_ANTERIOR -> $POOL_DOCKER"
+  "${R}/usr/local/bin/ids-orq" redes migrar \
+    || fallar "falló la migración de redes Docker; el respaldo de cada compose quedó con sufijo .antes-redes"
+}
+
 arrancar() {
   systemctl enable ids-orq.service >/dev/null
   systemctl restart ids-orq.service
@@ -1124,13 +1133,7 @@ arrancar() {
     sleep 1
   done
   [ -S "${R}/run/ids-orq/orq.sock" ] || fallar "ids-orq no abrió su socket (journalctl -u ids-orq)"
-  # Redes internas heredadas (10.210.0.0/16): se migran al /24 nuevo con el orquestador ya
-  # reiniciado (la orden la atiende el demonio, que hasta aquí seguía con el código viejo)
-  if [ -n "$POOL_ANTERIOR" ] && [ "$POOL_ANTERIOR" != "$POOL_DOCKER" ]; then
-    log "redes Docker: $POOL_ANTERIOR -> $POOL_DOCKER"
-    "${R}/usr/local/bin/ids-orq" redes migrar \
-      || fallar "falló la migración de redes Docker; el respaldo de cada compose quedó con sufijo .antes-redes"
-  fi
+  migrar_redes
   log "reglas: primera descarga y validación (unos minutos)"
   "${R}/usr/local/bin/ids-orq" reglas actualizar || fallar "ids-orq reglas actualizar falló"
   systemctl enable --now ids-reglas.timer ids-logrotate.timer ids-respaldo.timer >/dev/null
