@@ -271,7 +271,7 @@ class Feeds(unittest.TestCase):
         """Con una descarga válida anterior, un 429 deja el estado de antes y la lista sigue vigente."""
         self.assertEqual(self.correr().returncode, 0)
         m = self.meta()
-        m["sources"]["abuseipdb"]["fetched_valid"] -= 7 * 3600     # fuera del intervalo mínimo (6 h)
+        m["sources"]["abuseipdb"]["fetched_valid"] -= 49 * 3600    # fuera del intervalo mínimo (48 h)
         (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
         Servidor.cuota = {"/aidb": int(time.time()) + 3600}
         self.assertEqual(self.correr().returncode, 0)
