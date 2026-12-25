@@ -865,7 +865,7 @@ export function Conducta() {
             ? `${detalleCpe.alertas.toLocaleString('es-EC')} alertas en ${detalleCpe.dias} día(s) · ${detalleCpe.destinos_n} destino(s) distinto(s)`
             : undefined
         }
-        tamano="lg"
+        tamano="xl"
         pie={
           <Boton variante="contorno" onClick={() => setDetalleCpe(null)}>
             Cerrar
