@@ -20,12 +20,18 @@ Salida: nodos.dir_salida(nodo)/report-AAAAMMDD-HHMM.html (PANEL/nodos/<pid>/, no
 o nodos/_g<huella>/)
 """
 import glob, gzip, io, json, os, re, sys, html, time
-import array, struct, bisect, argparse
+import array, struct, bisect, argparse, sqlite3
 from collections import Counter, defaultdict
 from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nodos
+
+try:
+    import tramos
+except ImportError as _error_tramos:
+    tramos = None
+    _aviso_import_tramos = str(_error_tramos)
 
 # Zona horaria del panel (el contenedor corre con TZ=UTC): los dias de las metricas y las
 # horas del informe van en IDS_TZ. Windows no tiene tzset (solo pruebas): ahi se deja.
@@ -947,9 +953,67 @@ def logs_de_la_ventana(nodo, corte):
     return [(pid, p) for _, pid, p in fs]
 
 files = logs_de_la_ventana(NODO, cutoff)
-for _pid, p in files:
+_bases = []
+_fallidos = set()
+_cobertura_parcial = False
+if os.environ.get("IDS_TRAMOS", "1") != "0":
+    _por_punto = defaultdict(list)
+    for _pid, _ruta in nodos.ficheros_eventos(NODO, ("eve.json*", "dns.json*")):
+        if not os.path.islink(_ruta):
+            _por_punto[_pid].append(_ruta)
+    for _pid in nodos.nodos_de(NODO):
+        try:
+            nodos.exigir_pid(_pid)
+            if tramos is None:
+                raise ImportError(_aviso_import_tramos)
+            _dir_base = os.path.join(nodos.NODOS, _pid)
+            os.makedirs(_dir_base, mode=0o700, exist_ok=True)
+            _db = os.path.join(_dir_base, "tramos.db")
+            _resultado = tramos.ingerir(
+                _db, _por_punto[_pid],
+                lambda d: dominio_phishing(d) or (DOM_OK and dominio_malo(d)),
+                parse_ts=parse_ts)
+            _inicio, _marca = tramos.cobertura(_db)
+            if (_inicio is not None and _inicio > cutoff) or _resultado.get("cortado"):
+                _cobertura_parcial = True
+            for _ip_pid, _ip in tramos.ips([(_pid, _db)], cutoff):
+                if len(ips_vistas) >= MAX_IPS:
+                    break
+                ips_vistas.add(clave_cpe(_ip, _ip_pid) if es_mi_cpe(_ip, _ip_pid) else _ip)
+            _bases.append((_pid, _db))
+        except (OSError, sqlite3.Error, ImportError) as _error:
+            print("html_report: fallo de tramos en %s: %s; se leen los registros"
+                  % (_pid, _error), file=sys.stderr)
+            _fallidos.add(_pid)
+else:
+    _fallidos.update(pid for pid, _ruta in files)
+
+def _fuente_lineas():
+    """Entrega eventos de las bases disponibles y de los registros restantes."""
+    for pid, db in _bases:
+        try:
+            for origen, linea in tramos.lineas([(pid, db)], cutoff):
+                yield origen, linea
+                if seen > MAX_LINES:
+                    break
+        except (OSError, sqlite3.Error, ImportError) as error:
+            print("html_report: fallo de lectura de tramos en %s: %s; se leen los registros"
+                  % (pid, error), file=sys.stderr)
+            _fallidos.add(pid)
+    for pid, ruta in files:
+        if pid not in _fallidos:
+            continue
+        try:
+            for linea in abrir_desde(ruta, cutoff):
+                yield pid, linea
+                if seen > MAX_LINES:
+                    break
+        except OSError:
+            continue
+
+for _pid, line in _fuente_lineas():
     try:
-        for line in abrir_desde(p, cutoff):
+        for line in (line,):
             seen += 1
             if seen > MAX_LINES:
                 break
@@ -1388,6 +1452,8 @@ elif VENTANA_MIN % 60 == 0:
     COB = f"últimas {VENTANA_MIN // 60} horas"
 else:
     COB = f"últimas {VENTANA_MIN / 60:.1f} horas"
+if _cobertura_parcial:
+    COB += " (cobertura parcial)"
 
 def ipnum(s):
     # convierte una IPv4 en entero para ordenar bien (10 antes que 9 no; 9<10 numerico)
