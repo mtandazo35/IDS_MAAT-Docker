@@ -468,11 +468,11 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
   una red de gestión, sin pasar por el proxy:
 
   ```sh
-  ssh -L 5637:10.210.255.2:5637 root@ids.empresa.example
+  ssh -L 5637:10.254.0.2:5637 root@ids.empresa.example
   # y en el navegador del equipo de gestión: http://localhost:5637
   ```
 
-  - `10.210.255.2` es la IP fija de `panel-web` en la red `ids-core`.
+  - `10.254.0.2` es la IP fija de `panel-web` en la red `ids-core`.
   - La conexión llega al panel desde la puerta de enlace de esa red, no desde un proxy, así que el
     panel ignora cualquier cabecera `X-Forwarded-*`.
   - Los navegadores tratan `localhost` como contexto seguro, y la cookie `__Host-` funciona.
@@ -587,6 +587,24 @@ Let's Encrypt limita los fallos (5 por hora y dominio): por eso `emitir` no llam
 el DNS apunta aquí.
 
 ## 5. Mantenimiento
+
+### Migrar las redes internas (10.210 → 10.254)
+
+Los servidores que ya estaban instalados conservan `10.210.0.0/16`, sus redes /28 por punto y el
+núcleo `10.210.255.0/24` hasta volver a ejecutar `install.sh`. Antes, crea un respaldo según
+[3.1 Qué se respalda hoy y cuándo](#31-qué-se-respalda-hoy-y-cuándo). Ejecuta `install.sh`: al
+detectar el pool antiguo ejecutará `ids-orq redes migrar`, que guarda una copia de cada compose con
+sufijo `.antes-redes` y recrea las redes de cada punto y del núcleo en `10.254.0.0/24`. Habrá un
+corte de unos minutos por punto; el MikroTik no se toca porque los túneles no cambian. La orden es
+idempotente.
+
+Comprueba el núcleo y el panel:
+
+```sh
+docker network inspect ids-core
+```
+
+La red debe indicar `10.254.0.0/29` y la puerta `10.254.0.1`; abre el panel y confirma que carga.
 
 | Tarea | Cómo |
 |---|---|

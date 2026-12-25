@@ -6,7 +6,7 @@ Estado: **fases 1 y 2 hechas (pruebas de la API en el CI; suite completa pendien
 
 El panel es un único programa Python (`images/panel/rootfs/usr/local/lib/ids-panel/`) que hace a la vez de
 API, de lógica de negocio y de generador de la interfaz. Corre en el contenedor `ids-maat-panel`, en la red
-`ids-core` (10.210.255.2), escuchando en `IDS_PUERTO` (5637) y publicado en el host por `core.yml.tmpl`
+`ids-core` (10.254.0.2), escuchando en `IDS_PUERTO` (5637) y publicado en el host por `core.yml.tmpl`
 (`ports: PUERTO_PANEL:PUERTO_CONTENEDOR`). El TLS lo pone un proxy externo.
 
 | Pieza | Tamaño | Qué tiene |
@@ -125,8 +125,8 @@ npm run build`); etapa 2 `BASE_IMAGE` (`images/base.env`) + `nginx-light`, con `
 `/usr/share/ids-web/`. UID/GID fijos **10510**, `read_only`, tmpfs para los temporales de Nginx. El contexto de
 build es la raíz del repo (`images/build.sh web` usa `-f images/web/Dockerfile .`).
 
-**Contenedor `ids-core-web`** en la red `ids-core`, IP **10.210.255.3**, escucha en **8080** dentro. Entorno:
-`IDS_WEB_UPSTREAM` (por defecto `http://10.210.255.2:5637`). El entrypoint genera la configuración de Nginx al
+**Contenedor `ids-core-web`** en la red `ids-core`, IP **10.254.0.3**, escucha en **8080** dentro. Entorno:
+`IDS_WEB_UPSTREAM` (por defecto `http://10.254.0.2:5637`). El entrypoint genera la configuración de Nginx al
 arrancar: si existen `/tls/cert.pem` y `/tls/key.pem` (montaje `ro` de `/srv/ids/tls`), escucha con `ssl`;
 si no, HTTP.
 
@@ -146,7 +146,7 @@ Cabeceras hacia el panel: `Host` original, `X-Forwarded-For` (`$proxy_add_x_forw
 
 **Orquestador:** si `imagenes.json` trae `web`, `core.yml` lleva el servicio `web` (publica
 `PUERTO_PANEL:8080`) y el panel **deja de publicar puertos**; sin `web`, todo queda como hoy. La IP del `web`
-entra en `IDS_PROXY` del panel (si no, todas las peticiones parecerían venir de 10.210.255.3: rompería la lista de
+entra en `IDS_PROXY` del panel (si no, todas las peticiones parecerían venir de 10.254.0.3: rompería la lista de
 IPs de confianza y el bloqueo por intentos). Órdenes nuevas: `ids-orq web aplicar` (recrea solo `web`) y
 `panel aplicar` deja de recrear `web` (`--no-deps`).
 

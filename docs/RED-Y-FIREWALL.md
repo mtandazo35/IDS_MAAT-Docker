@@ -26,14 +26,16 @@ Ejemplos: VPS `203.0.113.10` (nombre `ids.empresa.example`), redes de gestión `
   "no-new-privileges": true,
   "log-driver": "local",
   "log-opts": { "max-size": "10m", "max-file": "3" },
-  "default-address-pools": [ { "base": "10.210.0.0/16", "size": 28 } ],
-  "bip": "10.210.254.1/24"
+  "default-address-pools": [ { "base": "10.254.0.16/28", "size": 29 } ],
+  "bip": "10.254.0.9/29"
 }
 ```
 
-- **`bip`.** El `docker0` por defecto queda fijo en `10.210.254.1/24`, fuera de las /28 de los
-  puntos (que son deterministas, §2.1) y de la red `ids-core` (`10.210.255.0/24`): ni `docker0` ni
-  una red automática pueden quitarle su /28 a un punto.
+- **`bip`.** El `docker0` por defecto queda fijo en `10.254.0.9/29`. El único bloque interno es
+  `10.254.0.0/24`: `ids-core` usa `10.254.0.0/29`, `docker0` usa `10.254.0.8/29`, el pool
+  automático ocupa `10.254.0.16/28` y los puntos reciben un /29 desde `10.254.0.32`.
+- Se usa un solo /24 poco frecuente porque los abonados de un ISP pueden ocupar todo `10.0.0.0/8`;
+  el antiguo /16 interno podía solaparse con sus redes y desviar o perder tráfico.
 
 - **`userland-proxy: false`.** El DNAT de Docker conserva la IP de origen en cualquier caso. Lo
   que cambia con `false` es que no hay `docker-proxy`. Eso importa en dos casos:
@@ -41,8 +43,10 @@ Ejemplos: VPS `203.0.113.10` (nombre `ids.empresa.example`), redes de gestión `
   - IPv6: sin el proxy, los puertos publicados no quedan escuchando en `::` cuando las redes Docker
     son solo IPv4.
 - **`live-restore: true`.** Actualizar o reiniciar dockerd no tumba todos los túneles a la vez.
-- **El pool `10.210.0.0/16` se valida al instalar.** No puede solaparse con las redes de gestión,
+- **El pool `10.254.0.0/24` se valida al instalar.** No puede solaparse con las redes de gestión,
   con la base de túneles ni con las LAN de abonados declaradas. Si choca, el instalador pide otro.
+- **Redes de abonados por defecto (`redes_por_defecto`).** Incluyen todos los rangos privados y
+  CGNAT, excepto `10.254.0.0/24` y la base de túneles configurada (`100.64/10` o `198.18/15`).
 - **La versión mayor de Docker se fija** (`apt-mark hold` o pin) y cada salto se prueba en el
   canario.
 - **Módulos** (`/etc/modules-load.d/ids.conf`): `tun`, `veth` y `nft_ct`.
@@ -91,7 +95,7 @@ Ejemplos: VPS `203.0.113.10` (nombre `ids.empresa.example`), redes de gestión `
 | Puerto público | `1194 + N − 1` | 1196 |
 | Red de túnel | `<base>.N.0/24`; base `100.64` por defecto o `198.18` si hay CGNAT en `100.64/10` (decisión a de ARQUITECTURA §10) | `100.64.3.0/24` |
 | Sensor / MikroTik | `.1` / `.2` | `100.64.3.1` / `.2` |
-| Red Docker | /28 fija derivada de `N`: `10.210.0.0 + 16·N` dentro del pool | `10.210.0.48/28` |
+| Red Docker | /29 fija: `10.254.0.32 + 8·(N−1)`; máximo 28 puntos por servidor | `10.254.0.48/29` |
 | `cluster-id` | `100 + N` (solo por legibilidad: el fanout es por netns) | 103 |
 
 ## 3. Flujo del espejo
@@ -346,7 +350,7 @@ Por qué cada pieza:
   `0.0.0.0/0` como red reservada (no quita nada a los prefijos de los abonados) y al panel le pasa
   `IDS_PROXY` vacío: sin proxy de confianza, ignora las cabeceras `X-Forwarded-*`.
 - **El túnel SSH de emergencia no pasa por `forward`.** `ssh -L` hacia la IP fija del panel en la
-  red `ids-core` (`10.210.255.2`) sale del propio host por la cadena `output`, así que la regla
+  red `ids-core` (`10.254.0.2`) sale del propio host por la cadena `output`, así que la regla
   `@proxy` no lo bloquea. Solo puede abrirlo quien ya entró por SSH desde una red de gestión.
 - **IPv6:** `input` acepta ND/RA y los errores ICMPv6 para que el host no pierda conectividad. Las
   redes Docker son solo IPv4.

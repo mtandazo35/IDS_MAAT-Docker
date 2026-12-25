@@ -45,7 +45,7 @@ Son dos servicios de compose con **la misma imagen y sin s6**:
 
 | Servicio | Hace | Montajes |
 |---|---|---|
-| `panel-web` | servidor **HTTP** en el puerto 5637, con IP fija `10.210.255.2` en la red `ids-core`: páginas, `/api/v1`, `/salud`. El TLS lo termina el proxy inverso externo (§12) | `/data/panel` rw; `/data/puntos/datos` y `/data/puntos/run` ro; `/run/ids-orq`; secretos |
+| `panel-web` | servidor **HTTP** en el puerto 5637, con IP fija `10.254.0.2` en la red `ids-core`: páginas, `/api/v1`, `/salud`. El TLS lo termina el proxy inverso externo (§12) | `/data/panel` rw; `/data/puntos/datos` y `/data/puntos/run` ro; `/run/ids-orq`; secretos |
 | `panel-worker` | planificador (§6) | los mismos |
 
 Los dos:

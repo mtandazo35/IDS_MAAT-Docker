@@ -82,7 +82,7 @@ networks:
   punto:
     driver: bridge
     driver_opts: { com.docker.network.bridge.name: ids-p003 }
-    ipam: { config: [ { subnet: 10.210.0.48/28 } ] }
+    ipam: { config: [ { subnet: 10.254.0.48/29 } ] }
 ```
 
 ### 2.1 Capacidades y endurecimiento
