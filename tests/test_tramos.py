@@ -112,6 +112,63 @@ class TramosTest(unittest.TestCase):
         self.assertTrue(any(re.match(r'tramos\.db\.corrupta-\d+', nombre)
                             for nombre in os.listdir(self.temporal.name)))
 
+    def test_presupuesto_y_retoma_gzip(self):
+        comprimido = self.log + '-1.gz'
+        contenido = evento() + evento(1) + evento(2)
+        with gzip.open(comprimido, 'wb') as archivo:
+            archivo.write(contenido.encode('utf-8'))
+        self.escribir(evento(3))
+        # El reloj corta tras una línea del comprimido; el vivo ya se leyó entero.
+        with patch.object(tramos.time, 'monotonic', side_effect=[0, 0, 0, 2]):
+            resultado = self.ingerir([comprimido, self.log], presupuesto_s=1)
+        self.assertTrue(resultado['cortado'])
+        self.assertEqual(resultado['alertas'], 2)
+        self.assertTrue(tramos.relleno_pendiente(self.db))
+        con = tramos._ro(self.db)
+        try:
+            offsets = json.loads(tramos._estado(con, 'offsets'))
+        finally:
+            con.close()
+        st = os.stat(comprimido)
+        pos = offsets['%d:%d' % (st.st_dev, st.st_ino)]['pos']
+        with gzip.open(comprimido, 'rb') as archivo:
+            archivo.readline()
+            self.assertEqual(pos, archivo.tell())
+        self.assertEqual(self.ingerir([comprimido, self.log], presupuesto_s=10)['alertas'], 2)
+        self.assertFalse(tramos.relleno_pendiente(self.db))
+        con = tramos._ro(self.db)
+        try:
+            offsets = json.loads(tramos._estado(con, 'offsets'))
+        finally:
+            con.close()
+        with gzip.open(comprimido, 'rb') as archivo:
+            archivo.read()
+            self.assertEqual(offsets['%d:%d' % (st.st_dev, st.st_ino)]['pos'], archivo.tell())
+        self.assertEqual(len(self.lineas()), 4)
+        self.assertEqual(self.ingerir([comprimido, self.log], presupuesto_s=10)['alertas'], 0)
+
+    def test_presupuesto_cero_y_offset_vivo(self):
+        comprimido = self.log + '-1.gz'
+        with gzip.open(comprimido, 'wb') as archivo:
+            archivo.write(evento().encode('utf-8'))
+        self.escribir(evento(1) + evento(2)[:-1])
+        resultado = self.ingerir([comprimido, self.log], presupuesto_s=0)
+        self.assertTrue(resultado['cortado'])
+        self.assertEqual(resultado['alertas'], 1)
+        self.escribir('\n')
+        self.assertEqual(self.ingerir([comprimido, self.log], presupuesto_s=0)['alertas'], 1)
+        con = tramos._ro(self.db)
+        try:
+            offsets = json.loads(tramos._estado(con, 'offsets'))
+        finally:
+            con.close()
+        st = os.stat(self.log)
+        with open(self.log, 'rb') as archivo:
+            archivo.read()
+            self.assertEqual(offsets['%d:%d' % (st.st_dev, st.st_ino)]['pos'], archivo.tell())
+        self.assertEqual(self.ingerir([comprimido, self.log], presupuesto_s=10)['alertas'], 1)
+        self.assertEqual(len(self.lineas()), 3)
+
 
 if __name__ == '__main__':
     unittest.main()

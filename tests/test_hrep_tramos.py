@@ -59,9 +59,15 @@ class InformePorTramos(Entorno):
     def test_todos_lee_ambas_bases(self):
         self.tres_cnc("p001", src="10.0.0.5")
         self.tres_cnc("p002", src="10.0.0.6")
-        datos = self.comparar_fuentes("_todos", "--todos")
         for pid in ("p001", "p002"):
+            self.ok("60", "--nodo", pid, env_extra={"IDS_TRAMOS": "1"})
             self.assertTrue(os.path.isfile(os.path.join(self.panel, "nodos", pid, "tramos.db")))
+        bases = {pid: os.stat(os.path.join(self.panel, "nodos", pid, "tramos.db")).st_mtime_ns
+                 for pid in ("p001", "p002")}
+        self.ok("60", "--todos", env_extra={"IDS_TRAMOS": "1"})
+        datos = self.instantanea("_todos")
+        for pid, marca in bases.items():
+            self.assertEqual(os.stat(os.path.join(self.panel, "nodos", pid, "tramos.db")).st_mtime_ns, marca)
         candidatos = self.cpes(datos["cuarentena.json"])
         self.assertIn(("p001", "10.0.0.5"), candidatos)
         self.assertIn(("p002", "10.0.0.6"), candidatos)

@@ -84,6 +84,8 @@ def _abrir(ruta):
 
 def _conexion(ruta):
     nueva = not os.path.exists(ruta)
+    if not nueva and not stat.S_ISREG(os.stat(ruta, follow_symlinks=False).st_mode):
+        raise OSError('La base no es un archivo regular')
     if nueva:
         fd = os.open(ruta, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
@@ -160,10 +162,17 @@ def _buscar_inicio(f, corte, parse_ts):
         f.readline()
 
 
-def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, parse_ts=None):
+def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_ts=None,
+            presupuesto_s=None):
     """Ingiere novedades de los ficheros y devuelve las estadísticas de la pasada."""
     ahora = time.time() if ahora is None else ahora
     parse_ts = parse_ts or _parse_ts
+    if presupuesto_s is None:
+        try:
+            presupuesto_s = float(os.environ.get('IDS_TRAMOS_RELLENO_S', '2.5'))
+        except ValueError:
+            presupuesto_s = 2.5
+    presupuesto_s = max(0, presupuesto_s)
     resultado = dict(leidas=0, alertas=0, dns=0, sin_ts=0, cortado=False, desde=None)
     con = _abrir_db(ruta_db)
     try:
@@ -176,7 +185,9 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
             # es la marca de ANTES de esta pasada: lo que se lea en ella del vivo es posterior a la
             # rotacion y no debe tapar la cola que aun no se habia leido del vivo viejo
             marcas_inicio = dict(marcas)
-            pendientes, conjuntos, nuevas_ips = {}, {}, {}
+            pendientes, conjuntos, nuevas_ips, dominios = {}, {}, {}, {}
+            plazo = None
+            relleno_pendiente = False
 
             def volcar():
                 for inicio, datos in pendientes.items():
@@ -221,10 +232,13 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
                         pos=0, tam=st.st_size, huella=_h, fin=False, umbral=None,
                         corte=ahora - CONSERVAR_S, bisecar=not ruta.endswith('.gz'))
             for _, ruta in archivos:
-                if resultado['leidas'] >= limite_lineas:
+                if limite_lineas is not None and resultado['leidas'] >= limite_lineas:
                     resultado['cortado'] = True
+                    relleno_pendiente = True
                     break
                 gz = ruta.endswith('.gz')
+                if gz and plazo is None:
+                    plazo = time.monotonic() + presupuesto_s
                 familia = 'eve' if os.path.basename(ruta).startswith('eve') else 'dns'
                 try:
                     with _abrir(ruta) as bruto:
@@ -241,6 +255,10 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
                             previo = None
                         if gz and previo and previo.get('fin'):
                             continue
+                        if gz and time.monotonic() >= plazo:
+                            resultado['cortado'] = True
+                            relleno_pendiente = True
+                            break
                         nuevo = previo is None
                         # El umbral se conserva si una lectura se interrumpe a mitad del archivo.
                         umbral = marcas_inicio[familia] if nuevo and not conocido else (previo.get('umbral') if previo else None)
@@ -253,26 +271,35 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
                                 flujo.seek(pos)
                             elif previo and previo.get('bisecar') and not gz:
                                 _buscar_inicio(flujo, ahora - CONSERVAR_S, parse_ts)
-                            pos = flujo.tell()
+                                pos = flujo.tell()
                             fin = False
-                            while resultado['leidas'] < limite_lineas:
+                            leidas_archivo = 0
+                            while limite_lineas is None or resultado['leidas'] < limite_lineas:
+                                if gz and time.monotonic() >= plazo and leidas_archivo:
+                                    resultado['cortado'] = True
+                                    relleno_pendiente = True
+                                    break
                                 try:
                                     linea = flujo.readline()
                                 except _ERRORES_ARCHIVO:
                                     # .gz truncado o a medio comprimir (logrotate aun escribiendo):
                                     # se guarda lo leido pero NO se da por terminado, se reintenta
+                                    if gz:
+                                        resultado['cortado'] = True
+                                        relleno_pendiente = True
                                     break
                                 if not linea:
                                     fin = True
                                     break
                                 if not gz and not linea.endswith(b'\n'):
                                     break
-                                pos = flujo.tell()
+                                pos += len(linea)
+                                leidas_archivo += 1
                                 resultado['leidas'] += 1
                                 if resultado['leidas'] % 50000 == 0:
                                     volcar()
                                 texto = linea.decode('utf-8', 'replace')
-                                valor = _valor(texto, 'timestamp')
+                                valor = _valor(texto, 'timestamp') if '"timestamp":"' in texto else None
                                 ts = parse_ts(valor) if valor is not None else None
                                 if ts is None:
                                     resultado['sin_ts'] += 1
@@ -281,15 +308,15 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
                                     continue
                                 marcas[familia] = max(marcas[familia] or ts, ts)
                                 inicio = int(ts // TRAMO_S) * TRAMO_S
-                                if _valor(texto, 'src_ip') is not None:
+                                src_ip = _valor(texto, 'src_ip') if '"src_ip":"' in texto else None
+                                if src_ip is not None:
                                     if inicio not in conjuntos:
                                         existentes = set()
                                         for (datos,) in con.execute('SELECT datos FROM ips WHERE inicio=?', (inicio,)):
                                             existentes.update(zlib.decompress(datos).decode().splitlines())
                                         conjuntos[inicio] = existentes
                                         nuevas_ips[inicio] = set()
-                                    for campo in ('src_ip', 'dest_ip'):
-                                        ip = _valor(texto, campo)
+                                    for ip in (src_ip, _valor(texto, 'dest_ip') if '"dest_ip":"' in texto else None):
                                         if ip and len(conjuntos[inicio]) < MAX_IPS_TRAMO:
                                             if ip not in conjuntos[inicio]:
                                                 conjuntos[inicio].add(ip)
@@ -300,15 +327,21 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
                                     resultado['alertas'] += 1
                                 elif '"event_type":"dns"' in texto:
                                     nombre = _valor(texto, 'rrname')
-                                    if nombre and relevante(nombre.lower().rstrip('.')):
-                                        tipo = 'dns'
-                                        resultado['dns'] += 1
+                                    if nombre:
+                                        nombre = nombre.lower().rstrip('.')
+                                        if nombre not in dominios:
+                                            dominios[nombre] = relevante(nombre)
+                                        if dominios[nombre]:
+                                            tipo = 'dns'
+                                            resultado['dns'] += 1
                                 if tipo:
                                     pendientes.setdefault(inicio, []).append(_compactar(texto, tipo))
                             offsets[clave] = dict(pos=pos, tam=st.st_size, huella=huella,
                                                   fin=fin if gz else False, umbral=umbral, corte=corte)
-                            if resultado['leidas'] >= limite_lineas and not fin:
+                            if resultado['cortado'] or (limite_lineas is not None and
+                                                        resultado['leidas'] >= limite_lineas and not fin):
                                 resultado['cortado'] = True
+                                relleno_pendiente = True
                                 break
                         finally:
                             if gz:
@@ -317,6 +350,7 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=1_000_000, p
                     continue
             volcar()
             _guardar(con, 'offsets', json.dumps(offsets))
+            _guardar(con, 'relleno_pendiente', int(relleno_pendiente))
             for familia, marca in marcas.items():
                 if marca is not None:
                     _guardar(con, 'marca_' + familia, marca)
@@ -348,6 +382,15 @@ def cobertura(ruta_db):
             con.close()
     except (sqlite3.DatabaseError, OSError, ValueError):
         return None, None
+
+
+def relleno_pendiente(ruta_db):
+    """Indica si la última pasada dejó archivos por leer."""
+    con = _ro(ruta_db)
+    try:
+        return _estado(con, 'relleno_pendiente', '0') == '1'
+    finally:
+        con.close()
 
 
 def _leer(rutas_db, tabla, desde, hasta=None):

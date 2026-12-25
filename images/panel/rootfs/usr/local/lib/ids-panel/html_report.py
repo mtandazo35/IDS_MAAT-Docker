@@ -983,7 +983,8 @@ if os.environ.get("IDS_TRAMOS", "1") != "0":
             else:
                 _resultado = {}
             _inicio, _marca = tramos.cobertura(_db)
-            if (_inicio is not None and _inicio > cutoff) or _resultado.get("cortado"):
+            if ((_inicio is not None and _inicio > cutoff) or _resultado.get("cortado") or
+                    tramos.relleno_pendiente(_db)):
                 _cobertura_parcial = True
             for _ip_pid, _ip in tramos.ips([(_pid, _db)], cutoff):
                 if len(ips_vistas) >= MAX_IPS:
