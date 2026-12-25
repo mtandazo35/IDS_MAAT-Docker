@@ -84,7 +84,7 @@ TZSP_BYTES = 10000
 IDS_ESPERA_MON_S = 60
 ENFRIAMIENTO_S = 7 * 86400
 RETENCION_OPS_S = 30 * 86400
-N_MAX = 250
+N_MAX = 28
 # Espera a que un punto quede sano (alta, arrancar, reiniciar, ajustar): como mínimo
 # ESPERA_SALUD_S y, si la orden pasó por `suricata -T`, 2 × lo que tardó + ESPERA_SALUD_MARGEN_S
 # (Suricata carga en el contenedor las mismas reglas que el -T y luego espera a ids-mon y al primer
@@ -140,7 +140,7 @@ CORE_COMPOSE = "/srv/ids/core/compose.yml"
 PANEL_CONTENEDOR = "ids-core-panel"
 WEB_CONTENEDOR = "ids-core-web"       # Nginx: interfaz estática y proxy hacia el panel
 UID_WEB = 10510
-WEB_IP = "10.210.255.3"
+WEB_IP = "10.254.0.3"
 PUERTO_HTTPS = 443                    # con DOMINIO_PANEL: el panel por https://<dominio>/
 PUERTO_HTTP = 80                      # con DOMINIO_PANEL: reto de Let's Encrypt y redirección a https
 WEB_HTTP_INTERNO = 8081               # el 80 dentro de la web (corre sin root: no abre puertos < 1024)
@@ -148,9 +148,9 @@ TLS_DIR = "/srv/ids/tls"              # cert.pem y key.pem que sirve la web (los
 ACME_DIR = "/srv/ids/acme"            # webroot de certbot; la web lo monta ro en /acme
 LE_DIR = "/etc/letsencrypt"
 GANCHO_RENOVACION = "/etc/letsencrypt/renewal-hooks/deploy/ids-maat-web"
-PANEL_RED = "10.210.255.0/24"
-PANEL_PUERTA = "10.210.255.1"
-PANEL_IP = "10.210.255.2"
+PANEL_RED = "10.254.0.0/29"
+PANEL_PUERTA = "10.254.0.1"
+PANEL_IP = "10.254.0.2"
 PANEL_PUERTO = 5637                  # el del contenedor; el publicado es PUERTO_PANEL de ids.conf
 PANEL_DIR = "/srv/ids/panel"
 PANEL_USUARIOS = PANEL_DIR + "/conf/usuarios.json"     # CONTRATO-F2 §7 (lo escribe ids-panel)
@@ -174,7 +174,7 @@ PASOS_CREAR = ["validar", "asignar", "admisión de RAM", "directorios", "certifi
 ORDENES_COLA = {"punto.crear", "punto.borrar", "punto.arrancar", "punto.parar",
                 "punto.reiniciar", "punto.ajustar", "punto.vpn.regenerar", "punto.threshold",
                 "punto.reconfigurar", "punto.dns-clientes", "reglas.actualizar", "sistema.reconciliar",
-                "sistema.actualizar", "sistema.dns"}
+                "sistema.actualizar", "sistema.dns", "redes.migrar"}
 ORDENES_LECTURA = {"punto.estado", "punto.logs", "punto.comandos", "punto.api.huella",
                    "punto.medir", "logs.reabrir", "sistema.estado", "sistema.capacidad",
                    "op.estado"}
@@ -453,6 +453,7 @@ class Config:
         self.ignoreip = kv.get("IGNOREIP_DUENO", "")
         self.puerto_panel = int(kv["PUERTO_PANEL"])
         self.pool = ipaddress.IPv4Network(kv["POOL_DOCKER"], strict=False)
+        disposicion(self.pool)
         if not self.redes_gestion or not (self.ips_proxy or self.redes_panel):
             raise ErrorOrden("FALLO", "ids.conf: REDES_GESTION y una de IPS_PROXY o REDES_PANEL no pueden estar vacías")
         # F1b: zona horaria con la que el panel muestra las fechas (opcional; por defecto la de
@@ -538,10 +539,30 @@ def meminfo():
 # Identificadores y asignación (§3)
 # --------------------------------------------------------------------------------------------
 
+def disposicion(pool):
+    pool = ipaddress.IPv4Network(pool, strict=False)
+    if pool.prefixlen == 24:
+        core = ipaddress.IPv4Network((int(pool.network_address), 29))
+        inicio, paso, prefijo, n_max = 32, 8, 29, 28
+    elif pool.prefixlen == 16:
+        core = ipaddress.IPv4Network((int(pool.network_address) + 255 * 256, 24))
+        inicio, paso, prefijo, n_max = 16, 16, 28, 250
+    else:
+        raise ErrorOrden("FALLO", "ids.conf: POOL_DOCKER debe ser un /24 (o el /16 heredado)")
+
+    def subred(n):
+        if not 1 <= n <= n_max:
+            raise ErrorOrden("INVALIDO", "N debe estar entre 1 y %d" % n_max)
+        return str(ipaddress.IPv4Network((int(pool.network_address) + inicio + paso * (n - 1), prefijo)))
+
+    return {"panel_red": str(core), "panel_puerta": str(core[1]), "panel_ip": str(core[2]),
+            "web_ip": str(core[3]), "n_max": n_max, "subred": subred}
+
+
 def derivar(n, tun_base, pool=None):
-    pool = pool or ipaddress.IPv4Network("10.210.0.0/16")
+    pool = pool or ipaddress.IPv4Network("10.254.0.0/24")
     base = "%s.%d" % (tun_base, n)
-    subred = ipaddress.IPv4Network((int(pool.network_address) + 16 * n, 28))
+    subred = disposicion(pool)["subred"](n)
     return {"n": n, "puerto": 1194 + n - 1, "tun_net": base + ".0/24", "tun_red": base + ".0",
             "sensor": base + ".1", "mk": base + ".2", "subred": str(subred),
             "cluster_id": 100 + n}
@@ -615,12 +636,12 @@ def cabe(puntos, nuevo, mem):
     return mem["disponible"] >= PERFILES[pf]["reserva_mb"] + MARGEN_DISPONIBLE_MB + (MEM_DNS_MB if len(nuevo) > 2 and nuevo[2] else 0)
 
 
-def caben(puntos, mem, dns_activo=False):
+def caben(puntos, mem, dns_activo=False, n_max=N_MAX):
     out = {}
     for pf in PERFILES:
         k = 0
         lista = list(puntos)
-        while k < N_MAX:
+        while k < n_max:
             nuevo = (pf, 1, dns_activo)
             if memoria_comprometida(lista + [nuevo]) > mem["total"]:
                 break
@@ -954,16 +975,17 @@ def entorno_panel(cfg):
 
 
 def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
-    """compose.yml del núcleo (proyecto ids-core): el panel en 10.210.255.2."""
+    """compose.yml del núcleo (proyecto ids-core)."""
+    redes = disposicion(cfg.pool)
     prefijo = "" if raiz_host in ("/", "") else raiz_host.replace("\\", "/").rstrip("/")
     variables = entorno_panel(cfg)
     if imagen_web:
-        variables["IDS_PROXY"] = ",".join(filter(None, (variables["IDS_PROXY"], WEB_IP)))
+        variables["IDS_PROXY"] = ",".join(filter(None, (variables["IDS_PROXY"], redes["web_ip"])))
     entorno = "\n".join('      %s: "%s"' % kv for kv in variables.items())
     valores = {"IMAGEN_PANEL": imagen_panel, "VERSION": version, "RAIZ": prefijo,
                "PUERTO_PANEL": cfg.puerto_panel, "PUERTO_CONTENEDOR": PANEL_PUERTO,
                "UID": UID_PANEL, "GID": GID_PANEL, "MEM_PANEL": "%dm" % RESERVA_PANEL_MB,
-               "PANEL_IP": PANEL_IP, "PANEL_RED": PANEL_RED, "PANEL_PUERTA": PANEL_PUERTA,
+               "PANEL_IP": redes["panel_ip"], "PANEL_RED": redes["panel_red"], "PANEL_PUERTA": redes["panel_puerta"],
                "CONTENEDOR": PANEL_CONTENEDOR, "PROYECTO": CORE_PROYECTO}
     texto = renderizar(leer_plantilla("core.yml.tmpl"), valores, {"LINEAS_ENTORNO": entorno})
     if imagen_web:
@@ -982,7 +1004,7 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
     tmpfs: ["/tmp:size=64m", "/run/ids-web:size=8m,uid=10510,gid=10510"]
     ports: [%s]
     networks:
-      core: { ipv4_address: 10.210.255.3 }
+      core: { ipv4_address: %s }
     environment:
       IDS_WEB_UPSTREAM: "http://%s:%s"%s
     volumes:
@@ -995,7 +1017,7 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
       timeout: 10s
       retries: 3
       start_period: 30s
-''' % (imagen_web, ", ".join('"%s/tcp"' % x for x in puertos), PANEL_IP, PANEL_PUERTO,
+''' % (imagen_web, ", ".join('"%s/tcp"' % x for x in puertos), redes["web_ip"], redes["panel_ip"], PANEL_PUERTO,
        '\n      IDS_WEB_DOMINIO: "%s"' % cfg.dominio if cfg.dominio else "", prefijo,
        "\n      - %s%s:/acme:ro" % (prefijo, ACME_DIR) if cfg.dominio else "")
         texto = texto.replace("networks:\n  core:\n", web + "networks:\n  core:\n")
@@ -2317,7 +2339,8 @@ def fila_a_punto(f, cfg_base=None):
     p["modo"] = p.get("modo") or "vpn"
     p.setdefault("mk_ip", None)
     base = cfg_base or "100.64"
-    p.update({k: v for k, v in derivar(p["n"], base).items() if k in ("tun_net", "tun_red", "sensor", "mk")})
+    p.update({k: v for k, v in derivar(p["n"], base, "10.210.0.0/16").items()
+              if k in ("tun_net", "tun_red", "sensor", "mk")})
     return p
 
 
@@ -2519,7 +2542,7 @@ def validar_mk_ip(valor, cfg):
         raise _inv("mk_ip: %s no es una IP privada; el punto directo es solo para la LAN (por "
                    "internet, usa un punto con VPN)" % ip)
     for red, desc in ((cfg.red_tuneles, "la base de túneles"), (cfg.pool, "el pool de Docker"),
-                      (ipaddress.IPv4Network(PANEL_RED), "la red del panel")):
+                      (ipaddress.IPv4Network(disposicion(cfg.pool)["panel_red"]), "la red del panel")):
         if ip in red:
             raise _inv("mk_ip: %s está dentro de %s (%s)" % (ip, desc, red))
     return str(ip)
@@ -2557,7 +2580,7 @@ def validar_crear(params, cfg):
            "api_puerto": _int(params.get("api_puerto", 8729), "api_puerto", rango=(1, 65535)),
            "origen_ip": _ipv4(params["origen_ip"], "origen_ip") if params.get("origen_ip") else None,
            "pid": _pid(params["pid"]) if params.get("pid") else None,
-           "n": _int(params["n"], "n", rango=(1, N_MAX)) if params.get("n") is not None else None,
+           "n": _int(params["n"], "n", rango=(1, disposicion(cfg.pool)["n_max"])) if params.get("n") is not None else None,
            "modo": modo, "mk_ip": validar_mk_ip(params["mk_ip"], cfg) if modo == "directo" else None}
     return out
 
@@ -2600,6 +2623,9 @@ def validar_ajustar(params, cfg):
 
 def validar_params(orden, params, cfg_fn):
     params = params if params is not None else {}
+    if orden == "redes.migrar":
+        _solo(params, set())
+        return {}
     if orden == "punto.crear":
         return validar_crear(params, cfg_fn())
     if orden == "punto.borrar":
@@ -3219,6 +3245,7 @@ class Orquestador:
             "punto.reiniciar": self.o_reiniciar, "punto.ajustar": self.o_ajustar,
             "punto.vpn.regenerar": self.o_regenerar, "punto.threshold": self.o_threshold,
             "punto.reconfigurar": self.o_reconfigurar, "punto.dns-clientes": self.o_dns_clientes,
+            "redes.migrar": self.o_redes_migrar,
             "reglas.actualizar": self.o_reglas,
             "sistema.reconciliar": self.o_reconciliar,
             "sistema.actualizar": self.o_actualizar,
@@ -3568,7 +3595,7 @@ class Orquestador:
         dns = estado_dns("")            # «caben» cuenta puntos nuevos
         vivos = [(p["perfil"], p["hilos"], estado_dns(p["pid"]) and not es_directo(p)) for p in self.puntos()]
         return {"mem_total_mb": mem["total"], "mem_comprometida_mb": memoria_comprometida(vivos),
-                "mem_disponible_mb": mem["disponible"], "caben": caben(vivos, mem, dns)}
+                "mem_disponible_mb": mem["disponible"], "caben": caben(vivos, mem, dns, disposicion(config().pool)["n_max"])}
 
     # ---- estado.json --------------------------------------------------------------------------
     def _redes_espejo(self, p):
@@ -4428,7 +4455,7 @@ class Orquestador:
                 out |= cpus
         return out
 
-    def asignar_n(self, pedido=None):
+    def asignar_n(self, pedido=None, n_max=N_MAX):
         t = ahora()
         usados = {f[0] for f in self.q("SELECT n FROM punto")}
         frios = {f[0] for f in self.q("SELECT n FROM enfriamiento WHERE hasta>?", (t,))}
@@ -4438,10 +4465,10 @@ class Orquestador:
             if pedido in frios:
                 raise ErrorOrden("CONFLICTO", "N=%d está en enfriamiento" % pedido)
             return pedido
-        for n in range(1, N_MAX + 1):
+        for n in range(1, n_max + 1):
             if n not in usados and n not in frios:
                 return n
-        raise ErrorOrden("CONFLICTO", "no quedan N libres (1-%d)" % N_MAX)
+        raise ErrorOrden("CONFLICTO", "no quedan N libres (1-%d)" % n_max)
 
     def asignar_pid(self, db, pedido=None):
         f = db.execute("SELECT valor FROM secuencia WHERE nombre='pid'").fetchone()
@@ -4630,9 +4657,9 @@ class Orquestador:
             vivos = [(x["perfil"], x["hilos"], estado_dns(x["pid"]) and not es_directo(x)) for x in self.puntos()]
             if not cabe(vivos, (prm["perfil"], prm["hilos"], dns and not directo), mem):
                 raise ErrorOrden("CONFLICTO", "no cabe un punto %s con %d hilo(s)" % (prm["perfil"], prm["hilos"]),
-                                 {"caben": caben(vivos, mem, dns)})
+                                 {"caben": caben(vivos, mem, dns, disposicion(cfg.pool)["n_max"])})
         with ctx.paso("asignar"):
-            n = self.asignar_n(prm["n"])
+            n = self.asignar_n(prm["n"], disposicion(cfg.pool)["n_max"])
             der = derivar(n, cfg.tun_base, cfg.pool)
             # el puerto publicado: OpenVPN por TCP o, en un punto directo, el del espejo por UDP
             proto = "udp" if directo else "tcp"
@@ -4666,7 +4693,7 @@ class Orquestador:
             otros = [(x["perfil"], x["hilos"], estado_dns(x["pid"]) and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
             if not cabe(otros, (prm["perfil"], prm["hilos"], dns and not directo), mem):
                 raise ErrorOrden("CONFLICTO", "no cabe un punto %s con %d hilo(s)" % (prm["perfil"], prm["hilos"]),
-                                 {"caben": caben(otros, mem, dns)})
+                                 {"caben": caben(otros, mem, dns, disposicion(cfg.pool)["n_max"])})
         with ctx.paso("directorios"):
             self.crear_dirs(pid)
         # los tres pasos de la VPN no hacen nada en un punto directo (se quedan en la lista para
@@ -4925,7 +4952,7 @@ class Orquestador:
                 otros = [(x["perfil"], x["hilos"], estado_dns(x["pid"]) and not es_directo(x)) for x in self.puntos() if x["pid"] != pid]
                 if not cabe(otros, (nuevo["perfil"], nuevo["hilos"], dns and not es_directo(nuevo)), mem):
                     raise ErrorOrden("CONFLICTO", "no cabe el perfil %s" % nuevo["perfil"],
-                                     {"caben": caben(otros, mem, dns)})
+                                     {"caben": caben(otros, mem, dns, disposicion(cfg.pool)["n_max"])})
         if nuevo["hilos"] != p["hilos"]:
             nuevo["cpuset_suricata"] = cpuset_suricata(ncpu(), nuevo["hilos"], self._ocupadas(excluir=pid))
         imagen = p.get("imagen_suricata") or imgs["suricata"]
@@ -5189,6 +5216,94 @@ class Orquestador:
         ctx.mensaje = "reconfigurado (%s)%s" % (", ".join(cambios), "" if activo else
                                                  "; el punto está parado: se aplica al arrancar")
         return {"recreado": recreado, "cambios": cambios}
+
+    def o_redes_migrar(self, ctx, prm):
+        cfg = config()
+        if cfg.pool.prefixlen != 24:
+            raise ErrorOrden("INVALIDO", "POOL_DOCKER sigue siendo el heredado: ejecuta install.sh")
+        redes = disposicion(cfg.pool)
+        puntos = self.puntos()
+        excedidos = ["%s (N=%d)" % (p["pid"], p["n"]) for p in puntos if p["n"] > redes["n_max"]]
+        if excedidos:
+            raise ErrorOrden("CONFLICTO", "puntos fuera del reparto: " + ", ".join(excedidos))
+        pendientes = [p for p in puntos if p["subred"] != redes["subred"](p["n"])]
+        core = ruta(CORE_COMPOSE)
+        inspeccion = ejecutar(["docker", "network", "inspect", CORE_PROYECTO], timeout=60)
+        if inspeccion.rc:
+            if "no such network" not in inspeccion.err.lower():
+                raise ErrorOrden("FALLO", "no se pudo consultar la red del núcleo: " + inspeccion.err.strip())
+            core_cambiar = core.exists()
+        else:
+            try:
+                datos = json.loads(inspeccion.out)
+                subredes = [x.get("Subnet") for x in datos[0]["IPAM"]["Config"]]
+            except (ValueError, KeyError, IndexError, TypeError) as e:
+                raise ErrorOrden("FALLO", "respuesta inválida al consultar la red del núcleo") from e
+            core_cambiar = redes["panel_red"] not in subredes
+        if not pendientes and not core_cambiar:
+            ctx.mensaje = "nada que migrar"
+            return {"migrados": []}
+        imgs = imagenes()
+        copia_db = ruta("/srv/ids/estado/orq.db.antes-redes")
+        with self._db_lock:
+            with sqlite3.connect(str(copia_db)) as respaldo:
+                self.db.backup(respaldo)
+        ctx.total = len(pendientes) + int(core_cambiar)
+        migrados = []
+        for p in pendientes:
+            pid = p["pid"]
+            with ctx.paso("Red de %s" % pid):
+                path = ruta("/srv/ids/puntos/%s/compose.yml" % pid)
+                copia = path.with_name(path.name + ".antes-redes")
+                shutil.copy2(path, copia)
+                nuevo = dict(p, subred=redes["subred"](p["n"]))
+                activo = p.get("deseado") == "activo"
+                propias = dict(imgs, vpn=p.get("imagen_vpn") or imgs["vpn"],
+                               suricata=p.get("imagen_suricata") or imgs["suricata"])
+                try:
+                    ejecutar_ok(compose_args(pid, "down"), timeout=300)
+                    self.escribir_compose(nuevo, propias, cfg.version)
+                    self.x("UPDATE punto SET subred=? WHERE pid=?", (nuevo["subred"], pid))
+                    # un punto parado se queda parado: su red se crea al arrancarlo
+                    if activo:
+                        ejecutar_ok(compose_args(pid, "up", "-d", "--pull", "never"), timeout=300)
+                except (OSError, ErrorOrden, sqlite3.Error) as e:
+                    try:
+                        ejecutar_ok(compose_args(pid, "down"), timeout=300)
+                    except (OSError, ErrorOrden) as restauracion:
+                        ctx.registrar("%s: no se pudo parar la red nueva: %s" % (pid, restauracion))
+                    try:
+                        shutil.copy2(copia, path)
+                        self.x("UPDATE punto SET subred=? WHERE pid=?", (p["subred"], pid))
+                        if activo:
+                            ejecutar_ok(compose_args(pid, "up", "-d", "--pull", "never"), timeout=300)
+                    except (OSError, ErrorOrden, sqlite3.Error) as restauracion:
+                        ctx.registrar("%s: falló la restauración: %s" % (pid, restauracion))
+                    raise ErrorOrden("FALLO", "%s: no se pudo migrar la red: %s" % (pid, e)) from e
+                migrados.append(pid)
+        if core_cambiar:
+            with ctx.paso("Red del núcleo"):
+                copia = core.with_name(core.name + ".antes-redes")
+                shutil.copy2(core, copia)
+                try:
+                    texto = render_core(cfg, imgs["panel"], cfg.version, raiz_host=raiz(), imagen_web=imgs.get("web"))
+                    ejecutar_ok(core_compose_args("down"), timeout=300)
+                    escribir_atomico(core, texto, modo=0o600)
+                    ejecutar_ok(core_compose_args("up", "-d", "--pull", "never"), timeout=300)
+                except (OSError, ErrorOrden) as e:
+                    try:
+                        ejecutar_ok(core_compose_args("down"), timeout=300)
+                    except (OSError, ErrorOrden) as restauracion:
+                        ctx.registrar("núcleo: no se pudo parar la red nueva: %s" % restauracion)
+                    try:
+                        shutil.copy2(copia, core)
+                        ejecutar_ok(core_compose_args("up", "-d", "--pull", "never"), timeout=300)
+                    except (OSError, ErrorOrden) as restauracion:
+                        ctx.registrar("núcleo: falló la restauración: %s" % restauracion)
+                    raise ErrorOrden("FALLO", "no se pudo migrar la red del núcleo: %s" % e) from e
+                migrados.append(CORE_PROYECTO)
+        ctx.mensaje = "redes migradas: " + ", ".join(migrados)
+        return {"migrados": migrados}
 
     def o_dns_clientes(self, ctx, prm):
         cfg = config()
@@ -5896,6 +6011,8 @@ def construir_parser():
         ds = dns_sub.add_parser(nombre, parents=[comun])
         if nombre in ("activar", "desactivar"):
             ds.add_argument("pid", nargs="?", help="solo ese punto (sin él, todos los de túnel)")
+    redes = sub.add_parser("redes", help="administración de las redes internas")
+    redes.add_subparsers(dest="sub", required=True).add_parser("migrar", parents=[comun])
     sub.add_parser("reconciliar", parents=[comun])
     ac = sub.add_parser("actualizar", parents=[comun],
                         help="lleva el panel y el orquestador a un commit de main (botón Actualizar)")
@@ -5940,6 +6057,8 @@ def construir_parser():
 
 def orden_desde_args(a):
     """(orden, params) del socket para los argumentos de la CLI."""
+    if a.cmd == "redes":
+        return "redes.migrar", {}
     if a.cmd == "punto":
         s = a.sub
         if s == "crear":
@@ -6508,7 +6627,7 @@ def cli_panel(a, salida=None, error=None):
             cfg = config()
             desde = cfg.panel_desde
             print("OK panel %s en %s (http://%s:%d, %s)" % (
-                PANEL_CONTENEDOR, PANEL_IP, cfg.nombre_dns, cfg.puerto_panel,
+                PANEL_CONTENEDOR, disposicion(cfg.pool)["panel_ip"], cfg.nombre_dns, cfg.puerto_panel,
                 "abierto a cualquier IP" if any(r.prefixlen == 0 for r in desde)
                 else "solo desde " + ",".join(str(r) for r in desde)), file=salida)
             return 0

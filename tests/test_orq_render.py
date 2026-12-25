@@ -146,7 +146,7 @@ verb 3
 
 def punto3(mod, **extra):
     p = {"pid": "p003", "perfil": "reducido", "hilos": 1, "api_puerto": 8729, "cpuset_suricata": "2"}
-    p.update(mod.derivar(3, "100.64"))
+    p.update(mod.derivar(3, "100.64", "10.210.0.0/16"))
     p.update(extra)
     return p
 

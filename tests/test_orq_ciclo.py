@@ -27,10 +27,10 @@ class Asignacion(unittest.TestCase):
         return A.crear(self, self.orq, params, codigo)
 
     def test_derivar_ejemplos_del_contrato(self):
-        d = self.mod.derivar(3, "100.64")
+        d = self.mod.derivar(3, "100.64", "10.210.0.0/16")
         self.assertEqual((d["puerto"], d["tun_net"], d["sensor"], d["mk"], d["subred"], d["cluster_id"]),
                          (1196, "100.64.3.0/24", "100.64.3.1", "100.64.3.2", "10.210.0.48/28", 103))
-        d = self.mod.derivar(12, "198.18")
+        d = self.mod.derivar(12, "198.18", "10.210.0.0/16")
         self.assertEqual((d["puerto"], d["tun_net"], d["sensor"], d["mk"], d["subred"], d["cluster_id"]),
                          (1205, "198.18.12.0/24", "198.18.12.1", "198.18.12.2", "10.210.0.192/28", 112))
 

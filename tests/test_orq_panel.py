@@ -133,8 +133,8 @@ class ComposeCore(Base):
 
     def test_red_core_fuera_de_los_puntos_y_de_docker0(self):
         core = ipaddress.IPv4Network(self.mod.PANEL_RED)
-        self.assertTrue(core.subnet_of(ipaddress.IPv4Network("10.210.0.0/16")))
-        self.assertFalse(core.overlaps(ipaddress.IPv4Network("10.210.254.0/24")))     # bip
+        self.assertTrue(core.subnet_of(ipaddress.IPv4Network("10.254.0.0/24")))
+        self.assertFalse(core.overlaps(ipaddress.IPv4Network("10.254.0.8/29")))     # bip
         for n in range(1, self.mod.N_MAX + 1):
             self.assertFalse(core.overlaps(ipaddress.IPv4Network(self.mod.derivar(n, "100.64")["subred"])), n)
         self.assertIn(ipaddress.IPv4Address(self.mod.PANEL_IP), core)
