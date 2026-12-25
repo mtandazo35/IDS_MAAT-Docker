@@ -53,6 +53,8 @@ class LoginSinCifrar(unittest.TestCase):
 
     def test_el_aviso_esta_oculto_y_dice_que_hacer(self):
         self.assertIn('id="sincifrar"', self.html)
+        self.assertIn("<code>--dominio</code>", self.html)               # v0.1.27: ya no hay --proxy
+        self.assertNotIn("--proxy", self.html)
         self.assertIn("Conexión sin cifrar (HTTP)", self.html)
         self.assertIn("túnel SSH", self.html)
         self.assertRegex(self.html, r"\.sincifrar\{display:none")      # sin JS no estorba

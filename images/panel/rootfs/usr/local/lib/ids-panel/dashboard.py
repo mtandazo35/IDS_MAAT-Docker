@@ -15664,11 +15664,11 @@ padding:9px 12px;font-size:12.5px;line-height:1.4;margin-bottom:10px}}
 <div class="box">
 <div class="sub">Panel de detección de ataques</div>
 <div class="sincifrar" id="sincifrar"><b>Conexión sin cifrar (HTTP).</b> La clave viaja en claro por la red.
-Para HTTPS, pon delante un proxy inverso con su certificado (NPM, Caddy) e instala con <code>--proxy</code>,
+Para HTTPS, instala con <code>--dominio</code> (certificado propio de Let's Encrypt)
 o entra por un túnel SSH.</div>
 <script>
 // F2/F3 del escaneo: el panel solo habla HTTP; quien decide el acceso es el cliente, pero lo decide
-// sabiendo. Lo mira el navegador: por un proxy con HTTPS la página llega como https, y por el túnel
+// sabiendo. Lo mira el navegador: con SSL propio la página llega como https, y por el túnel
 // SSH la dirección es localhost, que no cruza la red
 (function(){{var h=location.hostname;if(location.protocol==='http:'&&h!=='localhost'&&h!=='[::1]'&&h.indexOf('127.')!==0)
 document.getElementById('sincifrar').style.display='block';}})();
