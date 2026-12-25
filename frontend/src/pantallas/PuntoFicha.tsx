@@ -471,11 +471,6 @@ export function PuntoFicha() {
             <div>
               <div className="text-xs font-medium text-ink-3">Retención efectiva</div>
               <div className="mt-0.5 text-sm font-medium text-ink">{ret.texto}</div>
-              {ret.avisoAnticipado ? (
-                <div className="text-xs font-semibold text-warn">
-                  Borrado anticipado por disco: no hay {ret.objetivo} días
-                </div>
-              ) : null}
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-2">
                 <span>
                   Guarda como mucho <b className="text-ink">{ret.objetivo} días</b>

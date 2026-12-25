@@ -512,11 +512,6 @@ export function Puntos() {
                             <span className="font-semibold tabular-nums text-ink">
                               {ret.dias !== null ? `${ret.dias} de ${ret.objetivo} días` : `Máx. ${ret.objetivo} días`}
                             </span>
-                            {ret.avisoAnticipado && (
-                              <span role="img" title={ret.tituloAnticipado} aria-label={ret.tituloAnticipado}>
-                                <AlertTriangle className="size-3.5 shrink-0 text-warn" aria-hidden="true" />
-                              </span>
-                            )}
                           </div>
                         </div>
                       </Td>

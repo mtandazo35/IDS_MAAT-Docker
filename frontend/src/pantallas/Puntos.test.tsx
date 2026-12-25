@@ -162,7 +162,8 @@ describe('Puntos (lista)', () => {
     expect(screen.getByRole('columnheader', { name: /Retención/ })).toBeInTheDocument()
     expect(screen.getByText('22 de 45 días')).toBeInTheDocument()
     expect(screen.getByText('Máx. 30 días')).toBeInTheDocument()
-    expect(screen.getByLabelText(/Hubo borrado anticipado por disco/)).toBeInTheDocument()
+    // el aviso de borrado anticipado por disco ya no se muestra (el dueño, 2026-12-24)
+    expect(screen.queryByLabelText(/Hubo borrado anticipado por disco/)).not.toBeInTheDocument()
     // la barra es relativa al punto que más ocupa: norte (el único medido) la llena, en verde (40 % libre)
     const barra = document.querySelector('[data-barra-disco] > span') as HTMLElement
     expect(barra.style.width).toBe('100%')
