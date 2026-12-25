@@ -78,7 +78,7 @@ R="${R%/}"
 GESTION_ABIERTA=0 PROXY_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
 VERSION="" NOMBRE="" GESTION="" PROXY="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
 DESDE_REPO="" IMAGENES="" SOLO_VALIDAR=0 CONFIRMAR=0 SIN_REVERSION=0 FORZAR_ACCESO=0
-SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA=""
+SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA="" POOL_ANTERIOR=""
 DOMINIO="" CORREO="" SIN_DOMINIO=0
 HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" IMG_WEB="" DEV=false TS="" T0_REVERSION="" ZONA=""
 USUARIO_PANEL=admin PANEL_ESTADO="" CLAVE_PANEL="" LOG_INSTALL=""
@@ -1124,6 +1124,13 @@ arrancar() {
     sleep 1
   done
   [ -S "${R}/run/ids-orq/orq.sock" ] || fallar "ids-orq no abrió su socket (journalctl -u ids-orq)"
+  # Redes internas heredadas (10.210.0.0/16): se migran al /24 nuevo con el orquestador ya
+  # reiniciado (la orden la atiende el demonio, que hasta aquí seguía con el código viejo)
+  if [ -n "$POOL_ANTERIOR" ] && [ "$POOL_ANTERIOR" != "$POOL_DOCKER" ]; then
+    log "redes Docker: $POOL_ANTERIOR -> $POOL_DOCKER"
+    "${R}/usr/local/bin/ids-orq" redes migrar \
+      || fallar "falló la migración de redes Docker; el respaldo de cada compose quedó con sufijo .antes-redes"
+  fi
   log "reglas: primera descarga y validación (unos minutos)"
   "${R}/usr/local/bin/ids-orq" reglas actualizar || fallar "ids-orq reglas actualizar falló"
   systemctl enable --now ids-reglas.timer ids-logrotate.timer ids-respaldo.timer >/dev/null
@@ -1338,7 +1345,6 @@ resumen() {
 }
 
 principal() {
-  local pool_anterior
   parsear_args "$@"
   if [ "$CONFIRMAR" = 1 ]; then
     confirmar_acceso
@@ -1369,16 +1375,11 @@ principal() {
   docker_daemon              # 4
   modulos_sysctl_hora        # 5
   usuario_y_arbol            # 6
-  pool_anterior=$(valor_conf POOL_DOCKER)
+  POOL_ANTERIOR=$(valor_conf POOL_DOCKER)   # para migrar las redes en arrancar()
   escribir_ids_conf          # 6
   secretos                   # 6
   pki                        # 7
   instalar_orquestador       # 11
-  if [ -n "$pool_anterior" ] && [ "$pool_anterior" != "$POOL_DOCKER" ]; then
-    log "redes Docker: $pool_anterior -> $POOL_DOCKER"
-    "${R}/usr/local/bin/ids-orq" redes migrar \
-      || fallar "falló la migración de redes Docker; el respaldo de cada compose quedó con sufijo .antes-redes"
-  fi
   armar_reversion            # modo seguro
   firewall                   # 8
   fail2ban_jaulas            # 10
