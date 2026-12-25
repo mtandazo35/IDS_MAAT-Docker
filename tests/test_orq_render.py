@@ -430,8 +430,8 @@ class Nft(unittest.TestCase):
 
     def test_proxy_red_pequena(self):
         conf = self.e.ruta("/etc/ids-maat/ids.conf")
-        conf.write_text(conf.read_text(encoding="utf-8").replace("IPS_PROXY=203.0.113.50",
-                                                                  "IPS_PROXY=203.0.113.48/28,203.0.113.70"),
+        conf.write_text(conf.read_text(encoding="utf-8").replace("REDES_PANEL=203.0.113.50",
+                                                                  "REDES_PANEL=203.0.113.48/28,203.0.113.70"),
                         encoding="utf-8")
         txt = self.mod.render_nft(self.mod.config(), [], [])
         self.assertIn("elements = { 203.0.113.48/28, 203.0.113.70 }", txt)

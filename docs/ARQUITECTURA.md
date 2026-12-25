@@ -1,5 +1,9 @@
 # IDS_MAAT-Docker — Arquitectura
 
+> Desde v0.1.27 las referencias posteriores al proxy externo describen el diseño anterior.
+> `--panel` controla el acceso, que puede quedar abierto; `--dominio` habilita HTTPS propio.
+> El panel solo confía en las cabeceras de la web interna cuando está habilitada.
+
 - **Estado:** el código ya existe (instalador, orquestador, imágenes `vpn` y `suricata`, panel; ver
   el README). Este documento resume el diseño y sus decisiones, y sus anexos dicen lo que hace el
   código; donde no coincidan, manda el código y el anexo se corrige.

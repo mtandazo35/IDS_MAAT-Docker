@@ -1,5 +1,8 @@
 # Plan del panel
 
+> Desde v0.1.27 el diseño posterior del proxy externo quedó sustituido. `--panel` controla
+> el acceso, que puede quedar abierto, y `--dominio` habilita HTTPS propio.
+
 Anexo de [ARQUITECTURA.md](ARQUITECTURA.md). Este anexo cubre:
 
 - el inventario del panel actual;

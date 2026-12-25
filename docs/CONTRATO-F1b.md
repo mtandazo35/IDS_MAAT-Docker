@@ -1,5 +1,9 @@
 # Contrato de construcción — F1b (panel)
 
+> Desde v0.1.27 no existe `--proxy` ni se configura `IPS_PROXY`: `--panel` y `REDES_PANEL`
+> controlan el acceso y `--dominio` habilita HTTPS propio. Las redes heredadas solo abren el
+> firewall; el panel confía en las cabeceras de la web interna cuando está habilitada.
+
 > **Sustituido en lo que toca al panel por [CONTRATO-F2-panel.md](CONTRATO-F2-panel.md).** El panel
 > mínimo de F1b (`idspanel/app.py`, `vistas.py`, `sesiones.py`, `usuarios.py`, `red.py`, `eve.py`,
 > `bitacora.py`, `static/`) y sus pruebas `tests/test_panel_*` se retiraron en F2: el panel es el

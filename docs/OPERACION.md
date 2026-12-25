@@ -243,7 +243,7 @@ por su camino:
 
 | Parte | Qué recibe | Cómo |
 |---|---|---|
-| Host (fail2ban, journald, sysctl, firewall del host) | filtros y jaulas de fail2ban, `journald.conf.d/90-ids.conf` | volver a ejecutar `install.sh` con las mismas opciones (`--nombre`, `--gestion`, `--proxy`…); es idempotente y respalda antes de tocar nada (§3.1). **Actualizar no lleva el host:** si los ficheros de fail2ban, journald, sysctl o módulos del kernel del commit difieren de los instalados, termina con el aviso «host sin actualizar (…): vuelve a ejecutar install.sh» |
+| Host (fail2ban, journald, sysctl, firewall del host) | filtros y jaulas de fail2ban, `journald.conf.d/90-ids.conf` | volver a ejecutar `install.sh` con las mismas opciones (`--nombre`, `--gestion`, `--panel`…); es idempotente y respalda antes de tocar nada (§3.1). **Actualizar no lleva el host:** si los ficheros de fail2ban, journald, sysctl o módulos del kernel del commit difieren de los instalados, termina con el aviso «host sin actualizar (…): vuelve a ejecutar install.sh» |
 | El orquestador | `ids_orq.py` y sus plantillas, unidades systemd, logrotate | el botón **Actualizar** del panel (o `ids-orq actualizar <commit>`) lo lleva a un commit de `main` (§5); `install.sh` también lo instala (el de su release) |
 | Cada punto (contenedores `vpn` y `suricata`) | `server.conf` (p. ej. `max-clients 32`, `hand-window 20`), `suricata.yaml`, `compose.yml` (p. ej. `NET_RAW` sin `NET_ADMIN`, `start_interval`) y las imágenes actuales de `imagenes.json` (p. ej. `ovpn-auth` y `salud-vpn` nuevos) | `ids-orq punto reconfigurar p003` (en el servidor, como root; el botón del panel «Aplicar la configuración actual» está pendiente). Va por la cola: reescribe los tres ficheros con las plantillas actuales, pasa el punto a las imágenes actuales, recrea los contenedores y espera la salud; si no queda sano, vuelve a los ficheros y a las imágenes de antes y deja el motivo. Devuelve qué se recreó y qué cambió (`recreado`, `cambios`). Mientras se recrean los contenedores, ese punto no captura y su VPN se corta (el MikroTik reconecta solo) |
 | Cada MikroTik | lo que va en el script del router (p. ej. la CA y la verificación de §1.4) | a mano en el router: no se puede hacer desde el VPS. Para la verificación del servidor, §1.4; para quitar la ruta y las reglas del script anterior, §1.5; para la API-SSL con el certificado del script anterior, §1.1 |
@@ -464,8 +464,7 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
 
 ## 4. Acceso de emergencia
 
-- **Si el proxy inverso está caído o mal configurado:** se entra al panel por un túnel SSH desde
-  una red de gestión, sin pasar por el proxy:
+- **Acceso de emergencia:** se entra al panel por un túnel SSH desde una red de gestión:
 
   ```sh
   ssh -L 5637:10.254.0.2:5637 root@ids.empresa.example
@@ -481,16 +480,15 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
   2. Si el problema lo trajo la **última ejecución de `install.sh`**:
      `bash /root/ids-maat/revertir-acceso.sh`. Es el mismo script que el modo seguro ejecuta solo si
      nadie confirma a tiempo: devuelve el firewall del host (`ids_host.nft`) a como estaba antes de
-     esa ejecución (sshd no lo toca: el IDS no cambia su configuración). No admite parámetros (ni IP ni `--proxy`). Solo
+     esa ejecución (sshd no lo toca: el IDS no cambia su configuración). No admite parámetros. Solo
      existe si esa ejecución fue con modo seguro: con `--sin-reversion` no se genera (y queda el de
      una ejecución anterior, que devolvería un estado más viejo).
   3. Si no, **abrir una IP o red concreta**: editar `/etc/ids-maat/ids.conf` (`REDES_GESTION` para
-     SSH y `REDES_PANEL` para el panel, separadas por comas; `IPS_PROXY` solo para un proxy inverso,
-     porque el panel se fía de sus cabeceras) y aplicar con `ids-orq fw-render --aplicar` (genera
-     `ids_host.nft`, lo prueba con `nft -c` y lo carga). Si se cambió `IPS_PROXY`, además
-     `ids-orq panel aplicar` (el panel lee esa lista al arrancar). La próxima ejecución de
-     `install.sh` sin `--gestion`/`--panel`/`--proxy` conserva lo que haya en `ids.conf`; con ellos, lo
-     sustituye.
+     SSH y `REDES_PANEL` para el panel, separadas por comas) y aplicar con
+     `ids-orq fw-render --aplicar` (genera `ids_host.nft`, lo prueba con `nft -c` y lo carga).
+     La próxima ejecución de `install.sh` sin `--gestion`/`--panel` conserva esos valores; con
+     las opciones correspondientes, los sustituye. Una clave heredada `IPS_PROXY` también abre sus
+     redes en el firewall hasta que se retire de la configuración, sin confiar en sus cabeceras.
   4. Revisar `/root/backups/` y la bitácora.
 - **Una red más ancha que /16 solo se puede abrir así**, editando `ids.conf` desde la consola:
   `install.sh --gestion` la rechaza. La excepción es `0.0.0.0/0`: abierto a cualquier IP, lo mismo
@@ -501,10 +499,9 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
 - Al terminar, `install.sh` imprime la URL (`http://<nombre>:5637`), el usuario `admin` y su clave
   **una sola vez**. La clave no se guarda en claro: en `/root/ids-maat/install-<ts>.log` sale como
   `********`. Una reinstalación no la cambia.
-- El 5637 solo se abre desde las redes de `--panel` y las IP de `--proxy`. Para entrar directo, las
-  redes van en `--panel` (hasta /16), no en `--proxy`: así el panel no se fía de sus cabeceras
-  `X-Forwarded-*`. Si no, el túnel SSH de arriba.
-- **Instalación abierta** (sin `--gestion` ni `--proxy`, el one-liner del README): el SSH y el 5637
+- El 5637 se abre desde las redes de `--panel` (hasta /16). El panel no confía en sus cabeceras
+  `X-Forwarded-*`. También se puede usar el túnel SSH de arriba.
+- **Instalación abierta** (sin `--gestion` ni `--panel`, el one-liner del README): el SSH y el 5637
   se abren a cualquier IP, con fail2ban activo, y el resumen del instalador lo avisa en grande. Se
   cierra volviendo a ejecutar `bash /root/ids-maat-install.sh --gestion <redes> --panel <redes>`,
   que pide confirmar desde una sesión SSH nueva (modo seguro).
@@ -521,31 +518,10 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
   (`/srv/ids/core/compose.yml`). `ids-orq panel aplicar` lo vuelve a generar y levantar;
   `docker logs ids-core-panel` (o `journalctl CONTAINER_TAG=ids-panel`) muestra su registro.
 
-### 4.2 HTTPS con un proxy inverso
+### 4.2 Acceso sin cifrar
 
-Sin SSL propio (sección 4.3) el panel solo habla HTTP: sin un proxy delante, la clave y la cookie de sesión viajan **en claro**
-por la red. Por eso el resumen del instalador dice «cifrado NINGUNO» y la pantalla de entrada avisa
-«Conexión sin cifrar» cuando se abre por `http://` desde fuera (por el túnel SSH, `localhost`, no
-avisa). El IDS no cierra nada por su cuenta: el acceso lo decide quien administra el servidor.
-
-Para HTTPS, un proxy inverso con su propio certificado (Let's Encrypt del proxy) reenvía al 5637:
-
-- **Caddy** (pone `X-Forwarded-Proto` y `X-Forwarded-For` solo):
-
-  ```
-  ids.empresa.example {
-      reverse_proxy http://203.0.113.10:5637
-  }
-  ```
-
-- **Nginx Proxy Manager:** *Proxy Host* con dominio `ids.empresa.example`, esquema `http`, destino
-  `203.0.113.10`, puerto `5637`; en *SSL*, certificado de Let's Encrypt y *Force SSL*.
-
-Después se vuelve a ejecutar el instalador con la IP del proxy (y las redes de gestión), por ejemplo
-`bash /root/ids-maat-install.sh --gestion 198.51.100.0/25 --proxy 192.0.2.50`. Con `--proxy` el 5637
-solo se abre desde el proxy, el panel se fía de sus cabeceras `X-Forwarded-*` (la IP real del cliente)
-y la cookie de sesión sale con `Secure`. Las redes de `--panel`, si se dan, siguen entrando directo
-en HTTP.
+Sin SSL propio (sección 4.3) el acceso directo usa HTTP y la clave y la cookie viajan en claro por
+la red. Para HTTPS usa `--dominio`; también puedes acceder mediante el túnel SSH descrito arriba.
 
 ### 4.3 HTTPS propio (Let's Encrypt, sin proxy)
 
