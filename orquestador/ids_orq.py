@@ -445,17 +445,15 @@ class Config:
             raise ErrorOrden("FALLO", "ids.conf: TUN_BASE debe ser 100.64 o 198.18")
         self.tun_base = kv["TUN_BASE"]
         self.redes_gestion = _redes(kv["REDES_GESTION"], "REDES_GESTION")
-        self.ips_proxy = _redes(kv.get("IPS_PROXY", ""), "IPS_PROXY")
-        # Quién abre el panel sin proxy (2026-10-15: el dueño entra desde sus /25 y /26, que como
-        # IPS_PROXY harían que el panel se fiara del X-Forwarded-For de toda esa red). El firewall deja
-        # llegar al 5637 a REDES_PANEL y a IPS_PROXY; el panel solo se fía de IPS_PROXY.
-        self.redes_panel = _redes(kv.get("REDES_PANEL", ""), "REDES_PANEL")
+        # Las redes heredadas solo conservan el acceso al firewall, no la confianza en cabeceras.
+        self.redes_panel = (_redes(kv.get("REDES_PANEL", ""), "REDES_PANEL") +
+                            _redes(kv.get("IPS_PROXY", ""), "IPS_PROXY"))
         self.ignoreip = kv.get("IGNOREIP_DUENO", "")
         self.puerto_panel = int(kv["PUERTO_PANEL"])
         self.pool = ipaddress.IPv4Network(kv["POOL_DOCKER"], strict=False)
         disposicion(self.pool)
-        if not self.redes_gestion or not (self.ips_proxy or self.redes_panel):
-            raise ErrorOrden("FALLO", "ids.conf: REDES_GESTION y una de IPS_PROXY o REDES_PANEL no pueden estar vacías")
+        if not self.redes_gestion or not self.redes_panel:
+            raise ErrorOrden("FALLO", "ids.conf: REDES_GESTION y REDES_PANEL no pueden estar vacías")
         # F1b: zona horaria con la que el panel muestra las fechas (opcional; por defecto la de
         # Ecuador: los clientes son ISP de Ecuador y todo se lee en su hora)
         self.zona = kv.get("ZONA_HORARIA") or "America/Guayaquil"
@@ -476,11 +474,8 @@ class Config:
 
     @property
     def panel_desde(self):
-        """Quién llega al 5637 (set @proxy del firewall): REDES_PANEL y los proxies. Sin REDES_PANEL,
-        IPS_PROXY tal cual; con ella, la unión agrupada (nft rechaza intervalos solapados)."""
-        if not self.redes_panel:
-            return list(self.ips_proxy)
-        return list(ipaddress.collapse_addresses(self.redes_panel + self.ips_proxy))
+        """Quién llega al panel; agrupa intervalos para que nft no los rechace."""
+        return list(ipaddress.collapse_addresses(self.redes_panel))
 
 
 def config():
@@ -956,10 +951,8 @@ def entorno_panel(cfg):
     """Entorno del panel (CONTRATO-F1b, interfaz fija). El mismo para el servicio y para las
     órdenes de un solo uso (crear-admin, restablecer). El token va por fichero, nunca en claro."""
     return {
-        # proxy abierto (0.0.0.0/0, instalación sin --proxy): el firewall deja entrar a cualquiera,
-        # pero el panel no se fía del X-Forwarded-For de nadie
-        "IDS_PROXY": ",".join(str(r.network_address) if r.prefixlen == 32 else str(r)
-                              for r in cfg.ips_proxy if r.prefixlen),
+        # Las redes de acceso no confieren confianza en las cabeceras.
+        "IDS_PROXY": "",
         "IDS_EMPRESA": cfg.nombre_dns,
         "IDS_PUERTO": str(PANEL_PUERTO),
         "IDS_TZ": cfg.zona,
@@ -980,6 +973,7 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
     prefijo = "" if raiz_host in ("/", "") else raiz_host.replace("\\", "/").rstrip("/")
     variables = entorno_panel(cfg)
     if imagen_web:
+        # La web interna establece las cabeceras reenviadas al panel.
         variables["IDS_PROXY"] = ",".join(filter(None, (variables["IDS_PROXY"], redes["web_ip"])))
     entorno = "\n".join('      %s: "%s"' % kv for kv in variables.items())
     valores = {"IMAGEN_PANEL": imagen_panel, "VERSION": version, "RAIZ": prefijo,

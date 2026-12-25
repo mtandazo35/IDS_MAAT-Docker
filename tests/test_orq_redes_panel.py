@@ -1,12 +1,5 @@
-"""REDES_PANEL aparte de IPS_PROXY (el dueño, 2026-10-15: entra al panel desde sus /25 y /26).
-
-Tipo: corrección de defecto; cada prueba falla sin su arreglo en el orquestador.
-- Antes, la única lista era IPS_PROXY: abría el 5637 en el firewall y además era la de proxies de
-  confianza del panel. Con una /25 ahí, el panel se fiaba del X-Forwarded-For de toda la red, y el
-  instalador (proxy hasta /28) ya no se podía volver a ejecutar.
-- Ahora el firewall deja llegar a REDES_PANEL y a IPS_PROXY, y el panel solo se fía de IPS_PROXY.
-Datos de documentación (RFC 5737).
-"""
+"""Acceso al panel y compatibilidad con configuraciones anteriores."""
+import ipaddress
 import re
 import sys
 import unittest
@@ -42,10 +35,15 @@ class RedesPanel(unittest.TestCase):
         self.assertEqual(self.entorno(cfg)["IDS_PROXY"], "")          # no se fía de nadie
 
     def test_redes_del_panel_y_un_proxy(self):
-        cfg = self.conf(IPS_PROXY="203.0.113.50", REDES_PANEL="198.51.100.0/25")
+        cfg = self.conf(IPS_PROXY="203.0.113.50", REDES_PANEL="192.0.2.0/25")
         nft = self.mod.render_nft(cfg, [], [])
-        self.assertIn("elements = { 198.51.100.0/25, 203.0.113.50 }", nft)
-        self.assertEqual(self.entorno(cfg)["IDS_PROXY"], "203.0.113.50")   # solo del proxy
+        self.assertIn("elements = { 192.0.2.0/25, 203.0.113.50 }", nft)
+        self.assertEqual(cfg.panel_desde, [ipaddress.ip_network("192.0.2.0/25"),
+                                           ipaddress.ip_network("203.0.113.50/32")])
+        self.assertEqual(self.mod.entorno_panel(cfg)["IDS_PROXY"], "")
+        web = self.mod.render_core(cfg, A.IMG_PANEL, "0.1.0", imagen_web="web:prueba")
+        self.assertEqual(dict(re.findall(ENTORNO, web))["IDS_PROXY"],
+                         self.mod.disposicion(cfg.pool)["web_ip"])
 
     def test_redes_del_panel_que_tapan_al_proxy(self):
         """nft rechaza intervalos solapados: la unión se agrupa."""
@@ -53,17 +51,34 @@ class RedesPanel(unittest.TestCase):
         self.assertIn("elements = { 198.51.100.0/25 }", self.mod.render_nft(cfg, [], []))
         cfg = self.conf(IPS_PROXY="203.0.113.50", REDES_PANEL="0.0.0.0/0")
         self.assertIn("elements = { 0.0.0.0/0 }", self.mod.render_nft(cfg, [], []))
-        self.assertEqual(self.entorno(cfg)["IDS_PROXY"], "203.0.113.50")
+        self.assertEqual(self.entorno(cfg)["IDS_PROXY"], "")
 
     def test_sin_redes_del_panel_igual_que_antes(self):
-        cfg = self.conf(IPS_PROXY="203.0.113.48/28,203.0.113.70")
+        cfg = self.conf(IPS_PROXY="203.0.113.48/28,203.0.113.70", REDES_PANEL="")
         self.assertIn("elements = { 203.0.113.48/28, 203.0.113.70 }", self.mod.render_nft(cfg, [], []))
-        self.assertEqual(self.entorno(cfg)["IDS_PROXY"], "203.0.113.48/28,203.0.113.70")
+        self.assertEqual(self.entorno(cfg)["IDS_PROXY"], "")
+
+    def test_sin_clave_heredada(self):
+        cfg = self.conf(REDES_PANEL="192.0.2.0/25")
+        self.assertEqual(cfg.panel_desde, [ipaddress.ip_network("192.0.2.0/25")])
+
+    def test_acceso_heredado_abierto(self):
+        cfg = self.conf(IPS_PROXY="0.0.0.0/0", REDES_PANEL="")
+        self.assertEqual(cfg.panel_desde, [ipaddress.ip_network("0.0.0.0/0")])
 
     def test_sin_proxy_ni_redes_del_panel_falla(self):
         with self.assertRaises(self.mod.ErrorOrden) as e:
             self.conf(IPS_PROXY="", REDES_PANEL="")
-        self.assertIn("IPS_PROXY o REDES_PANEL", str(e.exception))
+        self.assertIn("REDES_GESTION y REDES_PANEL", str(e.exception))
+
+    def test_sin_claves_de_acceso_falla(self):
+        p = self.e.ruta("/etc/ids-maat/ids.conf")
+        kv = self.mod.leer_kv(p)
+        kv.pop("REDES_PANEL", None)
+        kv.pop("IPS_PROXY", None)
+        p.write_text("".join("%s=%s\n" % x for x in kv.items()), encoding="utf-8")
+        with self.assertRaises(self.mod.ErrorOrden):
+            self.mod.config()
 
 
 if __name__ == "__main__":

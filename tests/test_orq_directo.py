@@ -193,7 +193,7 @@ class Piezas(unittest.TestCase):
 
     def test_render_nft_origenes_tcp_y_udp(self):
         cfg = self.mod.Config({"VERSION": "x", "NOMBRE_DNS": "ids.example", "TUN_BASE": "100.64",
-                               "REDES_GESTION": "192.0.2.0/25", "IPS_PROXY": "203.0.113.50",
+                               "REDES_GESTION": "192.0.2.0/25", "REDES_PANEL": "203.0.113.50",
                                "PUERTO_PANEL": "5637", "POOL_DOCKER": "10.210.0.0/16"})
         txt = self.mod.render_nft(cfg, [1194, 37009], [("p001", 1194, "198.51.100.7"),
                                                      ("p002", 37009, "192.168.88.1", "udp")])

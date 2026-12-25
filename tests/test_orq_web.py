@@ -34,7 +34,7 @@ class Web(unittest.TestCase):
         servicios = yaml.safe_load(texto)["services"]
         panel, web = servicios["panel"], servicios["web"]
         self.assertNotIn("ports", panel)
-        self.assertEqual(panel["environment"]["IDS_PROXY"], "203.0.113.50,10.210.255.3")
+        self.assertEqual(panel["environment"]["IDS_PROXY"], self.mod.disposicion(self.cfg.pool)["web_ip"])
         self.assertEqual(web["ports"], ["%s:8080/tcp" % self.cfg.puerto_panel])
         self.assertEqual(web["networks"]["core"]["ipv4_address"], "10.210.255.3")
         self.assertEqual(web["environment"]["IDS_WEB_UPSTREAM"], "http://10.210.255.2:5637")

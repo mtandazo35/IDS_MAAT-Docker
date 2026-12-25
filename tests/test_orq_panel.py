@@ -97,7 +97,7 @@ class ComposeCore(Base):
     def test_entorno_de_la_interfaz(self):
         env = dict(re.findall(r'(?m)^      (IDS_[A-Z_]+|TZ): "([^"]*)"$', self.render()))
         self.assertEqual(set(env) - {"TZ"}, ENTORNO_INTERFAZ)
-        self.assertEqual(env["IDS_PROXY"], "203.0.113.50")
+        self.assertEqual(env["IDS_PROXY"], "")
         self.assertEqual(env["IDS_EMPRESA"], "ids.empresa.example")
         self.assertEqual(env["IDS_PUERTO"], "5637")
         # sin ZONA_HORARIA: hora de Ecuador al mostrar; el contenedor sigue en UTC
@@ -109,9 +109,9 @@ class ComposeCore(Base):
         self.assertEqual(env["IDS_MASTER_KEY"], "/run/secrets/master_key")     # CONTRATO-F2 §10.3
 
     def test_proxy_varios_y_zona(self):
-        cfg = self.conf(IPS_PROXY="203.0.113.48/28,198.51.100.70", ZONA_HORARIA="America/Guayaquil")
+        cfg = self.conf(REDES_PANEL="203.0.113.48/28,198.51.100.70", ZONA_HORARIA="America/Guayaquil")
         env = dict(re.findall(r'(?m)^      (IDS_[A-Z_]+|TZ): "([^"]*)"$', self.render(cfg)))
-        self.assertEqual(env["IDS_PROXY"], "203.0.113.48/28,198.51.100.70")
+        self.assertEqual(env["IDS_PROXY"], "")
         self.assertEqual(env["IDS_TZ"], "America/Guayaquil")
         self.assertEqual(env["TZ"], "UTC")           # el contenedor en UTC; la zona solo al mostrar
 

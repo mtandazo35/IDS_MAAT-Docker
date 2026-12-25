@@ -38,8 +38,8 @@ Reglas para todas las fases:
   - una imagen de panel que no corra como uid 10500 hace fallar CI;
   - un `.sh` con CRLF hace fallar CI.
 - **Hecho cuando:** CI está en verde, las tres imágenes están en GHCR por digest y firmadas, y una
-  instalación limpia llega al login **a través del proxy inverso** y **no** directamente desde
-  fuera. SSH solo responde desde una red de gestión.
+  instalación limpia llega al login desde las redes configuradas con `--panel`. SSH solo responde
+  desde una red de gestión. Para HTTPS propio se configura `--dominio`.
 
 ### F1a — Infraestructura de una instancia (canario real)
 

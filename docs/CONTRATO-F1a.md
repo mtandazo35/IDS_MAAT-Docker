@@ -1,5 +1,9 @@
 # Contrato de construcción — F1a
 
+> Desde v0.1.27 no existe `--proxy` ni se configura `IPS_PROXY`: `--panel` y `REDES_PANEL`
+> controlan el acceso y `--dominio` habilita HTTPS propio. Las redes heredadas solo abren el
+> firewall, sin confianza en sus cabeceras.
+
 Anexo de [ARQUITECTURA.md](ARQUITECTURA.md). Es el contrato **exacto** que siguen tres
 constructores que trabajan a la vez y no se ven entre sí:
 

@@ -12,7 +12,7 @@ Anexo de [ARQUITECTURA.md](ARQUITECTURA.md). Este anexo cubre:
 Los comandos que se pegan en el MikroTik están en [OPERACION.md](OPERACION.md).
 
 Ejemplos: VPS `203.0.113.10` (nombre `ids.empresa.example`), redes de gestión `192.0.2.0/25` y
-`198.51.100.0/26`, IP del proxy inverso externo `203.0.113.50`, punto N=3 con túnel
+`198.51.100.0/26`, acceso al panel desde `203.0.113.50`, punto N=3 con túnel
 `100.64.3.0/24`.
 
 ## 1. Docker en el host
@@ -339,18 +339,16 @@ Por qué cada pieza:
 - **La última regla es un cinturón.** Si alguien añade un `ports:` por error, no queda expuesto.
 - **Origen fijo opcional por punto.** Si el punto declara la IP pública de su MikroTik, se añade
   una regla de descarte para ese puerto con `ip saddr != <IP>`.
-- **Dos listas distintas.** `@gestion` abre el SSH y `@proxy` abre el panel. El panel habla HTTP:
-  el TLS lo termina el proxy inverso externo y en el VPS no hay certificados. `@gestion` sale de
-  `REDES_GESTION`; `@proxy` es la unión de `REDES_PANEL` (redes que abren el panel directamente) e
-  `IPS_PROXY` (el proxy inverso). El panel solo se fía de las cabeceras `X-Forwarded-*` de
-  `IPS_PROXY`. Se cambian volviendo a ejecutar `install.sh` con `--gestion`/`--panel`/`--proxy` (con
-  su modo seguro) o, desde la consola, editando `ids.conf` y `ids-orq fw-render --aplicar`
-  ([OPERACION.md](OPERACION.md) §4). La orden `acceso.aplicar` de §10
+- **Dos listas distintas.** `@gestion` abre SSH desde `REDES_GESTION` y `@proxy` abre el panel
+  desde `REDES_PANEL`. Para HTTPS se usa SSL propio con `--dominio`. La clave heredada `IPS_PROXY`,
+  si existe, añade redes al firewall sin conceder confianza en sus cabeceras. Se cambian con
+  `install.sh --gestion` y `--panel`, o desde la consola editando `ids.conf` y ejecutando
+  `ids-orq fw-render --aplicar` ([OPERACION.md](OPERACION.md)). La orden `acceso.aplicar`
   es un diseño sin implementar.
-- **Acceso abierto.** Sin `--gestion` ni `--proxy` el instalador escribe `0.0.0.0/0` en las dos
+- **Acceso abierto.** Sin `--gestion` ni `--panel` el instalador escribe `0.0.0.0/0` en las dos
   listas: los conjuntos `@gestion` y `@proxy` dejan entrar a cualquier IP. El orquestador no trata
   `0.0.0.0/0` como red reservada (no quita nada a los prefijos de los abonados) y al panel le pasa
-  `IDS_PROXY` vacío: sin proxy de confianza, ignora las cabeceras `X-Forwarded-*`.
+  `IDS_PROXY` vacío, salvo la IP de la web interna cuando está habilitada.
 - **El túnel SSH de emergencia no pasa por `forward`.** `ssh -L` hacia la IP fija del panel en la
   red `ids-core` (`10.254.0.2`) sale del propio host por la cadena `output`, así que la regla
   `@proxy` no lo bloquea. Solo puede abrirlo quien ya entró por SSH desde una red de gestión.
