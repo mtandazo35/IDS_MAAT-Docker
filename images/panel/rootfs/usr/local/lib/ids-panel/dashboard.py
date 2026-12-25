@@ -9875,7 +9875,7 @@ def ia_senal_denuncias(ejemplos, nombres_validos):
         est["gastadas"] = int(est.get("gastadas", 0)) + 1
         _ia_guardar_estado(est)
     cuerpo = json.dumps({
-        "model": modelo, "temperature": 0.1, "max_tokens": 400,
+        "model": modelo, "temperature": 0.1, "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_DENUNCIA_SISTEMA},
                      {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}],
@@ -9963,7 +9963,7 @@ def ia_plan_bloqueo(perfil, listas):
         est["gastadas"] = int(est.get("gastadas", 0)) + 1
         _ia_guardar_estado(est)
     cuerpo = json.dumps({
-        "model": modelo, "temperature": 0.2, "max_tokens": 700,
+        "model": modelo, "temperature": 0.2, "max_tokens": 2000,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_PLAN_SISTEMA},
                      {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}],
@@ -10248,7 +10248,9 @@ def groq_probar_modelo(modelo, key=""):
     elif not (key or groq_key()):
         mensaje = "No hay clave de Groq guardada"
     else:
-        cuerpo = json.dumps({"model": modelo, "max_tokens": 20, "temperature": 0,
+        # 300 y no 20: los modelos que razonan (gpt-oss) gastan tokens pensando antes del JSON y con
+        # 20 Groq corta y responde 400 «Failed to validate JSON» (el user, 2026-12-24)
+        cuerpo = json.dumps({"model": modelo, "max_tokens": 300, "temperature": 0,
                              "response_format": {"type": "json_object"},
                              "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
         # User-Agent propio SIEMPRE: el cortafuegos de Groq (Cloudflare) rechaza el de Python
@@ -10580,7 +10582,7 @@ def ia_preguntar(c):
     cuerpo = json.dumps({
         "model": modelo,
         "temperature": 0.2,
-        "max_tokens": 400,
+        "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_SISTEMA},
                      {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}],
