@@ -54,6 +54,12 @@ test('capturas de Top orígenes, Detalle, Eventos, Histórico y Conducta', async
   await page.getByRole('button', { name: /Ver JSON/i }).first().click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expect(page.getByText(/Fichero: eve\.json/)).toBeVisible()
+  // 2026-12-25: el JSON se salía por la derecha del modal; nada dentro del diálogo puede ser más ancho que él
+  const desborde = await page.getByRole('dialog').evaluate((d) => {
+    const borde = d.getBoundingClientRect().right
+    return [...d.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > borde + 1).length
+  })
+  expect(desborde).toBe(0)
   await capturar(page, 'lectura-eventos-modal')
   await page.keyboard.press('Escape')
 

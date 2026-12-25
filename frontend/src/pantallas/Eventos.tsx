@@ -575,16 +575,13 @@ export function Eventos() {
             }
           />
         ) : consultaDetalle.data ? (
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-2">
-              <span className="font-mono">
-                Fichero: {consultaDetalle.data.fichero} · byte {consultaDetalle.data.offset}
-              </span>
-              <Copiar texto={jsonDetalle} className="text-xs" />
+          <div className="min-w-0 space-y-3">
+            <div className="font-mono text-xs text-ink-2">
+              Fichero: {consultaDetalle.data.fichero} · byte {consultaDetalle.data.offset}
             </div>
-            <pre className="max-h-[55vh] overflow-auto rounded-[10px] border border-line bg-surface-2 p-3 font-mono text-xs leading-relaxed text-ink">
-              {jsonDetalle}
-            </pre>
+            {/* el JSON una sola vez, con salto de línea y su botón de copiar: antes salía también en una
+                línea junto al botón y estiraba el modal más allá de su borde (2026-12-25) */}
+            <Copiar texto={jsonDetalle} bloque className="max-h-[55vh] overflow-auto" />
           </div>
         ) : null}
       </Modal>

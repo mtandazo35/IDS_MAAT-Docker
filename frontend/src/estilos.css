@@ -58,9 +58,11 @@
   --ids-surface-2: #1a2234;
   --ids-ink: #f1f5f9;
   --ids-ink-2: #94a3b8;
-  --ids-ink-3: #64748b;
-  --ids-line: #1e293b;
-  --ids-line-2: #172033;
+  /* 2026-12-25: #64748b daba 3,7:1 sobre surface (letra secundaria tenue); #8391a7 da 5,5:1 (4,97 sobre surface-2) */
+  --ids-ink-3: #8391a7;
+  /* bordes que casi no se veían (campos, interruptor apagado, bloques de comandos): #1e293b -> #334155 */
+  --ids-line: #334155;
+  --ids-line-2: #1e293b;
   --ids-brand: #3b82f6;
   --ids-brand-ink: #60a5fa;
   --ids-brand-soft: rgba(59, 130, 246, 0.14);
