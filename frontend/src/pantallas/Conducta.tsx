@@ -186,6 +186,48 @@ function MiniBarras({
   )
 }
 
+/** «Dominios más consultados» del detalle: ranking en dos columnas con su barra, la cifra con miles y la
+ *  marca «sospechoso» si el dominio también está entre los sospechosos del abonado. Clic copia el dominio. */
+function DominiosConsultados({
+  datos,
+  sospechosos,
+}: {
+  datos: [string, number][]
+  sospechosos: [string, number][] | undefined
+}) {
+  const items = datos.slice(0, 10)
+  const maxVal = items.reduce((m, [, v]) => (v > m ? v : m), 0) || 1
+  const malos = new Set((sospechosos ?? []).map(([d]) => d.toLowerCase()))
+  return (
+    <div className="space-y-2 border-t border-line-2 pt-3">
+      <h4 className="text-xs font-bold uppercase tracking-wider text-ink-2">
+        Dominios más consultados
+        <span className="ml-1.5 font-normal normal-case tracking-normal text-ink-3">
+          (los {items.length} primeros, en consultas DNS)
+        </span>
+      </h4>
+      <ol className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2">
+        {items.map(([d, v], i) => (
+          <li key={`${d}-${i}`} className="grid grid-cols-[1.25rem_1fr_auto] items-center gap-x-2 text-xs">
+            <span className="text-right font-mono text-ink-3">{i + 1}</span>
+            <span className="flex min-w-0 items-center gap-1.5" title={d}>
+              <Copiar texto={d} truncar className="text-ink" />
+              {malos.has(d.toLowerCase()) && <Chip variante="warn">sospechoso</Chip>}
+            </span>
+            <span className="font-mono font-semibold tabular-nums text-ink-2">{v.toLocaleString('es-EC')}</span>
+            <div className="col-start-2 col-end-4 h-1.5 overflow-hidden rounded-full bg-surface-2">
+              <div
+                className={`h-full rounded-full ${malos.has(d.toLowerCase()) ? 'bg-warn' : 'bg-brand'}`}
+                style={{ width: `${Math.max(4, Math.round((v / maxVal) * 100))}%` }}
+              />
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
 /** Pantalla «Conducta / Reporte»: informe por categoría de abuso, búsqueda, CSV, PDF y regeneración. */
 export function Conducta() {
   const { sesion, nodoActivo, puede } = useSesion()
@@ -856,12 +898,7 @@ export function Conducta() {
             </div>
 
             {detalleCpe.dominios && detalleCpe.dominios.length > 0 && (
-              <div className="border-t border-line-2 pt-3 text-xs text-ink-2">
-                <p className="font-semibold text-ink">Dominios más consultados:</p>
-                <p className="mt-1 font-mono break-all">
-                  {detalleCpe.dominios.map(([d, n]) => `${d} (${n})`).join(', ')}
-                </p>
-              </div>
+              <DominiosConsultados datos={detalleCpe.dominios} sospechosos={detalleCpe.malos} />
             )}
           </div>
         )}

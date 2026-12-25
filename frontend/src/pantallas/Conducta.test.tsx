@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RutasAplicacion } from '../rutas/Router'
@@ -108,6 +108,11 @@ describe('Conducta', () => {
       expect(screen.getByRole('dialog')).toBeInTheDocument()
       expect(screen.getByText('Conducta de 192.0.2.40')).toBeInTheDocument()
     })
+    // Dominios más consultados: lista ordenada (no texto con comas) y marca «sospechoso» si también es malo
+    const dialogo = screen.getByRole('dialog')
+    expect(within(dialogo).getByText('Dominios más consultados')).toBeInTheDocument()
+    expect(within(dialogo).getByText('sospechoso')).toBeInTheDocument()
+    expect(within(dialogo).queryByText(/malo\.example\.com \(10\)/)).not.toBeInTheDocument()
 
     fireEvent.click(screen.getAllByRole('button', { name: 'Cerrar' })[0])
     fireEvent.click(screen.getByRole('button', { name: /Generar ahora/i }))

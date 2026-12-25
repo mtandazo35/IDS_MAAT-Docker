@@ -14,7 +14,7 @@
       "firmas": [["Botnet CnC", 65], ["Escaneo Telnet", 20]],
       "puertos": [["23", 45], ["443", 40]],
       "malos": [["c2.example.com", 10]],
-      "dominios": [["c2.example.com", 10]],
+      "dominios": [["consultas-masivas.example.net", 168703], ["c2.example.com", 81856], ["cdn.example.org", 12450], ["telemetria.example.com", 9031], ["actualizaciones.example.net", 4120], ["mensajeria.example.org", 2210], ["video.example.com", 1544], ["fotos.example.net", 980], ["un-subdominio-bastante-largo-para-ver-el-recorte.example.org", 512], ["hora.example.com", 64]],
       "destinos": [["198.51.100.10", 65], ["203.0.113.20", 20]],
       "_cat": "botnet"
     }
