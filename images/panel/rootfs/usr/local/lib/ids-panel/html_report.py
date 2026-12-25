@@ -977,14 +977,14 @@ if os.environ.get("IDS_TRAMOS", "1") != "0":
                 _resultado = tramos.ingerir(
                     _db, _por_punto[_pid],
                     lambda d: dominio_phishing(d) or (DOM_OK and dominio_malo(d)),
-                    parse_ts=parse_ts)
+                    parse_ts=parse_ts, necesario_desde=cutoff)
             elif not os.path.isfile(_db):
                 raise OSError("sin base de tramos todavia")
             else:
                 _resultado = {}
-            _inicio, _marca = tramos.cobertura(_db)
+            _inicio, _marca = tramos.cobertura(_db, cutoff)
             if ((_inicio is not None and _inicio > cutoff) or _resultado.get("cortado") or
-                    tramos.relleno_pendiente(_db)):
+                    tramos.relleno_pendiente(_db, cutoff)):
                 _cobertura_parcial = True
             for _ip_pid, _ip in tramos.ips([(_pid, _db)], cutoff):
                 if len(ips_vistas) >= MAX_IPS:

@@ -163,7 +163,7 @@ def _buscar_inicio(f, corte, parse_ts):
 
 
 def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_ts=None,
-            presupuesto_s=None):
+            presupuesto_s=None, necesario_desde=None):
     """Ingiere novedades de los ficheros y devuelve las estadísticas de la pasada."""
     ahora = time.time() if ahora is None else ahora
     parse_ts = parse_ts or _parse_ts
@@ -212,6 +212,24 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
             # informe de una ventana corta sale completo ya en la primera vuelta. Al reves (lo viejo
             # primero) la primera prueba en el .149 se quedo en lo de ayer con la ventana vacia.
             archivos.sort(key=lambda a: (a[1].endswith('.gz'), -a[0]))
+            necesarios = set()
+            if necesario_desde is not None:
+                for familia in ('eve', 'dns'):
+                    rotados = sorted((a for a in archivos if
+                                      os.path.basename(a[1]).startswith(familia + '.json') and
+                                      os.path.basename(a[1]) != familia + '.json'), reverse=True)
+                    borde = False
+                    for mtime, ruta in rotados:
+                        if mtime >= necesario_desde or not borde:
+                            necesarios.add(ruta)
+                            if mtime < necesario_desde:
+                                borde = True
+                    necesarios.update(ruta for _, ruta in archivos if
+                                      os.path.basename(ruta) == familia + '.json')
+                archivos.sort(key=lambda a: (a[1] not in necesarios,
+                                             os.path.basename(a[1]) not in ('eve.json', 'dns.json'),
+                                             -a[0]))
+            necesarios_completos = bool(archivos)
             if primera:
                 # Se apuntan TODOS como conocidos y sin umbral: si el tope corta, los que falten se
                 # siguen leyendo enteros en las pasadas siguientes (sin esto, al no estar apuntados,
@@ -221,7 +239,7 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
                         st = os.stat(ruta, follow_symlinks=False)
                     except OSError:
                         continue
-                    if ruta.endswith('.gz') and mtime < ahora - CONSERVAR_S:
+                    if ruta.endswith('.gz') and mtime < ahora - CONSERVAR_S and ruta not in necesarios:
                         continue
                     try:
                         with _abrir(ruta) as _f:
@@ -232,18 +250,22 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
                         pos=0, tam=st.st_size, huella=_h, fin=False, umbral=None,
                         corte=ahora - CONSERVAR_S, bisecar=not ruta.endswith('.gz'))
             for _, ruta in archivos:
+                obligatorio = necesario_desde is not None and ruta in necesarios
+                limitado = not obligatorio and (necesario_desde is not None or ruta.endswith('.gz'))
                 if limite_lineas is not None and resultado['leidas'] >= limite_lineas:
                     resultado['cortado'] = True
                     relleno_pendiente = True
+                    if obligatorio:
+                        necesarios_completos = False
                     break
                 gz = ruta.endswith('.gz')
-                if gz and plazo is None:
+                if limitado and plazo is None:
                     plazo = time.monotonic() + presupuesto_s
                 familia = 'eve' if os.path.basename(ruta).startswith('eve') else 'dns'
                 try:
                     with _abrir(ruta) as bruto:
                         st = os.fstat(bruto.fileno())
-                        if primera and gz and st.st_mtime < ahora - CONSERVAR_S:
+                        if primera and gz and st.st_mtime < ahora - CONSERVAR_S and not obligatorio:
                             continue
                         clave = '%d:%d' % (st.st_dev, st.st_ino)
                         previo = offsets.get(clave)
@@ -255,7 +277,7 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
                             previo = None
                         if gz and previo and previo.get('fin'):
                             continue
-                        if gz and time.monotonic() >= plazo:
+                        if limitado and time.monotonic() >= plazo:
                             resultado['cortado'] = True
                             relleno_pendiente = True
                             break
@@ -275,7 +297,7 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
                             fin = False
                             leidas_archivo = 0
                             while limite_lineas is None or resultado['leidas'] < limite_lineas:
-                                if gz and time.monotonic() >= plazo and leidas_archivo:
+                                if limitado and time.monotonic() >= plazo and leidas_archivo:
                                     resultado['cortado'] = True
                                     relleno_pendiente = True
                                     break
@@ -342,15 +364,24 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
                                                         resultado['leidas'] >= limite_lineas and not fin):
                                 resultado['cortado'] = True
                                 relleno_pendiente = True
+                                if obligatorio:
+                                    necesarios_completos = False
                                 break
                         finally:
                             if gz:
                                 flujo.close()
                 except _ERRORES_ARCHIVO:
+                    if obligatorio:
+                        necesarios_completos = False
                     continue
             volcar()
             _guardar(con, 'offsets', json.dumps(offsets))
             _guardar(con, 'relleno_pendiente', int(relleno_pendiente))
+            if necesario_desde is not None:
+                cubierto_desde = max(necesario_desde, ahora - CONSERVAR_S)
+                _guardar(con, 'cobertura_desde', cubierto_desde if necesarios_completos else '')
+                if necesarios_completos and cubierto_desde <= necesario_desde:
+                    resultado['cortado'] = False
             for familia, marca in marcas.items():
                 if marca is not None:
                     _guardar(con, 'marca_' + familia, marca)
@@ -372,22 +403,29 @@ def _cobertura(con):
     return inicio, max(marcas) if marcas else None
 
 
-def cobertura(ruta_db):
+def cobertura(ruta_db, necesario_desde=None):
     """Devuelve el tramo más antiguo y la marca de tiempo más reciente."""
     try:
         con = _ro(ruta_db)
         try:
-            return _cobertura(con)
+            inicio, marca = _cobertura(con)
+            cubierto = _estado(con, 'cobertura_desde', '')
+            if necesario_desde is not None and cubierto and float(cubierto) <= necesario_desde:
+                inicio = min(inicio, necesario_desde) if inicio is not None else necesario_desde
+            return inicio, marca
         finally:
             con.close()
     except (sqlite3.DatabaseError, OSError, ValueError):
         return None, None
 
 
-def relleno_pendiente(ruta_db):
+def relleno_pendiente(ruta_db, necesario_desde=None):
     """Indica si la última pasada dejó archivos por leer."""
     con = _ro(ruta_db)
     try:
+        cubierto = _estado(con, 'cobertura_desde', '')
+        if necesario_desde is not None and cubierto and float(cubierto) <= necesario_desde:
+            return False
         return _estado(con, 'relleno_pendiente', '0') == '1'
     finally:
         con.close()

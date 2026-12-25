@@ -169,6 +169,30 @@ class TramosTest(unittest.TestCase):
         self.assertEqual(self.ingerir([comprimido, self.log], presupuesto_s=10)['alertas'], 1)
         self.assertEqual(len(self.lineas()), 3)
 
+    def test_ventana_completa_y_relleno_antiguo_con_presupuesto_cero(self):
+        reciente = self.log + '.1.gz'
+        borde = self.log + '.2.gz'
+        antiguo = self.log + '.3.gz'
+        for ruta, contenido, edad in ((reciente, evento(301) + evento(601), 300),
+                                     (borde, evento(), 1900),
+                                     (antiguo, evento(1), 2500)):
+            with gzip.open(ruta, 'wb') as archivo:
+                archivo.write(contenido.encode('utf-8'))
+            os.utime(ruta, (self.ahora - edad, self.ahora - edad))
+        self.escribir(evento(1200))
+        os.utime(self.log, (self.ahora, self.ahora))
+        desde = self.ahora - 1800
+        resultado = self.ingerir([antiguo, borde, reciente, self.log],
+                                 presupuesto_s=0, necesario_desde=desde)
+        self.assertEqual(resultado['alertas'], 4)
+        self.assertFalse(resultado['cortado'])
+        self.assertEqual(len(self.lineas(desde)), 4)
+        self.assertTrue(tramos.relleno_pendiente(self.db))
+        self.assertFalse(tramos.relleno_pendiente(self.db, desde))
+        self.assertLessEqual(tramos.cobertura(self.db, desde)[0], desde)
+        self.assertEqual(self.ingerir([antiguo, borde, reciente, self.log],
+                                     presupuesto_s=10, necesario_desde=desde)['alertas'], 1)
+
 
 if __name__ == '__main__':
     unittest.main()
