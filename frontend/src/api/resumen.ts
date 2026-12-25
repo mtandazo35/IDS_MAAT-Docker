@@ -112,6 +112,7 @@ export function obtenerEstadoResumen(nodo?: string | null) {
   return consultarApi<EstadoVentana>(`/api/v1/resumen/estado${sufijoNodo(nodo)}`)
 }
 
-export function cambiarVentanaResumen(min: number) {
-  return enviarApi<{ ok: boolean }>('PUT', '/api/v1/resumen/ventana', { min })
+/** `nodo`: lo que se está mirando; el servidor lo genera antes que los demás puntos. */
+export function cambiarVentanaResumen(min: number, nodo?: string | null) {
+  return enviarApi<{ ok: boolean }>('PUT', '/api/v1/resumen/ventana', nodo ? { min, nodo } : { min })
 }

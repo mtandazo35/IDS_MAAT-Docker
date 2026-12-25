@@ -7465,9 +7465,17 @@ def etiqueta_ventana(minutos):
             return t
     return "%d min" % minutos
 
-def accion_ventana(m):
+def accion_ventana(m, primero=None):
+    """Guarda la ventana y despierta al refrescador. Si cambia, CORTA la generacion en curso (la de la
+    ventana vieja ya no sirve: antes habia que esperar a que acabara la vuelta entera, minutos, y luego
+    otra; el user, 2026-12-24) y apunta `primero`: el punto que esta mirando quien la cambio, que se
+    genera antes que los demas."""
     global FORCE_REGEN
     antes = ventana_actual()
+    if m != antes:
+        _VENTANA_PRIMERO[0] = primero
+        _GEN_CANCELAR.set()
+        _VENTANA_CAMBIADA.set()
     set_ventana(m)
     bitacora("CONFIG-VENTANA", "%s -> %d min%s" % (
         antes, m, " (OJO: 30 min deja casi ciego al detector)" if m <= 30 else ""))
@@ -11132,6 +11140,9 @@ def _geo_hilo():
 # --- tareas de fondo ----------------------------------------------------------------------
 _PARAR = threading.Event()          # SIGTERM: los hilos de fondo terminan su vuelta y salen
 _DESPERTAR = threading.Event()      # cambio de ventana: el refrescador no espera a su siguiente vuelta
+_GEN_CANCELAR = threading.Event()   # cambio de ventana: se corta la generacion en curso (la vieja ya no vale)
+_VENTANA_CAMBIADA = threading.Event() # el operador eligio otra ventana: se genera ya, sin el freno de un minuto
+_VENTANA_PRIMERO = [None]           # punto (o «Todos») que se genera primero tras cambiar la ventana
 LATIDO = {}                         # hilo -> ultima vuelta (epoch): la salud lo puede mirar
 _HILOS = {}                         # nombre -> (funcion, Thread) de los hilos supervisados
 SUPERVISAR_CADA = 30
@@ -11224,6 +11235,38 @@ def _limitar_generador():
     except Exception:
         pass
 
+def _esperar_generador(cmd):
+    """Lanza el generador y espera a que acabe, con tope GEN_TIMEOUT. Si entre medias se cambia la
+    ventana (_GEN_CANCELAR), lo para (SIGTERM; a los 5 s, SIGKILL). Devuelve (rc, stderr, cortado)."""
+    pr = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                          preexec_fn=_limitar_generador if os.name == "posix" else None)
+    fin = time.time() + GEN_TIMEOUT
+    cortado = False
+    try:
+        while True:
+            try:
+                _, err = pr.communicate(timeout=0.5)
+                return pr.returncode, err, cortado
+            except subprocess.TimeoutExpired:
+                pass
+            if cortado:
+                continue
+            if _GEN_CANCELAR.is_set() or _PARAR.is_set():
+                cortado = True
+                pr.terminate()
+                fin = time.time() + 5
+            elif time.time() > fin:
+                raise subprocess.TimeoutExpired(cmd, GEN_TIMEOUT)
+            if cortado and time.time() > fin:
+                pr.kill()
+    finally:
+        if pr.poll() is None:
+            pr.kill()
+            try:
+                pr.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                pass
+
 def generar_reporte(nodo, vmin):
     """Corre el generador para UN punto (`--nodo pNNN`) o para «Todos» (`--todos`), como
     subproceso con nice y tope de memoria, y de uno en uno. Devuelve lo que tardo (s)."""
@@ -11268,19 +11311,20 @@ def _correr_generador(vmin, args, etiqueta):
     t0 = time.time()
     with _GEN_LOCK:
         motivo, ocupado = None, False
+        cortado = False
         try:
-            r = subprocess.run(cmd, timeout=GEN_TIMEOUT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                               preexec_fn=_limitar_generador if os.name == "posix" else None)
-            rc = getattr(r, "returncode", 0)
+            rc, err, cortado = _esperar_generador(cmd)
             ocupado = rc == GEN_OCUPADO
-            if rc not in (0, GEN_OCUPADO):
-                err = (getattr(r, "stderr", b"") or b"").decode("utf-8", "replace").strip().splitlines()
+            if not cortado and rc not in (0, GEN_OCUPADO):
+                err = (err or b"").decode("utf-8", "replace").strip().splitlines()
                 motivo = "salió con %s%s" % (rc, (": " + err[-1][:200]) if err else "")
         except subprocess.TimeoutExpired:
             motivo = "más de %d s, se corta" % GEN_TIMEOUT
         except OSError as e:
             motivo = str(e)[:200]
-        if not ocupado:              # con el candado ocupado no se sabe nada del informe: ni fallo ni OK
+        # cortado por un cambio de ventana: no es un fallo; el informe anterior sigue en su sitio
+        # (el generador escribe cada archivo en .tmp y lo cambia de golpe)
+        if not ocupado and not cortado:  # con el candado ocupado no se sabe nada del informe: ni fallo ni OK
             _gen_resultado(str(etiqueta), motivo)
     return time.time() - t0
 
@@ -11371,12 +11415,13 @@ def limpiar_grupos(en_uso):
                 continue
     return borrados
 
-def _por_nodo(fn, pids, *args, cerrojo="fondo"):
+def _por_nodo(fn, pids, *args, cerrojo="fondo", cortar=None):
     """Llama fn(pid) para cada punto con el contexto de ese punto puesto. Un fallo de un
     punto no para a los demas ni deja el contexto puesto. `cerrojo`: el del refrescador
-    («fondo») o el del hilo del historial («historial»); purgar_punto espera a los dos."""
+    («fondo») o el del hilo del historial («historial»); purgar_punto espera a los dos. `cortar`:
+    un Event que, puesto, deja sin hacer los puntos que faltan (cambio de ventana)."""
     for pid in pids:
-        if _PARAR.is_set():
+        if _PARAR.is_set() or (cortar is not None and cortar.is_set()):
             return
         latir()
         # un punto dado de baja (o que ya no esta en estado.json) no se toca: sus tareas
@@ -11458,6 +11503,8 @@ def _ciclo_nodo(pid, vmin, reportes_nuevos=None):
     except OSError:
         anterior = None
     dur = generar_reporte(pid, vmin)
+    if _GEN_CANCELAR.is_set():
+        return dur        # cortado por un cambio de ventana: las politicas, en la vuelta que viene
     try:
         if os.stat(cuarentena_json(pid)).st_ino != anterior and reportes_nuevos is not None:
             reportes_nuevos.append(pid)
@@ -11614,6 +11661,12 @@ def _vuelta_refrescador(estado):
             if _va != _ult_v or time.time() - _ult_t >= REGEN_MIN_SECS:
                 forzado = ventana_pend = True
                 estado["vpend"] = (_va, time.time())
+        # Un cambio de ventana se genera siempre ya, aunque se vuelva a la que habia: si se corto a
+        # medias, algun punto pudo quedar hecho con la otra (30 -> 60 -> 30 en segundos)
+        if _VENTANA_CAMBIADA.is_set():
+            _VENTANA_CAMBIADA.clear()
+            forzado = ventana_pend = True
+            estado["vpend"] = (_va, time.time())
         stale = forzado
         for nodo in pids + [nodos.TODOS]:
             if stale:
@@ -11660,10 +11713,23 @@ def _vuelta_refrescador(estado):
             except Exception:
                 pass
             # ventana del resumen en minutos (config VENTANA_MIN; por defecto 24h)
+            _GEN_CANCELAR.clear()
             vmin = ventana_actual()
             _t_gen = time.time()
             reportes_nuevos = []
-            _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos)
+            # tras cambiar la ventana, primero lo que esta mirando quien la cambio
+            primero, _VENTANA_PRIMERO[0] = _VENTANA_PRIMERO[0], None
+            todos_primero = primero == nodos.TODOS
+            if todos_primero and not _PARAR.is_set():
+                generar_reporte(nodos.TODOS, vmin)
+            elif primero in pids:
+                pids = [primero] + [p for p in pids if p != primero]
+            _por_nodo(_ciclo_nodo, pids, vmin, reportes_nuevos, cortar=_GEN_CANCELAR)
+            if _GEN_CANCELAR.is_set():
+                # otra ventana elegida a medias: se deja esta vuelta y la siguiente empieza ya
+                # (_DESPERTAR ya esta puesto); lo generado con la vieja se rehace
+                sys.stderr.write("generacion cortada: se cambio la ventana\n")
+                return
             try:
                 ia_revisar_victimas(reportes_nuevos)
             except (http.client.HTTPException, OSError, ValueError) as error:
@@ -11672,8 +11738,10 @@ def _vuelta_refrescador(estado):
                 notificar_phishing(reportes_nuevos)
             except Exception as error:
                 sys.stderr.write("notificar_phishing: %s\n" % error)
-            if not _PARAR.is_set():
+            if not _PARAR.is_set() and not todos_primero:
                 generar_reporte(nodos.TODOS, vmin)   # la vista acumulada, al final y sola
+            if _GEN_CANCELAR.is_set():
+                return
             # «Todos mis puntos» de cada usuario limitado (bloque C): un grupo por conjunto de puntos
             # en uso, de uno en uno tras «Todos». La lista se recalcula aqui: la generacion de los
             # puntos tarda y entre medias pudo cambiar un usuario o darse de baja un punto.

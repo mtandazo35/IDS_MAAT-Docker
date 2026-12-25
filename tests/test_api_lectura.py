@@ -33,7 +33,23 @@ class Lectura(unittest.TestCase):
         d = SimpleNamespace(VENTANAS=[(30, "30 min"), (60, "1 hora")], accion_ventana=Mock())
         pet = SimpleNamespace(d=d, cuerpo={"min": 30})
         self.assertEqual(api_lectura.ventana(pet), (200, {"ok": True}))
-        d.accion_ventana.assert_called_once_with(30)
+        d.accion_ventana.assert_called_once_with(30, None)
+
+    def test_ventana_genera_primero_el_punto_que_se_mira(self):
+        """Tipo: mejora (el user, 2026-12-24). El cuerpo puede decir qué se está mirando; si es un
+        punto suyo (o «Todos» y lo puede ver) se pasa como «primero»; si no, se ignora."""
+        nodos = SimpleNamespace(TODOS="_todos", todos_visible=Mock(return_value=True))
+        d = SimpleNamespace(VENTANAS=[(60, "1 hora")], accion_ventana=Mock(), nodos=nodos,
+                            pids_activos=Mock(return_value=["p001", "p003"]))
+        for pedido, esperado in (("p003", "p003"), ("_todos", "_todos"), ("p999", None),
+                                 ("../p001", None), (7, None)):
+            d.accion_ventana.reset_mock()
+            api_lectura.ventana(SimpleNamespace(d=d, cuerpo={"min": 60, "nodo": pedido}))
+            d.accion_ventana.assert_called_once_with(60, esperado)
+        nodos.todos_visible.return_value = False
+        d.accion_ventana.reset_mock()
+        api_lectura.ventana(SimpleNamespace(d=d, cuerpo={"min": 60, "nodo": "_todos"}))
+        d.accion_ventana.assert_called_once_with(60, None)
 
     def test_ventana_invalida_no_ejecuta(self):
         d = SimpleNamespace(VENTANAS=[(30, "30 min")], accion_ventana=Mock())

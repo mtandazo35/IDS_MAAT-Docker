@@ -287,21 +287,18 @@ class Generador(Base):
         nice, como subproceso; un pid mal formado no se lanza."""
         llamadas = []
 
-        class R:
-            returncode = 0
-
-        def run(cmd, **kw):
+        def esperar(cmd):
             llamadas.append(cmd)
-            return R()
-        real = self.d.subprocess.run
-        self.d.subprocess.run = run
+            return 0, b"", False
+        real = self.d._esperar_generador
+        self.d._esperar_generador = esperar
         try:
             self.d.generar_reporte("p002", 60)
             self.d.generar_reporte(self.n.TODOS, 60)
             with self.assertRaises(self.n.NodoInvalido):
                 self.d.generar_reporte("../p001", 60)
         finally:
-            self.d.subprocess.run = real
+            self.d._esperar_generador = real
         self.assertEqual(llamadas[0][:2], ["nice", "-n"])
         self.assertEqual(llamadas[0][-3:], ["60", "--nodo", "p002"])
         self.assertEqual(llamadas[1][-2:], ["60", "--todos"])
@@ -314,6 +311,10 @@ class Generador(Base):
         real = self.d.subprocess.run
         self.d.subprocess.run = lambda cmd, **kw: R()
         self.addCleanup(setattr, self.d.subprocess, "run", real)
+        # el generador ya no usa subprocess.run (se puede cortar al cambiar la ventana)
+        real_esp = self.d._esperar_generador
+        self.d._esperar_generador = lambda cmd: (rc, stderr, False)
+        self.addCleanup(setattr, self.d, "_esperar_generador", real_esp)
 
     def test_un_fallo_del_generador_deja_rastro(self):
         """Corrección de defecto (QA D-06): el generador iba a /dev/null y sin mirar el código de salida:

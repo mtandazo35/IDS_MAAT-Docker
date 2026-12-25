@@ -152,7 +152,8 @@ export function EnVivo() {
   const consultaEstado = useQuery({
     queryKey: ['resumen-estado', nodoActivo],
     queryFn: () => obtenerEstadoResumen(nodoActivo || undefined),
-    refetchInterval: 20_000,
+    // mientras se genera otra ventana, el avance («3 de 9») cada 2 s; si no, cada 20 s
+    refetchInterval: (q) => (q.state.data?.pendiente ? 2_000 : 20_000),
     refetchIntervalInBackground: false,
   })
 
@@ -174,7 +175,7 @@ export function EnVivo() {
   }, [consultaEstado.data?.v, nodoActivo, queryClient])
 
   const mutVentana = useMutation({
-    mutationFn: (min: number) => cambiarVentanaResumen(min),
+    mutationFn: (min: number) => cambiarVentanaResumen(min, nodoActivo || undefined),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['resumen-estado', nodoActivo] })
       void queryClient.invalidateQueries({ queryKey: ['resumen', nodoActivo] })

@@ -167,7 +167,13 @@ def ventana(pet):
     if minutos not in [v for v, _ in pet.d.VENTANAS]:
         raise ErrorApi(422, "DATOS_INVALIDOS", "La ventana no es válida.",
                        {"min": "Seleccione una ventana válida."})
-    pet.d.accion_ventana(minutos)
+    # «nodo»: lo que mira quien cambia la ventana; se genera antes que lo demas. Solo un orden: si no
+    # es un punto suyo (o «Todos» que puede ver) se ignora y se genera en el orden de siempre.
+    primero = pet.cuerpo.get("nodo")
+    if not isinstance(primero, str) or primero not in pet.d.pids_activos() + (
+            [pet.d.nodos.TODOS] if pet.d.nodos.todos_visible() else []):
+        primero = None
+    pet.d.accion_ventana(minutos, primero)
     return 200, {"ok": True}
 
 

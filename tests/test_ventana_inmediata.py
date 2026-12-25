@@ -101,6 +101,47 @@ class VentanaInmediata(unittest.TestCase):
         self.estado["ult_forzado"] = 0
         self.assertEqual(self.vuelta(1440), [])
 
+    def test_cambio_de_ventana_corta_la_vuelta_en_curso(self):
+        """Tipo: mejora (el user, 2026-12-24: «se demora demasiado»). Si se elige otra ventana
+        mientras se generan los puntos, los que faltan no se hacen con la vieja: la vuelta se deja y
+        la siguiente empieza ya con la nueva, por el punto que mira quien la cambio."""
+        def generar(nodo, vmin):
+            self.llamadas.append((nodo, vmin))
+            if nodo == "p001" and vmin == 30:
+                self.d.accion_ventana(60, primero="p002")   # el operador cambia a media vuelta
+            return 0.1
+        self.d.generar_reporte = generar
+        self.d.set_ventana = lambda m: self.d.CFG.__setitem__("VENTANA_MIN", str(m))
+        self.d.bitacora = lambda *a, **k: None
+        self.d.accion_ventana(30)
+        self.d._DESPERTAR.clear()
+        self.llamadas.clear()
+        self.d._vuelta_refrescador(self.estado)
+        self.assertEqual(self.llamadas, [("p001", 30)])          # p002 y «Todos» no, con la vieja
+        self.llamadas.clear()
+        self.d._vuelta_refrescador(self.estado)
+        self.assertEqual(self.llamadas, [("p002", 60), ("p001", 60), (self.d.nodos.TODOS, 60)])
+
+    def test_volver_a_la_ventana_anterior_tambien_regenera(self):
+        """30 -> 60 -> 30 en segundos: aunque «Todos» siga siendo de 30, se regenera (algun punto
+        pudo quedar hecho con 60 antes del corte)."""
+        self.d.set_ventana = lambda m: self.d.CFG.__setitem__("VENTANA_MIN", str(m))
+        self.d.bitacora = lambda *a, **k: None
+        self.d.accion_ventana(60)
+        self.d.accion_ventana(1440)
+        self.assertEqual(self.vuelta(1440), [1440])
+
+    def test_corte_del_generador_real(self):
+        """El generador como subproceso se para al cambiar la ventana (no se espera a que acabe)."""
+        self.d._GEN_CANCELAR.clear()
+        threading_ = __import__("threading")
+        threading_.Timer(0.3, self.d._GEN_CANCELAR.set).start()
+        t0 = time.time()
+        rc, _err, cortado = self.d._esperar_generador([sys.executable, "-c", "import time; time.sleep(30)"])
+        self.d._GEN_CANCELAR.clear()
+        self.assertTrue(cortado)
+        self.assertLess(time.time() - t0, 8)
+
     def test_sin_cambio_no_genera(self):
         """Con la ventana elegida ya generada y nada vencido, la vuelta no genera nada."""
         self.assertEqual(self.vuelta(1440), [])
