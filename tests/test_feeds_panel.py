@@ -281,9 +281,22 @@ class Feeds(unittest.TestCase):
         self.assertIn("192.0.2.30\tabuseipdb",
                       (self.panel / "feeds" / "reputation.lst").read_text(encoding="utf-8").splitlines())
 
+    def test_abuseipdb_cada_48_horas(self):
+        """2026-12-25: AbuseIPDB se baja cada 48 h (no cada 6) y la lista vale 72 h."""
+        self.assertEqual(self.correr().returncode, 0)
+        s = self.meta()["sources"]["abuseipdb"]
+        self.assertEqual((s["estado"], s["ttl_horas"]), ("valido", 72))
+        for horas, esperadas in ((47, 1), (49, 2)):
+            m = self.meta()
+            m["sources"]["abuseipdb"]["fetched_valid"] = int(time.time()) - horas * 3600
+            (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+            self.assertEqual(self.correr().returncode, 0)
+            self.assertEqual(self.pedidas("/aidb"), esperadas, horas)
+            self.assertTrue(self.meta()["sources"]["abuseipdb"]["vigente"], horas)
+
     def test_nunca_valida_espera_antes_de_reintentar(self):
         """Una fuente que nunca bajó bien no se repite en cada vuelta: una hora (las de cuota diaria,
-        su intervalo entero: AbuseIPDB 6 h)."""
+        6 h aunque AbuseIPDB se baje cada 48 h)."""
         Servidor.caidas = {"/cins", "/aidb"}
         antes = time.time()
         self.assertEqual(self.correr().returncode, 0)

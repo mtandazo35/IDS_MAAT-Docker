@@ -92,9 +92,10 @@ IPF = [
     ("cins",          _conf("CINS_URL", "https://cinsscore.com/list/ci-badguys.txt"), 48, "ip", "atacante-observado", "", 720),
     ("spamhaus-drop", _conf("SPAMHAUS_DROP_URL", "https://www.spamhaus.org/drop/drop.txt"), 192, "cidr", "infra-delictiva", "", 1440),
     # AbuseIPDB: IPs denunciadas por la comunidad. El plan gratuito da 5 descargas al dia
-    # y devuelve las de confianza 100 (acotar el umbral es de pago), asi que se baja como
-    # mucho cada 6 h: la lista queda fresca y sobra cuota. Una peticion trae hasta 10.000.
-    ("abuseipdb",     _conf("ABUSEIPDB_URL", "https://api.abuseipdb.com/api/v2/blacklist?plaintext&limit=10000"), 24, "ip", "atacante-denunciado", "aidb", 360),
+    # y devuelve las de confianza 100 (acotar el umbral es de pago). Se baja cada 48 h (decision
+    # del user 2026-12-25: la cuota se agotaba) y caduca a las 72 h, para que la lista no quede
+    # vacia entre dos descargas. Una peticion trae hasta 10.000.
+    ("abuseipdb",     _conf("ABUSEIPDB_URL", "https://api.abuseipdb.com/api/v2/blacklist?plaintext&limit=10000"), 72, "ip", "atacante-denunciado", "aidb", 2880),
     # ET compromised: hosts comprometidos vistos atacando (Proofpoint, diario, lista plana).
     ("et-compromised", _conf("ET_COMPROMISED_URL", "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"), 48, "ip", "atacante-observado", "", 720),
     # Salidas Tor: CONTEXTO, no prueba. Hablar con Tor no es estar infectado; hay quien lo
@@ -341,7 +342,8 @@ for _auth in CLAVES:
             pass
 
 # Fuentes con cuota DIARIA pequeña (AbuseIPDB blacklist: 5 descargas al día en el plan gratuito):
-# un intento fallido espera su intervalo mínimo entero antes de repetirse, no una hora.
+# un intento fallido espera su intervalo mínimo (como mucho 6 h) antes de repetirse, no una hora.
+ESPERA_FALLO_CUOTA_MIN = 360
 CON_CUOTA = {"aidb"}
 # Fuentes cuya API solo da lo más reciente: la de URLhaus devuelve las 1000 últimas URLs, que con
 # el ritmo actual son menos de una hora (medido 2026-12-24: 986 de 1000 en raw.githubusercontent.com,
@@ -440,10 +442,10 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         except Exception as e:
             estado = "error"; sys.stderr.write(f"{name}: {e}\n")
         if estado in ("error", "vacio") and not fv and not reintento:
-            # nunca bajó bien: no reintentar en cada vuelta de 15 min (una hora, o el intervalo
-            # entero si la fuente tiene cuota diaria). Tras arreglar una clave (401/403 =
+            # nunca bajó bien: no reintentar en cada vuelta de 15 min (una hora, o 6 h si la
+            # fuente tiene cuota diaria). Tras arreglar una clave (401/403 =
             # sin-clave) no hay espera.
-            reintento = now + (min_min if auth in CON_CUOTA else min(min_min, 60)) * 60
+            reintento = now + min(min_min, ESPERA_FALLO_CUOTA_MIN if auth in CON_CUOTA else 60) * 60
     expira = (fv + ttl_h * 3600) if fv else 0
     caducado = fv and now > expira
     sources[name] = {"estado": estado, "count": n, "url": url, "tipo": tipo, "categoria": cat,
