@@ -915,17 +915,17 @@ p_ajustar_docker0() {
     return 0
   }
   docker() {
-    case "$1 $2" in
+    case "${1:-} ${2:-}" in
       "ps -q") printf 'c-vpn\nc-dns\nc-panel\n' ;;
       "ps --format") echo "Up 1 minute (healthy)" ;;
       "inspect -f")
-        case "$3 $4" in
+        case "${3:-} ${4:-}" in
           "{{.HostConfig.NetworkMode}} c-dns") echo "container:c-vpn" ;;
           "{{.HostConfig.NetworkMode}} "*) echo "ids-p001_red" ;;
           *) echo false ;;
         esac ;;
       "start "*) echo "docker start $2" >> "$LLAMADAS" ;;
-      "info "*|"info") return 0 ;;
+      "info "*) return 0 ;;
     esac
   }
   # 1. docker0 ya en el bip: no toca nada

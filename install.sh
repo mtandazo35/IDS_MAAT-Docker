@@ -1147,7 +1147,7 @@ bip_deseado() {
 #   (dns y suricata usan network_mode service:vpn y no arrancan si su vpn está parada);
 # - ids-orq.service tiene Requires=docker.service: se para con Docker y hay que relanzarlo.
 ajustar_docker0() {
-  local bip actual dj="${R}/etc/docker/daemon.json" vivos c red i
+  local bip actual dj="${R}/etc/docker/daemon.json" vivos c red
   bip=$(bip_deseado); actual=$(docker0_actual)
   [ -n "$bip" ] && [ "$actual" != "$bip" ] || return 0
   vivos=$(docker ps -q 2>/dev/null)
@@ -1177,7 +1177,7 @@ PY
   done
   systemctl start ids-orq.service
   esperar_socket_orq
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     [ -z "$(docker ps --format '{{.Status}}' | grep -E 'starting|unhealthy')" ] && break
     sleep 5
   done
