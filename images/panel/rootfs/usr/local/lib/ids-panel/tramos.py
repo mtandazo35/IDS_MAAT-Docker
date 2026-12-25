@@ -218,12 +218,11 @@ def ingerir(ruta_db, ficheros, relevante, ahora=None, limite_lineas=None, parse_
                     rotados = sorted((a for a in archivos if
                                       os.path.basename(a[1]).startswith(familia + '.json') and
                                       os.path.basename(a[1]) != familia + '.json'), reverse=True)
-                    borde = False
+                    # un rotado termina en su mtime: si es anterior a la ventana, todo lo que tiene
+                    # cae fuera; el que contiene el borde es el más viejo con mtime >= necesario_desde
                     for mtime, ruta in rotados:
-                        if mtime >= necesario_desde or not borde:
+                        if mtime >= necesario_desde:
                             necesarios.add(ruta)
-                            if mtime < necesario_desde:
-                                borde = True
                     necesarios.update(ruta for _, ruta in archivos if
                                       os.path.basename(ruta) == familia + '.json')
                 archivos.sort(key=lambda a: (a[1] not in necesarios,

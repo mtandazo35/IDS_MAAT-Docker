@@ -174,7 +174,7 @@ class TramosTest(unittest.TestCase):
         borde = self.log + '.2.gz'
         antiguo = self.log + '.3.gz'
         for ruta, contenido, edad in ((reciente, evento(301) + evento(601), 300),
-                                     (borde, evento(), 1900),
+                                     (borde, evento(), 1700),   # rotado dentro de la ventana: trae el borde
                                      (antiguo, evento(1), 2500)):
             with gzip.open(ruta, 'wb') as archivo:
                 archivo.write(contenido.encode('utf-8'))
