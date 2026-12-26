@@ -193,6 +193,8 @@ class Actualizador(unittest.TestCase):
         self.assertTrue([n for n in nombres if n.endswith("srv/ids/panel/conf/usuarios.json")], nombres)
         linea = json.loads(self.leer("srv/ids/estado/orq.jsonl").splitlines()[-1])
         self.assertEqual((linea["orden"], linea["codigo"], linea["a"]), ("sistema.actualizar", "OK", self.c2))
+        # el user (2026-12-26): terminada bien, la copia para volver atrás no se queda en /root
+        self.assertFalse((self.R / "root/ids-maat/actualizar/anterior").exists())
 
     def _commit_con_journald(self):
         r = self.repo

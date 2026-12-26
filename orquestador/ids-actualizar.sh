@@ -426,7 +426,8 @@ podar_imagenes() {   # quedan la imagen nueva y la anterior (para volver atrás 
         docker image rm "$img" >>"$LOG" 2>&1 && log "imagen vieja borrada: $img"
       done
   done
-  ls -1t "$GUARDA"/*.log 2>/dev/null | tail -n +11 | xargs -r rm -f --
+  # los 3 últimos logs, como los respaldos (el VPS limpio, el user 2026-12-26)
+  ls -1t "$GUARDA"/*.log 2>/dev/null | tail -n +4 | xargs -r rm -f --
   return 0
 }
 
@@ -533,6 +534,9 @@ else
 fi
 
 podar_imagenes
+# «anterior» solo sirve para volver atrás DURANTE esta actualización: ya terminó bien, fuera
+# (el user, 2026-12-26: el VPS limpio). La siguiente la vuelve a crear al empezar.
+rm -rf -- "$GUARDA/anterior"
 log "listo: panel y orquestador en $SHA7"
 PEND=$(host_pendiente || true)
 MSG="Actualizado a $SHA7." DMSG="actualizado a $SHA7"

@@ -165,8 +165,8 @@ class Pausa429(unittest.TestCase):
     bloqueado no llegaba. Ahora el 429 pausa toda la IA el tiempo que diga Groq y no marca nada."""
 
     def setUp(self):
-        ia_dominios._PAUSA["hasta"] = 0.0
-        self.addCleanup(ia_dominios._PAUSA.__setitem__, "hasta", 0.0)
+        ia_dominios._PAUSA.clear()
+        self.addCleanup(ia_dominios._PAUSA.clear)
 
     def _error(self, cuerpo=b"", cabeceras=None):
         import email.message

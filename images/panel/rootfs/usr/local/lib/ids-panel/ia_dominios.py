@@ -36,11 +36,12 @@ SISTEMA = ("Eres experto en seguridad de un ISP. Los dominios son consultas DNS 
            '"motivo": "explicación en español"}}}.')
 _CACHE_LOCK = threading.RLock()
 
-# Pausa global de la IA (el user, 2026-12-26): Groq devuelve HTTP 429 cuando se agota el límite de
-# la cuenta (la gratuita da 100 peticiones al día con algunos modelos, en ventana móvil). Entonces
-# no se pregunta nada más (ni dominios, ni fichas, ni planes) hasta la hora que diga Groq, y los
-# dominios del lote NO se marcan como intento fallido: se revisan en cuanto vuelve el cupo.
-_PAUSA = {"hasta": 0.0}
+# Pausa de la IA por ranura (el user, 2026-12-26): el proveedor devuelve HTTP 429 cuando se agota el
+# límite de la cuenta (la gratuita de Groq da 100 peticiones al día con algunos modelos, en ventana
+# móvil). Entonces a esa ranura (principal o respaldo) no se le pregunta nada más (ni dominios, ni
+# fichas, ni planes) hasta la hora que diga, y los dominios del lote NO se marcan como intento
+# fallido: los responde el respaldo o se revisan en cuanto vuelve el cupo.
+_PAUSA = {}                # ranura -> marca hasta la que no se le pregunta
 PAUSA_DEFECTO = 15 * 60
 PAUSA_MAX = 6 * 3600
 _RE_ESPERA = re.compile(r"try again in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?", re.I)
@@ -70,13 +71,14 @@ def espera_429(error):
     return min(float(segundos), PAUSA_MAX)
 
 
-def pausar(segundos):
-    _PAUSA["hasta"] = max(_PAUSA["hasta"], time.time() + max(0.0, float(segundos)))
+def pausar(segundos, ranura="principal"):
+    """Pausa por 429 de una ranura de IA (principal o respaldo): cada proveedor tiene su límite."""
+    _PAUSA[ranura] = max(_PAUSA.get(ranura, 0.0), time.time() + max(0.0, float(segundos)))
 
 
-def pausa_restante():
-    """Segundos que faltan para volver a preguntar a la IA (0 = sin pausa)."""
-    return max(0, int(_PAUSA["hasta"] - time.time() + 0.999))
+def pausa_restante(ranura="principal"):
+    """Segundos que faltan para volver a preguntar a esa ranura de IA (0 = sin pausa)."""
+    return max(0, int(_PAUSA.get(ranura, 0.0) - time.time() + 0.999))
 
 
 def _leer_cache(ruta):
@@ -149,53 +151,80 @@ def _guardar_cache(ruta, nuevos):
             return
 
 
-def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar, criterio=None):
+def _pedir_lote(p, lote, contexto, timeout):
+    """POST del lote a un proveedor. Devuelve el dict «dominios» de la respuesta (o lanza)."""
+    cuerpo = json.dumps({"model": p["modelo"], "temperature": 0, "max_tokens": 2000,
+                         "response_format": {"type": "json_object"},
+                         "messages": [{"role": "system", "content": SISTEMA},
+                                      {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}).encode("utf-8")
+    req = urllib.request.Request(p["url"] + "/chat/completions", data=cuerpo,
+                                 headers={"Authorization": "Bearer " + p["key"], "Content-Type": "application/json",
+                                          # sin él, el cortafuegos de Groq da 403 «error code: 1010»
+                                          "User-Agent": "suricata-panel/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as respuesta:
+        contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+    datos = json.loads(contenido)["dominios"]
+    if not isinstance(datos, dict):
+        raise ValueError("Dominios inválidos")
+    return datos
+
+
+def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", reservar=None, criterio=None,
+            proveedores=None):
     """Consulta lotes y conserva siete días los resultados válidos. Con `criterio`, un veredicto
-    guardado con otro criterio se vuelve a preguntar."""
+    guardado con otro criterio se vuelve a preguntar.
+
+    `proveedores` (el user, 2026-12-26): [{ranura, nombre, url, key, modelo, reservar, etiqueta}] en
+    orden (principal y respaldo). Cada lote va al primero que no esté en pausa y tenga cupo; si ese
+    responde 429, se pausa SOLO esa ranura y el mismo lote pasa al siguiente. Sin `proveedores`
+    vale key/modelo/url/reservar sueltos como una única ranura «principal» (como antes)."""
+    if proveedores is None:
+        proveedores = [{"ranura": "principal", "nombre": "Groq", "url": url, "key": key, "modelo": modelo,
+                        "reservar": reservar or (lambda: True)}]
     pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d)))
     resultado = consultar_cache(pedidos, ruta, criterio)
     recientes = intentos_recientes(pedidos, ruta)
     pendientes = [d for d in pedidos if d not in resultado and d not in recientes]
     for pos in range(0, len(pendientes), 20):
         lote = pendientes[pos:pos + 20]
-        if pausa_restante() or not key or not modelo or not reservar():
-            break
-        cuerpo = json.dumps({"model": modelo, "temperature": 0, "max_tokens": 2000,
-                             "response_format": {"type": "json_object"},
-                             "messages": [{"role": "system", "content": SISTEMA},
-                                          {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}).encode("utf-8")
-        req = urllib.request.Request(url + "/chat/completions", data=cuerpo,
-                                     headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
-                                              # sin él, el cortafuegos de Groq da 403 «error code: 1010»
-                                              "User-Agent": "suricata-panel/1.0"})
-        nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as respuesta:
-                contenido = json.load(respuesta)["choices"][0]["message"]["content"]
-            datos = json.loads(contenido)["dominios"]
-            if not isinstance(datos, dict):
-                raise ValueError("Dominios inválidos")
-            for dominio in lote:
-                dato = datos.get(dominio)
-                if (not isinstance(dato, dict) or dato.get("veredicto") not in ("malicioso", "legitimo", "dudoso")
-                        or not isinstance(dato.get("motivo"), str)):
+        nuevos = None
+        for p in proveedores:
+            ranura = p.get("ranura", "principal")
+            if pausa_restante(ranura) or not p.get("key") or not p.get("modelo") or not p.get("url"):
+                continue
+            if not p["reservar"]():
+                continue
+            nombre = p.get("nombre") or ranura
+            nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
+            try:
+                datos = _pedir_lote(p, lote, contexto, timeout)
+                for dominio in lote:
+                    dato = datos.get(dominio)
+                    if (not isinstance(dato, dict) or dato.get("veredicto") not in ("malicioso", "legitimo", "dudoso")
+                            or not isinstance(dato.get("motivo"), str)):
+                        continue
+                    nuevos[dominio] = {"veredicto": dato["veredicto"], "motivo": " ".join(dato["motivo"].split())[:200],
+                                       "revisado": int(time.time()), "modelo": p.get("etiqueta") or p["modelo"],
+                                       "criterio": CRITERIO}
+            except urllib.error.HTTPError as error:
+                if error.code == 429:
+                    espera = espera_429(error)
+                    pausar(espera, ranura)
+                    sys.stderr.write("ia_dominios: %s HTTP 429 (límite de la cuenta); pausa de %d s en la %s\n"
+                                     % (nombre, espera, ranura))
+                    nuevos = None          # sin marcar intento: prueba la siguiente ranura
                     continue
-                nuevos[dominio] = {"veredicto": dato["veredicto"], "motivo": " ".join(dato["motivo"].split())[:200],
-                                   "revisado": int(time.time()), "modelo": modelo,
-                                   "criterio": CRITERIO}
-        except urllib.error.HTTPError as error:
-            if error.code == 429:
-                espera = espera_429(error)
-                pausar(espera)
-                sys.stderr.write("ia_dominios: Groq HTTP 429 (límite de la cuenta); pausa de %d s, "
-                                 "%d dominios quedan para después\n" % (espera, len(pendientes) - pos))
-                break                      # sin marcar intento: se revisan al volver el cupo
-            sys.stderr.write("ia_dominios: Groq HTTP %s en un lote de %d dominios\n" % (error.code, len(lote)))
-            nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as error:
-            sys.stderr.write("ia_dominios: lote de %d dominios fallido (%s: %s)\n" % (
-                len(lote), type(error).__name__, str(error)[:150]))
-            nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
+                sys.stderr.write("ia_dominios: %s HTTP %s en un lote de %d dominios\n" % (nombre, error.code, len(lote)))
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as error:
+                sys.stderr.write("ia_dominios: %s, lote de %d dominios fallido (%s: %s)\n" % (
+                    nombre, len(lote), type(error).__name__, str(error)[:150]))
+            break
+        if nuevos is None:
+            # nadie disponible (pausa por 429 o sin cupo): sin marcar nada, se revisan al volver el cupo
+            if any(pausa_restante(p.get("ranura", "principal")) for p in proveedores):
+                sys.stderr.write("ia_dominios: ninguna IA disponible ahora; %d dominios quedan para después\n"
+                                 % (len(pendientes) - pos))
+            break
         resultado.update({d: dato for d, dato in nuevos.items() if "veredicto" in dato})
         _guardar_cache(ruta, nuevos)
     return resultado

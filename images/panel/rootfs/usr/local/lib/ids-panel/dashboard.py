@@ -7558,7 +7558,7 @@ FEEDS_META = os.path.join(nodos.FEEDS, "reputation.meta")
 
 # claves de feeds.conf que son SECRETOS: van cifradas con la clave maestra (asociado
 # "feeds:<CLAVE>"). feeds_update.py las descifra igual (CONTRATO-F2 §10.3).
-FEEDS_SECRETOS = ("ABUSE_CH_AUTH_KEY", "ABUSEIPDB_KEY", "GROQ_API_KEY")
+FEEDS_SECRETOS = ("ABUSE_CH_AUTH_KEY", "ABUSEIPDB_KEY", "GROQ_API_KEY", "IA_RESPALDO_KEY")
 
 def _feeds_conf_crudo(clave):
     try:
@@ -9877,35 +9877,17 @@ def ia_senal_denuncias(ejemplos, nombres_validos):
         cache = _ia_cache()
         if h in cache:
             return cache[h]
-        est = _ia_estado()
-        if _ia_sin_cupo(est):
-            return None
-        est["gastadas"] = int(est.get("gastadas", 0)) + 1
-        _ia_guardar_estado(est)
-    cuerpo = json.dumps({
-        "model": modelo, "temperature": 0.1, "max_tokens": 1500,
+    txt, _ranura = _ia_chat({
+        "temperature": 0.1, "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_DENUNCIA_SISTEMA},
-                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}],
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        GROQ_URL + "/chat/completions", data=cuerpo,
-        headers={"Authorization": "Bearer " + groq_key(),
-                 "Content-Type": "application/json",
-                 "User-Agent": "suricata-panel/1.0"})
+                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]})
+    if txt is None:
+        return None
     try:
-        with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as r:
-            resp = json.load(r)
-        txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
         d = json.loads(txt)
-    except urllib.error.HTTPError as _e:
-        _ia_http_fallo(_e)
-        return None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        _ia_apuntar(False, "no se pudo llegar a Groq (red o timeout)")
-        return None
-    except (ValueError, IndexError, AttributeError, TypeError):
-        _ia_apuntar(False, "respuesta de Groq ilegible")
+    except ValueError:
+        _ia_apuntar(False, "el modelo no devolvió JSON")
         return None
     if not isinstance(d, dict):
         _ia_apuntar(False, "el modelo no devolvió un objeto")
@@ -9965,34 +9947,12 @@ def ia_plan_bloqueo(perfil, listas):
         cache = _ia_cache()
         if h in cache:
             return cache[h]
-        est = _ia_estado()
-        if _ia_sin_cupo(est):
-            return None
-        est["gastadas"] = int(est.get("gastadas", 0)) + 1
-        _ia_guardar_estado(est)
-    cuerpo = json.dumps({
-        "model": modelo, "temperature": 0.2, "max_tokens": 2000,
+    txt, _ranura = _ia_chat({
+        "temperature": 0.2, "max_tokens": 2000,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_PLAN_SISTEMA},
-                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}],
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        GROQ_URL + "/chat/completions", data=cuerpo,
-        headers={"Authorization": "Bearer " + groq_key(),
-                 "Content-Type": "application/json",
-                 "User-Agent": "suricata-panel/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as r:
-            resp = json.load(r)
-        txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
-    except urllib.error.HTTPError as _e:
-        _ia_http_fallo(_e)
-        return None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        _ia_apuntar(False, "no se pudo llegar a Groq (red o timeout)")
-        return None
-    except (ValueError, IndexError, AttributeError, TypeError):
-        _ia_apuntar(False, "respuesta de Groq ilegible")
+                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]})
+    if txt is None:
         return None
     try:
         d = json.loads(txt)
@@ -10384,6 +10344,218 @@ def groq_probar(key):
         return None, "Groq contestó pero no listó ningún modelo", []
     return True, "válida (%d modelos disponibles)" % len(ms), ms
 
+# --------------------------------------------------------------- IA: proveedor principal y respaldo
+# El user (2026-12-26): el panel no queda atado a Groq. La principal conserva GROQ_API_KEY/GROQ_MODEL
+# (lo guardado sigue valiendo) y puede ser otro proveedor; la de respaldo, opcional, entra sola
+# cuando la principal responde 429 o se queda sin cupo. Datos de cada proveedor: ia_proveedores.py.
+
+def ia_ranura(nombre):
+    """Configuración de la ranura «principal» o «respaldo» (None = respaldo sin configurar)."""
+    if nombre == "principal":
+        def leer(campo):
+            if campo == "GROQ_API_KEY":
+                return groq_key()
+            if campo == "GROQ_MODEL":
+                return groq_modelo()
+            return _feeds_conf_get(campo)
+        return ia_proveedores.ranura(nombre, leer)
+    return ia_proveedores.ranura(nombre, _feeds_conf_get)
+
+def ia_ranuras_utiles():
+    """Las ranuras a las que se puede preguntar, en orden: principal y respaldo."""
+    return [r for r in (ia_ranura(n) for n in ia_proveedores.RANURAS) if ia_proveedores.util(r)]
+
+def ia_claves_estado(nombre):
+    """Nombres en claves_estado de (la clave, el modelo) de la ranura; la principal conserva los de Groq."""
+    return ("groq", "groq_modelo") if nombre == "principal" else ("ia_" + nombre, "ia_modelo_" + nombre)
+
+def _ia_url_modelos(prov, url):
+    """(url de GET /models, error) del proveedor; con «otro», a partir de su URL base."""
+    if prov == "otro":
+        error = ia_proveedores.validar_url(url)
+        return ("", error) if error else (ia_proveedores.normalizar_url(url) + "/models", "")
+    return ia_proveedores.PROVEEDORES[prov]["modelos"], ""
+
+def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
+    """(True|False|None, mensaje, modelos) para ELEGIR el modelo de una ranura. Sin proveedor/url/clave
+    se pregunta con lo guardado; con ellos, por lo que se está escribiendo (antes de guardar)."""
+    r = ia_ranura(nombre) or {}
+    prov = (proveedor or r.get("proveedor") or "").strip()
+    if not ia_proveedores.es_proveedor(prov):
+        return False, "Elige el proveedor.", []
+    nom = ia_proveedores.PROVEEDORES[prov]["nombre"]
+    mismo = r.get("proveedor") == prov
+    murl, error = _ia_url_modelos(prov, url or (r.get("url") if mismo else ""))
+    if error:
+        return False, error, []
+    k = (clave or (r.get("key") if mismo else "") or "").strip()
+    if not k:
+        return False, "No hay clave de %s guardada." % nom, []
+    req = urllib.request.Request(murl, headers={"Authorization": "Bearer " + k,
+                                                "User-Agent": "suricata-panel/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            datos = json.load(resp)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return False, "%s rechazó la clave (HTTP %d)." % (nom, e.code), []
+        if e.code == 429:
+            return None, "%s está limitando las consultas ahora mismo; prueba en un minuto." % nom, []
+        return None, "%s no devolvió la lista (HTTP %d)." % (nom, e.code), []
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+        return None, "No se pudo preguntar a %s ahora (¿sin red?)." % nom, []
+    except ValueError:
+        return None, "Respuesta ilegible de %s." % nom, []
+    out = ia_proveedores.filtrar_modelos(prov, datos)
+    if not out:
+        return None, "%s contestó pero no listó ningún modelo de chat." % nom, []
+    return True, "%d modelos disponibles." % len(out), out
+
+def ia_probar_modelo_ranura(nombre, modelo=""):
+    """Llamada mínima de chat con el modelo de la ranura (o `modelo`): {ok, msg, ms}."""
+    inicio = time.monotonic()
+    r = ia_ranura(nombre)
+    ok, mensaje = False, ""
+    modelo = (modelo or (r["modelo"] if r else "")).strip()
+    if not r:
+        mensaje = "No hay IA de respaldo configurada"
+    elif not modelo or ia_proveedores.es_no_chat(modelo):
+        mensaje = "Ese modelo no es de chat"
+    elif not r["key"]:
+        mensaje = "No hay clave de %s guardada" % r["nombre"]
+    elif not r["chat"]:
+        mensaje = "Falta la URL de %s" % r["nombre"]
+    else:
+        # 300 tokens: los modelos que razonan gastan tokens pensando antes del JSON (ver groq_probar_modelo)
+        cuerpo = json.dumps({"model": modelo, "max_tokens": 300, "temperature": 0,
+                             "response_format": {"type": "json_object"},
+                             "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
+        req = urllib.request.Request(r["chat"] + "/chat/completions", data=cuerpo,
+                                     headers={"Authorization": "Bearer " + r["key"],
+                                              "Content-Type": "application/json",
+                                              "User-Agent": "suricata-panel/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as respuesta:
+                contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+            if not isinstance(json.loads(contenido), dict):
+                raise ValueError("La respuesta no es un objeto")
+            ok = True
+        except urllib.error.HTTPError as error:
+            try:
+                crudo = error.read().decode("utf-8", "replace")
+            except (AttributeError, OSError, http.client.HTTPException):
+                crudo = ""
+            try:
+                detalle = json.loads(crudo).get("error", {}).get("message", "")
+            except (ValueError, AttributeError):
+                detalle = ""
+            detalle = str(detalle).replace(r["key"], "[oculto]")
+            mensaje = "%s respondió HTTP %s%s" % (r["nombre"], error.code, (": " + detalle[:160]) if detalle else "")
+        except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
+            mensaje = "El modelo respondió pero no en JSON"
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            mensaje = "No se pudo contactar con %s o se agotó el tiempo de espera" % r["nombre"]
+    ms = int((time.monotonic() - inicio) * 1000)
+    if ok:
+        mensaje = "El modelo responde en %d ms" % ms
+    if r and modelo == r["modelo"]:
+        claves_estado_set(ia_claves_estado(nombre)[1], "valida" if ok else "invalida", mensaje)
+    return {"ok": ok, "msg": mensaje, "ms": ms}
+
+def ia_guardar_ranura(nombre, datos):
+    """Guarda proveedor/url/clave/modelo/tope de una ranura. (ok, mensaje, campos con error).
+
+    `clave` vacía = no tocarla; "BORRAR" = borrarla. `modelo` ausente = no tocarlo. El respaldo con
+    proveedor "" se quita entero. Cambiar de proveedor borra la clave y el modelo (no valen en otro).
+    La clave se valida contra el proveedor ANTES de guardarla y nunca va a la bitácora."""
+    campos = ia_proveedores.CAMPOS[nombre]
+    titulo = ia_proveedores.NOMBRE_RANURA[nombre]
+    est_clave, est_modelo = ia_claves_estado(nombre)
+    prov = str(datos.get("proveedor") or "").strip()
+    if nombre == "respaldo" and not prov:
+        for campo in campos.values():
+            _feeds_conf_set(campo, "")
+        claves_estado_set(est_clave, None)
+        claves_estado_set(est_modelo, None)
+        bitacora("CONFIG-IA", "respaldo quitado")
+        return True, "IA de respaldo quitada.", {}
+    if not ia_proveedores.es_proveedor(prov):
+        return False, "Elige un proveedor de la lista.", {"proveedor": "Proveedor desconocido."}
+    actual = ia_ranura(nombre)
+    url = ""
+    if prov == "otro":
+        url = ia_proveedores.normalizar_url(datos.get("url") or (actual["url"] if actual and actual["proveedor"] == "otro" else ""))
+        error = ia_proveedores.validar_url(url)
+        if error:
+            return False, error, {"url": error}
+    cuota = None
+    if datos.get("cuota") not in (None, ""):
+        cuota = ia_proveedores.cuota_valida(datos.get("cuota"))
+        if cuota is None:
+            msg = "El tope diario tiene que ser un número de 1 a %d." % ia_proveedores.CUOTA_MAX
+            return False, msg, {"cuota": msg}
+    clave = str(datos.get("clave") or "").strip()
+    if clave and (not clave.isprintable() or len(clave) > 400):
+        return False, "La clave tiene que ir en una sola línea.", {"clave": "Clave no válida."}
+    if prov == "groq" and clave and clave != "BORRAR" and not clave.startswith("gsk_"):
+        otro = clave_de_otro(clave, "groq")
+        msg = ("Eso parece la clave de %s; " % otro if otro else "") + "las claves de Groq empiezan por gsk_."
+        return False, msg, {"clave": msg}
+    modelo = datos.get("modelo")
+    if modelo is not None:
+        modelo = str(modelo).strip()
+        if not modelo.isprintable() or len(modelo) > 120:
+            return False, "El nombre del modelo tiene que ir en una sola línea.", {"modelo": "Modelo no válido."}
+        if modelo and ia_proveedores.es_no_chat(modelo):
+            return False, "Ese modelo no es de chat.", {"modelo": "Ese modelo no es de chat."}
+    cambia = actual is None or actual["proveedor"] != prov or (prov == "otro" and actual["url"] != url)
+    nom = ia_proveedores.PROVEEDORES[prov]["nombre"]
+    # validar ANTES de guardar: la clave nueva (o la guardada, si el proveedor no cambia) y el modelo
+    estado_clave = det = None
+    vigente = clave if clave and clave != "BORRAR" else ("" if cambia or clave == "BORRAR" else (actual or {}).get("key", ""))
+    if vigente and (clave or modelo):
+        estado_clave, det, modelos = ia_modelos_ranura(nombre, prov, url, vigente)
+        if estado_clave is False:
+            bitacora("CONFIG-IA", "%s: clave de %s rechazada (%s)" % (titulo, nom, det))
+            return False, "No se guardó: la clave no es válida — %s" % det, {"clave": det}
+        if estado_clave and modelo and modelo not in [m["id"] for m in modelos]:
+            msg = "Tu cuenta de %s no tiene el modelo «%s»." % (nom, modelo)
+            return False, "No se guardó: " + msg, {"modelo": msg}
+    if clave and clave != "BORRAR" and _feeds_conf_set(campos["key"], clave) is False:
+        bitacora("CONFIG-IA", "%s: clave no guardada (sin clave maestra)" % titulo)
+        return False, ("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una "
+                       "clave nunca se guarda en claro."), {"clave": "Falta la clave maestra."}
+    _feeds_conf_set(campos["proveedor"], prov)
+    _feeds_conf_set(campos["url"], url)
+    if cambia or clave == "BORRAR":
+        if not (clave and clave != "BORRAR"):
+            _feeds_conf_set(campos["key"], "")
+        _feeds_conf_set(campos["modelo"], "")
+        claves_estado_set(est_clave, None)
+        claves_estado_set(est_modelo, None)
+    if clave and clave != "BORRAR":
+        claves_estado_set(est_clave, _estado_de(estado_clave), det or "")
+    if modelo is not None and clave != "BORRAR":
+        _feeds_conf_set(campos["modelo"], modelo)
+    if cuota is not None:
+        _feeds_conf_set(campos["cuota"], str(cuota))
+    r = ia_ranura(nombre)
+    if ia_proveedores.util(r) and (clave or modelo or cambia):
+        ia_probar_modelo_ranura(nombre)
+    partes = [nom]
+    if url:
+        partes.append(url)
+    if clave == "BORRAR":
+        partes.append("clave borrada")
+    elif clave:
+        partes.append("clave nueva")
+    if modelo:
+        partes.append("modelo " + modelo)
+    if cuota is not None:
+        partes.append("tope %d/día" % cuota)
+    bitacora("CONFIG-IA", "%s: %s" % (titulo, ", ".join(partes)))
+    return True, "%s guardada." % titulo, {}
+
 IA_CACHE = nodos.ruta("estado", "ia-cache.json")
 IA_ESTADO = nodos.ruta("estado", "ia-estado.json")
 IA_CUOTA = 90           # consultas al dia: tope duro, por debajo de las 100 peticiones diarias que da
@@ -10394,8 +10566,9 @@ _IA_LOCK = threading.RLock()
 _RE_IP = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
 
 def ia_activa():
-    """Hay con que preguntar? Sin clave o sin modelo, el panel se comporta como siempre."""
-    return bool(groq_key() and groq_modelo())
+    """Hay con que preguntar? Sin ninguna IA con clave y modelo (ni principal ni respaldo), el
+    panel se comporta como siempre."""
+    return bool(ia_ranuras_utiles())
 
 def _ia_estado():
     try:
@@ -10416,42 +10589,104 @@ def _ia_guardar_estado(d):
     except OSError:
         pass
 
-def _ia_sin_cupo(est):
-    """No se pregunta a la IA: cuota diaria del panel gastada, o Groq pidió esperar (HTTP 429)."""
-    return int(est.get("gastadas", 0)) >= IA_CUOTA or ia_dominios.pausa_restante() > 0
+def _ia_contador(ranura):
+    """Campo de ia-estado.json con las consultas de hoy de esa ranura («gastadas» = principal)."""
+    return "gastadas" if ranura == "principal" else "gastadas_" + ranura
 
-def _ia_http_fallo(error):
-    """Un HTTP de error de Groq. El 429 (límite de la cuenta) pausa TODA la IA el tiempo que diga."""
-    code = getattr(error, "code", "?")
-    if code == 429:
-        espera = ia_dominios.espera_429(error)
-        ia_dominios.pausar(espera)
-        _ia_apuntar(False, "Groq: límite de la cuenta agotado (HTTP 429), se reanuda a las %s" %
-                    time.strftime("%H:%M", time.localtime(time.time() + espera)))
-    else:
-        _ia_apuntar(False, "Groq respondió HTTP %s" % code)
+def _ia_sin_cupo(est, r=None):
+    """No se pregunta a esa ranura (por defecto la principal): su tope diario está gastado, o su
+    proveedor pidió esperar (HTTP 429)."""
+    if r is None:
+        r = ia_ranura("principal")
+    ranura = r["ranura"] if r else "principal"
+    cuota = r["cuota"] if r else IA_CUOTA
+    return int(est.get(_ia_contador(ranura), 0)) >= cuota or ia_dominios.pausa_restante(ranura) > 0
 
-def ia_restantes():
-    return max(0, IA_CUOTA - int(_ia_estado().get("gastadas", 0)))
-
-def _ia_reservar_dominio():
+def _ia_reservar(r):
+    """Apunta una consulta de la ranura `r` ANTES de hacerla. False si no le queda cupo."""
     with _IA_LOCK:
         estado = _ia_estado()
-        if _ia_sin_cupo(estado):
+        if _ia_sin_cupo(estado, r):
             return False
-        estado["gastadas"] = int(estado.get("gastadas", 0)) + 1
+        campo = _ia_contador(r["ranura"])
+        estado[campo] = int(estado.get(campo, 0)) + 1
         _ia_guardar_estado(estado)
         return True
 
+def _ia_http_fallo(error, r=None):
+    """Un HTTP de error del proveedor. El 429 (límite de la cuenta) pausa ESA ranura el tiempo
+    que diga; si hay respaldo, la consulta sigue por él."""
+    code = getattr(error, "code", "?")
+    nombre = r["nombre"] if r else "Groq"
+    ranura = r["ranura"] if r else "principal"
+    if code == 429:
+        espera = ia_dominios.espera_429(error)
+        ia_dominios.pausar(espera, ranura)
+        _ia_apuntar(False, "%s: límite de la cuenta agotado (HTTP 429), se reanuda a las %s" % (
+            nombre, time.strftime("%H:%M", time.localtime(time.time() + espera))))
+    else:
+        _ia_apuntar(False, "%s respondió HTTP %s" % (nombre, code))
+
+def _ia_chat(peticion):
+    """POST /chat/completions (`peticion` sin «model») a la primera IA con cupo: la principal y,
+    si está sin cupo, en pausa o responde 429, la de respaldo (el user, 2026-12-26).
+    Devuelve (texto, ranura) o (None, None); los fallos quedan apuntados con _ia_apuntar."""
+    for r in ia_ranuras_utiles():
+        if not _ia_reservar(r):
+            continue
+        cuerpo = json.dumps(dict(peticion, model=r["modelo"])).encode("utf-8")
+        req = urllib.request.Request(
+            r["chat"] + "/chat/completions", data=cuerpo,
+            headers={"Authorization": "Bearer " + r["key"],
+                     "Content-Type": "application/json",
+                     # sin él, el cortafuegos de Groq (Cloudflare) da 403 «error code: 1010»
+                     "User-Agent": "suricata-panel/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as resp_http:
+                resp = json.load(resp_http)
+            txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            return txt, r
+        except urllib.error.HTTPError as _e:
+            _ia_http_fallo(_e, r)
+            if getattr(_e, "code", None) == 429:
+                continue                   # esa ranura queda en pausa: prueba la siguiente
+            return None, None
+        except (urllib.error.URLError, TimeoutError, OSError):
+            _ia_apuntar(False, "no se pudo llegar a %s (red o timeout)" % r["nombre"])
+            return None, None
+        except (ValueError, IndexError, AttributeError, TypeError):
+            _ia_apuntar(False, "respuesta de %s ilegible" % r["nombre"])
+            return None, None
+    return None, None
+
+def ia_restantes(ranura="principal"):
+    r = ia_ranura(ranura)
+    cuota = r["cuota"] if r else IA_CUOTA
+    return max(0, cuota - int(_ia_estado().get(_ia_contador(ranura), 0)))
+
+def ia_con_cupo():
+    """¿Alguna IA (principal o respaldo) puede responder ahora? (cupo del día y sin pausa por 429)."""
+    return any(ia_restantes(r["ranura"]) > 0 and not ia_dominios.pausa_restante(r["ranura"])
+               for r in ia_ranuras_utiles())
+
+def _ia_reservar_dominio():
+    """Compatibilidad: reserva una consulta de la principal."""
+    r = ia_ranura("principal")
+    return bool(r) and _ia_reservar(r)
+
 def ia_revisar_dominios(dominios, contexto, cuota_agotada=None, criterio=None):
-    def reservar():
-        disponible = _ia_reservar_dominio()
-        if not disponible and cuota_agotada is not None:
-            cuota_agotada.append(True)
-        return disponible
-    return ia_dominios.revisar(dominios, contexto, key=groq_key(), modelo=groq_modelo(),
-                                ruta=nodos.ruta("estado", "ia-dominios.json"), url=GROQ_URL,
-                                timeout=IA_TIMEOUT, reservar=reservar, criterio=criterio)
+    def reservador(r):
+        def reservar():
+            disponible = _ia_reservar(r)
+            if not disponible and cuota_agotada is not None:
+                cuota_agotada.append(True)
+            return disponible
+        return reservar
+    proveedores = [{"ranura": r["ranura"], "nombre": r["nombre"], "url": r["chat"], "key": r["key"],
+                    "modelo": r["modelo"], "etiqueta": ia_proveedores.etiqueta_modelo(r),
+                    "reservar": reservador(r)} for r in ia_ranuras_utiles()]
+    return ia_dominios.revisar(dominios, contexto, ruta=nodos.ruta("estado", "ia-dominios.json"),
+                                timeout=IA_TIMEOUT, criterio=criterio, proveedores=proveedores)
 
 def ia_dominios_cache(dominios, criterio=None):
     return ia_dominios.consultar_cache(dominios, nodos.ruta("estado", "ia-dominios.json"), criterio)
@@ -10591,10 +10826,17 @@ def ia_estado_txt():
     d = _ia_estado()
     gast, quedan = int(d.get("gastadas", 0)), ia_restantes()
     base = "%d consultas hoy, quedan %d de %d" % (gast, quedan, IA_CUOTA)
+    resp = ia_ranura("respaldo")
+    if ia_proveedores.util(resp):
+        base += " · respaldo %s: %d de %d" % (resp["nombre"], int(d.get(_ia_contador("respaldo"), 0)),
+                                             resp["cuota"])
     pausa = ia_dominios.pausa_restante()
     if pausa:
-        return "aviso", "Groq pidió esperar (límite de la cuenta): se reanuda a las %s · %s" % (
-            time.strftime("%H:%M", time.localtime(time.time() + pausa)), base)
+        nombre = (ia_ranura("principal") or {}).get("nombre") or "Groq"
+        return "aviso", "%s pidió esperar (límite de la cuenta): se reanuda a las %s%s · %s" % (
+            nombre, time.strftime("%H:%M", time.localtime(time.time() + pausa)),
+            " (mientras, responde el respaldo)" if ia_proveedores.util(resp)
+            and not ia_dominios.pausa_restante("respaldo") else "", base)
     if not quedan:
         return "aviso", base + " — hasta mañana no se consulta más"
     ts = int(d.get("ultimo_ts", 0) or 0)
@@ -10700,36 +10942,14 @@ def ia_preguntar(c):
         cache = _ia_cache()
         if h in cache:
             return cache[h]
-        est = _ia_estado()
-        if _ia_sin_cupo(est):
-            return None
-        est["gastadas"] = int(est.get("gastadas", 0)) + 1
-        _ia_guardar_estado(est)          # se apunta ANTES: si falla, ya se gasto el intento
-    cuerpo = json.dumps({
-        "model": modelo,
+    # _ia_chat apunta la consulta ANTES de hacerla: si falla, ya se gasto el intento
+    txt, _ranura = _ia_chat({
         "temperature": 0.2,
         "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_SISTEMA},
-                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}],
-    }).encode("utf-8")
-    req = urllib.request.Request(
-        GROQ_URL + "/chat/completions", data=cuerpo,
-        headers={"Authorization": "Bearer " + groq_key(),
-                 "Content-Type": "application/json",
-                 "User-Agent": "suricata-panel/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as r:
-            resp = json.load(r)
-        txt = ((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-    except urllib.error.HTTPError as _e:
-        _ia_http_fallo(_e)
-        return None
-    except (urllib.error.URLError, TimeoutError, OSError):
-        _ia_apuntar(False, "no se pudo llegar a Groq (red o timeout)")
-        return None
-    except (ValueError, IndexError, AttributeError, TypeError):
-        _ia_apuntar(False, "respuesta de Groq ilegible")
+                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]})
+    if txt is None:
         return None
     txt = txt.strip()
     if txt.startswith("```"):            # algunos modelos devuelven el JSON en un bloque
@@ -12124,6 +12344,7 @@ import eventos_web  # noqa: E402  (pagina Eventos; tampoco importa el dashboard)
 import api_v1       # noqa: E402  (API /api/v1; carga sus rutas al primer uso, no al importarse)
 import dns_ids      # noqa: E402  (listas y zona RPZ del DNS del IDS)
 import ia_dominios  # noqa: E402
+import ia_proveedores  # noqa: E402
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
 from idspanel import orq as orq_textos   # noqa: E402  (textos claros de las respuestas del orquestador)

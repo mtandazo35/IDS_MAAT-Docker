@@ -1,6 +1,7 @@
 """API de ajustes."""
 
 import json
+import time
 from datetime import datetime
 
 from api_v1 import Binario, ErrorApi, Ruta
@@ -174,7 +175,85 @@ def feeds(pet):
                           "modelo_estado": {"ok": (modelo_estado.get("estado") == "valida") if modelo_estado else None,
                                             "msg": modelo_estado.get("msg", ""),
                                             "comprobado": _fecha(modelo_estado.get("ts"), pet.d.TZ_EC)},
-                          **estado("groq")}}
+                          **estado("groq")},
+                 "ia": _ia_ajustes(pet, estados)}
+
+
+def _ia_ranura_api(pet, nombre, estados):
+    """Una ranura de IA para la pantalla (la clave nunca sale de aquí)."""
+    d = pet.d
+    r = d.ia_ranura(nombre)
+    est_clave, est_modelo = d.ia_claves_estado(nombre)
+    clave = estados.get(est_clave) or {}
+    modelo = estados.get(est_modelo) or {}
+    pausa = d.ia_dominios.pausa_restante(nombre)
+    return {"proveedor": r["proveedor"] if r else "", "nombre": r["nombre"] if r else "",
+            "url": r["url"] if r else "", "tiene_clave": bool(r and r["key"]),
+            "modelo": r["modelo"] if r else "",
+            "modelo_estado": ({"ok": modelo.get("estado") == "valida", "msg": modelo.get("msg", ""),
+                               "comprobado": _fecha(modelo.get("ts"), d.TZ_EC)} if modelo else None),
+            "estado": clave.get("estado"), "comprobada": _fecha(clave.get("ts"), d.TZ_EC),
+            "cuota": r["cuota"] if r else d.ia_proveedores.CUOTA_DEFECTO[nombre],
+            "gastadas": int(d._ia_estado().get(d._ia_contador(nombre), 0) or 0),
+            "pausa_hasta": _fecha(time.time() + pausa, d.TZ_EC) if pausa else None}
+
+
+def _ia_ajustes(pet, estados):
+    return {"proveedores": pet.d.ia_proveedores.lista_publica(),
+            "principal": _ia_ranura_api(pet, "principal", estados),
+            "respaldo": _ia_ranura_api(pet, "respaldo", estados)}
+
+
+def _ranura(pet):
+    ranura = pet.params.get("ranura", "")
+    if ranura not in pet.d.ia_proveedores.RANURAS:
+        raise ErrorApi(404, "NO_EXISTE", "La IA tiene una ranura principal y una de respaldo.")
+    return ranura
+
+
+def _cuerpo_ia(pet, campos):
+    datos = {}
+    for campo in campos:
+        if campo not in pet.cuerpo:
+            continue
+        valor = pet.cuerpo[campo]
+        if campo == "cuota" and isinstance(valor, int) and not isinstance(valor, bool):
+            datos[campo] = valor
+        elif isinstance(valor, str):
+            datos[campo] = valor
+        else:
+            raise ErrorApi(422, "DATOS_INVALIDOS", "El campo debe ser texto.", {campo: "Debe ser texto."})
+    return datos
+
+
+def guardar_ia(pet):
+    """Proveedor, URL, clave, modelo y tope de la IA principal o de respaldo (el user, 2026-12-26)."""
+    ranura = _ranura(pet)
+    datos = _cuerpo_ia(pet, ("proveedor", "url", "clave", "modelo", "cuota"))
+    if "proveedor" not in datos:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Falta el proveedor.", {"proveedor": "Obligatorio."})
+    if ranura == "principal" and not datos["proveedor"].strip():
+        raise ErrorApi(422, "DATOS_INVALIDOS", "La IA principal necesita un proveedor.",
+                       {"proveedor": "Obligatorio."})
+    ok, mensaje, campos = pet.d.ia_guardar_ranura(ranura, datos)
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, campos or {"proveedor": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def modelos_ia(pet):
+    ranura = _ranura(pet)
+    datos = _cuerpo_ia(pet, ("proveedor", "url", "clave"))
+    estado, mensaje, modelos = pet.d.ia_modelos_ranura(ranura, datos.get("proveedor", "").strip(),
+                                                         datos.get("url", "").strip(), datos.get("clave", "").strip())
+    r = pet.d.ia_ranura(ranura)
+    return 200, {"ok": estado is True, "msg": mensaje, "modelos": modelos, "actual": r["modelo"] if r else ""}
+
+
+def comprobar_ia(pet):
+    ranura = _ranura(pet)
+    datos = _cuerpo_ia(pet, ("modelo",))
+    return 200, pet.d.ia_probar_modelo_ranura(ranura, datos.get("modelo", "").strip())
 
 
 def accion_feeds(pet):
@@ -216,7 +295,7 @@ def revisar_ia_dns_ids(pet):
         raise ErrorApi(422, "DATOS_INVALIDOS", "El dominio no es válido.", {"dominio": "Dominio inválido."})
     veredicto = pet.d.ia_dominios_cache([dominio]).get(dominio) if not nunca_de_serie else None
     if not nunca_de_serie and not veredicto:
-        if not pet.d.ia_activa() or pet.d.ia_restantes() <= 0:
+        if not pet.d.ia_activa() or not pet.d.ia_con_cupo():
             raise ErrorApi(409, "IA_NO_DISPONIBLE", "La IA no está disponible: falta la clave o el modelo, o se agotó la cuota.")
         cuota_agotada = []
         veredicto = pet.d.ia_revisar_dominios([dominio], "Revisión manual de DNS del IDS", cuota_agotada).get(dominio)
@@ -508,6 +587,9 @@ RUTAS = [
     Ruta("POST", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
     Ruta("GET", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
     Ruta("POST", "/api/v1/ajustes/feeds/groq/comprobar-modelo", "ajustes.feeds", comprobar_modelo_groq),
+    Ruta("PUT", "/api/v1/ajustes/ia/{ranura}", "ajustes.feeds", guardar_ia),
+    Ruta("POST", "/api/v1/ajustes/ia/{ranura}/modelos", "ajustes.feeds", modelos_ia),
+    Ruta("POST", "/api/v1/ajustes/ia/{ranura}/comprobar", "ajustes.feeds", comprobar_ia),
     Ruta("PUT", "/api/v1/ajustes/feeds/reportar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/probar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/actualizar", "ajustes.feeds", accion_feeds),

@@ -29,7 +29,7 @@ RAIZ = extraer.RAIZ
 DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
-PIEZAS = ("GROQ_URL", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "_ia_sin_cupo", "_ia_http_fallo", "IA_TIMEOUT", "IA_CACHE_MAX",
+PIEZAS = ("GROQ_URL", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "_ia_sin_cupo", "_ia_http_fallo", "_ia_contador", "_ia_reservar", "_ia_chat", "ia_ranura", "ia_ranuras_utiles", "IA_TIMEOUT", "IA_CACHE_MAX",
           "_IA_LOCK", "_RE_IP", "IA_SISTEMA", "ia_activa", "_ia_estado",
           "_ia_guardar_estado", "ia_restantes", "ia_datos", "_ia_huella", "_ia_cache",
           "_ia_guardar_cache", "_ia_apuntar", "ia_estado_txt", "ia_preguntar")
@@ -72,8 +72,19 @@ def _ia_dominios():
     if extraer.LIB not in sys.path:
         sys.path.insert(0, extraer.LIB)
     import ia_dominios
-    ia_dominios._PAUSA["hasta"] = 0.0
+    ia_dominios._PAUSA.clear()
     return ia_dominios
+
+
+def _proveedores():
+    """El ia_proveedores real (solo datos, sin red): ia_ranura lo usa."""
+    if extraer.LIB not in sys.path:
+        sys.path.insert(0, extraer.LIB)
+    import ia_proveedores
+    return ia_proveedores
+
+
+_ia_dominios.proveedores = _proveedores
 
 
 def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
@@ -100,7 +111,7 @@ def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     # nodos real sobre el arbol temporal de main() (y abajo se apuntan a `tmp`, como antes)
     ns = {"json": json, "os": os, "re": re, "time": time, "sys": sys,
           "threading": threading, "urllib": urllib_falso, "nodos": NODOS[0],
-          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "ia_dominios": _ia_dominios(),
+          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "ia_dominios": _ia_dominios(), "ia_proveedores": _ia_dominios.proveedores(), "_feeds_conf_get": lambda clave: "",
           "groq_key": lambda: clave, "groq_modelo": lambda: modelo,
           "groq_configurada": lambda: bool(clave)}
     for n in ARBOL.body:

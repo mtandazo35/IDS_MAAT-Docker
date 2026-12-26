@@ -311,9 +311,9 @@ class PanelIa(unittest.TestCase):
         """Tipo: error (el user, 2026-12-26). Con Groq en pausa por 429 no se reserva cuota ni se
         pregunta nada, y Ajustes dice hasta cuándo; un 429 en la ficha también pausa."""
         d, ia = self.d, self.d.ia_dominios
-        self.addCleanup(ia._PAUSA.__setitem__, "hasta", 0.0)
+        self.addCleanup(ia._PAUSA.clear)
         self.assertLess(d.IA_CUOTA, 100)                      # bajo el límite diario gratuito de Groq
-        ia._PAUSA["hasta"] = 0.0
+        ia._PAUSA.clear()
         err = ia.urllib.error.HTTPError("https://example.com", 429, "Too Many", {}, None)
         with mock.patch.object(ia, "espera_429", return_value=600):
             d._ia_http_fallo(err)
