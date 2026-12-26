@@ -176,7 +176,7 @@ class Pausa429(unittest.TestCase):
         return ia_dominios.urllib.error.HTTPError("https://example.com", 429, "Too Many", msg, io.BytesIO(cuerpo))
 
     def test_espera_segun_groq(self):
-        self.assertEqual(ia_dominios.espera_429(self._error(b{error:{message:... Please try again in 14m24s.}})), 864)
+        self.assertEqual(ia_dominios.espera_429(self._error(b'{"error":{"message":"... Please try again in 14m24s."}}')), 864)
         self.assertEqual(ia_dominios.espera_429(self._error(b"try again in 1h2m3.5s")), 3723.5)
         self.assertEqual(ia_dominios.espera_429(self._error(b"", {"Retry-After": "120"})), 120)
         self.assertEqual(ia_dominios.espera_429(self._error(b"sin pista")), ia_dominios.PAUSA_DEFECTO)
