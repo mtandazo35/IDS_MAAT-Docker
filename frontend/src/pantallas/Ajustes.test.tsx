@@ -682,4 +682,39 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(await screen.findByText('IA no disponible')).toBeInTheDocument()
     expect(screen.getByText('Cuota diaria de IA agotada.')).toBeInTheDocument()
   })
+
+  // el user, 2026-12-26: «cuando no existan actualizaciones el boton debe permanecer desactivado»
+  it.each([
+    [false, true],
+    [true, false],
+  ])('Actualizar el panel: con disponible=%s el botón «Actualizar ahora» desactivado=%s', async (disponible, desactivado) => {
+    const fetchSpy = montar('/ajustes/actualizar', sesion('admin', ['ajustes.actualizar']), (url) => {
+      if (url.startsWith('/api/v1/actualizacion')) {
+        return crearRespuesta({
+          ok: true,
+          avance: {},
+          busqueda: {
+            checked: 1766518000,
+            instalada: 'v0.1.28',
+            disponible,
+            objetivo: 'abcdef1',
+            n: disponible ? 2 : 0,
+            mejoras: disponible ? ['panel: mejora de ejemplo'] : [],
+          },
+        })
+      }
+      return undefined
+    })
+    const boton = await screen.findByRole('button', { name: /Actualizar ahora/ })
+    expect(screen.queryByText(/de todos modos/)).not.toBeInTheDocument()
+    if (desactivado) {
+      expect(boton).toBeDisabled()
+      fireEvent.click(boton)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    } else {
+      expect(boton).toBeEnabled()
+    }
+    expect(fetchSpy.mock.calls.some(([u, i]) => String(u).includes('/actualizacion/pedir') && i?.method === 'POST')).toBe(false)
+    fetchSpy.mockRestore()
+  })
 })

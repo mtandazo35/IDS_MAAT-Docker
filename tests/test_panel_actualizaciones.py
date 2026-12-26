@@ -206,7 +206,10 @@ class Panel(unittest.TestCase):
         self.assertNotIn("class=unotif", t)
         self.assertNotIn('class="unotifdot"', t)
         self.assertIn("Estás en la última versión", t)
-        self.assertIn("Actualizar de todos modos", t)      # como en el original: siempre se puede forzar
+        # al dia: el boton esta pero desactivado (el user, 2026-12-26)
+        self.assertIn("<button type=button class=verbtn2 disabled title='Estás en la última versión'>", t)
+        self.assertNotIn("Actualizar de todos modos", t)
+        self.assertNotIn("id=updform_hub", t)
 
     def test_tarjeta_con_novedades_e_historial(self):
         self.busqueda()

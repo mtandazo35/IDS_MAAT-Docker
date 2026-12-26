@@ -12832,12 +12832,13 @@ def tarjeta_version():
         acciones = ("<div class=veractions><a class=updgo style='text-decoration:none' href='/actualizando'>"
                     "Actualizando&hellip; ver el avance</a></div>")
     else:
-        # como en el original, el boton esta SIEMPRE (para forzarla): principal si hay algo nuevo y
-        # secundario («de todos modos») si ya se esta al dia
-        btn_upd = ""
-        if b.get("objetivo"):
-            btn_upd = (_act_form(b["objetivo"], "updform_hub") if disp else
-                       _act_form(b["objetivo"], "updform_hub", "&#8681; Actualizar de todos modos", "verbtn2"))
+        # sin nada nuevo el boton queda desactivado (el user, 2026-12-26: «cuando no existan
+        # actualizaciones el boton debe permanecer desactivado»)
+        if b.get("objetivo") and disp:
+            btn_upd = _act_form(b["objetivo"], "updform_hub")
+        else:
+            btn_upd = ("<button type=button class=verbtn2 disabled title='Estás en la última versión'>"
+                       "&#8681; Actualizar ahora</button>")
         acciones = ("<div class=veractions>" + btn_upd
                     + "<form method=post action='/buscar-actualizacion'>"
                     "<button class=verbtn2 type=submit>Buscar actualizaciones</button></form>"
@@ -17720,7 +17721,7 @@ avance.</p>
 <li>la versión instalada, la del orquestador y las reglas en uso;</li>
 <li><b>Buscar actualizaciones</b>, que pregunta a GitHub en ese momento (si no, el panel lo mira solo
 cada 30 minutos);</li>
-<li><b>Actualizar</b>, que está siempre: si ya estás al día sale como «Actualizar de todos modos»;</li>
+<li><b>Actualizar ahora</b>, activo solo cuando hay una versión nueva: si ya estás al día queda desactivado;</li>
 <li><b>Historial de cambios</b>, con los últimos cambios de GitHub (los que aún no tienes salen como
 <b>Nuevo</b>);</li>
 <li>la última actualización: de qué versión a cuál, quién la hizo y cuándo, o por qué falló.</li>
@@ -17738,7 +17739,7 @@ que no cambió sigue con su imagen;</li>
 <li>deja un respaldo en <code>/root/backups/ids-maat-actualizar-&lt;fecha&gt;.tar.gz</code>, sin la clave
 maestra;</li>
 <li>instala el orquestador y lo reinicia, solo si cambió;</li>
-<li>recrea el panel o la web, solo el que cambió. «Actualizar de todos modos» lo rehace todo.</li>
+<li>recrea el panel o la web, solo el que cambió.</li>
 </ol>
 <p>Mientras tanto, la página <b>Actualizando…</b> enseña cada paso. Cuando el panel se reinicia deja
 de contestar unos segundos: es lo normal. Si todo va bien, al terminar te lleva a <b>En vivo</b>; si

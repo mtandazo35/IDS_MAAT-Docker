@@ -324,15 +324,19 @@ export function AjusteActualizar() {
               )}
 
               <div className="flex flex-wrap items-center gap-2.5">
-                {busqueda.objetivo && !enCurso && (
+                {/* sin nada nuevo el botón queda desactivado (el user, 2026-12-26) */}
+                {!enCurso && (
                   <Boton
                     type="button"
-                    variante={disponible ? 'primario' : 'secundario'}
-                    disabled={mutPedir.isPending}
-                    onClick={() => setConfirmarCommit(busqueda.objetivo!)}
+                    variante="primario"
+                    disabled={!disponible || mutPedir.isPending}
+                    title={disponible ? undefined : 'Estás en la última versión'}
+                    onClick={() => {
+                      if (disponible && busqueda.objetivo) setConfirmarCommit(busqueda.objetivo)
+                    }}
                   >
                     <Download className="size-4" aria-hidden="true" />
-                    {disponible ? 'Actualizar ahora' : 'Actualizar de todos modos'}
+                    Actualizar ahora
                   </Boton>
                 )}
 
