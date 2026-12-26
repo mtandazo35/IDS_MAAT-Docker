@@ -29,7 +29,7 @@ RAIZ = extraer.RAIZ
 DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
-PIEZAS = ("GROQ_URL", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "IA_TIMEOUT", "IA_CACHE_MAX",
+PIEZAS = ("GROQ_URL", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "_ia_sin_cupo", "_ia_http_fallo", "IA_TIMEOUT", "IA_CACHE_MAX",
           "_IA_LOCK", "_RE_IP", "IA_SISTEMA", "ia_activa", "_ia_estado",
           "_ia_guardar_estado", "ia_restantes", "ia_datos", "_ia_huella", "_ia_cache",
           "_ia_guardar_cache", "_ia_apuntar", "ia_estado_txt", "ia_preguntar")
@@ -67,6 +67,15 @@ class _Resp(object):
         return False
 
 
+def _ia_dominios():
+    """El ia_dominios real, con la pausa por 429 a cero (las piezas de la IA la consultan)."""
+    if extraer.LIB not in sys.path:
+        sys.path.insert(0, extraer.LIB)
+    import ia_dominios
+    ia_dominios._PAUSA["hasta"] = 0.0
+    return ia_dominios
+
+
 def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     """El panel con un Groq de mentira. `contenido` es lo que devuelve el modelo."""
     visto = {}
@@ -91,7 +100,7 @@ def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     # nodos real sobre el arbol temporal de main() (y abajo se apuntan a `tmp`, como antes)
     ns = {"json": json, "os": os, "re": re, "time": time, "sys": sys,
           "threading": threading, "urllib": urllib_falso, "nodos": NODOS[0],
-          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError,
+          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "ia_dominios": _ia_dominios(),
           "groq_key": lambda: clave, "groq_modelo": lambda: modelo,
           "groq_configurada": lambda: bool(clave)}
     for n in ARBOL.body:

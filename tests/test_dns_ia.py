@@ -307,6 +307,26 @@ class PanelIa(unittest.TestCase):
             self.assertFalse([d for llamada in revisar.call_args_list for d in llamada.args[0]
                               if d == "c2.example.net"])
 
+    def test_pausa_429_frena_toda_la_ia(self):
+        """Tipo: error (el user, 2026-12-26). Con Groq en pausa por 429 no se reserva cuota ni se
+        pregunta nada, y Ajustes dice hasta cuándo; un 429 en la ficha también pausa."""
+        d, ia = self.d, self.d.ia_dominios
+        self.addCleanup(ia._PAUSA.__setitem__, "hasta", 0.0)
+        self.assertLess(d.IA_CUOTA, 100)                      # bajo el límite diario gratuito de Groq
+        ia._PAUSA["hasta"] = 0.0
+        err = ia.urllib.error.HTTPError("https://example.com", 429, "Too Many", {}, None)
+        with mock.patch.object(ia, "espera_429", return_value=600):
+            d._ia_http_fallo(err)
+        self.assertTrue(590 <= ia.pausa_restante() <= 600)
+        antes = d._ia_estado().get("gastadas", 0)
+        self.assertFalse(d._ia_reservar_dominio())
+        self.assertEqual(d._ia_estado().get("gastadas", 0), antes)
+        with mock.patch.object(d, "groq_configurada", return_value=True), \
+                mock.patch.object(d, "groq_modelo", return_value="modelo"):
+            nivel, frase = d.ia_estado_txt()
+        self.assertEqual(nivel, "aviso")
+        self.assertIn("Groq pidió esperar", frase)
+
     def test_api_get_y_delete(self):
         """Tipo: mejora (el user, 2026-12-26)."""
         dns = self.d.dns_ids

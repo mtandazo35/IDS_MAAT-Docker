@@ -157,3 +157,66 @@ class RevisionDominios(unittest.TestCase):
             self.assertEqual(set(guardada), {"intento-nuevo.test", "valido.test", "mixto.test", "nuevo.test"})
             self.assertNotIn("intento", guardada["valido.test"])
             self.assertEqual(guardada["mixto.test"], {"intento": ahora - 10})
+
+
+class Pausa429(unittest.TestCase):
+    """Tipo: error (el user, 2026-12-26). Groq dio HTTP 429 (límite diario de la cuenta) y el
+    panel lo tragaba sin log, marcando los dominios 6 h como intento fallido: la re-revisión de lo
+    bloqueado no llegaba. Ahora el 429 pausa toda la IA el tiempo que diga Groq y no marca nada."""
+
+    def setUp(self):
+        ia_dominios._PAUSA["hasta"] = 0.0
+        self.addCleanup(ia_dominios._PAUSA.__setitem__, "hasta", 0.0)
+
+    def _error(self, cuerpo=b"", cabeceras=None):
+        import email.message
+        msg = email.message.Message()
+        for k, v in (cabeceras or {}).items():
+            msg[k] = v
+        return ia_dominios.urllib.error.HTTPError("https://example.com", 429, "Too Many", msg, io.BytesIO(cuerpo))
+
+    def test_espera_segun_groq(self):
+        self.assertEqual(ia_dominios.espera_429(self._error(b{error:{message:... Please try again in 14m24s.}})), 864)
+        self.assertEqual(ia_dominios.espera_429(self._error(b"try again in 1h2m3.5s")), 3723.5)
+        self.assertEqual(ia_dominios.espera_429(self._error(b"", {"Retry-After": "120"})), 120)
+        self.assertEqual(ia_dominios.espera_429(self._error(b"sin pista")), ia_dominios.PAUSA_DEFECTO)
+        self.assertEqual(ia_dominios.espera_429(self._error(b"try again in 30h")), ia_dominios.PAUSA_MAX)
+
+    def test_429_pausa_y_no_marca_intento(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = os.path.join(carpeta, "cache.json")
+            cuota = []
+            args = dict(key="clave", modelo="modelo", ruta=ruta, url="https://example.com", timeout=1,
+                        reservar=lambda: cuota.append(1) or True)
+            dominios = ["d%d.example.net" % n for n in range(25)]
+            with patch.object(ia_dominios.urllib.request, "urlopen",
+                              side_effect=self._error(b"Please try again in 2m0s.")) as abrir, \
+                    patch.object(ia_dominios.sys, "stderr", io.StringIO()) as err:
+                self.assertEqual(ia_dominios.revisar(dominios, "prueba", **args), {})
+                self.assertEqual(abrir.call_count, 1)          # el segundo lote ya no se pide
+                self.assertIn("429", err.getvalue())
+                self.assertTrue(110 <= ia_dominios.pausa_restante() <= 120)
+                self.assertEqual(ia_dominios.intentos_recientes(dominios, ruta), set())
+                ia_dominios.revisar(dominios, "prueba", **args)  # en pausa: ni cuota ni petición
+                self.assertEqual((abrir.call_count, len(cuota)), (1, 1))
+            datos = {d: {"veredicto": "dudoso", "motivo": "Sin indicio"} for d in dominios[:20]}
+            respuesta = {"choices": [{"message": {"content": json.dumps({"dominios": datos})}}]}
+            with patch.object(ia_dominios.time, "time", return_value=time.time() + 121), \
+                    patch.object(ia_dominios.urllib.request, "urlopen",
+                                 side_effect=lambda *a, **k: io.BytesIO(json.dumps(respuesta).encode())):
+                self.assertEqual(ia_dominios.pausa_restante(), 0)
+                self.assertEqual(len(ia_dominios.revisar(dominios[:20], "prueba", **args)), 20)
+
+    def test_otros_errores_dejan_log(self):
+        with tempfile.TemporaryDirectory() as carpeta, \
+                patch.object(ia_dominios.urllib.request, "urlopen", side_effect=TimeoutError("lento")), \
+                patch.object(ia_dominios.sys, "stderr", io.StringIO()) as err:
+            ia_dominios.revisar(["x.example.net"], "prueba", key="clave", modelo="modelo",
+                                ruta=os.path.join(carpeta, "cache.json"), url="https://example.com",
+                                timeout=1, reservar=lambda: True)
+            self.assertIn("TimeoutError", err.getvalue())
+            self.assertEqual(ia_dominios.pausa_restante(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

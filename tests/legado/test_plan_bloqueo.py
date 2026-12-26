@@ -37,7 +37,7 @@ ARBOL = extraer.arbol("DASH")
 PIEZAS = ("PUERTOS_NOMBRE", "que_es_puerto", "perfil_abuso", "plan_bloqueo_html", "reglas_puertos", "IA_PLAN_SISTEMA",
           "ia_plan_bloqueo", "ia_activa", "_RE_IP", "_ia_huella", "_ia_cache",
           "_ia_guardar_cache", "_ia_estado", "_ia_guardar_estado", "_ia_apuntar",
-          "ia_restantes", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "IA_TIMEOUT",
+          "ia_restantes", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "_ia_sin_cupo", "_ia_http_fallo", "IA_TIMEOUT",
           "IA_CACHE_MAX", "_IA_LOCK", "GROQ_URL", "ros_lista", "_RE_ROS_RARO", "datos_plan_bloqueo")
 
 fallos = 0
@@ -73,6 +73,15 @@ class _Resp(object):
         return False
 
 
+def _ia_dominios():
+    """El ia_dominios real, con la pausa por 429 a cero (las piezas de la IA la consultan)."""
+    if extraer.LIB not in sys.path:
+        sys.path.insert(0, extraer.LIB)
+    import ia_dominios
+    ia_dominios._PAUSA["hasta"] = 0.0
+    return ia_dominios
+
+
 def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     visto = {}
 
@@ -95,7 +104,7 @@ def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     # nodos real sobre el arbol temporal de main() (y abajo se apuntan a `tmp`, como antes)
     ns = {"json": json, "os": os, "re": re, "time": time, "sys": sys,
           "threading": threading, "urllib": urllib_falso, "nodos": NODOS[0],
-          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError,
+          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "ia_dominios": _ia_dominios(),
           "groq_key": lambda: clave, "groq_modelo": lambda: modelo}
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (

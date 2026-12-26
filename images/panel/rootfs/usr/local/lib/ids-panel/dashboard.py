@@ -9878,7 +9878,7 @@ def ia_senal_denuncias(ejemplos, nombres_validos):
         if h in cache:
             return cache[h]
         est = _ia_estado()
-        if int(est.get("gastadas", 0)) >= IA_CUOTA:
+        if _ia_sin_cupo(est):
             return None
         est["gastadas"] = int(est.get("gastadas", 0)) + 1
         _ia_guardar_estado(est)
@@ -9899,7 +9899,7 @@ def ia_senal_denuncias(ejemplos, nombres_validos):
         txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
         d = json.loads(txt)
     except urllib.error.HTTPError as _e:
-        _ia_apuntar(False, "Groq respondió HTTP %s" % getattr(_e, "code", "?"))
+        _ia_http_fallo(_e)
         return None
     except (urllib.error.URLError, TimeoutError, OSError):
         _ia_apuntar(False, "no se pudo llegar a Groq (red o timeout)")
@@ -9966,7 +9966,7 @@ def ia_plan_bloqueo(perfil, listas):
         if h in cache:
             return cache[h]
         est = _ia_estado()
-        if int(est.get("gastadas", 0)) >= IA_CUOTA:
+        if _ia_sin_cupo(est):
             return None
         est["gastadas"] = int(est.get("gastadas", 0)) + 1
         _ia_guardar_estado(est)
@@ -9986,7 +9986,7 @@ def ia_plan_bloqueo(perfil, listas):
             resp = json.load(r)
         txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
     except urllib.error.HTTPError as _e:
-        _ia_apuntar(False, "Groq respondió HTTP %s" % getattr(_e, "code", "?"))
+        _ia_http_fallo(_e)
         return None
     except (urllib.error.URLError, TimeoutError, OSError):
         _ia_apuntar(False, "no se pudo llegar a Groq (red o timeout)")
@@ -10386,7 +10386,8 @@ def groq_probar(key):
 
 IA_CACHE = nodos.ruta("estado", "ia-cache.json")
 IA_ESTADO = nodos.ruta("estado", "ia-estado.json")
-IA_CUOTA = 300          # consultas al dia: tope duro, para que un bucle no vacie la cuenta
+IA_CUOTA = 90           # consultas al dia: tope duro, por debajo de las 100 peticiones diarias que da
+                        # la cuenta gratuita de Groq (el user, 2026-12-26: con 300 Groq cortaba antes con 429)
 IA_TIMEOUT = 12         # la ficha la abre una persona esperando: mas de esto no se aguanta
 IA_CACHE_MAX = 400
 _IA_LOCK = threading.RLock()
@@ -10415,13 +10416,28 @@ def _ia_guardar_estado(d):
     except OSError:
         pass
 
+def _ia_sin_cupo(est):
+    """No se pregunta a la IA: cuota diaria del panel gastada, o Groq pidió esperar (HTTP 429)."""
+    return int(est.get("gastadas", 0)) >= IA_CUOTA or ia_dominios.pausa_restante() > 0
+
+def _ia_http_fallo(error):
+    """Un HTTP de error de Groq. El 429 (límite de la cuenta) pausa TODA la IA el tiempo que diga."""
+    code = getattr(error, "code", "?")
+    if code == 429:
+        espera = ia_dominios.espera_429(error)
+        ia_dominios.pausar(espera)
+        _ia_apuntar(False, "Groq: límite de la cuenta agotado (HTTP 429), se reanuda a las %s" %
+                    time.strftime("%H:%M", time.localtime(time.time() + espera)))
+    else:
+        _ia_apuntar(False, "Groq respondió HTTP %s" % code)
+
 def ia_restantes():
     return max(0, IA_CUOTA - int(_ia_estado().get("gastadas", 0)))
 
 def _ia_reservar_dominio():
     with _IA_LOCK:
         estado = _ia_estado()
-        if int(estado.get("gastadas", 0)) >= IA_CUOTA:
+        if _ia_sin_cupo(estado):
             return False
         estado["gastadas"] = int(estado.get("gastadas", 0)) + 1
         _ia_guardar_estado(estado)
@@ -10575,6 +10591,10 @@ def ia_estado_txt():
     d = _ia_estado()
     gast, quedan = int(d.get("gastadas", 0)), ia_restantes()
     base = "%d consultas hoy, quedan %d de %d" % (gast, quedan, IA_CUOTA)
+    pausa = ia_dominios.pausa_restante()
+    if pausa:
+        return "aviso", "Groq pidió esperar (límite de la cuenta): se reanuda a las %s · %s" % (
+            time.strftime("%H:%M", time.localtime(time.time() + pausa)), base)
     if not quedan:
         return "aviso", base + " — hasta mañana no se consulta más"
     ts = int(d.get("ultimo_ts", 0) or 0)
@@ -10681,7 +10701,7 @@ def ia_preguntar(c):
         if h in cache:
             return cache[h]
         est = _ia_estado()
-        if int(est.get("gastadas", 0)) >= IA_CUOTA:
+        if _ia_sin_cupo(est):
             return None
         est["gastadas"] = int(est.get("gastadas", 0)) + 1
         _ia_guardar_estado(est)          # se apunta ANTES: si falla, ya se gasto el intento
@@ -10703,7 +10723,7 @@ def ia_preguntar(c):
             resp = json.load(r)
         txt = ((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
     except urllib.error.HTTPError as _e:
-        _ia_apuntar(False, "Groq respondió HTTP %s" % getattr(_e, "code", "?"))
+        _ia_http_fallo(_e)
         return None
     except (urllib.error.URLError, TimeoutError, OSError):
         _ia_apuntar(False, "no se pudo llegar a Groq (red o timeout)")

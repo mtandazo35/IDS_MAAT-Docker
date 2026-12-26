@@ -2,6 +2,8 @@
 import json
 import http.client
 import os
+import re
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +35,48 @@ SISTEMA = ("Eres experto en seguridad de un ISP. Los dominios son consultas DNS 
            'JSON: {"dominios": {"<dom>": {"veredicto": "malicioso|legitimo|dudoso", '
            '"motivo": "explicación en español"}}}.')
 _CACHE_LOCK = threading.RLock()
+
+# Pausa global de la IA (el user, 2026-12-26): Groq devuelve HTTP 429 cuando se agota el límite de
+# la cuenta (la gratuita da 100 peticiones al día con algunos modelos, en ventana móvil). Entonces
+# no se pregunta nada más (ni dominios, ni fichas, ni planes) hasta la hora que diga Groq, y los
+# dominios del lote NO se marcan como intento fallido: se revisan en cuanto vuelve el cupo.
+_PAUSA = {"hasta": 0.0}
+PAUSA_DEFECTO = 15 * 60
+PAUSA_MAX = 6 * 3600
+_RE_ESPERA = re.compile(r"try again in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?", re.I)
+
+
+def espera_429(error):
+    """Segundos que pide esperar un HTTP 429: cabecera Retry-After o «try again in 14m24s» del
+    cuerpo; si no dice nada, PAUSA_DEFECTO. Nunca más de PAUSA_MAX."""
+    segundos = None
+    try:
+        cabecera = (getattr(error, "headers", None) or {}).get("retry-after")
+        if cabecera:
+            segundos = float(cabecera)
+    except (TypeError, ValueError, AttributeError):
+        segundos = None
+    if segundos is None:
+        try:
+            cuerpo = error.read()
+            cuerpo = cuerpo.decode("utf-8", "replace") if isinstance(cuerpo, bytes) else str(cuerpo or "")
+        except Exception:
+            cuerpo = ""
+        m = _RE_ESPERA.search(cuerpo)
+        if m and any(m.groups()):
+            segundos = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
+    if not segundos or segundos <= 0:
+        segundos = PAUSA_DEFECTO
+    return min(float(segundos), PAUSA_MAX)
+
+
+def pausar(segundos):
+    _PAUSA["hasta"] = max(_PAUSA["hasta"], time.time() + max(0.0, float(segundos)))
+
+
+def pausa_restante():
+    """Segundos que faltan para volver a preguntar a la IA (0 = sin pausa)."""
+    return max(0, int(_PAUSA["hasta"] - time.time() + 0.999))
 
 
 def _leer_cache(ruta):
@@ -114,7 +158,7 @@ def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar, cr
     pendientes = [d for d in pedidos if d not in resultado and d not in recientes]
     for pos in range(0, len(pendientes), 20):
         lote = pendientes[pos:pos + 20]
-        if not key or not modelo or not reservar():
+        if pausa_restante() or not key or not modelo or not reservar():
             break
         cuerpo = json.dumps({"model": modelo, "temperature": 0, "max_tokens": 2000,
                              "response_format": {"type": "json_object"},
@@ -139,7 +183,18 @@ def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar, cr
                 nuevos[dominio] = {"veredicto": dato["veredicto"], "motivo": " ".join(dato["motivo"].split())[:200],
                                    "revisado": int(time.time()), "modelo": modelo,
                                    "criterio": CRITERIO}
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError):
+        except urllib.error.HTTPError as error:
+            if error.code == 429:
+                espera = espera_429(error)
+                pausar(espera)
+                sys.stderr.write("ia_dominios: Groq HTTP 429 (límite de la cuenta); pausa de %d s, "
+                                 "%d dominios quedan para después\n" % (espera, len(pendientes) - pos))
+                break                      # sin marcar intento: se revisan al volver el cupo
+            sys.stderr.write("ia_dominios: Groq HTTP %s en un lote de %d dominios\n" % (error.code, len(lote)))
+            nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as error:
+            sys.stderr.write("ia_dominios: lote de %d dominios fallido (%s: %s)\n" % (
+                len(lote), type(error).__name__, str(error)[:150]))
             nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
         resultado.update({d: dato for d, dato in nuevos.items() if "veredicto" in dato})
         _guardar_cache(ruta, nuevos)
