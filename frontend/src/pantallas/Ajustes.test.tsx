@@ -193,6 +193,7 @@ describe('Ajustes', () => {
   it('DNS del IDS: listas RPZ, agregar lista, interruptor, quitar y encender cliente', async () => {
     localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-listas')
     localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-nunca')
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-ia')
     const enviados: [string, unknown][] = []
     montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
       if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
@@ -258,6 +259,35 @@ describe('Ajustes', () => {
             agregada_por: 'admin',
             agregada: 1797955200,
           },
+          {
+            id: 'ia',
+            tipo: 'ia',
+            nombre: 'Bloqueados por la IA',
+            detalle: 'revisión automática con la IA',
+            activa: true,
+            dominios: 2,
+            actualizada: 1798041500,
+            estado: 'ok',
+            error: '',
+          },
+        ],
+        bloqueados_ia: [
+          {
+            dominio: 'c2-falso.example.net',
+            motivo: 'Dominio de mando y control de una botnet',
+            firma: 'ET MALWARE consulta DNS a dominio de botnet',
+            punto: 'p001',
+            agregado: 1798041500,
+            modelo: 'modelo-ejemplo',
+          },
+          {
+            dominio: 'descarga-mala.example.net',
+            motivo: 'Distribuye un troyano',
+            firma: 'ET TROJAN consulta DNS a dominio de descarga',
+            punto: 'p009',
+            agregado: 1798041000,
+            modelo: 'modelo-ejemplo',
+          },
         ],
         puntos: [
           { pid: 'p001', nombre: 'Punto Norte', sensor: '100.64.1.1', dns: true, cambio: '', fallo: '' },
@@ -284,6 +314,7 @@ describe('Ajustes', () => {
     expect(screen.queryByText('HaGeZi Threat Intelligence (medium)')).not.toBeInTheDocument()
     expect(screen.queryByText('lgtvsdp.com')).not.toBeInTheDocument()
     expect(screen.getByText('2 en lista')).toBeInTheDocument()
+    expect(screen.getByText('5 en lista')).toBeInTheDocument()
     fireEvent.click(tituloListas)
     fireEvent.click(tituloNunca)
     expect(tituloListas).toHaveAttribute('aria-expanded', 'true')
@@ -341,6 +372,35 @@ describe('Ajustes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quitar: cliente-tv.example.com' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Quitar' }))
     await waitFor(() => expect(enviados).toContainEqual(['DELETE /nunca/cliente-tv.example.com', {}]))
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }))
+
+    // Fuente «Bloqueados por la IA»: con interruptor y sin quitar
+    expect(screen.queryByRole('button', { name: 'Quitar: Bloqueados por la IA' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('switch', { name: 'Desactivar Bloqueados por la IA' }))
+    await waitFor(() => expect(enviados).toContainEqual(['PUT /listas/ia', { activa: false }]))
+
+    // Tarjeta «Bloqueados por la IA»: cerrada, con el contador siempre visible
+    const tituloIa = screen.getByRole('button', { name: 'Bloqueados por la IA' })
+    expect(tituloIa).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('2 bloqueados')).toBeInTheDocument()
+    expect(screen.queryByText('c2-falso.example.net')).not.toBeInTheDocument()
+    fireEvent.click(tituloIa)
+    expect(tituloIa).toHaveAttribute('aria-expanded', 'true')
+    expect(localStorage.getItem('ids-tarjeta-abierta:ajustes-dnsids-ia')).toBe('1')
+    const tablaIa = screen.getByRole('table', { name: 'Bloqueados por la IA' })
+    expect(within(tablaIa).getByText('c2-falso.example.net')).toBeInTheDocument()
+    expect(within(tablaIa).getByText('Dominio de mando y control de una botnet')).toBeInTheDocument()
+    expect(within(tablaIa).getByText('Punto Norte')).toBeInTheDocument()
+    expect(within(tablaIa).getByText('p009')).toBeInTheDocument()
+
+    // «Quitar» pide confirmación en un modal y al confirmar llama al DELETE
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar: c2-falso.example.net' }))
+    const modalIa = await screen.findByRole('dialog')
+    expect(within(modalIa).getByText('Quitar dominio bloqueado por la IA')).toBeInTheDocument()
+    expect(enviados).not.toContainEqual(['DELETE /ia/c2-falso.example.net', {}])
+    fireEvent.click(within(modalIa).getByRole('button', { name: 'Quitar' }))
+    await waitFor(() => expect(enviados).toContainEqual(['DELETE /ia/c2-falso.example.net', {}]))
+    expect(await screen.findByText('Dominio quitado')).toBeInTheDocument()
   })
 
   it('Telegram: interruptor avisar víctimas de phishing encendido por defecto y guarda cambios', async () => {

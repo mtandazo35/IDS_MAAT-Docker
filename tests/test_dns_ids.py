@@ -81,12 +81,12 @@ class DnsIds(unittest.TestCase):
         respuesta.headers = {}
         abrir = mock.Mock(return_value=respuesta)
         self.d.descargar_listas(abrir=abrir)
-        fuente = self.d.fuentes()[2]
+        fuente = self.d.fuentes()[3]
         self.assertEqual((fuente["estado"], fuente["dominios"], fuente["invalidos"]), ("ok", 1, 1))
         self.d.descargar_listas(abrir=abrir)
         self.assertEqual(abrir.call_count, 1)
         self.d.descargar_listas(forzar=True, abrir=mock.Mock(side_effect=OSError("fallo")))
-        self.assertEqual(self.d.fuentes()[2]["estado"], "error")
+        self.assertEqual(self.d.fuentes()[3]["estado"], "error")
         self.assertEqual(self.d._leer(self.d._ruta_lista("hagezi-tif-medium")), {"uno.example"})
 
     def test_zona_fuentes_dedupe_y_tope(self):
@@ -163,7 +163,7 @@ class DnsIds(unittest.TestCase):
         t = [1_000_000]
         with mock.patch.object(self.d.time, "time", side_effect=lambda: t[0]):
             self.d.descargar_listas(abrir=mock.Mock(side_effect=OSError("fallo")))
-            self.assertEqual(self.d.fuentes()[2]["estado"], "error")
+            self.assertEqual(self.d.fuentes()[3]["estado"], "error")
             abrir = mock.Mock(side_effect=OSError("fallo"))
             t[0] += 1800                                  # media hora: aún no
             self.d.descargar_listas(abrir=abrir)
@@ -174,7 +174,7 @@ class DnsIds(unittest.TestCase):
             abrir = mock.Mock(return_value=respuesta)
             self.d.descargar_listas(abrir=abrir)
             self.assertEqual(abrir.call_count, 1)
-            self.assertEqual(self.d.fuentes()[2]["estado"], "ok")
+            self.assertEqual(self.d.fuentes()[3]["estado"], "ok")
             t[0] += 3600                                  # bien: hasta las 12 h no vuelve
             abrir = mock.Mock()
             self.d.descargar_listas(abrir=abrir)
@@ -297,7 +297,7 @@ class DnsIds(unittest.TestCase):
             return t[0]
         with mock.patch.object(self.d, "_reloj", side_effect=reloj):
             self.d.descargar_listas(abrir=mock.Mock(return_value=Goteo()))
-        fuente = self.d.fuentes()[2]
+        fuente = self.d.fuentes()[3]
         self.assertEqual((fuente["estado"], fuente["error"]), ("error", "La descarga tardó demasiado."))
         self.assertLessEqual(t[0], (self.d.PLAZO_TOTAL_S + 60))
 
@@ -315,14 +315,14 @@ class DnsIds(unittest.TestCase):
         respuesta.headers = {}
         with mock.patch.object(self.d, "TOPE_PUBLICADOS", 2):
             self.d.descargar_listas(abrir=mock.Mock(return_value=respuesta))
-        fuente = self.d.fuentes()[2]
+        fuente = self.d.fuentes()[3]
         self.assertEqual((fuente["estado"], fuente["dominios"]), ("ok", 2))
         self.assertIn("Recortada", fuente["aviso"])
         self.assertEqual(len(self.d._leer(self.d._ruta_lista("hagezi-tif-medium"))), 2)
         respuesta = io.BytesIO(b"a.example\n")
         respuesta.headers = {}
         self.d.descargar_listas(forzar=True, abrir=mock.Mock(return_value=respuesta))
-        self.assertEqual(self.d.fuentes()[2]["aviso"], "")
+        self.assertEqual(self.d.fuentes()[3]["aviso"], "")
 
     def test_regenerar_deja_de_leer_al_llegar_al_tope(self):
         self.escribir(self.d._ruta_lista("hagezi-tif-medium"), "".join("d%d.example\n" % i for i in range(50)))

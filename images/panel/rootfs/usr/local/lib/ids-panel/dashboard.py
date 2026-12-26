@@ -10447,6 +10447,75 @@ def ia_revisar_victimas(pids):
     if pendientes:
         ia_revisar_dominios(pendientes, "Víctimas de phishing")
 
+IA_DNS_CONTEXTO = "Consultas DNS de abonados marcadas por Suricata"
+IA_DNS_LOTE = 40        # dominios nuevos por vuelta como mucho: la cuota diaria es compartida
+
+def ia_bloquear_dns(pids):
+    """Bloqueo con la IA (el user, 2026-12-26): los dominios que marcó una firma de Suricata (no
+    los de los feeds, que ya se bloquean) se le preguntan a la IA; los «malicioso» pasan a
+    «Bloqueados por la IA» y entran en la zona RPZ. Corre en el refrescador: nunca revienta.
+    Devuelve cuántos dominios se añadieron."""
+    try:
+        if not ia_activa() or not dns_ids.cargar().get("ia_activa"):
+            return 0
+        ya_ia = {x["dominio"] for x in dns_ids.bloqueados_ia()}
+        candidatos = {}            # dominio -> (pid, nombre, firma); el primer punto que lo vio
+        for pid in pids or ():
+            try:
+                with open(nodos.salida("dominios-malos.json", pid), encoding="utf-8") as f:
+                    datos = json.load(f)
+                lista = datos.get("dominios") if isinstance(datos, dict) else None
+            except (OSError, ValueError, LookupError) as ex:   # sin informe aún, o punto inválido
+                if not isinstance(ex, FileNotFoundError):
+                    sys.stderr.write("ia_bloquear_dns %s: %s\n" % (pid, ex))
+                continue
+            try:
+                punto = nodos.nombre(pid)
+            except Exception:
+                punto = pid
+            for item in lista if isinstance(lista, list) else ():
+                # solo lo que vio una firma de Suricata: «feed» y «firma-feed» ya están en los feeds
+                if not isinstance(item, dict) or item.get("origen") != "firma":
+                    continue
+                dominio = str(item.get("dominio") or "").strip().lower().rstrip(".")
+                if (dominio in candidatos or dominio in ya_ia or not dns_ids.dominio_valido(dominio)
+                        or dns_ids.excluido(dominio)):
+                    continue
+                firma = item.get("por_firma") or item.get("por") or ""
+                candidatos[dominio] = (str(pid), str(punto), str(firma))
+        if not candidatos:
+            return 0
+        veredictos = ia_dominios_cache(list(candidatos))
+        # con veredicto ya dado y no malicioso, no hace falta mirar nada más
+        restantes = [d for d in candidatos
+                     if d not in veredictos or veredictos[d].get("veredicto") == "malicioso"]
+        if not restantes:
+            return 0
+        bloqueados = dns_ids.ya_bloqueados(restantes)
+        restantes = [d for d in restantes if d not in bloqueados]
+        recientes = ia_dominios.intentos_recientes(restantes, nodos.ruta("estado", "ia-dominios.json"))
+        pendientes = [d for d in restantes if d not in veredictos and d not in recientes][:IA_DNS_LOTE]
+        if pendientes:
+            veredictos.update(ia_revisar_dominios(pendientes, IA_DNS_CONTEXTO))
+        nuevos = []
+        for dominio in restantes:
+            v = veredictos.get(dominio)
+            if not isinstance(v, dict) or v.get("veredicto") != "malicioso":
+                continue
+            pid, punto, firma = candidatos[dominio]
+            motivo = str(v.get("motivo") or "")
+            # se guarda el id del punto (la pantalla pone el nombre); la bitacora lleva el nombre
+            if dns_ids.agregar_ia(dominio, motivo, firma, pid, str(v.get("modelo") or "")):
+                nuevos.append((dominio, punto, motivo))
+        for dominio, punto, motivo in nuevos:
+            bitacora("DNS-IA-BLOQUEO", "%s (%s): %s" % (dominio, punto, motivo), quien="panel")
+        if nuevos:
+            _dns_ids_recargar_async()
+        return len(nuevos)
+    except Exception as ex:          # hilo de fondo: que no muera
+        sys.stderr.write("ia_bloquear_dns: %s\n" % ex)
+        return 0
+
 def _ia_apuntar(ok, detalle=""):
     """Como fue el ultimo intento. Sin esto, 'la fila no sale' puede ser cuatro cosas
     distintas -no hay clave, no hay cuota, Groq esta caido, el modelo ya no existe- y
@@ -11847,6 +11916,12 @@ def _vuelta_refrescador(estado):
                 ia_revisar_victimas(reportes_nuevos)
             except (http.client.HTTPException, OSError, ValueError) as error:
                 sys.stderr.write("ia_revisar_victimas: %s\n" % error)
+            # no en la vuelta de un cambio de ventana: las consultas a la IA retrasarian «Todos»
+            if not ventana_pend:
+                try:
+                    ia_bloquear_dns(pids)       # dominios de firmas de Suricata -> IA -> zona RPZ
+                except Exception as error:
+                    sys.stderr.write("ia_bloquear_dns: %s\n" % error)
             try:
                 notificar_phishing(reportes_nuevos)
             except Exception as error:
@@ -14208,7 +14283,7 @@ def _card_dns_ids():
             boton += ("<form method=post action='/dns-ids/quitar' style='display:inline'>"
                       f"<input type=hidden name=id value='{ident}'><button class=mini>Quitar</button></form>")
         filas.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" %
-                     (esc(fuente["nombre"]), "Feeds" if fuente["tipo"] == "feeds" else "Lista",
+                     (esc(fuente["nombre"]), {"feeds": "Feeds", "ia": "IA"}.get(fuente["tipo"], "Lista"),
                       esc(fuente["dominios"]),
                       esc(fuente["estado"] + (" · " + fuente["aviso"] if fuente.get("aviso") else "")), boton))
     real = _dns_ids_estado_real()

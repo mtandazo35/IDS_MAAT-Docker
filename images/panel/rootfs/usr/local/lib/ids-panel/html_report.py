@@ -324,6 +324,22 @@ def es_via_resolutor(dst, dport, sig="", cat=""):
         return False
     return any(o.version == r.version and o in r for r in RESOLUTORES)
 
+# El DNS del IDS (100.64.N.1 en el túnel de cada punto) es el resolutor que los abonados usan
+# cuando el DNS del IDS está encendido: las alertas DNS le llegan como «destino» y salía en
+# «IPs destino (objetivos)» como si lo atacaran (el user, 2026-12-26). Se quita SOLO de los
+# destinos; la alerta sigue contando para el abonado, las firmas y la cuarentena de DNS.
+_RED_TUNEL_IDS = _ipr.ip_network("100.64.0.0/10")
+
+def es_resolver_ids(dst, dport):
+    """¿El destino es el DNS del IDS (100.64.0.0/10, puerto 53)?"""
+    if str(dport) != "53" or not dst or dst == "?":
+        return False
+    try:
+        o = _ipr.ip_address(dst)
+    except ValueError:
+        return False
+    return o.version == 4 and o in _RED_TUNEL_IDS
+
 def campos(line):
     def g(k):
         m = _RE[k].search(line)
@@ -1136,7 +1152,7 @@ for _pid, line in _fuente_lineas():
                 via_dns[dst] += 1
                 if len(via_dns_src[dst]) < MAX_CARD:
                     via_dns_src[dst].add(src)
-            else:
+            elif not es_resolver_ids(dst, dport):   # el DNS del IDS tampoco es un objetivo
                 by_dst[dst] += 1
             by_src[src] += 1
             if ts and ts > ultima_by_src.get(src, 0):

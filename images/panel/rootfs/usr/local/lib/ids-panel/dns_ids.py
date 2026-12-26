@@ -43,6 +43,8 @@ NUNCA_ISP = frozenset(("lgtvsdp.com", "lgtvcommon.com", "lgtvonline.lge.com",
     "notifications.googleapis.com"))
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 NOMBRE_FEEDS = "Feeds de dominios (URLhaus, ThreatFox)"
+NOMBRE_IA = "Bloqueados por la IA"
+NOTA_QUITADO_IA = "Quitado de Bloqueados por la IA"
 _lock = threading.RLock()
 _descargas = threading.Lock()
 _etiqueta = re.compile(r"^[a-z0-9_-]{1,63}$")
@@ -95,11 +97,59 @@ def agregar_nunca(dominio, nota, usuario):
         raise ValueError("Dominio inválido.")
     with _lock:
         st = cargar()
-        if any(x["dominio"] == d for x in st["nunca"]):
+        if not _poner_nunca(st, d, nota, usuario):
             raise ValueError("El dominio ya existe.")
-        st["nunca"].append({"dominio": d, "agregado": int(time.time()), "por": str(usuario or ""), "nota": nota})
         guardar(st)
     return d
+
+def _poner_nunca(st, d, nota, usuario):
+    """Añade `d` a «nunca bloquear» dentro de `st` (sin guardar). False si ya estaba."""
+    if any(x["dominio"] == d for x in st["nunca"]):
+        return False
+    st["nunca"].append({"dominio": d, "agregado": int(time.time()), "por": str(usuario or ""), "nota": nota})
+    return True
+
+def _normal(dominio):
+    return str(dominio or "").strip().lower().removesuffix(".")
+
+def _texto_ia(valor, tope):
+    return " ".join(valor.split())[:tope] if isinstance(valor, str) else ""
+
+def agregar_ia(dominio, motivo="", firma="", punto="", modelo=""):
+    """Bloqueo decidido por la IA (veredicto «malicioso»). True si lo añadió; False si el dominio
+    no es válido, está en «nunca bloquear» o ya estaba."""
+    d = _normal(dominio)
+    if not dominio_valido(d) or excluido(d):
+        return False
+    with _lock:
+        st = cargar()
+        if any(x["dominio"] == d for x in st["bloqueados_ia"]):
+            return False
+        st["bloqueados_ia"].append({"dominio": d, "motivo": _texto_ia(motivo, 200),
+                                    "firma": _texto_ia(firma, 120), "punto": _texto_ia(punto, 80),
+                                    "agregado": int(time.time()), "modelo": _texto_ia(modelo, 80)})
+        guardar(st)
+    return True
+
+def quitar_ia(dominio, usuario=""):
+    """Saca el dominio de «Bloqueados por la IA» y lo pasa a «nunca bloquear», para que la IA no
+    lo vuelva a bloquear en la vuelta siguiente. KeyError si no estaba."""
+    d = _normal(dominio)
+    with _lock:
+        st = cargar()
+        entrada = next((x for x in st["bloqueados_ia"] if x["dominio"] == d), None)
+        if entrada is None:
+            raise KeyError(d)
+        st["bloqueados_ia"].remove(entrada)
+        if d not in NUNCA_BLOQUEAR and d not in NUNCA_ISP:
+            _poner_nunca(st, d, NOTA_QUITADO_IA, usuario)    # si ya estaba en nunca, no falla
+        guardar(st)
+    return d
+
+def bloqueados_ia(st=None):
+    """Los bloqueados por la IA, los más nuevos primero."""
+    st = st or cargar()
+    return sorted((dict(x) for x in st["bloqueados_ia"]), key=lambda x: (-x["agregado"], x["dominio"]))
 
 def borrar_nunca(dominio):
     d = dominio.lower().removesuffix(".")
@@ -162,7 +212,8 @@ def _serie():
 
 
 def _vacio():
-    return {"activo": False, "dns_propio": False, "feeds_activa": True, "phishing_activa": True, "nunca": [], "listas": [_serie()],
+    return {"activo": False, "dns_propio": False, "feeds_activa": True, "phishing_activa": True, "ia_activa": True,
+            "nunca": [], "bloqueados_ia": [], "listas": [_serie()],
             "zona": {"dominios": 0, "generada": None, "recortada": False}}
 
 
@@ -188,6 +239,18 @@ def _cargar():
         st["nunca"] = [x for x in datos["nunca"] if isinstance(x, dict) and dominio_valido(x.get("dominio"))
                        and isinstance(x.get("nota"), str) and isinstance(x.get("por"), str)
                        and isinstance(x.get("agregado"), int)]
+    st["ia_activa"] = datos.get("ia_activa", True) is True
+    if isinstance(datos.get("bloqueados_ia"), list):
+        vistos = set()
+        for x in datos["bloqueados_ia"]:
+            if (not isinstance(x, dict) or not dominio_valido(x.get("dominio")) or x["dominio"] in vistos
+                    or not isinstance(x.get("agregado"), int) or isinstance(x.get("agregado"), bool)):
+                continue
+            vistos.add(x["dominio"])
+            st["bloqueados_ia"].append({"dominio": x["dominio"], "motivo": _texto_ia(x.get("motivo"), 200),
+                                        "firma": _texto_ia(x.get("firma"), 120),
+                                        "punto": _texto_ia(x.get("punto"), 80), "agregado": x["agregado"],
+                                        "modelo": _texto_ia(x.get("modelo"), 80)})
     if isinstance(datos.get("zona"), dict):
         st["zona"].update({k: datos["zona"][k] for k in st["zona"] if k in datos["zona"]})
     if isinstance(datos.get("listas"), list):
@@ -326,12 +389,13 @@ def agregar(nombre, url, usuario):
     validar_url(url)
     with _lock:
         st = cargar()
-        if nombre.casefold() in ("feeds de dominios de feeds y reputación", NOMBRE_FEEDS.casefold()) or any(
+        if nombre.casefold() in ("feeds de dominios de feeds y reputación", NOMBRE_FEEDS.casefold(),
+                                 NOMBRE_IA.casefold()) or any(
                 x.get("nombre", "").casefold() == nombre.casefold() for x in st["listas"]):
             raise ValueError("Ya existe una lista con ese nombre.")
         normal = unicodedata.normalize("NFKD", nombre).encode("ascii", "ignore").decode().lower()
         base = re.sub(r"[^a-z0-9]+", "-", normal).strip("-")[:60].strip("-") or "lista"
-        usado = {x["id"] for x in st["listas"]} | {"feeds", "phishing", "actualizar"}
+        usado = {x["id"] for x in st["listas"]} | {"feeds", "phishing", "ia", "actualizar"}
         ident, n = base, 2
         while ident in usado:
             ident, n = "%s-%d" % (base, n), n + 1
@@ -347,6 +411,12 @@ def agregar(nombre, url, usuario):
 def cambiar_lista(ident, activa=None, borrar=False):
     with _lock:
         st = cargar()
+        if ident == "ia":
+            if borrar:
+                raise ValueError("La fuente de la IA no se puede borrar.")
+            st["ia_activa"] = activa
+            guardar(st)
+            return NOMBRE_IA
         if ident in ("feeds", "phishing"):
             if borrar:
                 raise ValueError("La fuente de feeds no se puede borrar.")
@@ -584,7 +654,38 @@ def fuentes(st=None):
                 "dominios": len(ph_doms), "actualizada": meta.get("generated") or None,
                 "estado": "error" if ph_fallidas else "ok" if ph_doms else "vacia",
                 "error": "Error en: " + ", ".join(ph_fallidas) if ph_fallidas else ""}
-    return [feed, phishing] + [_fuente_lista(x) for x in st["listas"]]
+    agregados = [x["agregado"] for x in st["bloqueados_ia"]]
+    ia = {"id": "ia", "tipo": "ia", "nombre": NOMBRE_IA, "detalle": "revisión automática con la IA",
+          "activa": st["ia_activa"], "dominios": len(agregados),
+          "actualizada": max(agregados) if agregados else None,
+          "estado": "ok" if agregados else "vacia", "error": ""}
+    return [feed, phishing, ia] + [_fuente_lista(x) for x in st["listas"]]
+
+
+def ya_bloqueados(dominios):
+    """Subconjunto de `dominios` que la zona ya bloquea por los feeds, el phishing (si están
+    activos), las listas activas o los bloqueados por la IA. Mira el dominio y sus padres: la zona
+    publica también «*.dominio». Lee cada fichero una vez, sin cargarlo entero en memoria."""
+    pedidos = {}
+    for original in dominios or ():
+        d = _normal(original)
+        if d:
+            partes = d.split(".")
+            pedidos[original] = [".".join(partes[i:]) for i in range(len(partes))]
+    if not pedidos:
+        return set()
+    buscados = {s for sufijos in pedidos.values() for s in sufijos}
+    st = cargar()
+    hallados = {x["dominio"] for x in st["bloqueados_ia"] if x["dominio"] in buscados}
+    ficheros = []
+    if st["feeds_activa"]:
+        ficheros.append(os.path.join(nodos.FEEDS, "domains.lst"))
+    if st["phishing_activa"]:
+        ficheros.append(os.path.join(nodos.FEEDS, "phishing.lst"))
+    ficheros += [_ruta_lista(x["id"]) for x in st["listas"] if x.get("activa")]
+    for archivo in ficheros:
+        hallados.update(d for d in _dominios_de(archivo) if d in buscados)
+    return {original for original, sufijos in pedidos.items() if any(s in hallados for s in sufijos)}
 
 
 def regenerar(ruta_zona=None):
@@ -592,10 +693,16 @@ def regenerar(ruta_zona=None):
     destino = ruta_zona or os.environ.get("IDS_DNS_ZONA", "/srv/ids/dns/ids.zone")
     with _lock:
         st = cargar()
-        # primero los feeds; si hay que recortar, se recorta de las listas, nunca de los feeds
-        feeds = sorted(d for d in _leer(os.path.join(nodos.FEEDS, "domains.lst")) if not excluido(d)) if st["feeds_activa"] else []
-        recortada = len(feeds) > TOPE_PUBLICADOS
-        feeds = feeds[:TOPE_PUBLICADOS]
+        # lo bloqueado por la IA va primero (son pocos y salen de esta red); luego los feeds; si hay
+        # que recortar, se recorta de las listas, nunca de los feeds ni de la IA
+        ia = sorted({x["dominio"] for x in st["bloqueados_ia"] if not excluido(x["dominio"])}) if st["ia_activa"] else []
+        de_ia = set(ia)
+        feeds = sorted(d for d in _leer(os.path.join(nodos.FEEDS, "domains.lst"))
+                       if d not in de_ia and not excluido(d)) if st["feeds_activa"] else []
+        hueco_feeds = max(0, TOPE_PUBLICADOS - len(ia))
+        recortada = len(feeds) > hueco_feeds
+        feeds = ia + feeds[:hueco_feeds]
+        del de_ia
         de_feeds = set(feeds)
         if st["phishing_activa"] and not recortada:
             for d in sorted(_leer(os.path.join(nodos.FEEDS, "phishing.lst"))):

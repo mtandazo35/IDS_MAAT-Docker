@@ -9,8 +9,10 @@ import {
   cambiarListaDnsIds,
   eliminarListaDnsIds,
   eliminarNuncaDnsIds,
+  quitarBloqueadoIaDnsIds,
   revisarDominioIa,
   useDnsIds,
+  type BloqueadoIa,
   type DominioNuncaDnsIds,
   type FuenteDnsIds,
   type PuntoDnsIds,
@@ -72,6 +74,8 @@ export function AjusteDnsIds() {
   const [modalNunca, setModalNunca] = React.useState(false)
   const [listasAbierta, alternarListas] = usePlegable('ajustes-dnsids-listas')
   const [nuncaAbierta, alternarNunca] = usePlegable('ajustes-dnsids-nunca')
+  const [iaAbierta, alternarIa] = usePlegable('ajustes-dnsids-ia')
+  const [iaQuitar, setIaQuitar] = React.useState<BloqueadoIa | null>(null)
   const [dominioNunca, setDominioNunca] = React.useState('')
   const [notaNunca, setNotaNunca] = React.useState('')
   const [nuncaEliminar, setNuncaEliminar] = React.useState<DominioNuncaDnsIds | null>(null)
@@ -237,6 +241,28 @@ export function AjusteDnsIds() {
     },
   })
 
+  const mutQuitarIa = useMutation({
+    mutationFn: (dominio: string) => quitarBloqueadoIaDnsIds(dominio),
+    onSuccess: () => {
+      setIaQuitar(null)
+      recargar()
+      setAviso({
+        titulo: 'Dominio quitado',
+        mensaje:
+          'Se sacó de los bloqueados por la IA y pasó a «Dominios que nunca se bloquean». La zona se está regenerando.',
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setIaQuitar(null)
+      setAviso({
+        titulo: 'No se pudo quitar el dominio',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al quitar el dominio bloqueado por la IA.',
+        tono: 'bad',
+      })
+    },
+  })
+
   const mutRevisarIa = useMutation({
     mutationFn: (dominio: string) => revisarDominioIa(dominio),
     onSuccess: (res) => {
@@ -260,6 +286,8 @@ export function AjusteDnsIds() {
   const puntos = datos?.puntos ?? []
   const fuentes = datos?.fuentes ?? []
   const nunca = datos?.nunca ?? []
+  const bloqueadosIa = datos?.bloqueados_ia ?? []
+  const nombrePunto = (pid: string) => puntos.find((p) => p.pid === pid)?.nombre || pid
   const zona = datos?.zona
   const encendidos = puntos.filter((p) => p.dns).length
 
@@ -401,7 +429,7 @@ export function AjusteDnsIds() {
                 <tbody>
                   {fuentes.map((f) => {
                     const est = estadoListaChip(f.estado)
-                    const puedeQuitar = !f.de_serie && f.tipo !== 'feeds'
+                    const puedeQuitar = !f.de_serie && f.tipo !== 'feeds' && f.tipo !== 'ia'
                     return (
                       <tr key={f.id}>
                         <Td valor={f.nombre} title={f.url || f.detalle || f.nombre}>
@@ -413,8 +441,8 @@ export function AjusteDnsIds() {
                           </div>
                         </Td>
                         <Td valor={f.tipo}>
-                          <Chip variante={f.tipo === 'feeds' ? 'nodo' : 'default'}>
-                            {f.tipo === 'feeds' ? 'Feeds' : 'Lista'}
+                          <Chip variante={f.tipo === 'feeds' || f.tipo === 'ia' ? 'nodo' : 'default'}>
+                            {f.tipo === 'feeds' ? 'Feeds' : f.tipo === 'ia' ? 'IA' : 'Lista'}
                           </Chip>
                         </Td>
                         <Td
@@ -488,6 +516,94 @@ export function AjusteDnsIds() {
                       </tr>
                     )
                   })}
+                </tbody>
+              </Tabla>
+              </div>
+            )}
+          </Tarjeta>
+
+          <Tarjeta className="overflow-hidden">
+            <TarjetaCabecera className={iaAbierta ? undefined : 'border-b-0'}>
+              <div>
+                <TarjetaTituloPlegable
+                  abierta={iaAbierta}
+                  onAlternar={alternarIa}
+                  controla="contenido-dnsids-ia"
+                >
+                  Bloqueados por la IA
+                </TarjetaTituloPlegable>
+                <p className="mt-0.5 text-xs text-ink-2">
+                  La IA revisa los dominios que marca Suricata y bloquea solo los que da por maliciosos.
+                  «Quitar» lo pasa a «Dominios que nunca se bloquean».
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Chip variante="default">{bloqueadosIa.length} bloqueados</Chip>
+              </div>
+            </TarjetaCabecera>
+
+            {!iaAbierta ? null : bloqueadosIa.length === 0 ? (
+              <TarjetaCuerpo id="contenido-dnsids-ia">
+                <EstadoVacio titulo="La IA aún no ha bloqueado ningún dominio." />
+              </TarjetaCuerpo>
+            ) : (
+              <div id="contenido-dnsids-ia">
+              <Tabla id="ajustes-dnsids-ia" aria-label="Bloqueados por la IA">
+                <thead>
+                  <tr>
+                    <Th peso={1.7}>Dominio</Th>
+                    <Th peso={1.8} encoge>
+                      Motivo
+                    </Th>
+                    <Th peso={1.4} encoge>
+                      Firma
+                    </Th>
+                    <Th peso={0.9}>Punto</Th>
+                    <Th peso={1.0}>Fecha</Th>
+                    <Th peso={0.7} sinOrden>
+                      Acciones
+                    </Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {bloqueadosIa.map((b) => (
+                    <tr key={b.dominio}>
+                      <Td valor={b.dominio}>
+                        <Copiar texto={b.dominio} flotante className="font-mono font-semibold text-ink" />
+                      </Td>
+                      <Td
+                        encoge
+                        valor={b.motivo || ''}
+                        title={[b.motivo, b.modelo].filter(Boolean).join(' · ') || undefined}
+                        className="text-xs text-ink-2"
+                      >
+                        {b.motivo || '—'}
+                      </Td>
+                      <Td encoge valor={b.firma || ''} title={b.firma || undefined} className="text-xs text-ink-2">
+                        {b.firma || '—'}
+                      </Td>
+                      <Td valor={nombrePunto(b.punto)} title={b.punto || undefined} className="text-xs text-ink-2">
+                        {b.punto ? nombrePunto(b.punto) : '—'}
+                      </Td>
+                      <Td valor={b.agregado || 0} className="font-mono text-xs text-ink-2">
+                        {b.agregado ? formatearFechaHoraCorta(b.agregado) : '—'}
+                      </Td>
+                      <Td>
+                        <AccionesFila
+                          sujeto={b.dominio}
+                          acciones={[
+                            {
+                              texto: 'Quitar',
+                              icono: Trash2,
+                              peligro: true,
+                              deshabilitada: mutQuitarIa.isPending,
+                              onSelect: () => setIaQuitar(b),
+                            },
+                          ]}
+                        />
+                      </Td>
+                    </tr>
+                  ))}
                 </tbody>
               </Tabla>
               </div>
@@ -768,6 +884,19 @@ export function AjusteDnsIds() {
         textoConfirmar="Quitar"
         peligro
         ocupado={mutEliminarNunca.isPending}
+      />
+
+      <Confirmar
+        abierto={iaQuitar !== null}
+        onCerrar={() => setIaQuitar(null)}
+        onConfirmar={() => {
+          if (iaQuitar) mutQuitarIa.mutate(iaQuitar.dominio)
+        }}
+        titulo="Quitar dominio bloqueado por la IA"
+        mensaje={`«${iaQuitar?.dominio ?? ''}» dejará de bloquearse y pasará a «Dominios que nunca se bloquean» para que la IA no lo vuelva a bloquear.`}
+        textoConfirmar="Quitar"
+        peligro
+        ocupado={mutQuitarIa.isPending}
       />
 
       <Confirmar

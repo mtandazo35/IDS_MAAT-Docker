@@ -637,7 +637,7 @@ export interface ZonaDnsIds {
 
 export interface FuenteDnsIds {
   id: string
-  tipo: 'feeds' | 'lista' | string
+  tipo: 'feeds' | 'lista' | 'ia' | string
   nombre: string
   detalle?: string
   url?: string
@@ -674,6 +674,19 @@ export interface DominioNuncaDnsIds {
   nota: string
 }
 
+/** Dominio que la IA dio por malicioso y entró en la RPZ (fuente «ia»). */
+export interface BloqueadoIa {
+  dominio: string
+  motivo: string
+  /** Firma de Suricata que marcó el dominio. */
+  firma: string
+  /** Id del punto donde se vio. */
+  punto: string
+  /** Epoch en segundos. */
+  agregado: number
+  modelo: string
+}
+
 export interface DnsIdsRespuesta {
   ok: true
   activo: boolean
@@ -683,10 +696,13 @@ export interface DnsIdsRespuesta {
   zona: ZonaDnsIds
   fuentes: FuenteDnsIds[]
   nunca?: DominioNuncaDnsIds[]
+  /** Bloqueados por la IA, más nuevos primero; puede no venir (se trata como []). */
+  bloqueados_ia?: BloqueadoIa[]
 }
 
-export function obtenerDnsIds() {
-  return consultarApi<DnsIdsRespuesta>('/api/v1/ajustes/dns-ids')
+export async function obtenerDnsIds() {
+  const datos = await consultarApi<DnsIdsRespuesta>('/api/v1/ajustes/dns-ids')
+  return { ...datos, bloqueados_ia: datos.bloqueados_ia ?? [] }
 }
 
 /** Enciende o apaga el DNS del IDS de un solo punto. */
@@ -728,6 +744,14 @@ export function eliminarNuncaDnsIds(dominio: string) {
   return enviarApi<{ ok: boolean }>(
     'DELETE',
     `/api/v1/ajustes/dns-ids/nunca/${encodeURIComponent(dominio)}`,
+  )
+}
+
+/** Saca un dominio de «Bloqueados por la IA» y lo pasa a «Dominios que nunca se bloquean». */
+export function quitarBloqueadoIaDnsIds(dominio: string) {
+  return enviarApi<{ ok: boolean }>(
+    'DELETE',
+    `/api/v1/ajustes/dns-ids/ia/${encodeURIComponent(dominio)}`,
   )
 }
 

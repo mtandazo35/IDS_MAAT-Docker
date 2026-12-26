@@ -58,6 +58,43 @@
       "de_serie": false,
       "agregada_por": "admin",
       "agregada": 1797868800
+    },
+    {
+      "id": "ia",
+      "tipo": "ia",
+      "nombre": "Bloqueados por la IA",
+      "detalle": "revisión automática con la IA",
+      "activa": true,
+      "dominios": 3,
+      "actualizada": 1798041500,
+      "estado": "ok",
+      "error": ""
+    }
+  ],
+  "bloqueados_ia": [
+    {
+      "dominio": "c2-falso.example.net",
+      "motivo": "Dominio de mando y control de una botnet de routers",
+      "firma": "ET MALWARE consulta DNS a dominio de botnet",
+      "punto": "p001",
+      "agregado": 1798041500,
+      "modelo": "modelo-ejemplo"
+    },
+    {
+      "dominio": "descarga-troyano.example.net",
+      "motivo": "Sirve binarios de un troyano para MIPS y ARM",
+      "firma": "ET TROJAN consulta DNS a dominio de descarga",
+      "punto": "p003",
+      "agregado": 1798038000,
+      "modelo": "modelo-ejemplo"
+    },
+    {
+      "dominio": "minero-oculto.example.net",
+      "motivo": "Pool de minería usada por malware",
+      "firma": "ET POLICY consulta DNS a pool de criptominería",
+      "punto": "p002",
+      "agregado": 1797990000,
+      "modelo": "modelo-ejemplo"
     }
   ],
   "nunca": [

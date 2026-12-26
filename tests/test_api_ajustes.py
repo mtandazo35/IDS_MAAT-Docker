@@ -401,7 +401,8 @@ class PerfilApi(unittest.TestCase):
         self.assertEqual(datos["puntos"], [punto])
         self.assertEqual(datos["fuentes"][0]["id"], "feeds")
         self.assertEqual(datos["fuentes"][1]["id"], "phishing")
-        self.assertEqual(datos["fuentes"][2]["id"], "hagezi-tif-medium")
+        self.assertEqual(datos["fuentes"][2]["id"], "ia")
+        self.assertEqual(datos["fuentes"][3]["id"], "hagezi-tif-medium")
         self.assertEqual(self.pedir(dns + "/activo", {"activo": False})[0], 200)
         with patch.object(self.panel.d.puntos_web, "cliente") as cliente:
             cliente.return_value.pedir.return_value = {"ok": True}

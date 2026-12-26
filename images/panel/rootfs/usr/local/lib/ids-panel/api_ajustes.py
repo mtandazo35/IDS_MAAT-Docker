@@ -274,7 +274,22 @@ def dns_ids(pet):
     return 200, {"ok": True, "activo": estado["activo"],
                  "estado": {"propio": estado["dns_propio"], "propio_real": real},
                  "puntos": pet.d._dns_ids_puntos(), "zona": estado["zona"],
-                 "fuentes": pet.d.dns_ids.fuentes(estado), "nunca": pet.d.dns_ids.nunca(estado)}
+                 "fuentes": pet.d.dns_ids.fuentes(estado), "nunca": pet.d.dns_ids.nunca(estado),
+                 "bloqueados_ia": pet.d.dns_ids.bloqueados_ia(estado)}
+
+
+def ia_dns_ids(pet):
+    """Quita un dominio de «Bloqueados por la IA»; pasa a «nunca bloquear» para que la IA no lo
+    vuelva a bloquear (el user, 2026-12-26)."""
+    try:
+        dominio = pet.d.dns_ids.quitar_ia(pet.params["dominio"], pet.sesion.get("user", ""))
+    except KeyError:
+        raise ErrorApi(404, "NO_EXISTE", "El dominio no está en Bloqueados por la IA.") from None
+    except ValueError as ex:
+        raise ErrorApi(422, "DATOS_INVALIDOS", str(ex)) from None
+    pet.d.bitacora("CONFIG-DNS-IDS", "IA -" + dominio + " (pasa a nunca)")
+    pet.d._dns_ids_recargar_async()
+    return 200, {"ok": True}
 
 
 def nunca_dns_ids(pet):
@@ -504,6 +519,7 @@ RUTAS = [
     Ruta("POST", "/api/v1/ajustes/dns-ids/revisar-ia", "ajustes.dnsids", revisar_ia_dns_ids),
     Ruta("POST", "/api/v1/ajustes/dns-ids/nunca", "ajustes.dnsids", nunca_dns_ids),
     Ruta("DELETE", "/api/v1/ajustes/dns-ids/nunca/{dominio}", "ajustes.dnsids", nunca_dns_ids),
+    Ruta("DELETE", "/api/v1/ajustes/dns-ids/ia/{dominio}", "ajustes.dnsids", ia_dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/activo", "ajustes.dnsids", accion_dns_ids),
     Ruta("PUT", "/api/v1/ajustes/dns-ids/propio", "ajustes.dnsids", accion_dns_ids),
     Ruta("POST", "/api/v1/ajustes/dns-ids/listas", "ajustes.dnsids", listas_dns_ids),

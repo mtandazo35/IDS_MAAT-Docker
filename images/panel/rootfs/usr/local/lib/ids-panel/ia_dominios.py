@@ -10,9 +10,14 @@ import urllib.request
 
 import dns_ids
 
-SISTEMA = ("Eres experto en seguridad de un ISP. Para cada dominio indica si parece phishing o "
-           "malware o un servicio legítimo conocido, como bancos, CDN, plataformas o telemetría "
-           "de TV y aplicaciones. Si no estás seguro usa dudoso y no inventes. Responde solo "
+SISTEMA = ("Eres experto en seguridad de un ISP. Los dominios son consultas DNS de abonados del "
+           "ISP que una firma de Suricata marcó como sospechosas; muchas firmas saltan con "
+           "servicios normales. Para cada dominio decide: «legitimo» si es un servicio legítimo "
+           "conocido, como bancos, plataformas, CDN, IPTV y streaming, telemetría de TV, cajas y "
+           "aplicaciones, o actualizaciones de sistemas y equipos; «malicioso» solo con indicios "
+           "claros de malware (también el de cajas de TV Android), servidores de mando y control "
+           "(C2), phishing o adware; en cualquier otro caso, «dudoso». Si no estás seguro usa "
+           "dudoso y no inventes. Responde solo "
            'JSON: {"dominios": {"<dom>": {"veredicto": "malicioso|legitimo|dudoso", '
            '"motivo": "explicación en español"}}}.')
 _CACHE_LOCK = threading.RLock()

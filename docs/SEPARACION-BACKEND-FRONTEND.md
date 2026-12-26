@@ -304,7 +304,8 @@ Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica 
 - Telegram: `GET|PUT /api/v1/ajustes/telegram`, `POST …/detectar`, `POST …/prueba` (ajustes.telegram)
 - DNS del IDS: `GET /api/v1/ajustes/dns-ids`, `PUT …/activo`, `PUT …/propio`, `POST …/listas`,
   `PUT|DELETE …/listas/{id}` y `POST …/listas/actualizar` (ajustes.dnsids). `PUT …/propio` con
-  `{activo, pid}` cambia solo ese punto.
+  `{activo, pid}` cambia solo ese punto. `DELETE …/ia/{dominio}` saca un dominio de «Bloqueados
+  por la IA» (el GET los trae en `bloqueados_ia`) y lo pasa a «nunca bloquear».
 - MikroTik: `GET|PUT /api/v1/ajustes/mikrotik`; reglas `GET …/reglas/estado`, `GET …/reglas/ver?cat`,
   `POST …/reglas/{verificar|plan|aplicar|quitar}`, `POST …/listas/recargar` — todas JSON
   `{ok, texto}` (el texto RouterOS va dentro); `GET /api/v1/mikrotik/destinos.rsc|blocklist.rsc`
