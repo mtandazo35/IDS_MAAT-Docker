@@ -10,14 +10,26 @@ import urllib.request
 
 import dns_ids
 
+# Criterio con el que se dio un veredicto. Sube cuando cambia SISTEMA de forma que un veredicto
+# viejo ya no vale para bloquear: el bloqueo del DNS (ia_bloquear_dns) solo usa veredictos de este
+# criterio y vuelve a revisar lo que bloqueó con uno anterior.
+# 2 (el user, 2026-12-26): la terminacion y la forma del nombre ya no bastan para «malicioso».
+CRITERIO = 2
+
 SISTEMA = ("Eres experto en seguridad de un ISP. Los dominios son consultas DNS de abonados del "
            "ISP que una firma de Suricata marcó como sospechosas; muchas firmas saltan con "
-           "servicios normales. Para cada dominio decide: «legitimo» si es un servicio legítimo "
-           "conocido, como bancos, plataformas, CDN, IPTV y streaming, telemetría de TV, cajas y "
-           "aplicaciones, o actualizaciones de sistemas y equipos; «malicioso» solo con indicios "
-           "claros de malware (también el de cajas de TV Android), servidores de mando y control "
-           "(C2), phishing o adware; en cualquier otro caso, «dudoso». Si no estás seguro usa "
-           "dudoso y no inventes. Responde solo "
+           "servicios normales y con cualquier dominio de ciertas terminaciones. Para cada dominio "
+           "decide: «legitimo» si es un servicio legítimo conocido, como bancos, plataformas, CDN, "
+           "IPTV y streaming, telemetría de TV, cajas y aplicaciones, o actualizaciones de sistemas "
+           "y equipos. «malicioso» SOLO si conoces un indicio concreto sobre ESE dominio: que figura "
+           "en listas de reputación o informes de amenazas, que pertenece a una familia de malware "
+           "o botnet conocida (también la de cajas de TV Android), que es un servidor de mando y "
+           "control (C2) conocido, o que suplanta a un servicio concreto (phishing de un banco o "
+           "una marca). NO bastan para «malicioso»: la terminación (.top, .su, .pw, .cc, .xyz...), "
+           "que el nombre parezca aleatorio, numérico o genérico, que no conozcas el dominio, ni que "
+           "sea un sitio de adultos, de descargas o de otro país; en esos casos responde «dudoso». "
+           "En un «malicioso», el motivo debe nombrar el indicio (la familia, la lista o el "
+           "servicio suplantado). Si no estás seguro usa dudoso y no inventes. Responde solo "
            'JSON: {"dominios": {"<dom>": {"veredicto": "malicioso|legitimo|dudoso", '
            '"motivo": "explicación en español"}}}.')
 _CACHE_LOCK = threading.RLock()
@@ -34,15 +46,17 @@ def _leer_cache(ruta):
     return cache
 
 
-def consultar_cache(dominios, ruta):
-    """Lee los veredictos vigentes sin modificar el archivo."""
+def consultar_cache(dominios, ruta, criterio=None):
+    """Lee los veredictos vigentes sin modificar el archivo. Con `criterio`, solo los dados con ese
+    criterio (los de antes no traen el campo y no cuentan)."""
     with _CACHE_LOCK:
         cache = _leer_cache(ruta)
     ahora = int(time.time())
     pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d)))
     return {d: cache[d] for d in pedidos if isinstance(cache.get(d), dict)
             and isinstance(cache[d].get("revisado"), int)
-            and 0 <= ahora - cache[d]["revisado"] < 7 * 86400}
+            and 0 <= ahora - cache[d]["revisado"] < 7 * 86400
+            and (criterio is None or cache[d].get("criterio") == criterio)}
 
 
 def intentos_recientes(dominios, ruta):
@@ -91,10 +105,11 @@ def _guardar_cache(ruta, nuevos):
             return
 
 
-def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar):
-    """Consulta lotes y conserva siete días los resultados válidos."""
+def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar, criterio=None):
+    """Consulta lotes y conserva siete días los resultados válidos. Con `criterio`, un veredicto
+    guardado con otro criterio se vuelve a preguntar."""
     pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d)))
-    resultado = consultar_cache(pedidos, ruta)
+    resultado = consultar_cache(pedidos, ruta, criterio)
     recientes = intentos_recientes(pedidos, ruta)
     pendientes = [d for d in pedidos if d not in resultado and d not in recientes]
     for pos in range(0, len(pendientes), 20):
@@ -122,7 +137,8 @@ def revisar(dominios, contexto, *, key, modelo, ruta, url, timeout, reservar):
                         or not isinstance(dato.get("motivo"), str)):
                     continue
                 nuevos[dominio] = {"veredicto": dato["veredicto"], "motivo": " ".join(dato["motivo"].split())[:200],
-                                   "revisado": int(time.time()), "modelo": modelo}
+                                   "revisado": int(time.time()), "modelo": modelo,
+                                   "criterio": CRITERIO}
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError):
             nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
         resultado.update({d: dato for d, dato in nuevos.items() if "veredicto" in dato})

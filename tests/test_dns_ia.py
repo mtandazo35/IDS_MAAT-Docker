@@ -17,6 +17,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -223,9 +224,11 @@ class PanelIa(unittest.TestCase):
                               dom("protegido.example.net"), dom("sub.ya.example.net"), dom("google.com")])
         self.informe("p002", [dom("c2.example.net", por_firma="otra firma"), "basura"])
         veredictos = {"c2.example.net": {"veredicto": "malicioso", "motivo": "Servidor C2 conocido",
-                                         "revisado": 1, "modelo": "modelo-x"},
-                      "tele.example.net": {"veredicto": "legitimo", "motivo": "Telemetría", "revisado": 1},
-                      "raro.example.net": {"veredicto": "dudoso", "motivo": "Sin datos", "revisado": 1}}
+                                         "revisado": 1, "modelo": "modelo-x", "criterio": 2},
+                      "tele.example.net": {"veredicto": "legitimo", "motivo": "Telemetría", "revisado": 1,
+                                           "criterio": 2},
+                      "raro.example.net": {"veredicto": "dudoso", "motivo": "Sin datos", "revisado": 1,
+                                           "criterio": 2}}
         with mock.patch.object(self.d, "ia_activa", return_value=True), \
                 mock.patch.object(self.d, "ia_revisar_dominios", return_value=veredictos) as revisar, \
                 mock.patch.object(self.d, "_dns_ids_recargar_async") as recarga, \
@@ -261,6 +264,48 @@ class PanelIa(unittest.TestCase):
         with mock.patch.object(self.d, "ia_activa", return_value=True), \
                 mock.patch.object(self.d, "ia_revisar_dominios", side_effect=OSError("sin red")):
             self.assertEqual(self.d.ia_bloquear_dns(["p001"]), 0)
+
+    def test_criterio_nuevo_revisa_lo_bloqueado(self):
+        """Tipo: mejora (el user, 2026-12-26: «aprieta el criterio de la IA»). Lo bloqueado con el
+        criterio anterior se vuelve a preguntar: si sigue «malicioso» se queda con el motivo nuevo;
+        si no, se retira sin pasar a «nunca». Un «malicioso» del criterio viejo ya no bloquea."""
+        dns = self.d.dns_ids
+        dns.agregar_ia("c2.example.net", "Terminación .top", "ET DNS .top", "p001", "m")            # criterio 1
+        dns.agregar_ia("generico.example.net", "Nombre raro", "ET DNS .su", "p001", "m")           # criterio 1
+        self.informe("p001", [{"dominio": "viejo-malo.example.net", "origen": "firma", "por_firma": "f"}])
+        # veredicto «malicioso» guardado con el criterio anterior (sin campo): no vale para bloquear
+        escribir(self.d.nodos.ruta("estado", "ia-dominios.json"), json.dumps(
+            {"viejo-malo.example.net": {"veredicto": "malicioso", "motivo": "TLD", "revisado": int(time.time())}}))
+        nuevos = {"c2.example.net": {"veredicto": "malicioso", "motivo": "Botnet Mirai conocida",
+                                     "revisado": 1, "modelo": "m2", "criterio": 2},
+                  "generico.example.net": {"veredicto": "dudoso", "motivo": "Sin indicio concreto",
+                                           "revisado": 1, "modelo": "m2", "criterio": 2},
+                  "viejo-malo.example.net": {"veredicto": "dudoso", "motivo": "Sin indicio", "revisado": 1,
+                                             "criterio": 2}}
+        with mock.patch.object(self.d, "ia_activa", return_value=True), \
+                mock.patch.object(self.d, "ia_revisar_dominios",
+                                  side_effect=lambda doms, _c, **_k: {d: nuevos[d] for d in doms}) as revisar, \
+                mock.patch.object(self.d, "_dns_ids_recargar_async") as recarga, \
+                mock.patch.object(self.d, "bitacora") as bitacora:
+            self.assertEqual(self.d.ia_bloquear_dns(["p001"]), 0)
+            pedidos = sorted(d for llamada in revisar.call_args_list for d in llamada.args[0])
+            self.assertEqual(pedidos, ["c2.example.net", "generico.example.net", "viejo-malo.example.net"])
+            self.assertTrue(all(llamada.kwargs.get("criterio") == 2 for llamada in revisar.call_args_list))
+            recarga.assert_called_once_with()
+            bitacora.assert_any_call(
+                "DNS-IA-RETIRADO", "generico.example.net: con el criterio nuevo sale «dudoso» (Sin indicio concreto)",
+                quien="panel")
+        lista = {x["dominio"]: x for x in dns.bloqueados_ia()}
+        self.assertEqual(set(lista), {"c2.example.net"})
+        self.assertEqual((lista["c2.example.net"]["motivo"], lista["c2.example.net"]["criterio"]),
+                         ("Botnet Mirai conocida", 2))
+        self.assertFalse(dns.excluido("generico.example.net"))          # retirado, no a «nunca»
+        # ya revisados con el criterio nuevo: la vuelta siguiente no vuelve a preguntar por ellos
+        with mock.patch.object(self.d, "ia_activa", return_value=True), \
+                mock.patch.object(self.d, "ia_revisar_dominios", return_value={}) as revisar:
+            self.d.ia_bloquear_dns(["p001"])
+            self.assertFalse([d for llamada in revisar.call_args_list for d in llamada.args[0]
+                              if d == "c2.example.net"])
 
     def test_api_get_y_delete(self):
         """Tipo: mejora (el user, 2026-12-26)."""

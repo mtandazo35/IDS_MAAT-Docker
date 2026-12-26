@@ -115,7 +115,7 @@ def _normal(dominio):
 def _texto_ia(valor, tope):
     return " ".join(valor.split())[:tope] if isinstance(valor, str) else ""
 
-def agregar_ia(dominio, motivo="", firma="", punto="", modelo=""):
+def agregar_ia(dominio, motivo="", firma="", punto="", modelo="", criterio=1):
     """Bloqueo decidido por la IA (veredicto «malicioso»). True si lo añadió; False si el dominio
     no es válido, está en «nunca bloquear» o ya estaba."""
     d = _normal(dominio)
@@ -127,7 +127,35 @@ def agregar_ia(dominio, motivo="", firma="", punto="", modelo=""):
             return False
         st["bloqueados_ia"].append({"dominio": d, "motivo": _texto_ia(motivo, 200),
                                     "firma": _texto_ia(firma, 120), "punto": _texto_ia(punto, 80),
-                                    "agregado": int(time.time()), "modelo": _texto_ia(modelo, 80)})
+                                    "agregado": int(time.time()), "modelo": _texto_ia(modelo, 80),
+                                    "criterio": int(criterio)})
+        guardar(st)
+    return True
+
+def confirmar_ia(dominio, motivo, modelo, criterio):
+    """Un bloqueo de la IA revisado con el criterio nuevo y que sigue siendo «malicioso»: se
+    queda, con el motivo nuevo. False si ya no estaba."""
+    d = _normal(dominio)
+    with _lock:
+        st = cargar()
+        entrada = next((x for x in st["bloqueados_ia"] if x["dominio"] == d), None)
+        if entrada is None:
+            return False
+        entrada.update(motivo=_texto_ia(motivo, 200) or entrada["motivo"],
+                       modelo=_texto_ia(modelo, 80) or entrada["modelo"], criterio=int(criterio))
+        guardar(st)
+    return True
+
+def retirar_ia(dominio):
+    """La IA ya no lo da por malicioso con el criterio nuevo (el user, 2026-12-26): sale de la lista
+    SIN pasar a «nunca bloquear» (no lo dijo una persona). True si estaba."""
+    d = _normal(dominio)
+    with _lock:
+        st = cargar()
+        entrada = next((x for x in st["bloqueados_ia"] if x["dominio"] == d), None)
+        if entrada is None:
+            return False
+        st["bloqueados_ia"].remove(entrada)
         guardar(st)
     return True
 
@@ -250,7 +278,10 @@ def _cargar():
             st["bloqueados_ia"].append({"dominio": x["dominio"], "motivo": _texto_ia(x.get("motivo"), 200),
                                         "firma": _texto_ia(x.get("firma"), 120),
                                         "punto": _texto_ia(x.get("punto"), 80), "agregado": x["agregado"],
-                                        "modelo": _texto_ia(x.get("modelo"), 80)})
+                                        "modelo": _texto_ia(x.get("modelo"), 80),
+                                        # sin el campo: bloqueado con el primer criterio
+                                        "criterio": x["criterio"] if isinstance(x.get("criterio"), int)
+                                        and not isinstance(x.get("criterio"), bool) else 1})
     if isinstance(datos.get("zona"), dict):
         st["zona"].update({k: datos["zona"][k] for k in st["zona"] if k in datos["zona"]})
     if isinstance(datos.get("listas"), list):

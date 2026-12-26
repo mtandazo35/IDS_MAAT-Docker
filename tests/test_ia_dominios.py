@@ -94,6 +94,21 @@ class RevisionDominios(unittest.TestCase):
             self.assertTrue(all(not hilo.is_alive() for hilo in hilos))
             self.assertEqual(set(ia_dominios.consultar_cache(["uno.test", "dos.test"], ruta)), {"uno.test", "dos.test"})
 
+    def test_cache_con_criterio(self):
+        """Tipo: mejora (el user, 2026-12-26). Con criterio, solo cuentan los veredictos de ese
+        criterio; sin criterio, todos (la revisión manual y la de phishing siguen igual)."""
+        with tempfile.TemporaryDirectory() as carpeta:
+            ruta = os.path.join(carpeta, "cache.json")
+            ahora = int(time.time())
+            with open(ruta, "w", encoding="utf-8", newline="\n") as f:
+                json.dump({"viejo.test": {"veredicto": "malicioso", "revisado": ahora},
+                           "nuevo.test": {"veredicto": "dudoso", "revisado": ahora,
+                                          "criterio": ia_dominios.CRITERIO}}, f)
+            self.assertEqual(set(ia_dominios.consultar_cache(["viejo.test", "nuevo.test"], ruta)),
+                             {"viejo.test", "nuevo.test"})
+            self.assertEqual(set(ia_dominios.consultar_cache(["viejo.test", "nuevo.test"], ruta,
+                                                             ia_dominios.CRITERIO)), {"nuevo.test"})
+
     def test_error_de_red_no_produce_veredicto(self):
         with tempfile.TemporaryDirectory() as carpeta, patch.object(ia_dominios.urllib.request, "urlopen", side_effect=TimeoutError):
             self.assertEqual(ia_dominios.revisar(["ejemplo.test"], "prueba", key="clave", modelo="modelo",

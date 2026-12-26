@@ -10419,7 +10419,7 @@ def _ia_reservar_dominio():
         _ia_guardar_estado(estado)
         return True
 
-def ia_revisar_dominios(dominios, contexto, cuota_agotada=None):
+def ia_revisar_dominios(dominios, contexto, cuota_agotada=None, criterio=None):
     def reservar():
         disponible = _ia_reservar_dominio()
         if not disponible and cuota_agotada is not None:
@@ -10427,10 +10427,10 @@ def ia_revisar_dominios(dominios, contexto, cuota_agotada=None):
         return disponible
     return ia_dominios.revisar(dominios, contexto, key=groq_key(), modelo=groq_modelo(),
                                 ruta=nodos.ruta("estado", "ia-dominios.json"), url=GROQ_URL,
-                                timeout=IA_TIMEOUT, reservar=reservar)
+                                timeout=IA_TIMEOUT, reservar=reservar, criterio=criterio)
 
-def ia_dominios_cache(dominios):
-    return ia_dominios.consultar_cache(dominios, nodos.ruta("estado", "ia-dominios.json"))
+def ia_dominios_cache(dominios, criterio=None):
+    return ia_dominios.consultar_cache(dominios, nodos.ruta("estado", "ia-dominios.json"), criterio)
 
 def ia_revisar_victimas(pids):
     if not ia_activa():
@@ -10458,7 +10458,32 @@ def ia_bloquear_dns(pids):
     try:
         if not ia_activa() or not dns_ids.cargar().get("ia_activa"):
             return 0
-        ya_ia = {x["dominio"] for x in dns_ids.bloqueados_ia()}
+        crit = ia_dominios.CRITERIO
+        lista_ia = dns_ids.bloqueados_ia()
+        ya_ia = {x["dominio"] for x in lista_ia}
+        # lo bloqueado con un criterio anterior se vuelve a revisar (el user, 2026-12-26: «aprieta el
+        # criterio»): si ya no sale «malicioso», se retira; gasta del mismo lote que lo nuevo
+        viejos = [x["dominio"] for x in lista_ia if x.get("criterio", 1) < crit
+                  and not dns_ids.excluido(x["dominio"])][:IA_DNS_LOTE]
+        cambios = 0
+        if viejos:
+            ruta_ia = nodos.ruta("estado", "ia-dominios.json")
+            v_viejos = ia_dominios_cache(viejos, crit)
+            recientes = ia_dominios.intentos_recientes(viejos, ruta_ia)
+            pedir = [d for d in viejos if d not in v_viejos and d not in recientes]
+            if pedir:
+                v_viejos.update(ia_revisar_dominios(pedir, IA_DNS_CONTEXTO, criterio=crit))
+            for d in viejos:
+                v = v_viejos.get(d)
+                if not isinstance(v, dict) or v.get("criterio") != crit:
+                    continue                           # sin respuesta: se queda hasta la próxima
+                if v.get("veredicto") == "malicioso":
+                    dns_ids.confirmar_ia(d, str(v.get("motivo") or ""), str(v.get("modelo") or ""), crit)
+                elif dns_ids.retirar_ia(d):
+                    cambios += 1
+                    bitacora("DNS-IA-RETIRADO", "%s: con el criterio nuevo sale «%s» (%s)" % (
+                        d, v.get("veredicto"), str(v.get("motivo") or "")[:150]), quien="panel")
+        lote = IA_DNS_LOTE - len(viejos)
         candidatos = {}            # dominio -> (pid, nombre, firma); el primer punto que lo vio
         for pid in pids or ():
             try:
@@ -10483,33 +10508,37 @@ def ia_bloquear_dns(pids):
                     continue
                 firma = item.get("por_firma") or item.get("por") or ""
                 candidatos[dominio] = (str(pid), str(punto), str(firma))
-        if not candidatos:
+        if not candidatos or lote <= 0:
+            if cambios:
+                _dns_ids_recargar_async()
             return 0
-        veredictos = ia_dominios_cache(list(candidatos))
+        veredictos = ia_dominios_cache(list(candidatos), crit)
         # con veredicto ya dado y no malicioso, no hace falta mirar nada más
         restantes = [d for d in candidatos
                      if d not in veredictos or veredictos[d].get("veredicto") == "malicioso"]
         if not restantes:
+            if cambios:
+                _dns_ids_recargar_async()
             return 0
         bloqueados = dns_ids.ya_bloqueados(restantes)
         restantes = [d for d in restantes if d not in bloqueados]
         recientes = ia_dominios.intentos_recientes(restantes, nodos.ruta("estado", "ia-dominios.json"))
-        pendientes = [d for d in restantes if d not in veredictos and d not in recientes][:IA_DNS_LOTE]
+        pendientes = [d for d in restantes if d not in veredictos and d not in recientes][:lote]
         if pendientes:
-            veredictos.update(ia_revisar_dominios(pendientes, IA_DNS_CONTEXTO))
+            veredictos.update(ia_revisar_dominios(pendientes, IA_DNS_CONTEXTO, criterio=crit))
         nuevos = []
         for dominio in restantes:
             v = veredictos.get(dominio)
-            if not isinstance(v, dict) or v.get("veredicto") != "malicioso":
+            if not isinstance(v, dict) or v.get("veredicto") != "malicioso" or v.get("criterio") != crit:
                 continue
             pid, punto, firma = candidatos[dominio]
             motivo = str(v.get("motivo") or "")
             # se guarda el id del punto (la pantalla pone el nombre); la bitacora lleva el nombre
-            if dns_ids.agregar_ia(dominio, motivo, firma, pid, str(v.get("modelo") or "")):
+            if dns_ids.agregar_ia(dominio, motivo, firma, pid, str(v.get("modelo") or ""), crit):
                 nuevos.append((dominio, punto, motivo))
         for dominio, punto, motivo in nuevos:
             bitacora("DNS-IA-BLOQUEO", "%s (%s): %s" % (dominio, punto, motivo), quien="panel")
-        if nuevos:
+        if nuevos or cambios:
             _dns_ids_recargar_async()
         return len(nuevos)
     except Exception as ex:          # hilo de fondo: que no muera
