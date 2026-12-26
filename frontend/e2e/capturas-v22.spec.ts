@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { cargarJson, capturar, mockApi, ponerTema, type RutaSimulada } from './ayudas'
+import { cargarJson, capturar, desplegarListasDnsIds, mockApi, ponerTema, type RutaSimulada } from './ayudas'
 
 const sesionAdmin = cargarJson('ajustes-sesion.json')
 const puntosData = cargarJson('puntos-lista.json') as Record<string, unknown>
@@ -43,6 +43,7 @@ test('capturas v22 en escritorio (1440x900) y teléfono (390x844)', async ({ pag
     // Ajustes DNS del IDS
     await page.goto('/ajustes/dns-ids')
     await expect(page.getByRole('heading', { level: 2, name: 'DNS del IDS', exact: true })).toBeVisible()
+    await desplegarListasDnsIds(page)
     await expect(page.getByText('HaGeZi Threat Intelligence (medium)')).toBeVisible()
     await capturar(page, `v22-ajustes-dns-ids-${sufijo}`)
 
