@@ -67,7 +67,7 @@ POOL_DOCKER=10.254.0.0/24
 VENTANA_REVERSION=300
 UNIDAD_REVERSION=ids-maat-revertir-acceso
 ZONA_DEFECTO=America/Guayaquil   # zona del servidor y del panel sin --zona (los clientes son ISP de Ecuador)
-VERSION_DEFECTO=v0.1.27          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
+VERSION_DEFECTO=v0.1.28          # la release de este instalador (sin --version); = ORQ_VERSION de su etiqueta
 ABIERTO=0.0.0.0/0                # gestión o panel sin --gestion/--panel: cualquier IP
 R="${IDS_RAIZ:-}"            # prefijo de rutas para las pruebas; vacío en producción
 R="${R%/}"
