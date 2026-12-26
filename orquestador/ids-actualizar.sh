@@ -303,8 +303,9 @@ respaldar() {
   fi
   RESPALDO="$f"
   log "respaldo: $f ($(du -h "$f" | cut -f1), sha256 $(sha256sum "$f" | cut -c1-16)…)"
-  # se guardan los 5 últimos de esta herramienta; los demás respaldos no se tocan
-  ls -1t "$BACKUPS"/ids-maat-actualizar-*.tar.gz 2>/dev/null | tail -n +6 | xargs -r rm -f --
+  # se guardan los 3 últimos de esta herramienta (el VPS limpio, el user 2026-12-26); los demás
+  # respaldos no se tocan
+  ls -1t "$BACKUPS"/ids-maat-actualizar-*.tar.gz 2>/dev/null | tail -n +4 | xargs -r rm -f --
 }
 
 guardar_anterior() {

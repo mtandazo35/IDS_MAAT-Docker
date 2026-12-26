@@ -1261,7 +1261,7 @@ p_migracion_redes() {
   for paso in comprobar_sistema comprobar_tun_base comprobar_acceso_ssh respaldo paquetes zona_host \
               obtener_release docker_ce modulos_sysctl_hora usuario_y_arbol secretos pki \
               armar_reversion firewall fail2ban_jaulas esperar_confirmacion imagenes arrancar panel \
-              ssl_propio al_dia_con_main resumen; do
+              ssl_propio al_dia_con_main limpiar_restos resumen; do
     eval "$paso() { :; }"
   done
   docker_daemon() { echo docker_daemon >> "$T/orden-redes"; }
@@ -1399,6 +1399,34 @@ p_principal_completo_log_sin_clave() {
   return 0
 }
 
+p_limpiar_restos() {
+  # el VPS limpio (el user, 2026-12-26): con el acceso ya confirmado se van la copia del modo
+  # seguro, su script y los logs de acceso; quedan los 3 últimos logs y los 2 últimos respaldos
+  # del instalador; los diarios y los de «Actualizar» no se tocan
+  local d="$IDS_RAIZ/root/ids-maat" b="$IDS_RAIZ/root/backups" n
+  mkdir -p "$d/acceso-anterior-20260101T000000Z" "$b"
+  : > "$d/revertir-acceso.sh"; : > "$d/acceso-20260101-000000.log"; : > "$d/acceso-confirmado"
+  for n in 1 2 3 4 5; do
+    : > "$d/install-2026010${n}T000000Z.log"; touch -d "2026-01-0${n}" "$d/install-2026010${n}T000000Z.log"
+    : > "$b/ids-maat-install-2026010${n}T000000Z.tar.gz"; touch -d "2026-01-0${n}" "$b/ids-maat-install-2026010${n}T000000Z.tar.gz"
+  done
+  : > "$b/ids-maat-diario-20260101T000000Z.tar.gz"; : > "$b/ids-maat-actualizar-20260101T000000Z.tar.gz"
+  systemctl() { return 1; }          # el timer de la reversión ya no está activo
+  limpiar_restos || return 1
+  [ ! -e "$d/acceso-anterior-20260101T000000Z" ] && [ ! -e "$d/revertir-acceso.sh" ] || return 2
+  [ ! -e "$d/acceso-20260101-000000.log" ] && [ -e "$d/acceso-confirmado" ] || return 3
+  [ "$(ls "$d"/install-*.log | wc -l)" = 3 ] && [ -e "$d/install-20260105T000000Z.log" ] || return 4
+  [ "$(ls "$b"/ids-maat-install-*.tar.gz | wc -l)" = 2 ] || return 5
+  [ -e "$b/ids-maat-install-20260105T000000Z.tar.gz" ] && [ -e "$b/ids-maat-install-20260104T000000Z.tar.gz" ] || return 6
+  [ -e "$b/ids-maat-diario-20260101T000000Z.tar.gz" ] && [ -e "$b/ids-maat-actualizar-20260101T000000Z.tar.gz" ] || return 7
+  # con la reversión aún armada, la copia del modo seguro se queda
+  mkdir -p "$d/acceso-anterior-20260102T000000Z"
+  systemctl() { case "$1" in is-active) return 0 ;; show) echo waiting ;; esac; return 0; }
+  limpiar_restos || return 8
+  [ -d "$d/acceso-anterior-20260102T000000Z" ] || return 9
+  return 0
+}
+
 p_principal_zona_en_su_sitio() {
   # zona_host una vez: tras paquetes (tzdata), fuera de la ventana del modo seguro
   # (armar_reversion … esperar_confirmacion) y antes de arrancar (ids-orq nace con la zona)
@@ -1493,6 +1521,7 @@ esperar 0 "principal completo: clave en pantalla, no en el log" en_instalador p_
 esperar 0 "orquestador y unidades instalados"             en_instalador p_instalar_orquestador
 esperar 0 "release de laboratorio = checkout"             en_instalador p_obtener_release_lab
 esperar 0 "contenedores ajenos con puertos: no sigue"      en_instalador p_puertos_ajenos
+esperar 0 "el VPS limpio: restos del instalador"         en_instalador p_limpiar_restos
 
 echo
 if [ "$FALLOS" -gt 0 ]; then

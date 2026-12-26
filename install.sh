@@ -1071,6 +1071,22 @@ confirmar_acceso() {
   echo "CONFIRMADO: reversión anulada"
 }
 
+limpiar_restos() {
+  # El VPS queda limpio (el user, 2026-12-26): de lo que deja cada instalación se guarda solo lo
+  # último. Los diarios (ids-respaldo) y los de «Actualizar» rotan aparte; esto no los toca.
+  local d="${R}/root/ids-maat" b="${R}/root/backups" a
+  # modo seguro ya resuelto (confirmado, o sin él): su copia del firewall y su script sobran
+  if [ ! -e "$d/acceso-revertido" ] && ! reversion_armada; then
+    for a in "$d"/acceso-anterior-*; do
+      [ -d "$a" ] && rm -rf -- "$a"
+    done
+    rm -f -- "$d/revertir-acceso.sh" "$d"/acceso-*.log
+  fi
+  ls -1t "$d"/install-*.log 2>/dev/null | tail -n +4 | xargs -r rm -f --
+  ls -1t "$b"/ids-maat-install-*.tar.gz 2>/dev/null | tail -n +3 | xargs -r rm -f --
+  return 0
+}
+
 imagenes() {
   local f="${R}/etc/ids-maat/imagenes.json" img salida
   {
@@ -1408,6 +1424,7 @@ principal() {
   panel                      # F1b: núcleo ids-core y primer admin
   ssl_propio                 # --dominio: HTTPS con Let's Encrypt (o renovar el que ya hubiera)
   al_dia_con_main            # panel y orquestador al último commit de main (como «Actualizar»)
+  limpiar_restos             # el VPS limpio: solo lo último de cada instalación
   resumen                   # 13 (URL, usuario y clave del panel)
 }
 

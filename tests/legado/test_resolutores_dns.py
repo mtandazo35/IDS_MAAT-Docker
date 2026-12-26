@@ -59,7 +59,8 @@ def piezas(fuente, nombres, extra=None):
 
 def main():
     # ================= generador: el criterio y la agregacion =================
-    g = piezas(GEN, ("RESOLUTORES_DEFECTO", "es_via_resolutor", "es_dns_sospechoso", "DNS_MAL"))
+    g = piezas(GEN, ("RESOLUTORES_DEFECTO", "es_via_resolutor", "es_dns_sospechoso", "DNS_MAL",
+                     "_RED_TUNEL_IDS", "es_resolver_ids"))
     g["RESOLUTORES"] = [ipaddress.ip_network(x) for x in g["RESOLUTORES_DEFECTO"]]
     via = g["es_via_resolutor"]
 
@@ -89,7 +90,8 @@ def main():
     bloque = bloque[:bloque.index("by_src[src] += 1") + len("by_src[src] += 1")]
     bloque = textwrap.dedent(bloque)
     check("el generador consulta el criterio justo antes de contar la victima",
-          "via_dns[dst] += 1" in bloque and "else:" in bloque and "by_dst[dst] += 1" in bloque, bloque)
+          "via_dns[dst] += 1" in bloque and "elif not es_resolver_ids(dst, dport):" in bloque
+          and "by_dst[dst] += 1" in bloque, bloque)
     check("y el CPE conserva la alerta pase lo que pase (by_src fuera del if/else)",
           bloque.rstrip().endswith("by_src[src] += 1")
           and bloque.count("by_src[src] += 1") == 1, "")
@@ -101,7 +103,9 @@ def main():
                ("10.0.0.7", "1.1.1.2", "53", "ET MALWARE DNS Query bad", "Malware"),
                ("10.0.0.8", "1.1.1.2", "53", "ET MALWARE DNS Query bad", "Malware"),
                ("10.0.0.7", "1.1.1.2", "443", "ET SCAN Nmap", "Attempted Information Leak"),
-               ("10.0.0.9", "198.51.100.4", "53", "ET MALWARE DNS Query bad", "Malware")]
+               ("10.0.0.9", "198.51.100.4", "53", "ET MALWARE DNS Query bad", "Malware"),
+               # el DNS del IDS (100.64.N.1:53) no es un objetivo (el user, 2026-12-26)
+               ("10.0.0.9", "100.64.1.1", "53", "ET DNS Query to a *.top domain - Likely Hostile", "Potentially Bad Traffic")]
     for src, dst, dport, sig, cat in eventos:
         exec(bloque, dict(g, dst=dst, dport=dport, sig=sig, cat=cat, src=src, by_dst=by_dst,
                           by_src=by_src, via_dns=via_dns, via_dns_src=via_dns_src, MAX_CARD=MAX_CARD))
@@ -111,6 +115,8 @@ def main():
     check("se sabe que CPEs lo usaron (2 distintos)", via_dns_src["1.1.1.2"] == {"10.0.0.7", "10.0.0.8"}, "")
     check("el DNS que NO esta en la lista sigue como victima", by_dst["198.51.100.4"] == 1, dict(by_dst))
     check("el CPE conserva TODAS sus alertas: 10.0.0.7 tiene 3", by_src["10.0.0.7"] == 3, dict(by_src))
+    check("el DNS del IDS (100.64.1.1:53) no sale como objetivo", by_dst["100.64.1.1"] == 0, dict(by_dst))
+    check("y el abonado conserva esa alerta: 10.0.0.9 tiene 2", by_src["10.0.0.9"] == 2, dict(by_src))
 
     # --- carga desde archivo en el generador: manda el archivo, invalidas se ignoran -----
     # (adaptada) la ruta ya no es /etc/suricata-resolutores.lst sino la de la configuracion del
