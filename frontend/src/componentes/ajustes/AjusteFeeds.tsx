@@ -558,7 +558,7 @@ function VentanaProveedorIa({
     <Modal
       abierto={abierto}
       onCerrar={onCerrar}
-      titulo={`Proveedor de la ${TITULO_RANURA[ranura].toLowerCase()}`}
+      titulo={`Proveedor de la ${TITULO_RANURA[ranura]}`}
       descripcion="Cualquier servicio con la API de OpenAI. La clave y el modelo se eligen después."
       pie={
         <>
@@ -644,7 +644,7 @@ function VentanaTopeIa({
     <Modal
       abierto={abierto}
       onCerrar={onCerrar}
-      titulo={`Tope diario de la ${TITULO_RANURA[ranura].toLowerCase()}`}
+      titulo={`Tope diario de la ${TITULO_RANURA[ranura]}`}
       descripcion="Consultas al día como mucho, para no vaciar la cuenta del proveedor. Se reinicia a medianoche."
       pie={
         <>
@@ -710,7 +710,7 @@ function BloqueRanuraIa({
     },
     onError: (err) => {
       onAviso({
-        titulo: `No se guardó la ${TITULO_RANURA[ranura].toLowerCase()}`,
+        titulo: `No se guardó la ${TITULO_RANURA[ranura]}`,
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar la IA.',
         tono: 'bad',
       })
