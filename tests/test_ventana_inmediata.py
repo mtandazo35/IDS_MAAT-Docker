@@ -147,5 +147,100 @@ class VentanaInmediata(unittest.TestCase):
         self.assertEqual(self.vuelta(1440), [])
 
 
+class VentanaReciente(unittest.TestCase):
+    """Tipo: mejora (el user, 2026-12-26: «como hacer para que el cambio sea inmediato»). Volver a
+    una ventana vista hace poco pone su ultimo informe al momento; y la vuelta de un cambio de
+    ventana no espera al sync con los MikroTik, al mapa de abonados ni a la conducta."""
+
+    def setUp(self):
+        self.raiz = tempfile.mkdtemp(prefix="vreciente-")
+        self.addCleanup(shutil.rmtree, self.raiz, True)
+        self.arbol = _dash.Arbol(self.raiz)
+        self.d = _dash.cargar(self.arbol)
+        self.addCleanup(_dash.restaurar)
+        self.dir = os.path.join(self.arbol.panel, "nodos", "p001")
+        os.makedirs(self.dir, exist_ok=True)
+
+    def informe(self, nombre, vmin, hace=0):
+        """Deja en la carpeta del punto un informe `nombre` hecho con `vmin` hace `hace` segundos."""
+        t = time.time() - hace
+        for ext, txt in ((".html", "<html>%s</html>" % nombre), (".json", '{"ventana_min": %d}' % vmin)):
+            f = os.path.join(self.dir, nombre + ext)
+            with open(f, "w", encoding="utf-8") as fo:
+                fo.write(txt)
+            os.utime(f, (t, t))
+        with open(os.path.join(self.dir, "cuarentena.json"), "w", encoding="utf-8") as fo:
+            fo.write('{"ventana_min": %d, "candidatos": []}' % vmin)
+
+    def ultimo(self):
+        return os.path.basename(self.d._newest_report_dir(self.dir))
+
+    def test_guardar_y_volver_a_la_ventana_es_al_instante(self):
+        self.informe("report-20261226-1400", 30, hace=60)
+        self.d._guardar_ventana(self.dir, 30)
+        self.informe("report-20261226-1401", 60)
+        self.d._guardar_ventana(self.dir, 60)
+        self.assertEqual(self.d._restaurar_ventana(30, [self.dir]), 1)
+        self.assertEqual(self.d._ventana_dir(self.dir), 30)
+        self.assertEqual(self.ultimo(), "report-20261226-1400.html")
+        # y de vuelta a 1 h, tambien
+        self.assertEqual(self.d._restaurar_ventana(60, [self.dir]), 1)
+        self.assertEqual(self.ultimo(), "report-20261226-1401.html")
+
+    def test_copia_vieja_no_se_restaura(self):
+        self.informe("report-20261226-1300", 30, hace=self.d.VENTANA_CACHE_SECS + 60)
+        self.d._guardar_ventana(self.dir, 30)
+        self.informe("report-20261226-1401", 60)
+        self.assertEqual(self.d._restaurar_ventana(30, [self.dir]), 0)
+        self.assertEqual(self.d._ventana_dir(self.dir), 60)
+
+    def test_no_se_guarda_si_el_informe_es_de_otra_ventana(self):
+        self.informe("report-20261226-1400", 60)
+        self.d._guardar_ventana(self.dir, 30)
+        self.assertFalse(os.path.isdir(os.path.join(self.dir, "ventanas", "30")))
+
+    def test_metricas_no_vuelve_atras(self):
+        """metricas.json es acumulado por dia: no entra en la copia de la ventana."""
+        with open(os.path.join(self.dir, "metricas.json"), "w", encoding="utf-8") as fo:
+            fo.write("{}")
+        self.informe("report-20261226-1400", 30)
+        self.d._guardar_ventana(self.dir, 30)
+        self.assertNotIn("metricas.json", os.listdir(os.path.join(self.dir, "ventanas", "30")))
+
+    def vuelta_con_registro(self):
+        hechos = []
+        self.d.generar_reporte = lambda nodo, vmin: hechos.append(("gen", nodo, vmin)) or 0.1
+        self.d.mk_sync_enviados = lambda: hechos.append(("sync",))
+        self.d.refrescar_abonados = lambda: hechos.append(("abonados",))
+        self.d._conducta_nodo = lambda pid: hechos.append(("conducta", pid))
+        self.d.set_ventana = lambda m: self.d.CFG.__setitem__("VENTANA_MIN", str(m))
+        self.d.bitacora = lambda *a, **k: None
+        estado = {k: 0.0 for k in CLAVES}
+        estado.update(ult_poda=time.time(), ult_feeds=time.time(), ult_aidb=time.time(), ult_pub=time.time())
+        return hechos, estado
+
+    def test_cambio_de_ventana_restaura_y_no_espera_a_los_routers(self):
+        self.informe("report-20261226-1400", 30, hace=60)
+        self.d._guardar_ventana(self.dir, 30)
+        self.informe("report-20261226-1401", 1440)
+        self.d.CFG["VENTANA_MIN"] = "1440"
+        hechos, estado = self.vuelta_con_registro()
+        self.d.accion_ventana(30)
+        self.d._vuelta_refrescador(estado)
+        self.assertEqual(self.d._ventana_dir(self.dir), 30)        # restaurado antes de generar
+        self.assertNotIn(("sync",), hechos)
+        self.assertNotIn(("abonados",), hechos)
+        self.assertFalse([h for h in hechos if h[0] == "conducta"])
+        self.assertIn(("gen", "p001", 30), hechos)                 # y se regenera igual
+
+    def test_el_ciclo_normal_sigue_con_sync_y_abonados(self):
+        hechos, estado = self.vuelta_con_registro()
+        self.d.CFG["VENTANA_MIN"] = "1440"
+        self.informe("report-20261226-1401", 1440, hace=self.d.REFRESH_SECS + 10)
+        self.d._vuelta_refrescador(estado)
+        self.assertIn(("sync",), hechos)
+        self.assertIn(("abonados",), hechos)
+
+
 if __name__ == "__main__":
     unittest.main()

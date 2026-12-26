@@ -11338,7 +11338,95 @@ def _correr_generador(vmin, args, etiqueta):
         # (el generador escribe cada archivo en .tmp y lo cambia de golpe)
         if not ocupado and not cortado:  # con el candado ocupado no se sabe nada del informe: ni fallo ni OK
             _gen_resultado(str(etiqueta), motivo)
+        if motivo is None and not ocupado and not cortado:
+            try:
+                _guardar_ventana(_dir_etiqueta(etiqueta), vmin)
+            except Exception as _e:
+                sys.stderr.write("guardar_ventana(%s): %s\n" % (etiqueta, _e))
     return time.time() - t0
+
+# --- Ventanas recientes (el user, 2026-12-26: «como hacer para que el cambio sea inmediato») -------
+# Tras cada informe bueno se guarda una copia en <carpeta>/ventanas/<min>/. Al volver a una ventana
+# cuyo informe tiene menos de VENTANA_CACHE_SECS, se pone esa copia en su sitio al momento (con su
+# hora de «generado», que es la real) y la vuelta regenera igual por detras. Antes 30 -> 1 h -> 30
+# rehacia todo desde cero aunque el informe de hace un minuto sirviera.
+VENTANAS_CACHE = "ventanas"
+VENTANA_CACHE_SECS = REFRESH_SECS
+# lo que escribe html_report.py por carpeta y depende de la ventana; metricas.json NO (es acumulado
+# por dia: volver atras restaria lo contado)
+_ARCHIVOS_VENTANA = ("dominios-malos.json", "destinos-malos.json", "entrantes.json", "cuarentena.json")
+
+def _dir_etiqueta(etiqueta):
+    """Carpeta de salida de lo que se acaba de generar: un punto, «Todos» o un grupo _g*."""
+    if etiqueta == nodos.TODOS:
+        return nodos.dir_salida(nodos.TODOS, crear=False)
+    if isinstance(etiqueta, str) and nodos.RE_GRUPO.match(etiqueta):
+        return _dir_grupo(etiqueta)
+    return nodos.dir_salida(nodos.exigir_pid(etiqueta), crear=False)
+
+def _copiar_atomico(src, dst):
+    import shutil
+    tmp = dst + ".tmp"
+    shutil.copy2(src, tmp)
+    os.replace(tmp, dst)
+
+def _guardar_ventana(d, vmin):
+    """Copia el informe recien generado de la carpeta `d` a d/ventanas/<vmin>/ (solo si de verdad
+    es de esa ventana). Del informe anterior de esa ventana en la copia no queda nada: es copia."""
+    vmin = int(vmin)
+    rep = _newest_report_dir(d)
+    if not rep or _ventana_dir(d) != vmin:
+        return
+    dest = os.path.join(d, VENTANAS_CACHE, str(vmin))
+    os.makedirs(dest, mode=0o700, exist_ok=True)
+    base = os.path.basename(rep)[:-5]
+    nombres = [base + ".html", base + ".json"] + list(_ARCHIVOS_VENTANA)
+    for f in glob.glob(os.path.join(dest, "report-*")):
+        if os.path.basename(f) not in nombres:
+            os.remove(f)
+    for n in nombres:
+        src = os.path.join(d, n)
+        if os.path.isfile(src):
+            _copiar_atomico(src, os.path.join(dest, n))
+
+def _dirs_salida():
+    """Carpetas de salida de todos los puntos, «Todos» y los grupos (en el fondo, sin alcance)."""
+    dirs = []
+    for nodo in nodos.pids() + [nodos.TODOS]:
+        try:
+            dirs.append(nodos.dir_salida(nodo, crear=False))
+        except Exception:
+            pass
+    return dirs + [_dir_grupo(g) for g in _carpetas_grupo()]
+
+def _restaurar_ventana(vmin, dirs):
+    """Pone en su sitio la copia reciente de la ventana `vmin` en cada carpeta que no la tenga ya.
+    El informe va primero y cuarentena.json al final (el que dice «ya es de esta ventana»).
+    Devuelve cuantas carpetas se restauraron."""
+    vmin = int(vmin)
+    hechos = 0
+    with _GEN_LOCK:
+        for d in dirs:
+            src = os.path.join(d, VENTANAS_CACHE, str(vmin))
+            rep = _newest_report_dir(src)
+            try:
+                if (not rep or _ventana_dir(d) == vmin or _ventana_dir(src) != vmin
+                        or time.time() - os.path.getmtime(rep) > VENTANA_CACHE_SECS):
+                    continue
+                base = os.path.basename(rep)[:-5]
+                ahora = time.time()
+                for n in (base + ".json", base + ".html") + _ARCHIVOS_VENTANA:
+                    s = os.path.join(src, n)
+                    if not os.path.isfile(s):
+                        continue
+                    _copiar_atomico(s, os.path.join(d, n))
+                    if n.startswith("report-"):
+                        # el panel elige el informe por mtime: el restaurado pasa a ser el ultimo
+                        os.utime(os.path.join(d, n), (ahora, ahora))
+                hechos += 1
+            except OSError as _e:
+                sys.stderr.write("restaurar_ventana(%s): %s\n" % (d, _e))
+    return hechos
 
 # --- «Todos mis puntos» (bloque C, 2026-10-23) ---------------------------------------------
 # Un usuario limitado con GRUPO_MIN o mas puntos ve como «Todos» el acumulado de los suyos, que
@@ -11595,6 +11683,15 @@ def _vuelta_refrescador(estado):
     # reventaba a medias (la atrapa refrescador) se perdian, y la poda, los feeds o AbuseIPDB se
     # repetian cada 10 s mientras siguiera fallando.
     try:
+        # cambio de ventana: lo que se tenga reciente de esa ventana, a la vista ya; y lo periodico
+        # (poda, AbuseIPDB, IPs publicas, conducta) se deja para la vuelta siguiente, que llega en
+        # segundos: no se interpone entre el clic y el informe (el user, 2026-12-26)
+        cambio_ventana = _VENTANA_CAMBIADA.is_set()
+        if cambio_ventana:
+            try:
+                _restaurar_ventana(ventana_actual(), _dirs_salida())
+            except Exception as _e:
+                sys.stderr.write("restaurar_ventana: %s\n" % _e)
         # bajas terminadas que nadie abrio en Puntos: las limpia puntos_web (F2) en cada vuelta
         _barrer_pw = getattr(puntos_web, "barrer_bajas", None)
         if _barrer_pw is not None:
@@ -11607,7 +11704,7 @@ def _vuelta_refrescador(estado):
         pids = pids_activos()
         # el envio inmediato (barrido_alto_rapido) y la salud del sensor (medir_sensor) van en su
         # propio hilo, _rapido_hilo (QA D-02): aqui esperaban a todos los informes
-        if time.time() - ult_poda > 86400:     # 1x/dia: podar logs (15d) y reportes guardados (3d)
+        if not cambio_ventana and time.time() - ult_poda > 86400:     # 1x/dia: podar logs (15d) y reportes guardados (3d)
             try: podar_logs()
             except Exception: pass
             try: podar_reportes()
@@ -11617,13 +11714,13 @@ def _vuelta_refrescador(estado):
             try: actualizar_feeds_async()
             except Exception as _e: sys.stderr.write("feeds: %s\n" % _e)
             ult_feeds = time.time()
-        if time.time() - ult_aidb > 300:       # cada ~5 min: unos pocos destinos a AbuseIPDB
+        if not cambio_ventana and time.time() - ult_aidb > 300:       # cada ~5 min: unos pocos destinos a AbuseIPDB
             try: precargar_abuseipdb()
             except Exception as _e: sys.stderr.write("precarga abuseipdb: %s\n" % _e)
             ult_aidb = time.time()
         # (el diagnostico de cada router cada 10 min se dejo de hacer el 2026-10-20: solo lo
         # pintaba el cuadro «Protección en el MikroTik» de Histórico, que se quito)
-        if time.time() - ult_pub > 6 * 3600:   # cada ~6 h: reputacion de TUS IPs publicas
+        if not cambio_ventana and time.time() - ult_pub > 6 * 3600:   # cada ~6 h: reputacion de TUS IPs publicas
             try: vigilar_publicas()
             except Exception as _e: sys.stderr.write("vigilancia de publicas: %s\n" % _e)
             try: vigilar_dnsbl()     # y las listas negras, que son las que de verdad banean
@@ -11636,7 +11733,7 @@ def _vuelta_refrescador(estado):
         # 2026-10-16: casi una hora sin informes nuevos en ningun punto)
         # reporte de varios dias: caro (recorre los rotados), asi que espaciado; el boton
         # de la pestana lo adelanta poniendo FORCE_CONDUCTA
-        if FORCE_CONDUCTA or (time.time() - ult_cond > CONDUCTA_CADA):
+        if not cambio_ventana and (FORCE_CONDUCTA or (time.time() - ult_cond > CONDUCTA_CADA)):
             globals()["FORCE_CONDUCTA"] = False
             ult_cond = time.time()
             _por_nodo(_conducta_nodo, pids)
@@ -11713,17 +11810,21 @@ def _vuelta_refrescador(estado):
         if stale:
             if forzado:
                 ult_forzado = time.time()
-            try:
-                mk_sync_enviados()   # el registro del panel refleja la lista real de cada MikroTik
-            except Exception:
-                pass
+            # con una ventana recien elegida, ni el sync con los MikroTik ni el mapa de abonados: son
+            # llamadas a los routers que retrasaban el informe; los hace el ciclo normal de 5 min
+            if not ventana_pend:
+                try:
+                    mk_sync_enviados()   # el registro del panel refleja la lista real de cada MikroTik
+                except Exception:
+                    pass
             # se limpia DESPUES del sync: lo que cambie el sync ya entra en esta misma
             # generacion, asi no queda pidiendo otra identica para el ciclo siguiente
             FORCE_REGEN = False
-            try:
-                refrescar_abonados()  # mapa pid|IP->abonado (PPPoE/DHCP) para la ficha de evidencia
-            except Exception:
-                pass
+            if not ventana_pend:
+                try:
+                    refrescar_abonados()  # mapa pid|IP->abonado (PPPoE/DHCP) para la ficha de evidencia
+                except Exception:
+                    pass
             # ventana del resumen en minutos (config VENTANA_MIN; por defecto 24h)
             _GEN_CANCELAR.clear()
             vmin = ventana_actual()

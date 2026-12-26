@@ -152,8 +152,8 @@ export function EnVivo() {
   const consultaEstado = useQuery({
     queryKey: ['resumen-estado', nodoActivo],
     queryFn: () => obtenerEstadoResumen(nodoActivo || undefined),
-    // mientras se genera otra ventana, el avance («3 de 9») cada 2 s; si no, cada 20 s
-    refetchInterval: (q) => (q.state.data?.pendiente ? 2_000 : 20_000),
+    // mientras se genera otra ventana, el avance («3 de 9») cada 1 s; si no, cada 20 s
+    refetchInterval: (q) => (q.state.data?.pendiente ? 1_000 : 20_000),
     refetchIntervalInBackground: false,
   })
 
