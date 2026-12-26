@@ -55,6 +55,7 @@ echo "curl $*" >> "$LLAMADAS"
 case "${CI_FALSO:-completed/success}" in
   error) exit 22 ;;
   vacio) echo '{"workflow_runs": []}' ;;
+  rama-verde) echo '{"workflow_runs": [{"path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "run_number": 1}, {"path": ".github/workflows/ci.yml", "status": "in_progress", "conclusion": null, "run_number": 2}]}' ;;
   *) printf '{"workflow_runs": [{"path": ".github/workflows/ci.yml", "status": "%s", "conclusion": "%s", "run_number": 1}]}\\n' "${CI_FALSO%%/*}" "${CI_FALSO#*/}" ;;
 esac
 """
@@ -461,6 +462,13 @@ class Actualizador(unittest.TestCase):
                 self.assertIn("No se cambió nada", av["mensaje"])
                 self.assertEqual(json.loads(self.leer("etc/ids-maat/imagenes.json")), self.imagenes)
                 self.assertNotIn("docker build", self.llamadas.read_text(encoding="utf-8"))
+
+    def test_verde_en_la_rama_basta_aunque_main_siga_en_marcha(self):
+        """Mejora (el user, 2026-12-26): al pasar la rama a main GitHub repite el CI del mismo commit;
+        con una ejecución ya en verde se instala sin esperar a la de main."""
+        r = self._pedido(self.c2, ci="rama-verde")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.avance()["estado"], "ok")
 
     def test_el_ci_se_consulta_para_el_commit_completo(self):
         """Capacidad nueva: la consulta va a la API de ejecuciones con el sha completo del commit."""

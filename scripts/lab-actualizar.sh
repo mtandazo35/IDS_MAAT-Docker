@@ -51,8 +51,8 @@ respaldar() {
   log "respaldo: $f ($(du -h "$f" | cut -f1), sha256 $(sha256sum "$f" | cut -c1-16)…)"
 }
 
-# Estado del CI «ci» de un commit en GitHub (API pública, sin token): imprime «success» si la
-# última ejecución del workflow ci.yml para ese commit terminó en verde; si no, su estado
+# Estado del CI «ci» de un commit en GitHub (API pública, sin token): imprime «success» si
+# alguna ejecución del workflow ci.yml para ese commit terminó en verde; si no, su estado
 # (p. ej. «completed/failure», «in_progress/») o nada si no hay ninguna ejecución.
 estado_ci() {   # $1 = sha completo
   curl -fsSL --max-time 20 -H "Accept: application/vnd.github+json" "$API_RUNS?head_sha=$1&per_page=100" \
@@ -60,10 +60,13 @@ estado_ci() {   # $1 = sha completo
 import json, sys
 runs = [r for r in json.load(sys.stdin).get("workflow_runs") or []
         if r.get("path", "").split("@")[0] == ".github/workflows/ci.yml"]
-if runs:
+# una ejecución en verde del MISMO commit basta, venga de la rama o de main (el user, 2026-12-26:
+# al pasar la rama a main GitHub repite el CI del mismo commit y no hace falta esperarlo)
+if any((r.get("status"), r.get("conclusion")) == ("completed", "success") for r in runs):
+    print("success")
+elif runs:
     r = max(runs, key=lambda r: (r.get("run_number") or 0, r.get("run_attempt") or 0))
-    print("success" if (r.get("status"), r.get("conclusion")) == ("completed", "success")
-          else "%s/%s" % (r.get("status"), r.get("conclusion") or ""))'
+    print("%s/%s" % (r.get("status"), r.get("conclusion") or ""))'
 }
 
 exigir_ci() {   # $1 = sha completo, $2 = 1 si --sin-ci
