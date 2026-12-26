@@ -428,7 +428,11 @@ export function AjusteDnsIds() {
                 </thead>
                 <tbody>
                   {fuentes.map((f) => {
-                    const est = estadoListaChip(f.estado)
+                    // la IA no descarga nada: «Al día» en vez de «Descargada»
+                    const est =
+                      f.tipo === 'ia' && f.estado === 'ok'
+                        ? { variante: 'ok' as VarianteChip, texto: 'Al día' }
+                        : estadoListaChip(f.estado)
                     const puedeQuitar = !f.de_serie && f.tipo !== 'feeds' && f.tipo !== 'ia'
                     return (
                       <tr key={f.id}>
