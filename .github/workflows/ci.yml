@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# un push nuevo a una rama cancela el CI anterior de esa rama; en main se corren todos (el user, 2026-12-26)
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   PYTHONUTF8: "1"
   # PyYAML real para validar la sintaxis de los workflows y del compose renderizado (auditoría B-01)
@@ -66,6 +71,24 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: ¿cambió el TZSP o la imagen vpn? (el banco con sockets solo entonces; ~1,5 min)
+        id: cambios
+        env:
+          ANTES: ${{ github.event.before }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # base: la del PR, o el commit anterior del push; rama nueva (sin anterior): donde sale de main
+          base="${BASE_PR:-$ANTES}"
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base=$(git merge-base HEAD origin/main 2>/dev/null || true)
+          fi
+          if [ -n "$base" ] && ! git diff --name-only "$base" HEAD | grep -qE '^(images/vpn/|tests/tzsp_banco\.py$|tests/test_vpn_tzsp)'; then
+            echo "banco=no" >> "$GITHUB_OUTPUT"; echo "sin cambios en el TZSP desde $base: el banco no corre"
+          else
+            echo "banco=si" >> "$GITHUB_OUTPUT"
+          fi
       - name: gofmt, vet, go test y build (golang:1.24-bookworm, la misma imagen que el Dockerfile)
         run: |
           docker run --rm -v "$PWD/images/vpn/tzsp:/src" -w /src -e CGO_ENABLED=0 golang:1.24-bookworm sh -c \
@@ -74,6 +97,7 @@ jobs:
       - name: igual que el de Python (vectores)
         run: cd tests && TZSP_GO_BIN="$PWD/../images/vpn/tzsp/tzsp-decap-go" python3 -m unittest -v test_vpn_tzsp_go
       - name: banco con sockets reales (veth) y CPU de cada uno
+        if: steps.cambios.outputs.banco == 'si'
         run: |
           # como el .149 (p005: ~10.000 paquetes/s, el 98 % se inyecta) y con mucho recorte
           sudo python3 tests/tzsp_banco.py "$PWD/images/vpn/tzsp/tzsp-decap-go" 200000 10000 50000
@@ -100,7 +124,22 @@ jobs:
         run: |
           cd tests
           mapfile -t mods < <({ grep -v '^#' separacion-ci.txt | sed '/^\s*$/d'; ls test_api_*.py | sed 's/\.py$//'; } | sort -u)
-          python -m unittest -v "${mods[@]}"
+          # 4 procesos a la vez (el runner tiene 4 CPU), los módulos repartidos por turno; cada prueba usa
+          # sus propios temporales, así que no se pisan
+          n=4; pids=()
+          for i in $(seq 0 $((n - 1))); do
+            grupo=()
+            for j in "${!mods[@]}"; do if [ $((j % n)) -eq "$i" ]; then grupo+=("${mods[$j]}"); fi; done
+            python -m unittest -v "${grupo[@]}" > "$RUNNER_TEMP/grupo$i.log" 2>&1 & pids+=($!)
+          done
+          rc=0; malos=""
+          for i in "${!pids[@]}"; do
+            wait "${pids[$i]}" || { rc=1; malos="$malos $i"; }
+            echo "::group::grupo $i"; cat "$RUNNER_TEMP/grupo$i.log"; echo "::endgroup::"
+          done
+          for i in "${!pids[@]}"; do echo "grupo $i: $(grep -E '^(Ran|OK|FAILED)' "$RUNNER_TEMP/grupo$i.log" | tr '\n' ' ')"; done
+          for i in $malos; do echo "== grupo $i falló:"; grep -A30 -E '^(ERROR|FAIL):' "$RUNNER_TEMP/grupo$i.log" | head -200; done
+          exit $rc
       - name: scripts de despliegue por componente
         run: bash tests/test_despliegue.sh
 
@@ -114,6 +153,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
       # npm install (no ci): durante la fase 3 los constructores añaden dependencias sin poder ejecutar npm; el
       # package-lock.json al día sale como artefacto y el coordinador lo commitea. Al terminar la fase, npm ci.
       - name: dependencias
@@ -134,26 +175,43 @@ jobs:
         run: npm test
       - name: compilación (sin backend)
         run: npm run build
-      - name: capturas con Playwright (API simulada, escritorio y 390 px)
+
+  capturas:
+    # Playwright con la API simulada (escritorio y 390 px): claro y oscuro (IDS_TEMA=dark) en paralelo,
+    # cada uno con su artefacto, capturas-claro y capturas-oscuro
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tema: [claro, oscuro]
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: dependencias y compilación
+        run: npm install --no-audit --no-fund && npm run build
+      - name: Chromium de Playwright en caché
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
+      - name: capturas con Playwright (${{ matrix.tema }})
+        env:
+          IDS_TEMA: ${{ matrix.tema == 'oscuro' && 'dark' || '' }}
         run: |
-          if [ -f playwright.config.ts ]; then
-            npx playwright install --with-deps chromium
-            # dos pasadas: claro (lo de siempre) y oscuro (todas las pantallas con IDS_TEMA=dark)
-            rc=0
-            npx playwright test || rc=$?
-            mv capturas capturas-claro
-            IDS_TEMA=dark npx playwright test || rc=$?
-            mv capturas capturas-oscuro
-            mkdir capturas && mv capturas-claro capturas/claro && mv capturas-oscuro capturas/oscuro
-            exit $rc
-          else
-            echo "sin playwright.config.ts todavía"
-          fi
+          npx playwright install --with-deps chromium
+          npx playwright test
       - name: capturas (artefacto)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: capturas
+          name: capturas-${{ matrix.tema }}
           path: frontend/capturas/
           if-no-files-found: ignore
 

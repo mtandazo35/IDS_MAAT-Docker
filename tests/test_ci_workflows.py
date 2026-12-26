@@ -336,7 +336,14 @@ class Workflows(unittest.TestCase):
         que el de Python y medido con sockets de verdad."""
         ci = self.leer("ci.yml")
         self.assertEqual(re.findall(r"(?m)^  ([\w-]+):\n", ci.split("\njobs:\n", 1)[1]),
-                         ["lint", "tzsp-go", "pruebas-separacion", "frontend", "dns-memoria", "imagenes-panel-web"])
+                         ["lint", "tzsp-go", "pruebas-separacion", "frontend", "capturas", "dns-memoria",
+                          "imagenes-panel-web"])
+        # 2026-12-26: CI más rápido. Capturas claro/oscuro en paralelo, pruebas en 4 procesos, el banco
+        # del TZSP solo si cambia y un push nuevo a una rama cancela el CI anterior (en main no)
+        self.assertIn("tema: [claro, oscuro]", ci)
+        self.assertIn("name: capturas-${{ matrix.tema }}", ci)
+        self.assertIn("if: steps.cambios.outputs.banco == 'si'", ci)
+        self.assertIn("cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}", ci)
         # v22: dns-memoria mide la memoria de Unbound y el tiempo de recarga con la zona real
         self.assertIn("auth_zone_reload rpz-ids.local", ci)
         self.assertNotIn("bash tests/run.sh", ci)          # ningún paso corre la suite

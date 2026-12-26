@@ -59,6 +59,13 @@ class Lab(unittest.TestCase):
         self.assertIn("en verde", r.stdout)
         self.assertIn("FIN", r.stdout)
 
+    def test_verde_de_la_rama_basta_aunque_main_repita_el_ci(self):
+        """Capacidad nueva (2026-12-26): al pasar la rama a main GitHub repite el CI del mismo commit;
+        con una ejecución en verde de ese commit basta, aunque la de main siga en curso."""
+        r = self.ci([run_ci(1, "success"), run_ci(2, None, status="in_progress")])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("FIN", r.stdout)
+
     def test_ci_rojo_sin_ejecuciones_o_sin_red_no_carga(self):
         """Corrección de defecto (B-02): CI en rojo, en curso, sin ninguna ejecución (el workflow no
         arrancó) o sin poder consultar GitHub: no se carga nada."""
