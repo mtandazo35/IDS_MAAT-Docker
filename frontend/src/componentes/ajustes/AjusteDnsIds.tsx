@@ -27,7 +27,14 @@ import { Confirmar } from '../ui/Confirmar'
 import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
-import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+import {
+  Tarjeta,
+  TarjetaCabecera,
+  TarjetaCuerpo,
+  TarjetaTitulo,
+  TarjetaTituloPlegable,
+  usePlegable,
+} from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
 import { TablaDnsPuntos } from './TablaDnsPuntos'
 
@@ -63,6 +70,8 @@ export function AjusteDnsIds() {
   const [urlLista, setUrlLista] = React.useState('')
   const [listaEliminar, setListaEliminar] = React.useState<FuenteDnsIds | null>(null)
   const [modalNunca, setModalNunca] = React.useState(false)
+  const [listasAbierta, alternarListas] = usePlegable('ajustes-dnsids-listas')
+  const [nuncaAbierta, alternarNunca] = usePlegable('ajustes-dnsids-nunca')
   const [dominioNunca, setDominioNunca] = React.useState('')
   const [notaNunca, setNotaNunca] = React.useState('')
   const [nuncaEliminar, setNuncaEliminar] = React.useState<DominioNuncaDnsIds | null>(null)
@@ -328,9 +337,15 @@ export function AjusteDnsIds() {
       ) : (
         <>
           <Tarjeta className="overflow-hidden">
-            <TarjetaCabecera>
+            <TarjetaCabecera className={listasAbierta ? undefined : 'border-b-0'}>
               <div>
-                <TarjetaTitulo>Listas que bloquea el DNS</TarjetaTitulo>
+                <TarjetaTituloPlegable
+                  abierta={listasAbierta}
+                  onAlternar={alternarListas}
+                  controla="contenido-dnsids-listas"
+                >
+                  Listas que bloquea el DNS
+                </TarjetaTituloPlegable>
                 <p className="mt-0.5 text-xs text-ink-2">
                   {zona
                     ? `${zona.dominios.toLocaleString('es-EC')} dominios bloqueados · zona generada ${zona.generada ? formatearFechaHoraCorta(zona.generada) : 'sin generar'}`
@@ -338,6 +353,7 @@ export function AjusteDnsIds() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <Chip variante="default">{fuentes.length} en lista</Chip>
                 {zona?.recortada && <Chip variante="warn">Recortada al tope</Chip>}
                 <Boton
                   type="button"
@@ -359,11 +375,12 @@ export function AjusteDnsIds() {
               </div>
             </TarjetaCabecera>
 
-            {fuentes.length === 0 ? (
-              <TarjetaCuerpo>
+            {!listasAbierta ? null : fuentes.length === 0 ? (
+              <TarjetaCuerpo id="contenido-dnsids-listas">
                 <EstadoVacio titulo="No hay listas configuradas" />
               </TarjetaCuerpo>
             ) : (
+              <div id="contenido-dnsids-listas">
               <Tabla id="ajustes-dnsids-listas" aria-label="Listas que bloquea el DNS">
                 <thead>
                   <tr>
@@ -473,13 +490,20 @@ export function AjusteDnsIds() {
                   })}
                 </tbody>
               </Tabla>
+              </div>
             )}
           </Tarjeta>
 
           <Tarjeta className="overflow-hidden">
-            <TarjetaCabecera>
+            <TarjetaCabecera className={nuncaAbierta ? undefined : 'border-b-0'}>
               <div>
-                <TarjetaTitulo>Dominios que nunca se bloquean</TarjetaTitulo>
+                <TarjetaTituloPlegable
+                  abierta={nuncaAbierta}
+                  onAlternar={alternarNunca}
+                  controla="contenido-dnsids-nunca"
+                >
+                  Dominios que nunca se bloquean
+                </TarjetaTituloPlegable>
                 <p className="mt-0.5 text-xs text-ink-2">
                   Excluye el dominio y sus subdominios del DNS del IDS y de las víctimas de phishing.
                 </p>
@@ -493,11 +517,12 @@ export function AjusteDnsIds() {
               </div>
             </TarjetaCabecera>
 
-            {nunca.length === 0 ? (
-              <TarjetaCuerpo>
+            {!nuncaAbierta ? null : nunca.length === 0 ? (
+              <TarjetaCuerpo id="contenido-dnsids-nunca">
                 <EstadoVacio titulo="No hay dominios excluidos" />
               </TarjetaCuerpo>
             ) : (
+              <div id="contenido-dnsids-nunca">
               <Tabla id="ajustes-dnsids-nunca" aria-label="Dominios que nunca se bloquean">
                 <thead>
                   <tr>
@@ -555,6 +580,7 @@ export function AjusteDnsIds() {
                   ))}
                 </tbody>
               </Tabla>
+              </div>
             )}
           </Tarjeta>
 

@@ -191,6 +191,8 @@ describe('Ajustes', () => {
   })
 
   it('DNS del IDS: listas RPZ, agregar lista, interruptor, quitar y encender cliente', async () => {
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-listas')
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-nunca')
     const enviados: [string, unknown][] = []
     montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
       if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
@@ -275,6 +277,17 @@ describe('Ajustes', () => {
     })
 
     expect(await screen.findByText(/148\.320 dominios bloqueados/)).toBeInTheDocument()
+    // Las dos listas vienen cerradas; el título las despliega y el navegador recuerda cómo quedaron
+    const tituloListas = screen.getByRole('button', { name: 'Listas que bloquea el DNS' })
+    const tituloNunca = screen.getByRole('button', { name: 'Dominios que nunca se bloquean' })
+    expect(tituloListas).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('HaGeZi Threat Intelligence (medium)')).not.toBeInTheDocument()
+    expect(screen.queryByText('lgtvsdp.com')).not.toBeInTheDocument()
+    expect(screen.getByText('2 en lista')).toBeInTheDocument()
+    fireEvent.click(tituloListas)
+    fireEvent.click(tituloNunca)
+    expect(tituloListas).toHaveAttribute('aria-expanded', 'true')
+    expect(localStorage.getItem('ids-tarjeta-abierta:ajustes-dnsids-nunca')).toBe('1')
     expect(screen.getByText('HaGeZi Threat Intelligence (medium)')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Quitar: HaGeZi Threat Intelligence (medium)' })).not.toBeInTheDocument()
 

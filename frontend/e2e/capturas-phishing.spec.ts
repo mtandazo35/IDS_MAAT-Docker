@@ -40,6 +40,11 @@ test('capturas phishing en escritorio (1440x900) y teléfono (390x844)', async (
 
     // Ajustes -> DNS del IDS con Feeds de phishing y Dominios que nunca se bloquean
     await page.goto('/ajustes/dns-ids')
+    // Las listas vienen cerradas: se despliegan con su título (el navegador lo recuerda)
+    for (const titulo of ['Listas que bloquea el DNS', 'Dominios que nunca se bloquean']) {
+      const boton = page.getByRole('button', { name: titulo })
+      if ((await boton.getAttribute('aria-expanded')) === 'false') await boton.click()
+    }
     await expect(page.getByText('Feeds de phishing')).toBeVisible()
     await expect(page.getByRole('heading', { name: 'Dominios que nunca se bloquean' })).toBeVisible()
     await page.getByRole('heading', { name: 'Dominios que nunca se bloquean' }).scrollIntoViewIfNeeded()
