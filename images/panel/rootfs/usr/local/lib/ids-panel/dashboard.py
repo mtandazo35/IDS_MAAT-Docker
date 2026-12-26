@@ -7477,6 +7477,14 @@ def accion_ventana(m, primero=None):
         _GEN_CANCELAR.set()
         _VENTANA_CAMBIADA.set()
     set_ventana(m)
+    if m != antes:
+        # la copia reciente de esa ventana, ya en la peticion: la pantalla cambia al responder, sin
+        # esperar a que despierte el refrescador (el user, 2026-12-26: «por que aun no es inmediato»).
+        # El generador en curso se corta (_GEN_CANCELAR) y suelta el cerrojo en ~1 s.
+        try:
+            _restaurar_ventana(m, _dirs_salida(), espera=3)
+        except Exception as _e:
+            sys.stderr.write("restaurar_ventana (peticion): %s\n" % _e)
     bitacora("CONFIG-VENTANA", "%s -> %d min%s" % (
         antes, m, " (OJO: 30 min deja casi ciego al detector)" if m <= 30 else ""))
     FORCE_REGEN = True
@@ -11449,7 +11457,7 @@ def _correr_generador(vmin, args, etiqueta):
 # hora de «generado», que es la real) y la vuelta regenera igual por detras. Antes 30 -> 1 h -> 30
 # rehacia todo desde cero aunque el informe de hace un minuto sirviera.
 VENTANAS_CACHE = "ventanas"
-VENTANA_CACHE_SECS = REFRESH_SECS
+VENTANA_CACHE_SECS = 900   # 15 min (el user, 2026-12-26); se rehace por detras en segundos
 # lo que escribe html_report.py por carpeta y depende de la ventana; metricas.json NO (es acumulado
 # por dia: volver atras restaria lo contado)
 _ARCHIVOS_VENTANA = ("dominios-malos.json", "destinos-malos.json", "entrantes.json", "cuarentena.json")
@@ -11497,13 +11505,17 @@ def _dirs_salida():
             pass
     return dirs + [_dir_grupo(g) for g in _carpetas_grupo()]
 
-def _restaurar_ventana(vmin, dirs):
+def _restaurar_ventana(vmin, dirs, espera=None):
     """Pone en su sitio la copia reciente de la ventana `vmin` en cada carpeta que no la tenga ya.
     El informe va primero y cuarentena.json al final (el que dice «ya es de esta ventana»).
-    Devuelve cuantas carpetas se restauraron."""
+    `espera`: segundos como mucho para el cerrojo del generador (la peticion del cambio no espera
+    a una generacion entera; si no lo consigue, lo hace la vuelta del refrescador). Devuelve cuantas
+    carpetas se restauraron (-1 si no se consiguio el cerrojo)."""
     vmin = int(vmin)
     hechos = 0
-    with _GEN_LOCK:
+    if not _GEN_LOCK.acquire(timeout=-1 if espera is None else espera):
+        return -1
+    try:
         for d in dirs:
             src = os.path.join(d, VENTANAS_CACHE, str(vmin))
             rep = _newest_report_dir(src)
@@ -11524,6 +11536,8 @@ def _restaurar_ventana(vmin, dirs):
                 hechos += 1
             except OSError as _e:
                 sys.stderr.write("restaurar_ventana(%s): %s\n" % (d, _e))
+    finally:
+        _GEN_LOCK.release()
     return hechos
 
 # --- «Todos mis puntos» (bloque C, 2026-10-23) ---------------------------------------------
@@ -11647,6 +11661,21 @@ def _hist_hilo():
         except Exception:
             sys.stderr.write("historial: vuelta fallida\n%s" % traceback.format_exc())
         if _PARAR.wait(HIST_CADA):
+            return
+
+IA_DNS_CADA = 300    # bloqueo con la IA: cada 5 min, en su propio hilo
+
+def _ia_dns_hilo():
+    """El bloqueo con la IA (ia_bloquear_dns) en su propio hilo (el user, 2026-12-26): las consultas
+    a la IA tardan hasta IA_TIMEOUT por tanda y en el refrescador retrasaban los informes y el cambio
+    de ventana. Supervisado como los demas."""
+    while not _PARAR.is_set():
+        LATIDO["ia-dns"] = time.time()
+        try:
+            ia_bloquear_dns(pids_activos())
+        except Exception:
+            sys.stderr.write("ia-dns: vuelta fallida\n%s" % traceback.format_exc())
+        if _PARAR.wait(IA_DNS_CADA):
             return
 
 RAPIDO_CADA = 60     # barrido de infeccion confirmada y salud del sensor, cada ~60 s
@@ -11945,12 +11974,6 @@ def _vuelta_refrescador(estado):
                 ia_revisar_victimas(reportes_nuevos)
             except (http.client.HTTPException, OSError, ValueError) as error:
                 sys.stderr.write("ia_revisar_victimas: %s\n" % error)
-            # no en la vuelta de un cambio de ventana: las consultas a la IA retrasarian «Todos»
-            if not ventana_pend:
-                try:
-                    ia_bloquear_dns(pids)       # dominios de firmas de Suricata -> IA -> zona RPZ
-                except Exception as error:
-                    sys.stderr.write("ia_bloquear_dns: %s\n" % error)
             try:
                 notificar_phishing(reportes_nuevos)
             except Exception as error:
@@ -25348,6 +25371,7 @@ def main():
     lanzar_hilo("refrescador", refrescador)
     lanzar_hilo("historial", _hist_hilo)          # la ingesta del historial, aparte de los informes
     lanzar_hilo("rapido", _rapido_hilo)           # cuarentena inmediata y salud, sin esperar informes
+    lanzar_hilo("ia-dns", _ia_dns_hilo)           # bloqueo con la IA, sin retrasar informes ni ventana
     lanzar_hilo("informe-diario", informe_diario_hilo)
     threading.Thread(target=supervisor, name="supervisor", daemon=True).start()
     sys.stderr.write("panel: escuchando en %s:%s (proxies de confianza: %s)\n" % (

@@ -233,6 +233,43 @@ class VentanaReciente(unittest.TestCase):
         self.assertFalse([h for h in hechos if h[0] == "conducta"])
         self.assertIn(("gen", "p001", 30), hechos)                 # y se regenera igual
 
+    def test_la_peticion_restaura_sin_esperar_al_refrescador(self):
+        """Tipo: mejora (el user, 2026-12-26: «por que aun no es inmediato el cambio»). La propia
+        peticion del cambio pone la copia reciente: al responder, la carpeta ya es de la ventana nueva."""
+        self.informe("report-20261226-1400", 30, hace=600)          # 10 min: vale (copia de 15 min)
+        self.d._guardar_ventana(self.dir, 30)
+        self.informe("report-20261226-1401", 1440)
+        self.d.CFG["VENTANA_MIN"] = "1440"
+        self.d.set_ventana = lambda m: self.d.CFG.__setitem__("VENTANA_MIN", str(m))
+        self.d.bitacora = lambda *a, **k: None
+        self.d.accion_ventana(30)
+        self.assertEqual(self.d._ventana_dir(self.dir), 30)
+        self.assertEqual(self.ultimo(), "report-20261226-1400.html")
+        self.d._GEN_CANCELAR.clear()
+
+    def test_con_el_cerrojo_ocupado_no_espera_de_mas(self):
+        """Si el generador no suelta el cerrojo a tiempo, la peticion no se queda colgada: lo hace
+        la vuelta del refrescador."""
+        self.informe("report-20261226-1400", 30)
+        self.d._guardar_ventana(self.dir, 30)
+        self.informe("report-20261226-1401", 1440)
+        with self.d._GEN_LOCK:
+            t0 = time.time()
+            self.assertEqual(self.d._restaurar_ventana(30, [self.dir], espera=0.2), -1)
+            self.assertLess(time.time() - t0, 2)
+        self.assertEqual(self.d._ventana_dir(self.dir), 1440)
+
+    def test_la_ia_no_va_en_el_refrescador(self):
+        """El bloqueo con la IA va en su hilo (_ia_dns_hilo): la vuelta del refrescador no lo llama."""
+        hechos, estado = self.vuelta_con_registro()
+        self.d.ia_bloquear_dns = lambda pids: hechos.append(("ia",))
+        self.d.CFG["VENTANA_MIN"] = "1440"
+        self.informe("report-20261226-1401", 1440, hace=self.d.REFRESH_SECS + 10)
+        self.d._vuelta_refrescador(estado)
+        self.assertIn(("sync",), hechos)
+        self.assertNotIn(("ia",), hechos)
+        self.assertTrue(callable(self.d._ia_dns_hilo))
+
     def test_el_ciclo_normal_sigue_con_sync_y_abonados(self):
         hechos, estado = self.vuelta_con_registro()
         self.d.CFG["VENTANA_MIN"] = "1440"
