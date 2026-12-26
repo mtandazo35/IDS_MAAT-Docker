@@ -170,3 +170,48 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
     }
   }
 })
+
+// Proveedor de IA configurable (el user, 2026-12-26): principal + respaldo en la tarjeta «IA».
+const feedsConIa = {
+  ...feedsOperativo,
+  ia: {
+    proveedores: [
+      { id: 'groq', nombre: 'Groq', consola: 'https://console.groq.com/', claves: 'https://console.groq.com/keys', aviso: 'La cuenta gratuita da 100 peticiones al día con algunos modelos.', url_libre: false },
+      { id: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el panel dan HTTP 403): hace falta crédito o la suscripción Go.', url_libre: false },
+      { id: 'openrouter', nombre: 'OpenRouter', consola: 'https://openrouter.ai/', claves: 'https://openrouter.ai/keys', aviso: 'Los modelos «:free» dan 50 peticiones al día (1.000 con 10 créditos comprados).', url_libre: false },
+      { id: 'otro', nombre: 'Otro (compatible con OpenAI)', consola: '', claves: '', aviso: 'Cualquier servicio con la API de OpenAI: escribe su URL base (https://…/v1).', url_libre: true },
+    ],
+    principal: {
+      proveedor: 'groq', nombre: 'Groq', url: '', tiene_clave: true, modelo: 'openai/gpt-oss-20b',
+      modelo_estado: { ok: true, msg: 'El modelo responde en 640 ms', comprobado: null },
+      estado: 'valida', comprobada: '2026-12-26T17:30:00-05:00', cuota: 90, gastadas: 90,
+      pausa_hasta: '2026-12-26T18:05:00-05:00',
+    },
+    respaldo: {
+      proveedor: 'opencode', nombre: 'OpenCode', url: '', tiene_clave: true, modelo: 'modelo-de-pago',
+      modelo_estado: { ok: true, msg: 'El modelo responde en 910 ms', comprobado: null },
+      estado: 'valida', comprobada: '2026-12-26T17:31:00-05:00', cuota: 45, gastadas: 7, pausa_hasta: null,
+    },
+  },
+}
+
+test('capturas de la tarjeta IA con principal y respaldo', async ({ page }) => {
+  test.setTimeout(120_000)
+  for (const [ancho, tema] of [[1440, 'light'], [1440, 'dark'], [390, 'light']] as const) {
+    const sufijo = `${ancho > 820 ? 'escritorio' : 'movil'}-${tema === 'dark' ? 'oscuro' : 'claro'}`
+    await page.setViewportSize(ancho > 820 ? { width: 1440, height: 900 } : { width: 390, height: 844 })
+    await preparar(page, feedsConIa)
+    await ponerTema(page, tema)
+    await page.goto('/ajustes/feeds')
+    await expect(page.getByRole('heading', { name: 'Respaldo (opcional)' })).toBeVisible()
+    await page.locator('#feed-groq').scrollIntoViewIfNeeded()
+    await capturar(page, `ia-proveedores-${sufijo}`)
+    if (ancho > 820 && tema === 'light') {
+      await page.locator('#feed-groq').getByRole('button', { name: 'Cambiar proveedor' }).last().click()
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await capturar(page, 'ia-proveedores-modal', false)
+      await page.keyboard.press('Escape')
+      await expect(page.getByRole('dialog')).toBeHidden()
+    }
+  }
+})

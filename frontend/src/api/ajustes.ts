@@ -438,6 +438,70 @@ export interface FeedsRespuesta {
   abusech: EstadoClaveFeed
   aidb: EstadoClaveFeed & { reportar: boolean }
   groq: EstadoClaveFeed & { modelo: string; modelo_estado?: ModeloEstadoGroq | null }
+  /** Proveedor de IA configurable (principal + respaldo). Ausente en paneles viejos: tarjeta Groq. */
+  ia?: IaAjustes
+}
+
+// --- IA: proveedor principal y de respaldo (el user, 2026-12-26) ---
+export type RanuraIa = 'principal' | 'respaldo'
+
+export interface IaProveedor {
+  id: string
+  nombre: string
+  consola: string
+  claves: string
+  aviso: string
+  /** «Otro»: el admin escribe la URL base. */
+  url_libre: boolean
+}
+
+export interface IaRanuraEstado extends EstadoClaveFeed {
+  /** "" en el respaldo = sin respaldo. */
+  proveedor: string
+  nombre: string
+  url: string
+  modelo: string
+  modelo_estado: ModeloEstadoGroq | null
+  cuota: number
+  gastadas: number
+  /** ISO de hasta cuándo el proveedor pidió esperar (HTTP 429), o null. */
+  pausa_hasta: string | null
+}
+
+export interface IaAjustes {
+  proveedores: IaProveedor[]
+  principal: IaRanuraEstado
+  respaldo: IaRanuraEstado
+}
+
+export interface GuardarIaDatos {
+  proveedor: string
+  url?: string
+  /** "" o ausente = no tocarla; "BORRAR" = borrarla. */
+  clave?: string
+  modelo?: string
+  cuota?: number
+}
+
+export function guardarIa(ranura: RanuraIa, datos: GuardarIaDatos) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${ranura}`, datos)
+}
+
+/** Modelos de chat del proveedor de esa ranura (con lo guardado, o con lo que se está escribiendo). */
+export function listarModelosIa(
+  ranura: RanuraIa,
+  datos: { proveedor?: string; url?: string; clave?: string } = {},
+) {
+  return enviarApi<ModelosGroqRespuesta>('POST', `/api/v1/ajustes/ia/${ranura}/modelos`, datos)
+}
+
+/** Prueba el modelo de esa ranura con una llamada mínima de chat. */
+export function comprobarModeloIa(ranura: RanuraIa, modelo?: string) {
+  return enviarApi<ComprobarModeloGroqRespuesta>(
+    'POST',
+    `/api/v1/ajustes/ia/${ranura}/comprobar`,
+    modelo ? { modelo } : {},
+  )
 }
 
 export interface ProbarClaveRespuesta {

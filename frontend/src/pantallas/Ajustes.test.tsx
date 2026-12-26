@@ -617,6 +617,117 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(await screen.findByText('No responde: Ese modelo no es de chat')).toBeInTheDocument()
   })
 
+  // --- IA: proveedor principal y de respaldo (el user, 2026-12-26) ---
+  const proveedoresIa = [
+    { id: 'groq', nombre: 'Groq', consola: 'https://console.groq.com/', claves: 'https://console.groq.com/keys', aviso: 'La cuenta gratuita da 100 peticiones al día con algunos modelos.', url_libre: false },
+    { id: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el panel dan HTTP 403): hace falta crédito o la suscripción Go.', url_libre: false },
+    { id: 'openrouter', nombre: 'OpenRouter', consola: 'https://openrouter.ai/', claves: 'https://openrouter.ai/keys', aviso: 'Los modelos «:free» dan 50 peticiones al día.', url_libre: false },
+    { id: 'otro', nombre: 'Otro (compatible con OpenAI)', consola: '', claves: '', aviso: 'Cualquier servicio con la API de OpenAI.', url_libre: true },
+  ]
+  const ranuraVacia = {
+    proveedor: '', nombre: '', url: '', tiene_clave: false, modelo: '', modelo_estado: null,
+    estado: null, comprobada: null, cuota: 45, gastadas: 0, pausa_hasta: null,
+  }
+  function feedsConIa(respaldo: Record<string, unknown> = ranuraVacia) {
+    return {
+      ok: true,
+      tabla: '',
+      generado: null,
+      generado_texto: 'nunca',
+      corriendo: false,
+      abusech: { tiene_clave: false, estado: null, comprobada: null },
+      aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+      groq: { tiene_clave: true, modelo: 'modelo-ejemplo', estado: 'valida', comprobada: null, modelo_estado: null },
+      ia: {
+        proveedores: proveedoresIa,
+        principal: {
+          proveedor: 'groq', nombre: 'Groq', url: '', tiene_clave: true, modelo: 'modelo-ejemplo',
+          modelo_estado: { ok: true, msg: 'El modelo responde en 640 ms', comprobado: null },
+          estado: 'valida', comprobada: null, cuota: 90, gastadas: 92, pausa_hasta: '2026-12-26T18:05:00-05:00',
+        },
+        respaldo,
+      },
+    }
+  }
+
+  it('Feeds: la tarjeta IA muestra principal y respaldo, y añade un respaldo de OpenCode', async () => {
+    const fetchSpy = montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa())
+      if (url === '/api/v1/ajustes/ia/respaldo' && init?.method === 'PUT') {
+        return crearRespuesta({ ok: true, mensaje: 'IA de respaldo guardada.' })
+      }
+      return undefined
+    })
+
+    const tarjeta = await screen.findByRole('heading', { name: 'Respaldo (opcional)' })
+    expect(tarjeta).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Principal' })).toBeInTheDocument()
+    expect(screen.getByText(/de 90 consultas hoy/)).toBeInTheDocument()
+    expect(screen.getByText(/En pausa hasta las/)).toBeInTheDocument()
+    expect(screen.getByText('Modelo operativo · 640 ms')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Añadir respaldo/ }))
+    const dialogo = await screen.findByRole('dialog')
+    fireEvent.change(within(dialogo).getByLabelText('Proveedor'), { target: { value: 'opencode' } })
+    expect(within(dialogo).getByText(/solo funcionan dentro de su aplicación/)).toBeInTheDocument()
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar' }))
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/ajustes/ia/respaldo',
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ proveedor: 'opencode' }) }),
+      )
+    })
+  })
+
+  it('Feeds: «Otro» pide una URL https y quitar el respaldo pide confirmación', async () => {
+    const respaldo = {
+      ...ranuraVacia, proveedor: 'openrouter', nombre: 'OpenRouter', tiene_clave: true, modelo: 'modelo-libre',
+      estado: 'valida',
+    }
+    const fetchSpy = montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(respaldo))
+      if (url.startsWith('/api/v1/ajustes/ia/') && init?.method === 'PUT') {
+        return crearRespuesta({ ok: true, mensaje: 'Guardado.' })
+      }
+      return undefined
+    })
+
+    await screen.findByRole('heading', { name: 'Respaldo (opcional)' })
+    // cambiar el proveedor de la principal a «Otro»: sin URL https no se puede guardar
+    fireEvent.click(screen.getAllByRole('button', { name: /Cambiar proveedor/ })[0])
+    const dialogo = await screen.findByRole('dialog')
+    fireEvent.change(within(dialogo).getByLabelText('Proveedor'), { target: { value: 'otro' } })
+    expect(within(dialogo).getByText(/se borran la clave y el modelo/)).toBeInTheDocument()
+    const campoUrl = within(dialogo).getByLabelText(/URL base/)
+    fireEvent.change(campoUrl, { target: { value: 'http://ia.example.net/v1' } })
+    expect(within(dialogo).getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    fireEvent.change(campoUrl, { target: { value: 'https://ia.example.net/v1' } })
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/ajustes/ia/principal',
+        expect.objectContaining({
+          method: 'PUT',
+          body: JSON.stringify({ proveedor: 'otro', url: 'https://ia.example.net/v1' }),
+        }),
+      )
+    })
+    const aviso = await screen.findByRole('dialog', { name: 'IA principal actualizada' })
+    fireEvent.click(within(aviso).getByRole('button', { name: 'Entendido' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Quitar respaldo/ }))
+    const confirmar = await screen.findByRole('dialog', { name: 'Quitar la IA de respaldo' })
+    fireEvent.click(within(confirmar).getByRole('button', { name: 'Quitar' }))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/ajustes/ia/respaldo',
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ proveedor: '' }) }),
+      )
+    })
+  })
+
   it('DNS del IDS: revisar un dominio con IA muestra veredicto, listas y maneja IA_NO_DISPONIBLE', async () => {
     let disponible = true
     montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
