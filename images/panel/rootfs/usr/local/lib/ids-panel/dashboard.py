@@ -10666,8 +10666,10 @@ def ia_restantes(ranura="principal"):
 
 def ia_con_cupo():
     """¿Alguna IA (principal o respaldo) puede responder ahora? (cupo del día y sin pausa por 429)."""
-    return any(ia_restantes(r["ranura"]) > 0 and not ia_dominios.pausa_restante(r["ranura"])
-               for r in ia_ranuras_utiles())
+    if ia_restantes("principal") > 0 and not ia_dominios.pausa_restante("principal"):
+        return True
+    return ia_proveedores.util(ia_ranura("respaldo")) and ia_restantes("respaldo") > 0 \
+        and not ia_dominios.pausa_restante("respaldo")
 
 def _ia_reservar_dominio():
     """Compatibilidad: reserva una consulta de la principal."""
