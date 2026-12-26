@@ -636,18 +636,7 @@ export function AjusteDnsIds() {
               )}
             </TarjetaCabecera>
             {puntos.length ? (
-              <>
-                <TablaDnsPuntos puntos={puntos} ocupado={mutPunto.isPending} onCambiar={setPuntoCambiar} />
-                <TarjetaCuerpo className="space-y-1.5 border-t border-line-2 text-xs leading-relaxed text-ink-2">
-                  <p>
-                    Orden para el MikroTik, con la dirección de su fila y <b>siempre un DNS secundario</b>:
-                  </p>
-                  <Copiar
-                    bloque
-                    texto="/ip dns set servers=<DNS-de-la-tabla>,<DNS-secundario> allow-remote-requests=yes"
-                  />
-                </TarjetaCuerpo>
-              </>
+              <TablaDnsPuntos puntos={puntos} ocupado={mutPunto.isPending} onCambiar={setPuntoCambiar} />
             ) : (
               <TarjetaCuerpo className="text-xs text-ink-3">
                 No hay puntos de túnel con dirección disponible.
