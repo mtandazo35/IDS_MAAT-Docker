@@ -67,7 +67,7 @@ def main():
     # ================= FEEDS =================
     # (adaptada: _fetch mira antes que la URL sea del proveedor de la clave)
     f = piezas(FEEDS, ("TFX_CONFIANZA_MIN", "_parse_ipport", "_parse_ip", "_parse_dom", "PARSERS",
-                       "CABECERA", "PROVEEDOR", "_de_su_proveedor", "_fetch"),
+                       "CABECERA", "PROVEEDOR", "_de_su_proveedor", "_ULTIMA", "_fetch"),
                {"CLAVES": {"abusech": "CLAVE-TEST", "aidb": ""},
                 "_clave_de": lambda a: {"abusech": "CLAVE-TEST"}.get(a, "")})
 
@@ -118,7 +118,7 @@ def main():
     check("SSLBL no esta (deprecada y vacia)", 'sslbl.abuse.ch' not in FEEDS, "")
     check("procesar acepta el post opcional y lo pasa a _fetch",
           "def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):" in FEEDS
-          and "_fetch(url, auth, post)" in FEEDS, "")
+          and "_fetch(url, auth, post" in FEEDS, "")
 
     # rearmado: IP a reputation.lst, puerto a c2ports.lst
     with tempfile.TemporaryDirectory() as td:
