@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { RutasAplicacion } from '../rutas/Router'
@@ -776,6 +776,61 @@ describe('Ajustes: lo que traía la página anterior', () => {
     const openrouter = fichaEn('openrouter')
     expect(within(openrouter).getByText(/Fuera del reparto: OpenRouter respondió HTTP 401/).textContent).not.toMatch(/se reintenta/)
     expect(within(fichaEn('groq')).getByText(/En el reparto · 1/)).toBeInTheDocument()
+  })
+
+  it('IA: con todas las encendidas fuera por error, la línea de arriba lo dice (no pide agregar una clave)', async () => {
+    const ias = [
+      fichaIa('groq', { ...activaIa, en_reparto: false, averia: { motivo: 'Groq respondió HTTP 401', codigo: 401, hasta: null } }),
+      fichaIa('opencode', { ...activaIa, en_reparto: false, averia: { motivo: 'sin saldo', codigo: 402, hasta: null } }),
+      fichaIa('openrouter'),
+      fichaIa('ollama'),
+      fichaIa('otro'),
+    ]
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(ias, []))
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    const linea = document.querySelector('[data-prueba="ia-orden"]') as HTMLElement
+    expect(linea.textContent).toMatch(/Ninguna IA puede responder ahora: .*\(Groq, OpenCode\)/)
+    expect(linea.textContent).toMatch(/Comprobar modelo/)
+    expect(linea.textContent).not.toMatch(/agrega la clave/)
+  })
+
+  it('IA: todas en pausa por 429 o todas apagadas, la línea de arriba lo dice', async () => {
+    const luego = new Date(Date.now() + 30 * 60 * 1000).toISOString()
+    const pausadas = [
+      fichaIa('groq', { ...activaIa, pausa_hasta: luego }),
+      fichaIa('opencode', { ...activaIa, pausa_hasta: luego }),
+      fichaIa('openrouter'),
+      fichaIa('ollama'),
+      fichaIa('otro'),
+    ]
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(pausadas, ['groq', 'opencode']))
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    const linea = () => document.querySelector('[data-prueba="ia-orden"]') as HTMLElement
+    expect(linea().textContent).toMatch(/en pausa por límite \(429\); la primera se reanuda a las \d{2}:\d{2}/)
+    cleanup()
+    const una = [fichaIa('groq', { ...activaIa, pausa_hasta: luego }), fichaIa('opencode', activaIa),
+      fichaIa('openrouter'), fichaIa('ollama'), fichaIa('otro')]
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(una, ['opencode', 'groq']))
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    expect(linea().textContent).toMatch(/Orden ahora: OpenCode → Groq \(en pausa hasta las \d{2}:\d{2}\)/)
+    cleanup()
+    const apagadas = [fichaIa('groq', { ...activaIa, activa: false, en_reparto: false }), fichaIa('opencode'),
+      fichaIa('openrouter'), fichaIa('ollama'), fichaIa('otro')]
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(apagadas, []))
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    expect(linea().textContent).toMatch(/Las IAs configuradas están apagadas: enciende alguna/)
   })
 
   it('IA: el selector de modelos solo enseña los que la cuenta puede usar y dice cuántos oculta', async () => {

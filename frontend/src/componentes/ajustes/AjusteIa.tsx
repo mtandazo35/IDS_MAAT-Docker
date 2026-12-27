@@ -384,6 +384,48 @@ function FichaIa({
   )
 }
 
+/** ¿La IA está en pausa por 429 ahora mismo? */
+function enPausa(f: IaFicha, ahora: number): boolean {
+  if (!f.pausa_hasta) return false
+  const t = new Date(f.pausa_hasta).getTime()
+  return !Number.isNaN(t) && t > ahora
+}
+
+/**
+ * La línea de encima de las fichas, según el estado real (el user, 2026-12-27: con tres IAs con clave
+ * y modelo, todas fuera por error, decía «agrega la clave de una»).
+ */
+function textoOrdenIa(ia: IaAjustes): string {
+  const ahora = Date.now()
+  const enOrden = ia.orden
+    .map((x) => ia.ias.find((f) => f.id === x))
+    .filter((f): f is IaFicha => Boolean(f))
+  if (enOrden.length) {
+    const pausadas = enOrden.filter((f) => enPausa(f, ahora))
+    if (pausadas.length === enOrden.length) {
+      const primera = pausadas
+        .map((f) => f.pausa_hasta as string)
+        .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0]
+      return `Todas las IAs del reparto están en pausa por límite (429); la primera se reanuda a las ${horaCorta(primera)}.`
+    }
+    return `Orden ahora: ${enOrden
+      .map((f) => (enPausa(f, ahora) ? `${f.nombre} (en pausa hasta las ${horaCorta(f.pausa_hasta)})` : f.nombre))
+      .join(' → ')}`
+  }
+  const averiadas = ia.ias.filter((f) => f.averia && f.util && f.activa)
+  if (averiadas.length) {
+    return (
+      `Ninguna IA puede responder ahora: las que están encendidas quedaron fuera por un error ` +
+      `(${averiadas.map((f) => f.nombre).join(', ')}). Mira el motivo en cada ficha; corrígelo y pulsa ` +
+      `«Comprobar modelo», o espera el reintento automático.`
+    )
+  }
+  if (ia.ias.some((f) => f.util && !f.activa)) {
+    return 'Las IAs configuradas están apagadas: enciende alguna con su interruptor «En el reparto».'
+  }
+  return 'Ninguna IA en el reparto todavía: agrega la clave de una, elige su modelo y enciéndela.'
+}
+
 /** Tarjeta «IAs soportadas»: el sitio donde se configura cada IA y se decide quién entra en el reparto. */
 function ReparteIa({
   ia,
@@ -394,7 +436,7 @@ function ReparteIa({
   onAviso: (a: AvisoIa) => void
   recargar: () => void
 }) {
-  const nombres = ia.orden.map((x) => ia.ias.find((f) => f.id === x)?.nombre || x)
+  const textoOrden = textoOrdenIa(ia)
   return (
     <Tarjeta id="ia-soportadas" aria-labelledby="ia-soportadas-titulo">
       <TarjetaCabecera>
@@ -409,9 +451,7 @@ function ReparteIa({
       </TarjetaCabecera>
       <TarjetaCuerpo className="space-y-3">
         <p className="text-xs text-ink-2" data-prueba="ia-orden">
-          {nombres.length
-            ? `Orden ahora: ${nombres.join(' → ')}`
-            : 'Ninguna IA en el reparto todavía: agrega la clave de una, elige su modelo y enciéndela.'}
+          {textoOrden}
         </p>
         <ul className="grid gap-3 md:grid-cols-2">
           {ia.ias.map((f) => (

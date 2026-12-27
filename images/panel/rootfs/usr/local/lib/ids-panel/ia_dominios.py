@@ -49,31 +49,48 @@ _CACHE_LOCK = threading.RLock()
 _PAUSA = {}                # ranura -> marca hasta la que no se le pregunta
 PAUSA_DEFECTO = 15 * 60
 PAUSA_MAX = 6 * 3600
-_RE_ESPERA = re.compile(r"try again in\s*(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:(\d+(?:\.\d+)?)s)?", re.I)
+# «try again in 1h2m3.5s», «14m24s» o «780ms»: los milisegundos se miran ANTES que los minutos
+# (con «(\d+)m» a secas, «780ms» se leía como 780 minutos y pausaba la IA 6 horas)
+_RE_ESPERA = re.compile(r"try again in\s*(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:(\d+(?:\.\d+)?)s|(\d+(?:\.\d+)?)ms)?",
+                        re.I)
 
 
-def espera_429(error):
-    """Segundos que pide esperar un HTTP 429: cabecera Retry-After o «try again in 14m24s» del
-    cuerpo; si no dice nada, PAUSA_DEFECTO. Nunca más de PAUSA_MAX."""
+def espera_texto(cabeceras, cuerpo):
+    """Segundos que pide esperar un HTTP 429 a partir de sus cabeceras y su cuerpo ya leído
+    (Retry-After o «try again in …»); si no dice nada, PAUSA_DEFECTO. Nunca más de PAUSA_MAX."""
     segundos = None
     try:
-        cabecera = (getattr(error, "headers", None) or {}).get("retry-after")
+        cabecera = (cabeceras or {}).get("retry-after")
         if cabecera:
             segundos = float(cabecera)
     except (TypeError, ValueError, AttributeError):
         segundos = None
     if segundos is None:
+        m = _RE_ESPERA.search(cuerpo or "")
+        if m and any(m.groups()):
+            segundos = (int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
+                        + float(m.group(4) or 0) / 1000.0)
+    if not segundos or segundos <= 0:
+        segundos = PAUSA_DEFECTO
+    return min(float(segundos), PAUSA_MAX)
+
+
+def espera_429(error):
+    """Segundos que pide esperar un HTTP 429: cabecera Retry-After o «try again in 14m24s» del
+    cuerpo; si no dice nada, PAUSA_DEFECTO. Nunca más de PAUSA_MAX."""
+    cabeceras = getattr(error, "headers", None)
+    try:
+        tiene = bool((cabeceras or {}).get("retry-after"))
+    except (TypeError, AttributeError):
+        tiene = False
+    cuerpo = ""
+    if not tiene:
         try:
             cuerpo = error.read()
             cuerpo = cuerpo.decode("utf-8", "replace") if isinstance(cuerpo, bytes) else str(cuerpo or "")
         except Exception:
             cuerpo = ""
-        m = _RE_ESPERA.search(cuerpo)
-        if m and any(m.groups()):
-            segundos = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
-    if not segundos or segundos <= 0:
-        segundos = PAUSA_DEFECTO
-    return min(float(segundos), PAUSA_MAX)
+    return espera_texto(cabeceras, cuerpo)
 
 
 def pausar(segundos, ranura="groq"):
@@ -237,31 +254,45 @@ def _guardar_cache(ruta, nuevos):
             return
 
 
-def _detalle_http(error, secreto=""):
-    """El `error.message` del cuerpo JSON de un HTTP de error (sin la clave ni ids de cuenta)."""
+def error_http(error, secreto=""):
+    """Lee UNA vez el cuerpo de un HTTP de error -> (detalle para enseñar, texto para clasificar).
+    `detalle` es el `error.message` recortado, sin la clave ni ids de cuenta; `clasificar` lleva
+    `code`, `type`, `param` y el mensaje completos (ia_proveedores.texto_clasificar)."""
     try:
         crudo = error.read()
         crudo = crudo.decode("utf-8", "replace") if isinstance(crudo, bytes) else str(crudo or "")
     except Exception:
-        return ""
+        return "", ""
     try:
         detalle = json.loads(crudo).get("error", {})
         detalle = detalle.get("message", "") if isinstance(detalle, dict) else str(detalle or "")
     except (ValueError, AttributeError):
         detalle = ""
     detalle = str(detalle)
+    clasificar = ia_proveedores.texto_clasificar(crudo)
     if secreto:
         detalle = detalle.replace(secreto, "[oculto]")
-    return ia_cupo.limpiar_ids(" ".join(detalle.split()))[:160]
+        clasificar = clasificar.replace(secreto, "[oculto]")
+    return ia_cupo.limpiar_ids(" ".join(detalle.split()))[:160], clasificar
 
 
-def _pedir_lote(p, lote, contexto, timeout):
+def _detalle_http(error, secreto=""):
+    """El `error.message` del cuerpo JSON de un HTTP de error (sin la clave ni ids de cuenta)."""
+    return error_http(error, secreto)[0]
+
+
+def _pedir_lote(p, lote, contexto, timeout, formato=True):
     """POST del lote a un proveedor. Devuelve {dominio del lote: {veredicto, motivo}} validado con el
     esquema cerrado (issue #13): lo que no se pidió se descarta y se apunta; si no queda ningún
-    veredicto válido lanza ia_esquema.Invalida (la respuesta no se usa)."""
+    veredicto válido lanza ia_esquema.Invalida (la respuesta no se usa). `formato=False` pide sin
+    `response_format` (reintento tras un json_validate_failed del proveedor)."""
     peticion = {"temperature": 0, "max_tokens": 2000, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": SISTEMA},
                              {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}
+    if not formato:
+        peticion = ia_proveedores.sin_formato(peticion)
+    # gpt-oss en Groq: razona con «low» y con margen (los tokens de pensar salen del mismo tope)
+    peticion = ia_proveedores.ajustar_peticion(peticion, p.get("url", ""), p.get("modelo", ""), minimo=4000)
     # issue #11: la instrucción avisa de que los dominios son datos (no órdenes); los dominios ya
     # llegan filtrados por ia_privacidad.dominio_enviable
     cuerpo = json.dumps(dict(ia_privacidad.limpiar_peticion(peticion), model=p["modelo"])).encode("utf-8")
@@ -271,7 +302,11 @@ def _pedir_lote(p, lote, contexto, timeout):
                                           "User-Agent": "suricata-panel/1.0"})
     # issue #14: sin seguir redirecciones (la clave no sale hacia otra máquina)
     with ia_proveedores.abrir(req, timeout=timeout, urlopen=urllib.request.urlopen) as respuesta:
-        contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+        resp = json.load(respuesta)
+    # un 200 con `error` dentro (OpenRouter lo hace) o sin contenido no es una respuesta: fallo de esa IA
+    if isinstance(resp, dict) and resp.get("error"):
+        raise ia_esquema.Invalida("el proveedor devolvió un error dentro de la respuesta")
+    contenido = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
     limpio, descartes = ia_esquema.leer(contenido, ia_esquema.DOMINIOS)
     datos, ajenos = ia_esquema.dominios_pedidos(limpio, lote)
     if ajenos:
@@ -301,38 +336,64 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
     resultado = consultar_cache(pedidos, ruta, criterio)
     recientes = intentos_recientes(pedidos, ruta)
     pendientes = [d for d in pedidos if d not in resultado and d not in recientes]
-    parar = False
+    # IAs que en esta pasada contestaron fuera del esquema: no se les manda otro lote (antes, la
+    # primera que fallaba cortaba TODOS los lotes aunque hubiera otras sanas)
+    malas = set()
+
+    def _usable(p):
+        r = p.get("ranura", "groq")
+        return not (r in malas or pausa_restante(r) or averia(r) or not p.get("key") or not p.get("modelo")
+                    or not p.get("url"))
+
     for pos in range(0, len(pendientes), 20):
-        if parar:
-            break
         lote = pendientes[pos:pos + 20]
         nuevos = fallido = None
+        pendiente = False          # el lote quedó sin respuesta válida: sin marcar el intento
+        invalidas = 0              # issue #13: como mucho dos respuestas fuera del esquema por lote
         for p in proveedores:
             ranura = p.get("ranura", "groq")
-            if (pausa_restante(ranura) or averia(ranura) or not p.get("key") or not p.get("modelo")
-                    or not p.get("url")):
+            if not _usable(p):
                 continue
             if not p["reservar"]():
                 continue
             nombre = p.get("nombre") or ranura
             nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
             try:
-                # issue #13: respuesta fuera del esquema = se pide una vez más como mucho; si sigue
-                # mal (o ya no hay cupo), el lote queda pendiente SIN marcar el intento
-                datos, invalida = None, None
-                for vez in range(2):
-                    if vez and not p["reservar"]():
-                        break
+                datos, invalida, formato = None, None, True
+                while True:
                     try:
-                        datos = _pedir_lote(p, lote, contexto, timeout)
+                        datos = _pedir_lote(p, lote, contexto, timeout, formato=formato)
                         break
+                    except urllib.error.HTTPError as error:
+                        if error.code == 429 or not formato:
+                            raise
+                        detalle, clasificar = error_http(error, p.get("key", ""))
+                        if not ia_proveedores.es_json_fallido(error.code, clasificar):
+                            error.detalle_ia = (detalle, clasificar)
+                            raise
+                        # el modo JSON del proveedor falló en ESTA respuesta (Groq json_validate_failed):
+                        # una vez más en la misma IA sin response_format
+                        sys.stderr.write("ia_dominios: %s no cerró el JSON (HTTP 400 %s); se repite sin modo JSON\n"
+                                         % (nombre, detalle[:80]))
+                        invalida = ia_esquema.Invalida("el proveedor no pudo generar el JSON")
+                        if not p["reservar"]():
+                            break
+                        formato = False
                     except ia_esquema.Invalida as error:
                         invalida = error
+                        invalidas += 1
+                        # otra vez a la misma solo si no queda ninguna otra IA a la que pedírselo
+                        otra = any(_usable(q) for q in proveedores if q.get("ranura", "groq") != ranura)
+                        if invalidas >= 2 or otra or not formato or not p["reservar"]():
+                            break
                 if datos is None:
-                    sys.stderr.write("ia_dominios: %s, respuesta fuera del esquema en un lote de %d dominios (%s); "
-                                     "quedan pendientes\n" % (nombre, len(lote), invalida))
-                    nuevos, parar = {}, True
-                    break
+                    sys.stderr.write("ia_dominios: %s, respuesta fuera del esquema en un lote de %d dominios (%s)\n"
+                                     % (nombre, len(lote), invalida))
+                    malas.add(ranura)
+                    nuevos, pendiente = None, True
+                    if invalidas >= 2:
+                        break              # ya se pidió dos veces: el lote queda pendiente
+                    continue               # la siguiente IA del reparto lo intenta
                 for dominio in lote:
                     dato = datos.get(dominio)
                     if (not isinstance(dato, dict) or dato.get("veredicto") not in ("malicioso", "legitimo", "dudoso")
@@ -352,8 +413,8 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                                      % (nombre, espera, ranura))
                     nuevos = None          # sin marcar intento: prueba la siguiente ranura
                     continue
-                detalle = _detalle_http(error, p.get("key", ""))
-                if ia_proveedores.es_averia(error.code, detalle):
+                detalle, clasificar = getattr(error, "detalle_ia", None) or error_http(error, p.get("key", ""))
+                if ia_proveedores.es_averia(error.code, clasificar):
                     # fallo de cuenta o configuración (clave, saldo, modelo, URL, redirección del
                     # issue #14): esa IA sale del reparto, la consulta no cuenta en su cupo y el lote
                     # va a la siguiente sin marcar el intento
@@ -366,7 +427,18 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                     sys.stderr.write("ia_dominios: %s; fuera del reparto hasta que se arregle\n" % motivo[:200])
                     nuevos = None
                     continue
-                # 5xx u otro: la siguiente IA lo intenta; si ninguna contesta, se marca el intento
+                if ia_proveedores.es_json_fallido(error.code, clasificar):
+                    # tampoco sin modo JSON: es una respuesta mala de esa IA, no de la cuenta
+                    sys.stderr.write("ia_dominios: %s, respuesta fuera del esquema en un lote de %d dominios "
+                                     "(HTTP 400 %s)\n" % (nombre, len(lote), detalle[:80]))
+                    malas.add(ranura)
+                    invalidas += 1
+                    nuevos, pendiente = None, True
+                    if invalidas >= 2:
+                        break
+                    continue
+                # 5xx u otro 4xx de esa consulta: la siguiente IA lo intenta; si ninguna contesta, se
+                # marca el intento
                 sys.stderr.write("ia_dominios: %s HTTP %s en un lote de %d dominios\n" % (nombre, error.code, len(lote)))
                 fallido, nuevos = nuevos, None
                 continue
@@ -376,6 +448,11 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                 fallido, nuevos = nuevos, None
                 continue
             break
+        if nuevos is None and pendiente:
+            # alguna contestó fuera del esquema y nadie dio una respuesta válida: el lote queda
+            # pendiente sin marcar el intento; los demás lotes siguen si queda otra IA sana
+            sys.stderr.write("ia_dominios: un lote de %d dominios queda pendiente\n" % len(lote))
+            continue
         if nuevos is None and fallido:
             nuevos = fallido           # todas fallaron por red/5xx: el intento queda marcado (como antes)
         if nuevos is None:

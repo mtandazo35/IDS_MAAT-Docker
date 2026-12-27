@@ -10335,54 +10335,69 @@ def groq_probar_modelo(modelo, key=""):
     modelo = (modelo or "").strip()
     mensaje = ""
     ok = False
+    codigo = None
     if not modelo or any(x in modelo.lower() for x in _GROQ_NO_CHAT):
         mensaje = "Ese modelo no es de chat"
     elif not (key or groq_key()):
         mensaje = "No hay clave de Groq guardada"
     else:
-        # 300 y no 20: los modelos que razonan (gpt-oss) gastan tokens pensando antes del JSON y con
-        # 20 Groq corta y responde 400 «Failed to validate JSON» (el user, 2026-12-24)
-        cuerpo = json.dumps({"model": modelo, "max_tokens": 300, "temperature": 0,
-                             "response_format": {"type": "json_object"},
-                             "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
-        # User-Agent propio SIEMPRE: el cortafuegos de Groq (Cloudflare) rechaza el de Python
-        # («Python-urllib») con un 403 «error code: 1010» sin JSON; la lista de modelos lo llevaba
-        # y por eso la clave salia «válida» y el modelo «no responde» (el user, 2026-12-24)
-        req = urllib.request.Request(GROQ_URL + "/chat/completions", data=cuerpo,
-                                     headers={"Authorization": "Bearer " + (key or groq_key()),
-                                              "Content-Type": "application/json",
-                                              "User-Agent": "suricata-panel/1.0"})
-        try:
-            with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
-                contenido = json.load(respuesta)["choices"][0]["message"]["content"]
-            objeto = json.loads(contenido)
-            if not isinstance(objeto, dict):
-                raise ValueError("La respuesta no es un objeto")
-            ok = True
-        except urllib.error.HTTPError as error:
+        formato = True
+        while True:
+            # 300 y no 20: los modelos que razonan (gpt-oss) gastan tokens pensando antes del JSON y con
+            # 20 Groq corta y responde 400 «Failed to validate JSON» (el user, 2026-12-24); con gpt-oss,
+            # además, razonamiento «low» y más margen (ia_proveedores.ajustar_peticion)
+            pet = {"max_tokens": 300, "temperature": 0, "response_format": {"type": "json_object"},
+                   "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}
+            if not formato:
+                pet = ia_proveedores.sin_formato(pet)
+            pet = ia_proveedores.ajustar_peticion(pet, GROQ_URL, modelo)
+            cuerpo = json.dumps(dict(pet, model=modelo)).encode("utf-8")
+            # User-Agent propio SIEMPRE: el cortafuegos de Groq (Cloudflare) rechaza el de Python
+            # («Python-urllib») con un 403 «error code: 1010» sin JSON; la lista de modelos lo llevaba
+            # y por eso la clave salia «válida» y el modelo «no responde» (el user, 2026-12-24)
+            req = urllib.request.Request(GROQ_URL + "/chat/completions", data=cuerpo,
+                                         headers={"Authorization": "Bearer " + (key or groq_key()),
+                                                  "Content-Type": "application/json",
+                                                  "User-Agent": "suricata-panel/1.0"})
             try:
-                crudo = error.read().decode("utf-8", "replace")
-            except (AttributeError, OSError, http.client.HTTPException):
-                crudo = ""
-            try:
-                detalle = json.loads(crudo).get("error", {}).get("message", "")
-            except (ValueError, AttributeError):
-                detalle = ""
-            if not detalle and "error code: 1010" in crudo:
-                detalle = "el cortafuegos de Groq rechazó la petición (no es la clave)"
-            detalle = ia_cupo.limpiar_ids(str(detalle).replace(key or groq_key(), "[oculto]"))   # issue #18
-            mensaje = "Groq respondió HTTP %s%s" % (error.code, (": " + detalle[:160]) if detalle else "")
-            if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
-                mensaje = ia_proveedores.texto_redireccion(error, "Groq")
-        except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
-            mensaje = "El modelo respondió pero no en JSON"
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
-            mensaje = "No se pudo contactar con Groq o se agotó el tiempo de espera"
+                with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
+                    contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+                if not ia_esquema.es_objeto_json(contenido):
+                    raise ValueError("La respuesta no es un objeto")
+                ok = True
+            except urllib.error.HTTPError as error:
+                try:
+                    crudo = error.read().decode("utf-8", "replace")
+                except (AttributeError, OSError, http.client.HTTPException):
+                    crudo = ""
+                if formato and ia_proveedores.es_json_fallido(error.code, ia_proveedores.texto_clasificar(crudo)):
+                    formato = False            # el JSON de ESTA respuesta salió mal: una vez sin modo JSON
+                    continue
+                codigo = error.code
+                try:
+                    detalle = json.loads(crudo).get("error", {}).get("message", "")
+                except (ValueError, AttributeError):
+                    detalle = ""
+                if not detalle and "error code: 1010" in crudo:
+                    detalle = "el cortafuegos de Groq rechazó la petición (no es la clave)"
+                detalle = ia_cupo.limpiar_ids(str(detalle).replace(key or groq_key(), "[oculto]"))   # issue #18
+                mensaje = "Groq respondió HTTP %s%s" % (error.code, (": " + detalle[:160]) if detalle else "")
+                if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
+                    mensaje = ia_proveedores.texto_redireccion(error, "Groq")
+            except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
+                mensaje = IA_NO_JSON
+            except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+                mensaje = "No se pudo contactar con Groq o se agotó el tiempo de espera"
+            break
     ms = int((time.monotonic() - inicio) * 1000)
     if ok:
         mensaje = "El modelo responde en %d ms" % ms
     if modelo == groq_modelo():
-        claves_estado_set("groq_modelo", "valida" if ok else "invalida", mensaje)
+        # un 429, un 5xx o la red caída no dicen nada del modelo: queda «sin comprobar»
+        estado = "valida" if ok else ("sin_comprobar" if ia_prueba_sin_decidir(ok, mensaje, codigo) else "invalida")
+        claves_estado_set("groq_modelo", estado, mensaje)
+        if ok:
+            ia_dominios.reparar("groq")    # la prueba buena devuelve Groq al reparto (formulario antiguo)
     return {"ok": ok, "msg": mensaje, "ms": ms}
 
 def groq_modelos_detalle(key=""):
@@ -10613,43 +10628,76 @@ def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
     det = ia_modelos_detalle(nombre, url, clave)
     return det["estado"], det["msg"], det["modelos"]
 
+IA_NO_JSON = "El modelo respondió pero no en JSON"
+IA_SIN_CONTACTO = "No se pudo contactar con "
+# Lo que devolvió la última _ia_probar_chat de cada hilo: ¿avería de cuenta/configuración? y, con un
+# 429, los segundos que pidió esperar. Va aparte para no cambiar la tupla (ok, mensaje, código).
+_IA_PRUEBA = threading.local()
+
 def _ia_probar_chat(nom, chat, key, modelo):
-    """Llamada mínima de chat pidiendo JSON (lo que hace el panel). (ok, mensaje, código HTTP o None)."""
-    # 300 tokens: los modelos que razonan gastan tokens pensando antes del JSON (ver groq_probar_modelo)
-    cuerpo = json.dumps({"model": modelo, "max_tokens": 300, "temperature": 0,
-                         "response_format": {"type": "json_object"},
-                         "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
-    req = urllib.request.Request(chat + "/chat/completions", data=cuerpo,
-                                 headers={"Authorization": "Bearer " + key,
-                                          "Content-Type": "application/json",
-                                          "User-Agent": "suricata-panel/1.0"})
-    try:
-        with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
-            contenido = json.load(respuesta)["choices"][0]["message"]["content"]
-        if not isinstance(json.loads(contenido), dict):
-            raise ValueError("La respuesta no es un objeto")
-        return True, "", None
-    except urllib.error.HTTPError as error:
+    """Llamada mínima de chat pidiendo JSON (lo que hace el panel). (ok, mensaje, código HTTP o None).
+    Si el proveedor responde el 400 de su modo JSON (Groq json_validate_failed), se repite una vez
+    sin `response_format`: es un fallo de esa respuesta, no del modelo ni de la cuenta.
+    Deja en _IA_PRUEBA.averia si el fallo saca a la IA del reparto (ia_proveedores.es_averia, con el
+    `code` y el mensaje completos) y en _IA_PRUEBA.espera los segundos de un 429."""
+    _IA_PRUEBA.averia, _IA_PRUEBA.espera = False, None
+    formato = True
+    while True:
+        # 300 tokens: los modelos que razonan gastan tokens pensando antes del JSON (ver
+        # groq_probar_modelo); gpt-oss en Groq, además, razonamiento «low» y más margen
+        pet = {"max_tokens": 300, "temperature": 0, "response_format": {"type": "json_object"},
+               "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}
+        if not formato:
+            pet = ia_proveedores.sin_formato(pet)
+        pet = ia_proveedores.ajustar_peticion(pet, chat, modelo)
+        cuerpo = json.dumps(dict(pet, model=modelo)).encode("utf-8")
+        req = urllib.request.Request(chat + "/chat/completions", data=cuerpo,
+                                     headers={"Authorization": "Bearer " + key,
+                                              "Content-Type": "application/json",
+                                              "User-Agent": "suricata-panel/1.0"})
         try:
-            crudo = error.read().decode("utf-8", "replace")
-        except (AttributeError, OSError, http.client.HTTPException):
-            crudo = ""
-        try:
-            detalle = json.loads(crudo).get("error", {}).get("message", "")
-        except (ValueError, AttributeError):
-            detalle = ""
-        detalle = ia_cupo.limpiar_ids(str(detalle).replace(key, "[oculto]"))   # issue #18
-        if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
-            return False, ia_proveedores.texto_redireccion(error, nom), error.code
-        if chat.startswith("https://opencode.ai/"):       # Go sin x-opencode-session / sin saldo
-            claro = ia_proveedores.texto_opencode(error.code, detalle)
-            if claro:
-                return False, claro, error.code
-        return False, "%s respondió HTTP %s%s" % (nom, error.code, (": " + detalle[:160]) if detalle else ""), error.code
-    except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
-        return False, "El modelo respondió pero no en JSON", None
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
-        return False, "No se pudo contactar con %s o se agotó el tiempo de espera" % nom, None
+            with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
+                contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+            if not ia_esquema.es_objeto_json(contenido):
+                raise ValueError("La respuesta no es un objeto")
+            return True, "", None
+        except urllib.error.HTTPError as error:
+            try:
+                crudo = error.read().decode("utf-8", "replace")
+            except (AttributeError, OSError, http.client.HTTPException):
+                crudo = ""
+            try:
+                detalle = json.loads(crudo).get("error", {}).get("message", "")
+            except (ValueError, AttributeError):
+                detalle = ""
+            detalle = ia_cupo.limpiar_ids(str(detalle).replace(key, "[oculto]"))   # issue #18
+            clasificar = ia_proveedores.texto_clasificar(crudo).replace(key, "[oculto]")
+            if formato and ia_proveedores.es_json_fallido(error.code, clasificar):
+                formato = False
+                continue
+            if error.code == 429:
+                _IA_PRUEBA.espera = ia_dominios.espera_texto(getattr(error, "headers", None), crudo)
+            _IA_PRUEBA.averia = ia_proveedores.es_averia(error.code, clasificar)
+            if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
+                return False, ia_proveedores.texto_redireccion(error, nom), error.code
+            if chat.startswith("https://opencode.ai/"):       # Go sin x-opencode-session / sin saldo
+                claro = ia_proveedores.texto_opencode(error.code, detalle)
+                if claro:
+                    return False, claro, error.code
+            return False, "%s respondió HTTP %s%s" % (nom, error.code, (": " + detalle[:160]) if detalle else ""), error.code
+        except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
+            return False, IA_NO_JSON, None
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            return False, "No se pudo contactar con %s o se agotó el tiempo de espera" % nom, None
+
+def ia_prueba_sin_decidir(ok, mensaje, codigo):
+    """¿La prueba no dice nada del modelo? Un 429 (límite), un 5xx o la red caída: ni válido ni
+    inválido (el user, 2026-12-27: un 429 dejaba gpt-oss-20b marcado como inválido)."""
+    if ok:
+        return False
+    if codigo is None:
+        return str(mensaje or "").startswith(IA_SIN_CONTACTO)
+    return codigo == 429 or codigo >= 500
 
 def ia_probar_modelo_ranura(nombre, modelo=""):
     """Llamada mínima de chat con el modelo de la ficha (o `modelo`): {ok, msg, ms}."""
@@ -10667,27 +10715,35 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
         mensaje = "Falta la URL de %s" % r["nombre"]
     else:
         ok, mensaje, _codigo = _ia_probar_chat(r["nombre"], r["chat"], r["key"], modelo)
+        if _codigo == 429 and getattr(_IA_PRUEBA, "espera", None):
+            # el límite de la cuenta también pausa esa IA en el reparto (como en una consulta)
+            ia_dominios.pausar(_IA_PRUEBA.espera, r["ranura"])
     ms = int((time.monotonic() - inicio) * 1000)
     if ok:
         mensaje = "El modelo responde en %d ms" % ms
     if r and modelo == r["modelo"]:
-        claves_estado_set(ia_claves_estado(r["ranura"])[1], "valida" if ok else "invalida", mensaje)
+        # un 429, un 5xx o la red caída no dicen nada del modelo: queda «sin comprobar»
+        estado = "valida" if ok else ("sin_comprobar" if ia_prueba_sin_decidir(ok, mensaje, _codigo) else "invalida")
+        claves_estado_set(ia_claves_estado(r["ranura"])[1], estado, mensaje)
         # «Comprobar» con éxito devuelve la IA al reparto; un fallo de cuenta/configuración la saca
         if ok:
             ia_dominios.reparar(r["ranura"])
-        elif r["key"] and ia_proveedores.es_averia(_codigo, mensaje):
+        elif r["key"] and _codigo is not None and getattr(_IA_PRUEBA, "averia", False):
             ia_dominios.averiar(r["ranura"], mensaje, _codigo)
     return {"ok": ok, "msg": mensaje, "ms": ms}
 
-def ia_modelo_rechazado(ok, mensaje, codigo):
+def ia_modelo_rechazado(ok, mensaje, codigo, averia=None):
     """¿Una prueba de chat impide GUARDAR el modelo? Sí si el proveedor lo rechaza (4xx salvo 429:
     clave, saldo, permiso, modelo inexistente o parámetro no soportado) o si no contesta en JSON.
-    Un 429 (límite), un 5xx o la red caída no dicen que el modelo no sirva: se guarda avisando."""
+    Un 429 (límite), un 5xx o la red caída no dicen que el modelo no sirva: se guarda avisando.
+    Un 400/403 de ESA respuesta (JSON mal cerrado, moderación: `averia` False) tampoco."""
     if ok:
         return False
     if codigo is not None:      # un 3xx (issue #14) también: la URL no es la buena
+        if codigo in (400, 403) and averia is not None:
+            return bool(averia)
         return (400 <= codigo < 500 and codigo != 429) or codigo in ia_proveedores.REDIRECCIONES
-    return mensaje == "El modelo respondió pero no en JSON"
+    return mensaje == IA_NO_JSON
 
 def ia_guardar_ranura(nombre, datos):
     """Guarda clave/modelo/url/tope/reparto/preferida de una ficha. (ok, mensaje, campos con error).
@@ -10765,7 +10821,7 @@ def ia_guardar_ranura(nombre, datos):
     probado = False
     if modelo and vigente and base_chat:
         p_ok, p_msg, p_codigo = _ia_probar_chat(titulo, base_chat, vigente, modelo)
-        if ia_modelo_rechazado(p_ok, p_msg, p_codigo):
+        if ia_modelo_rechazado(p_ok, p_msg, p_codigo, getattr(_IA_PRUEBA, "averia", None)):
             bitacora("CONFIG-IA", "%s: modelo %s no guardado (%s)" % (titulo, modelo, p_msg))
             return False, "No se guardó el modelo: " + p_msg, {"modelo": p_msg}
         probado = True
@@ -10939,17 +10995,44 @@ def _ia_http_fallo(error, r=None):
     else:
         _ia_apuntar(False, "%s respondió HTTP %s" % (nombre, code))
 
-def _ia_chat(peticion):
+def _ia_chat(peticion, excluir=()):
     """POST /chat/completions (`peticion` sin «model») repartido entre todas las IAs (el user,
     2026-12-26): va a la del reparto con más cupo restante en % (las preferidas primero); si está sin
     cupo, en pausa o responde 429, la MISMA consulta pasa a la siguiente.
-    Devuelve (texto, ficha) o (None, None); los fallos quedan apuntados con _ia_apuntar."""
-    for r in ia_ranuras_utiles():
+    Devuelve (texto, ficha) o (None, None); los fallos quedan apuntados con _ia_apuntar.
+
+    `excluir` (ids de ficha): las que ya contestaron mal a esta misma consulta (ia_esquema.pedir); van
+    al final, así el reintento cae en otra IA si hay alguna. Una respuesta vacía, con `error` dentro
+    de un 200 o que no es un objeto JSON cuenta como fallo de esa IA (no «atendida») y la consulta
+    pasa a la siguiente. Un 400 del modo JSON (Groq json_validate_failed) se repite UNA vez en la
+    misma IA sin `response_format`."""
+    ranuras = ia_ranuras_utiles()
+    if excluir:
+        ranuras = ([r for r in ranuras if r["ranura"] not in excluir]
+                   + [r for r in ranuras if r["ranura"] in excluir])
+    for r in ranuras:
         if not _ia_reservar(r):
             continue
+        res = _ia_chat_ficha(r, peticion)
+        if res is not None:
+            return res, r
+    return None, None
+
+
+_ia_chat.excluye = True      # ia_esquema.pedir le pasa `excluir` al pedir otra vez
+
+
+def _ia_chat_ficha(r, peticion):
+    """Una consulta a la IA `r` (ya reservada). El texto si contestó bien; None si falló (apuntado).
+    Si llega el 400 del modo JSON, la repite una vez sin `response_format`."""
+    formato = "response_format" in peticion
+    while True:
+        pet = peticion if formato else ia_proveedores.sin_formato(peticion)
+        # gpt-oss en Groq: razonamiento «low» y margen de tokens (ia_proveedores.ajustar_peticion)
+        pet = ia_proveedores.ajustar_peticion(pet, r["chat"], r["modelo"])
         # issue #11: sin IPs, MAC, correos ni nombres locales, y la instrucción avisa de que los
         # datos son datos (ia_privacidad); vale para las fichas, el plan y las denuncias
-        cuerpo = json.dumps(dict(ia_privacidad.limpiar_peticion(peticion), model=r["modelo"])).encode("utf-8")
+        cuerpo = json.dumps(dict(ia_privacidad.limpiar_peticion(pet), model=r["modelo"])).encode("utf-8")
         req = urllib.request.Request(
             r["chat"] + "/chat/completions", data=cuerpo,
             headers={"Authorization": "Bearer " + r["key"],
@@ -10959,16 +11042,27 @@ def _ia_chat(peticion):
         try:
             with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as resp_http:
                 resp = json.load(resp_http)
+            if isinstance(resp, dict) and resp.get("error"):
+                _ia_apuntar(False, "%s devolvió un error dentro de la respuesta" % r["nombre"])
+                return None
             txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if not ia_esquema.es_objeto_json(txt):
+                _ia_apuntar(False, ("%s devolvió una respuesta vacía" if not txt else "%s no devolvió JSON") % r["nombre"])
+                return None
             _ia_atendida(r)
             ia_dominios.reparar(r["ranura"])
-            return txt, r
+            return txt
         except urllib.error.HTTPError as _e:
             if getattr(_e, "code", None) == 429:
                 _ia_http_fallo(_e, r)
-                continue                   # esa IA queda en pausa: prueba la siguiente
-            detalle = ia_dominios._detalle_http(_e, r["key"])
-            if ia_proveedores.es_averia(getattr(_e, "code", None), detalle):
+                return None                # esa IA queda en pausa: prueba la siguiente
+            detalle, clasificar = ia_dominios.error_http(_e, r["key"])
+            if formato and ia_proveedores.es_json_fallido(getattr(_e, "code", None), clasificar):
+                # el modelo no cerró el JSON en ESTA respuesta: una vez más sin modo JSON (si hay cupo)
+                if _ia_reservar(r):
+                    formato = False
+                    continue
+            if ia_proveedores.es_averia(getattr(_e, "code", None), clasificar):
                 # fallo de cuenta o configuración (clave, saldo, modelo, URL o redirección del #14):
                 # fuera del reparto hasta que se arregle; ese intento no gasta su cupo
                 motivo = (ia_proveedores.texto_redireccion(_e, r["nombre"]) if ia_proveedores.es_redireccion(_e)
@@ -10977,16 +11071,19 @@ def _ia_chat(peticion):
                 ia_dominios.averiar(r["ranura"], motivo, _e.code)
                 _ia_devolver(r)
                 _ia_apuntar(False, "%s; fuera del reparto hasta que se arregle" % motivo)
-                continue
-            _ia_apuntar(False, "%s respondió HTTP %s" % (r["nombre"], getattr(_e, "code", "?")))
-            continue                       # 5xx u otro: prueba la siguiente, sin sacarla del reparto
-        except (urllib.error.URLError, TimeoutError, OSError):
+                return None
+            # 5xx, o un 4xx de ESTA consulta (JSON mal cerrado, contenido, tamaño): prueba la
+            # siguiente, sin sacarla del reparto
+            _ia_apuntar(False, "%s respondió HTTP %s%s" % (r["nombre"], getattr(_e, "code", "?"),
+                                                          (": " + detalle) if detalle else ""))
+            return None
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+            # http.client.HTTPException: p. ej. IncompleteRead, la respuesta se cortó a medias
             _ia_apuntar(False, "no se pudo llegar a %s (red o timeout)" % r["nombre"])
-            continue
+            return None
         except (ValueError, IndexError, AttributeError, TypeError):
             _ia_apuntar(False, "respuesta de %s ilegible" % r["nombre"])
-            continue
-    return None, None
+            return None
 
 def ia_restantes(ranura=None, disponibles=False):
     """Consultas que le quedan hoy a esa IA; sin `ranura`, la suma de todo el reparto (con
@@ -11152,6 +11249,27 @@ def _ia_apuntar(ok, detalle=""):
             d["ok_total"] = int(d.get("ok_total", 0)) + 1
         _ia_guardar_estado(d)
 
+def ia_no_disponible_txt():
+    """Por qué ninguna IA puede contestar ahora, según el estado real de las fichas (el user,
+    2026-12-27: con todas fuera por error se decía «falta la clave o el modelo»)."""
+    fichas = [r for r in ia_fichas() if r]
+    averiadas = [r for r in fichas if r.get("averia") and ia_proveedores.util(r) and r.get("activa", True)]
+    if averiadas:
+        return ("Ninguna IA puede responder ahora: las que están encendidas quedaron fuera por un error (%s). "
+                "Mira el motivo en cada ficha; corrígelo y pulsa «Comprobar modelo», o espera el reintento "
+                "automático." % ", ".join(r["nombre"] for r in averiadas))
+    reparto = ia_ranuras_utiles()
+    pausadas = [r for r in reparto if ia_dominios.pausa_restante(r["ranura"])]
+    if reparto and len(pausadas) == len(reparto):
+        pausa = min(ia_dominios.pausa_restante(r["ranura"]) for r in pausadas)
+        return ("Todas las IAs del reparto están en pausa por límite (429); la primera se reanuda a las %s."
+                % time.strftime("%H:%M", time.localtime(time.time() + pausa)))
+    if reparto:
+        return "La IA no está disponible: se agotó el tope diario de todas las del reparto."
+    if any(ia_proveedores.util(r) for r in fichas):
+        return "Las IAs configuradas están apagadas: enciende alguna con su interruptor «En el reparto»."
+    return "La IA no está disponible: falta la clave o el modelo."
+
 def ia_estado_txt():
     """(nivel, frase) para ensenar en Ajustes. nivel: ok | aviso | malo | off."""
     fichas = [r for r in ia_fichas() if r]
@@ -11290,11 +11408,12 @@ def ia_preguntar(c):
     # fuera de él se pide una vez más y, si sigue mal, la ficha queda sin lectura
     quien = {}                           # la IA del reparto que contestó: su modelo va en la ficha
 
-    def _chat(peticion):
-        txt, r = _ia_chat(peticion)
+    def _chat(peticion, excluir=()):
+        txt, r = _ia_chat(peticion, excluir)
         if r:
             quien["r"] = r
         return txt, r
+    _chat.excluye = True             # el reintento va a otra IA del reparto si la hay
     d, error = ia_esquema.pedir(_chat, {
         "temperature": 0.2,
         "max_tokens": 1500,

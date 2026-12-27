@@ -338,8 +338,18 @@ class Averias(unittest.TestCase):
                  (302, "", True), (307, "", True),
                  (400, "Request is missing x-opencode-session and cannot be routed", True),
                  (400, "model `foo` does not exist", True),
+                 (400, "model_not_found The model `viejo` has been decommissioned", True),
+                 (400, "invalid_request_error param=reasoning_format reasoning_format is not supported", True),
                  (400, "This model's maximum context length is 8192 tokens", False),
                  (400, "Request too large for model", False),
+                 # 2026-12-27: un JSON mal cerrado en UNA respuesta (Groq) no es la cuenta
+                 (400, "json_validate_failed invalid_request_error Failed to validate JSON. Please adjust "
+                       "your prompt. See 'failed_generation' for more details.", False),
+                 (400, "Failed to validate JSON. Please adjust your prompt.", False),
+                 (400, "Generated JSON does not match the expected schema", False),
+                 (400, "content filter triggered", False), (400, "", False),
+                 (403, "Your input was flagged by moderation", False),
+                 (403, "Forbidden", True),
                  (429, "", False), (500, "", False), (502, "", False), (503, "", False), (None, "", False),
                  (True, "", False), ("401", "", False)]
         for codigo, detalle, esperado in casos:

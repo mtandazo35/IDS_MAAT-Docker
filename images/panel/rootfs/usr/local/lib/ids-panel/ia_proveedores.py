@@ -12,6 +12,7 @@ Issue #14: toda petición a una IA pasa por `abrir`, que NO sigue redirecciones:
 la clave (cabecera Authorization) y los datos a otra máquina, sobre todo con Ollama/Otro por http.
 """
 import ipaddress
+import json
 import re
 import urllib.parse
 import urllib.request
@@ -36,18 +37,89 @@ OPENCODE_SIN_SALDO = ("Ese modelo se cobra del saldo de OpenCode (pago por uso) 
 # los cortes de red no son avería: la consulta pasa a la siguiente IA y esta sigue en el reparto.
 AVERIA_REINTENTO = 3600
 CODIGOS_AVERIA = (401, 402, 403, 404)
-# un 400 por la PETICIÓN (demasiado larga) no dice que la IA esté mal configurada
-_RE_400_PETICION = re.compile(r"context|token|too long|too large|maximum|length", re.I)
+# Un 400 o un 403 solo es avería si el texto del proveedor dice que la CUENTA o la CONFIGURACIÓN está
+# mal (el user, 2026-12-27: un 400 «Failed to validate JSON» de Groq la sacaba una hora del reparto).
+# Lo demás (JSON mal cerrado, petición demasiado larga, filtro de contenido, moderación) es un fallo
+# de ESA consulta: pasa a la siguiente IA y esta sigue en el reparto. Se clasifica con `error.code`,
+# `param` y el mensaje COMPLETOS (texto_clasificar), no con el recorte que se enseña.
+# - de la consulta: nunca avería, aunque el texto diga además otra cosa
+_RE_FALLO_CONSULTA = re.compile(
+    r"json_validate_failed|validate json|failed_generation|generate json|json schema|does not match the "
+    r"(?:expected )?schema|context|token|too long|too large|maximum|length", re.I)
+# - 400 de configuración: modelo inexistente o retirado, parámetro no soportado, cabecera o clave
+_RE_400_CONFIG = re.compile(
+    r"does not exist|not found|decommissioned|deprecated|no such model|invalid model|model_not_found|"
+    r"unsupported|not supported|unknown parameter|unrecognized|\bparam=|x-opencode-session|api[ _-]?key|"
+    r"\bclave\b", re.I)
+# - 403 por moderación del contenido de esa petición (OpenRouter): no es la cuenta
+_RE_403_MODERACION = re.compile(r"moderation|flagged|content policy|safety", re.I)
+# fallo del modo JSON del proveedor (Groq: code json_validate_failed): se repite UNA vez la misma
+# consulta en la misma IA sin `response_format`; si vuelve a fallar, pasa a la siguiente
+_RE_JSON_FALLIDO = re.compile(r"json_validate_failed|failed to validate json|failed_generation|"
+                              r"failed to generate json", re.I)
+
+
+def texto_clasificar(cuerpo):
+    """Cuerpo (texto) de un HTTP de error -> «code type param=… message» completos para clasificar.
+    Si no es el JSON de error de OpenAI, el cuerpo tal cual."""
+    try:
+        err = json.loads(cuerpo or "").get("error")
+    except (ValueError, AttributeError):
+        return str(cuerpo or "")
+    if not isinstance(err, dict):
+        return str(err or cuerpo or "")
+    partes = [str(err.get("code") or ""), str(err.get("type") or "")]
+    if err.get("param"):
+        partes.append("param=%s" % err.get("param"))
+    partes.append(str(err.get("message") or ""))
+    return " ".join(x for x in partes if x)
 
 
 def es_averia(codigo, detalle=""):
     """¿Ese HTTP del proveedor es un fallo de cuenta o configuración que saca a la IA del reparto?
-    401/402/403/404, una redirección (issue #14) o un 400 que no es por el tamaño de la petición."""
+    401/402/404 y las redirecciones (issue #14) siempre; un 403 salvo moderación; un 400 solo con
+    señal de configuración, y nunca un fallo de JSON o de tamaño de esa consulta."""
     if not isinstance(codigo, int) or isinstance(codigo, bool):
         return False
-    if codigo in CODIGOS_AVERIA or codigo in REDIRECCIONES:
+    texto = str(detalle or "")
+    if codigo in REDIRECCIONES or codigo in (401, 402, 404):
         return True
-    return codigo == 400 and not _RE_400_PETICION.search(str(detalle or ""))
+    if codigo == 403:
+        return not _RE_403_MODERACION.search(texto)
+    if codigo == 400:
+        return bool(_RE_400_CONFIG.search(texto)) and not _RE_FALLO_CONSULTA.search(texto)
+    return False
+
+
+def es_json_fallido(codigo, detalle=""):
+    """¿Un 400 del modo JSON del proveedor (el modelo no cerró el JSON en esta respuesta)?"""
+    return codigo == 400 and bool(_RE_JSON_FALLIDO.search(str(detalle or "")))
+
+
+def sin_formato(peticion):
+    """La petición sin `response_format` (reintento tras un json_validate_failed)."""
+    return {k: v for k, v in peticion.items() if k != "response_format"}
+
+
+# Groq con gpt-oss (console.groq.com/docs/reasoning): razona antes de contestar y esos tokens salen
+# del mismo max_tokens; con poco margen corta el JSON a medias y Groq responde 400
+# json_validate_failed. Admite reasoning_effort low/medium/high (no reasoning_format).
+TOKENS_RAZONA = 2000
+
+
+def ajustar_peticion(peticion, chat, modelo, minimo=TOKENS_RAZONA):
+    """La petición lista para ese proveedor y modelo: con gpt-oss en Groq, razonamiento «low» y al
+    menos `minimo` tokens de salida. Las demás, sin cambios."""
+    if "gpt-oss" not in str(modelo or "").lower() or "api.groq.com" not in str(chat or ""):
+        return peticion
+    out = dict(peticion)
+    out.setdefault("reasoning_effort", "low")
+    try:
+        actual = int(out.get("max_tokens") or 0)
+    except (TypeError, ValueError):
+        actual = 0
+    out["max_tokens"] = max(actual, int(minimo))
+    return out
 
 
 def texto_opencode(codigo, detalle, url=None):

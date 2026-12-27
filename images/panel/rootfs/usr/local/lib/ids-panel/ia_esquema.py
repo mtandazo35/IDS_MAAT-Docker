@@ -119,8 +119,8 @@ def validar(valor, esq):
     return _validar(valor, esq, "", descartes), descartes
 
 
-def leer(txt, esq):
-    """Texto del modelo -> (limpio, descartes). Lanza Invalida con un motivo legible."""
+def _objeto(txt):
+    """Texto del modelo -> el objeto JSON. Lanza Invalida si no lo es."""
     txt = (txt or "").strip()
     if txt.startswith("```"):            # algunos modelos devuelven el JSON en un bloque
         txt = txt.strip("`")
@@ -131,16 +131,36 @@ def leer(txt, esq):
         raise Invalida("el modelo no devolvió JSON")
     if not isinstance(d, dict):
         raise Invalida("el modelo no devolvió un objeto")
-    return validar(d, esq)
+    return d
+
+
+def es_objeto_json(txt):
+    """¿El texto del modelo es un objeto JSON (también dentro de un bloque de código)?"""
+    try:
+        _objeto(txt)
+        return True
+    except Invalida:
+        return False
+
+
+def leer(txt, esq):
+    """Texto del modelo -> (limpio, descartes). Lanza Invalida con un motivo legible."""
+    return validar(_objeto(txt), esq)
 
 
 def pedir(chat, peticion, esq, intentos=2):
     """Pregunta con `chat(peticion) -> (texto, ranura)` y valida. Una respuesta fuera del esquema se
     pide una vez más como mucho (issue #13). Devuelve (limpio, error): limpio None si no hay nada
-    válido; error None si el fallo ya lo apuntó `chat` (red, cuota, HTTP)."""
+    válido; error None si el fallo ya lo apuntó `chat` (red, cuota, HTTP).
+    Si `chat.excluye`, el reintento le pasa `excluir` con la IA que contestó mal, para que vaya a
+    otra del reparto si la hay."""
     error = None
+    excluir = set()
     for _ in range(max(1, intentos)):
-        txt, _ranura = chat(peticion)
+        if excluir and getattr(chat, "excluye", False):
+            txt, ranura = chat(peticion, excluir=frozenset(excluir))
+        else:
+            txt, ranura = chat(peticion)
         if txt is None:
             return None, None
         try:
@@ -148,6 +168,9 @@ def pedir(chat, peticion, esq, intentos=2):
             return limpio, None
         except Invalida as e:
             error = str(e)
+            quien = ranura.get("ranura") if isinstance(ranura, dict) else ranura
+            if quien:
+                excluir.add(quien)
     return None, error
 
 

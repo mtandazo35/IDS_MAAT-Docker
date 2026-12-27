@@ -375,7 +375,7 @@ def revisar_ia_dns_ids(pet):
     veredicto = pet.d.ia_dominios_cache([dominio]).get(dominio) if not nunca_de_serie else None
     if not nunca_de_serie and not veredicto:
         if not pet.d.ia_activa() or not pet.d.ia_con_cupo():
-            raise ErrorApi(409, "IA_NO_DISPONIBLE", "La IA no está disponible: falta la clave o el modelo, o se agotó la cuota.")
+            raise ErrorApi(409, "IA_NO_DISPONIBLE", pet.d.ia_no_disponible_txt())
         cuota_agotada = []
         veredicto = pet.d.ia_revisar_dominios([dominio], "Revisión manual de DNS del IDS", cuota_agotada).get(dominio)
         if cuota_agotada and not veredicto:

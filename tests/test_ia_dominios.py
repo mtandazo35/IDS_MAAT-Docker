@@ -181,6 +181,9 @@ class Pausa429(unittest.TestCase):
         self.assertEqual(ia_dominios.espera_429(self._error(b"", {"Retry-After": "120"})), 120)
         self.assertEqual(ia_dominios.espera_429(self._error(b"sin pista")), ia_dominios.PAUSA_DEFECTO)
         self.assertEqual(ia_dominios.espera_429(self._error(b"try again in 30h")), ia_dominios.PAUSA_MAX)
+        # 2026-12-27: «780ms» son 0,78 s, no 780 minutos (que dejaban la IA 6 horas en pausa)
+        self.assertAlmostEqual(ia_dominios.espera_429(self._error(b"Please try again in 780ms.")), 0.78)
+        self.assertAlmostEqual(ia_dominios.espera_429(self._error(b"try again in 2m30.5s")), 150.5)
 
     def test_429_pausa_y_no_marca_intento(self):
         with tempfile.TemporaryDirectory() as carpeta:
