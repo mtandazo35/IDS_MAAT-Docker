@@ -154,9 +154,9 @@ class Chat(_Panel):
         urls, red = self._red({"groq": [error_cuerpo(400, JSON_FALLIDO), error_cuerpo(400, JSON_FALLIDO)]})
         with self._con(ficha("groq"), ficha("opencode")), red:
             txt, r = self.d._ia_chat(dict(self.PET))
+            self.assertIn("groq", [x["ranura"] for x in self.d.ia_ranuras_utiles()])   # sigue en el reparto
         self.assertEqual((r["ranura"], urls), ("opencode", ["groq", "groq", "opencode"]))
         self.assertIsNone(self.d.ia_dominios.averia("groq"))
-        self.assertIn("groq", [x["ranura"] for x in self.d.ia_ranuras_utiles()])
 
     def test_moderacion_y_400_de_contenido_no_la_sacan(self):
         for error in (error_http(403, "Your input was flagged by moderation"), error_http(400, "content filter")):
