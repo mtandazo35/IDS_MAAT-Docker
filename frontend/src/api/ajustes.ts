@@ -524,7 +524,7 @@ export function preferidaIa(id: IdIa, preferida: boolean) {
 }
 
 /** Modelos de esa IA que la cuenta puede usar con el panel (con lo guardado, o con la URL/clave que se está escribiendo). */
-export function listarModelosIa(id: IdIa, datos: { url?: string; clave?: string } = {}) {
+export function listarModelosIa(id: IdIa, datos: { url?: string; clave?: string; probar?: boolean } = {}) {
   return enviarApi<ModelosGroqRespuesta>('POST', `/api/v1/ajustes/ia/${id}/modelos`, datos)
 }
 
@@ -568,6 +568,8 @@ export interface ModeloGroq {
   id: string
   dueno: string
   contexto: number | null
+  /** No se pudo probar ahora (límite, sin respuesta o sin tiempo). */
+  sin_comprobar?: boolean
 }
 
 export interface ModelosGroqRespuesta {
@@ -577,6 +579,8 @@ export interface ModelosGroqRespuesta {
   actual: string
   /** Modelos que la IA listó pero esta cuenta o el panel no pueden usar (no se enseñan). */
   ocultos?: number
+  /** Resumen de la prueba de los modelos (cuántos responden y por qué se ocultan los demás). */
+  prueba?: string
 }
 
 /** Modelos de chat de la cuenta de Groq (GET /openai/v1/models, filtrado en el panel). */

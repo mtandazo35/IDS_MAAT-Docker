@@ -295,13 +295,16 @@ def preferida_ia(pet):
 
 def modelos_ia(pet):
     ranura = _ranura(pet)
-    datos = _cuerpo_ia(pet, ("url", "clave"))
-    det = pet.d.ia_modelos_detalle(ranura, datos.get("url", "").strip(), datos.get("clave", "").strip())
+    datos = _cuerpo_ia(pet, ("url", "clave", "probar"))
+    # «probar»: lo pide el selector (ofrece solo lo que responde); «Comprobar» la clave, no
+    listar = pet.d.ia_modelos_probados if datos.get("probar") else pet.d.ia_modelos_detalle
+    det = listar(ranura, str(datos.get("url", "")).strip(), str(datos.get("clave", "")).strip())
     r = pet.d.ia_ranura(ranura)
     # solo los modelos que esta cuenta puede usar; «ocultos» = cuántos se quitaron (sin listarlos)
-    modelos = [{k: m[k] for k in ("id", "dueno", "contexto") if k in m} for m in det["modelos"]]
+    modelos = [{k: m[k] for k in ("id", "dueno", "contexto", "sin_comprobar") if k in m} for m in det["modelos"]]
     return 200, {"ok": det["estado"] is True, "msg": pet.d.ia_cupo.limpiar_ids(det["msg"]), "modelos": modelos,
-                 "ocultos": int(det.get("ocultos") or 0), "actual": r["modelo"] if r else ""}
+                 "ocultos": int(det.get("ocultos") or 0), "actual": r["modelo"] if r else "",
+                 "prueba": det.get("prueba") or ""}
 
 
 def comprobar_ia(pet):

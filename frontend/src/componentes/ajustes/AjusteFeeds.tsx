@@ -325,6 +325,7 @@ function SelectorModeloGroq({
   idCampo = 'modelo-groq',
   claveConsulta = ['groq-modelos'],
   listar = () => listarModelosGroq(),
+  prueba = false,
 }: {
   abierto: boolean
   valor: string
@@ -334,6 +335,8 @@ function SelectorModeloGroq({
   idCampo?: string
   claveConsulta?: readonly unknown[]
   listar?: () => Promise<ModelosGroqRespuesta>
+  /** El panel prueba cada modelo antes de ofrecerlo (tarda). */
+  prueba?: boolean
 }) {
   const consulta = useQuery({
     queryKey: claveConsulta,
@@ -346,8 +349,14 @@ function SelectorModeloGroq({
   const modelos = datos?.ok ? datos.modelos : []
   const actual = datos?.actual ?? ''
   const ocultos = datos?.ocultos ?? 0
-  const lineaOcultos =
-    ocultos > 0 ? (
+  const lineaOcultos = datos?.prueba ? (
+      // con la lista vacía el motivo ya sale arriba
+      modelos.length ? (
+        <p className="text-xs text-ink-3" data-prueba="modelos-probados">
+          {datos.prueba}
+        </p>
+      ) : null
+    ) : ocultos > 0 ? (
       <p className="text-xs text-ink-3" data-prueba="modelos-ocultos">
         Se ocultan {ocultos} {ocultos === 1 ? 'modelo que esta cuenta no puede usar' : 'modelos que esta cuenta no puede usar'}.
       </p>
@@ -357,7 +366,8 @@ function SelectorModeloGroq({
     return (
       <p className="flex items-center gap-2 text-sm text-ink-2">
         <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-        Consultando los modelos de tu cuenta en {servicio}…
+        Consultando los modelos de tu cuenta en {servicio}
+        {prueba ? ' y probando cuáles responden (puede tardar hasta un minuto)' : ''}…
       </p>
     )
   }
@@ -412,6 +422,7 @@ function SelectorModeloGroq({
               {m.id}
               {m.dueno ? ` — ${m.dueno}` : ''}
               {m.contexto ? ` · ${formatoTokens.format(m.contexto)} tokens` : ''}
+              {m.sin_comprobar ? ' · sin comprobar' : ''}
             </option>
           ))}
         </select>
@@ -460,7 +471,7 @@ export function ModeloGroq({
   onProbar: () => void
   servicio?: string
   /** Props del selector para otro proveedor (por defecto, la lista de Groq). */
-  selector?: { idCampo: string; claveConsulta: readonly unknown[]; listar: () => Promise<ModelosGroqRespuesta> }
+  selector?: { idCampo: string; claveConsulta: readonly unknown[]; listar: () => Promise<ModelosGroqRespuesta>; prueba?: boolean }
 }) {
   const [abierto, setAbierto] = React.useState(false)
   const [valor, setValor] = React.useState(actual)

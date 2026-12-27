@@ -345,7 +345,7 @@ function FichaIa({
             guardando={mutGuardar.isPending}
             probando={mutProbarModelo.isPending}
             servicio={nombre}
-            selector={{ idCampo: `modelo-ia-${id}`, claveConsulta: claveModelos, listar: () => listarModelosIa(id) }}
+            selector={{ idCampo: `modelo-ia-${id}`, claveConsulta: claveModelos, listar: () => listarModelosIa(id, { probar: true }), prueba: true }}
             onGuardar={(modelo, listo) => mutGuardar.mutate({ modelo }, { onSuccess: listo })}
             onProbar={() => mutProbarModelo.mutate()}
           />

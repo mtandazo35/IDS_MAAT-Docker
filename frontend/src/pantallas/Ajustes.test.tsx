@@ -888,6 +888,34 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(fetchSpy).toHaveBeenCalledWith('/api/v1/ajustes/ia/opencode/modelos', expect.objectContaining({ method: 'POST' }))
   })
 
+  it('IA: el selector pide probar los modelos, cuenta el resultado y marca los que no se pudieron probar', async () => {
+    const ias = [fichaIa('groq', activaIa), fichaIa('opencode', { tiene_clave: true, estado: 'valida' }),
+      fichaIa('openrouter'), fichaIa('ollama'), fichaIa('otro')]
+    let cuerpo = ''
+    let vacia = false
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(ias, ['groq']))
+      if (url === '/api/v1/ajustes/ia/opencode/modelos' && init?.method === 'POST') {
+        cuerpo = String(init.body)
+        return crearRespuesta(vacia
+          ? { ok: false, msg: 'Ningún modelo de OpenCode responde con esta cuenta: 2 sin saldo.', modelos: [],
+              ocultos: 2, actual: '', prueba: '0 modelos responden; 2 ocultos: 2 sin saldo.' }
+          : { ok: true, msg: '', modelos: [{ id: 'kimi-k3', dueno: '', contexto: null, sin_comprobar: true }],
+              ocultos: 1, actual: '', prueba: '0 modelos responden; 1 oculto: 1 sin saldo; 1 sin comprobar.' })
+      }
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    fireEvent.click(within(fichaEn('opencode')).getByRole('button', { name: /Elegir modelo/ }))
+    const dialogo = await screen.findByRole('dialog', { name: 'Modelo de OpenCode' })
+    expect(await within(dialogo).findByRole('option', { name: 'kimi-k3 · sin comprobar' })).toBeInTheDocument()
+    expect(within(dialogo).getByText('0 modelos responden; 1 oculto: 1 sin saldo; 1 sin comprobar.')).toBeInTheDocument()
+    expect(JSON.parse(cuerpo)).toEqual({ probar: true })
+    vacia = true
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Volver a pedir la lista a OpenCode' }))
+    expect(await within(dialogo).findByText(/Ningún modelo de OpenCode responde con esta cuenta: 2 sin saldo\./)).toBeInTheDocument()
+  })
+
   it('IA: en una ficha sin configurar se agrega la clave directamente y se enciende con otras dos ya activas', async () => {
     const ias = [
       fichaIa('groq', activaIa),

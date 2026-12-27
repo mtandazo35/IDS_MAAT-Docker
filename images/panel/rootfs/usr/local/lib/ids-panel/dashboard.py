@@ -13,7 +13,7 @@ Config: /srv/ids/panel/conf/panel.conf + entorno (IDS_PUERTO, IDS_PROXY, IDS_TZ,
 """
 import base64, glob, hashlib, html, json, os, re, secrets, socket, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
-import contextlib, traceback
+import contextlib, tempfile, traceback
 import http.client
 import urllib.request, urllib.parse, urllib.error, ipaddress
 from datetime import datetime, timezone, timedelta
@@ -10623,6 +10623,146 @@ def ia_modelos_detalle(nombre, url="", clave=""):
     if solo_gratis:
         texto += " (tu cuenta de OpenRouter solo puede usar los gratis)"
     return res(True, texto + ".", out, ocultos)
+
+# Abrir la lista de modelos prueba cada uno de verdad (el user, 2026-12-27: la lista ofrecía modelos
+# que la cuenta no puede usar: bloqueados en el proyecto, sin saldo…)
+IA_PRUEBA_MAX = 30          # con más (OpenRouter) no se prueba: gastaría el cupo del día
+IA_PRUEBA_HILOS = 4
+IA_PRUEBA_PLAZO = 35        # s; el proxy corta /api/ a los 60 y el listado ya pudo gastar 12
+IA_PRUEBA_TTL_OK = 24 * 3600
+IA_PRUEBA_TTL_FALLO = 600   # corto: si recargan saldo o desbloquean el modelo, reaparece pronto
+IA_PRUEBAS = nodos.ruta("estado", "ia-modelos-prueba.json")
+_IA_PRUEBAS_CERROJO = threading.Lock()
+
+def _ia_pruebas_leer():
+    try:
+        with open(IA_PRUEBAS, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+def _ia_pruebas_guardar(ranura, huella, nuevos):
+    with _IA_PRUEBAS_CERROJO:
+        d = _ia_pruebas_leer()
+        e = d.get(ranura)
+        if not isinstance(e, dict) or e.get("huella") != huella:
+            e = {"huella": huella, "modelos": {}}
+        e["modelos"].update(nuevos)
+        d[ranura] = e
+        try:
+            os.makedirs(os.path.dirname(IA_PRUEBAS), exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(IA_PRUEBAS), prefix=".ia-modelos.")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False)
+            os.replace(tmp, IA_PRUEBAS)
+        except OSError:
+            pass                  # sin caché se vuelve a probar
+
+def _ia_motivo_oculto(prov, mensaje, codigo):
+    if prov == "opencode" and codigo == 429:
+        return "gratis solo dentro de la aplicación de OpenCode"
+    if codigo == 402:
+        return "sin saldo (recárgalo en opencode.ai)" if prov == "opencode" else "sin saldo"
+    if codigo == 401:
+        return "clave rechazada"
+    if codigo == 403:
+        return "bloqueado en tu cuenta o proyecto"
+    if codigo == 404:
+        return "no existe"
+    if codigo in ia_proveedores.REDIRECCIONES:
+        return "la URL redirige"
+    return "no contesta en JSON" if mensaje == IA_NO_JSON else "petición no admitida"
+
+def _ia_probar_uno(prov, nom, chat, key, modelo):
+    """{ok, motivo} de un modelo; None si la prueba no dice nada de él (límite, 5xx, sin red).
+    No toca comprobaciones guardadas, averías, pausas ni contadores."""
+    ok, mensaje, codigo = _ia_probar_chat(nom, chat, key, modelo)
+    if ok:
+        return {"ok": True, "motivo": ""}
+    bajo = mensaje.lower()
+    solo_app = (prov == "opencode" and codigo == 429 and "free usage limit reached" in bajo
+                and "free models work in opencode" in bajo)
+    if solo_app or ia_modelo_rechazado(ok, mensaje, codigo, getattr(_IA_PRUEBA, "averia", None)):
+        return {"ok": False, "motivo": _ia_motivo_oculto(prov, mensaje, codigo)}
+    return None
+
+def ia_modelos_probados(nombre, url="", clave=""):
+    """ia_modelos_detalle dejando solo los modelos que responden. Lo que no se pudo probar (límite,
+    red, sin tiempo) se queda marcado `sin_comprobar`. Añade `prueba`: el resumen para la pantalla."""
+    det = ia_modelos_detalle(nombre, url, clave)
+    det["prueba"] = ""
+    r = ia_ranura(nombre)
+    # Ollama carga en memoria cada modelo que se le pide: probarlos todos ahogaría la máquina
+    if det["estado"] is not True or not r or nombre == "ollama":
+        return det
+    modelos = det["modelos"]
+    if len(modelos) > IA_PRUEBA_MAX:
+        det["prueba"] = ("Son más de %d modelos: no se prueban al abrir la lista; el que elijas se "
+                         "comprueba al guardarlo." % IA_PRUEBA_MAX)
+        return det
+    prov, nom = r["proveedor"], r["nombre"]
+    key = (clave or r["key"] or "").strip()
+    base = url.rstrip("/") if (url and nombre in ia_proveedores.URL_LIBRE) else r["chat"]
+    bases = {m["id"]: m.get("chat") or base for m in modelos}
+    huella = hashlib.sha256(("%s|%s" % (key, base)).encode("utf-8")).hexdigest()
+    ahora = time.time()
+    entrada = _ia_pruebas_leer().get(nombre)
+    guardado = entrada.get("modelos", {}) if isinstance(entrada, dict) and entrada.get("huella") == huella else {}
+    res = {}
+    for mid, v in guardado.items():
+        if ahora - v.get("t", 0) < (IA_PRUEBA_TTL_OK if v.get("ok") else IA_PRUEBA_TTL_FALLO):
+            res[mid] = v
+    faltan = [m["id"] for m in modelos if m["id"] not in res and bases[m["id"]]]
+    if faltan:
+        hilos = ThreadPoolExecutor(max_workers=IA_PRUEBA_HILOS)
+        limite = time.monotonic() + IA_PRUEBA_PLAZO
+
+        def probar(mid):
+            if time.monotonic() >= limite:
+                return None
+            v = _ia_probar_uno(prov, nom, bases[mid], key, mid)
+            if v is not None:           # también lo que acabe tarde queda para la próxima vez
+                v["t"] = time.time()
+                _ia_pruebas_guardar(nombre, huella, {mid: v})
+            return v
+
+        futuros = {mid: hilos.submit(probar, mid) for mid in faltan}
+        for mid, f in futuros.items():
+            try:
+                v = f.result(timeout=max(0, limite - time.monotonic()))
+            except Exception:           # sin tiempo o fallo inesperado: sin comprobar
+                v = None
+            if v is not None:
+                res[mid] = v
+        for f in futuros.values():
+            f.cancel()
+        hilos.shutdown(wait=False)
+    quedan, motivos, responden, sin = [], {}, 0, 0
+    for m in modelos:
+        v = res.get(m["id"])
+        if v is None:
+            sin += 1
+            quedan.append(dict(m, sin_comprobar=True))
+        elif v["ok"]:
+            responden += 1
+            quedan.append(m)
+        else:
+            motivos[v["motivo"]] = motivos.get(v["motivo"], 0) + 1
+    fuera = sum(motivos.values())
+    causas = "; ".join("%d %s" % (n, t) for t, n in sorted(motivos.items(), key=lambda x: -x[1]))
+    partes = ["%d %s" % (responden, "modelo responde" if responden == 1 else "modelos responden")]
+    if fuera:
+        partes.append("%d %s: %s" % (fuera, "oculto" if fuera == 1 else "ocultos", causas))
+    if sin:
+        partes.append("%d sin comprobar (límite o sin respuesta ahora)" % sin)
+    det["modelos"] = quedan
+    det["ocultos"] += fuera
+    det["prueba"] = "; ".join(partes) + "."
+    if not quedan:
+        det["estado"] = None
+        det["msg"] = "Ningún modelo de %s responde con esta cuenta: %s." % (nom, causas)
+    return det
 
 def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
     """(True|False|None, mensaje, modelos): ia_modelos_detalle sin el recuento de ocultos.

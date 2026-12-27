@@ -44,4 +44,5 @@ test_ia_reparto
 test_ia_averias_consulta
 test_ia_redirecciones
 test_ia_modelos_compatibles
+test_ia_modelos_probados
 test_conducta_dns
