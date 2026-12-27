@@ -131,8 +131,16 @@ class Panel(Base):
         self.d = self.panel.d
         self.d.ia_dominios._PAUSA.clear()
         self.addCleanup(self.d.ia_dominios._PAUSA.clear)
+        self._sin_averias()
+        self.addCleanup(self._sin_averias)
         self.bueno = _Servidor(("responde", CHAT_OK))
         self.addCleanup(self.bueno.cerrar)
+
+    def _sin_averias(self):
+        """Una redirección saca a esa IA del reparto (avería): cada prueba empieza sin ninguna."""
+        for eid in ("groq", "opencode", "openrouter", "ollama", "otro"):
+            self.d.ia_dominios.reparar(eid)
+        self.d.ia_dominios._AVERIAS.clear()
 
     def _con(self, *fichas):
         tabla = {x["ranura"]: x for x in fichas}
@@ -148,6 +156,8 @@ class Panel(Base):
         self.assertEqual(len(d.vistas), 1)
         self.assertEqual(self.destino.vistas, [])          # la clave no salió hacia el destino
         self.assertEqual(self.d.ia_dominios.pausa_restante("groq"), 0)   # no es un 429
+        # fallo de configuración: Groq sale del reparto (se reintenta a la hora) con el motivo
+        self.assertIn("no se sigue", self.d.ia_dominios.averia("groq")["motivo"])
 
     def test_comprobar_modelo_y_lista_de_modelos(self):
         d = self.desvio()

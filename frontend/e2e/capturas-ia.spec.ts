@@ -174,7 +174,7 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
 // Reparto entre todas las IAs (el user, 2026-12-26): cada IA con su ficha en Ajustes → IA.
 const proveedoresIa = [
   { id: 'groq', proveedor: 'groq', nombre: 'Groq', consola: 'https://console.groq.com/', claves: 'https://console.groq.com/keys', aviso: 'La cuenta gratuita da 100 peticiones al día con algunos modelos.', url_libre: false, preferible: false, cuota_defecto: 90 },
-  { id: 'opencode', proveedor: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el panel dan HTTP 403): hace falta crédito o la suscripción Go.', url_libre: false, preferible: false, cuota_defecto: 45 },
+  { id: 'opencode', proveedor: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Desde el panel solo sirven los modelos de pago por uso (saldo en opencode.ai): los gratis solo funcionan dentro de su aplicación y la suscripción Go solo sirve para agentes de programación.', url_libre: false, preferible: false, cuota_defecto: 45 },
   { id: 'openrouter', proveedor: 'openrouter', nombre: 'OpenRouter', consola: 'https://openrouter.ai/', claves: 'https://openrouter.ai/keys', aviso: 'Los modelos «:free» dan 50 peticiones al día (1.000 con 10 créditos comprados).', url_libre: false, preferible: false, cuota_defecto: 45 },
   { id: 'ollama', proveedor: 'otro', nombre: 'Ollama (tu red)', consola: '', claves: '', aviso: 'Un Ollama de tu red: su URL va por http con la IP privada de la máquina (http://10.0.0.5:11434/v1) y cualquier palabra como clave.', url_libre: true, preferible: true, cuota_defecto: 1000 },
   { id: 'otro', proveedor: 'otro', nombre: 'Otro (compatible con OpenAI)', consola: '', claves: '', aviso: 'Cualquier servicio con la API de OpenAI: escribe su URL base (https://…/v1).', url_libre: true, preferible: true, cuota_defecto: 90 },
@@ -229,5 +229,37 @@ test('capturas del apartado IA con el reparto entre todas las IAs', async ({ pag
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog')).toBeHidden()
     }
+  }
+})
+
+// Una IA con error de cuenta (402 sin saldo) sale del reparto hasta que se arregle o se reintente sola.
+test('capturas del reparto con una IA fuera por error de cuenta', async ({ page }) => {
+  const conAveria = {
+    ...feedsConIa,
+    ia: {
+      ...feedsConIa.ia,
+      orden: ['groq'],
+      ias: feedsConIa.ia.ias.map((f) =>
+        f.id === 'opencode'
+          ? {
+              ...f, en_reparto: false,
+              averia: {
+                motivo: 'Ese modelo se cobra del saldo de OpenCode (pago por uso) y la cuenta no tiene saldo: recárgalo en opencode.ai (la suscripción Go no sirve para el panel)',
+                codigo: 402, hasta: '2026-12-26T23:40:00-05:00',
+              },
+            }
+          : f,
+      ),
+    },
+  }
+  for (const [ancho, tema] of [[1440, 'light'], [1440, 'dark']] as const) {
+    await page.setViewportSize({ width: ancho, height: 900 })
+    await preparar(page, conAveria)
+    await ponerTema(page, tema)
+    await page.goto('/ajustes/ia')
+    const opencode = page.locator('[data-prueba="ia-soportada-opencode"]')
+    await expect(opencode.getByText('Fuera del reparto por error')).toBeVisible()
+    await expect(page.locator('[data-prueba="ia-averia-opencode"]')).toContainText('se reintenta a las')
+    await capturar(page, `ia-reparto-averia-${tema === 'dark' ? 'oscuro' : 'claro'}`)
   }
 })

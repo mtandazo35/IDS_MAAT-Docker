@@ -484,6 +484,12 @@ export interface IaFicha extends EstadoClaveFeed {
   en_reparto: boolean
   /** ISO de hasta cuándo el proveedor pidió esperar (HTTP 429), o null. */
   pausa_hasta: string | null
+  /**
+   * Fuera del reparto por un fallo de cuenta o configuración (401/402/403/404, 400 de configuración o
+   * redirección): hasta que se arregle (guardar clave/modelo/URL o «Comprobar») o hasta `hasta`, cuando
+   * se reintenta sola. null si no hay avería. Opcional: un servidor anterior no lo manda.
+   */
+  averia?: { motivo: string; codigo: number | null; hasta: string | null } | null
 }
 
 export interface IaAjustes {

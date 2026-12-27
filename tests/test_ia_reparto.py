@@ -37,6 +37,17 @@ def error_429(url="https://example.net"):
     return urllib.error.HTTPError(url, 429, "Too Many", {}, io.BytesIO(b"Please try again in 1m0s."))
 
 
+def error_http(codigo, mensaje, url="https://example.net"):
+    cuerpo = json.dumps({"error": {"message": mensaje}}).encode()
+    return urllib.error.HTTPError(url, codigo, "x", {}, io.BytesIO(cuerpo))
+
+
+def limpiar_averias(d):
+    for eid in ia_proveedores.ENTRADAS:
+        d.ia_dominios.reparar(eid)
+    d.ia_dominios._AVERIAS.clear()
+
+
 def ficha(eid, cuota=10, preferida=False, activa=True):
     chat = "https://%s.example.net/v1" % eid
     return {"ranura": eid, "id": eid, "proveedor": ia_proveedores.PROVEEDOR_ENTRADA[eid],
@@ -149,6 +160,8 @@ class Reparto(unittest.TestCase):
         self.d = self.panel.d
         self.d.ia_dominios._PAUSA.clear()
         self.addCleanup(self.d.ia_dominios._PAUSA.clear)
+        limpiar_averias(self.d)
+        self.addCleanup(limpiar_averias, self.d)
 
     def _con(self, *fichas):
         tabla = {x["ranura"]: x for x in fichas}
@@ -223,6 +236,173 @@ class Reparto(unittest.TestCase):
         self.assertNotIn("gastadas_respaldo", est)
 
 
+    def _fallan(self, errores):
+        """`errores` = {ia: excepción}; las demás contestan bien."""
+        urls = []
+
+        def abrir(req, timeout=None):
+            urls.append(req.full_url.split("//")[1].split(".")[0])
+            if urls[-1] in errores:
+                raise errores[urls[-1]]
+            return respuesta(CHAT_OK)
+        return urls, abrir
+
+    def test_fallo_de_cuenta_saca_a_esa_ia_del_reparto(self):
+        """Tipo: error (el user, 2026-12-26). Un 402 de saldo de OpenCode: la consulta la contesta la
+        siguiente, OpenCode sale del reparto con el motivo, el intento no gasta su cupo y la siguiente
+        consulta ya no la prueba."""
+        self._estado(gastadas=5)                                         # groq 50 %: opencode va primero
+        urls, abrir = self._fallan({"opencode": error_http(402, "Insufficient balance for this model")})
+        oc = dict(ficha("opencode"), chat="https://opencode.ai/inference/openai/v1")
+        with self._con(ficha("groq"), oc), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "groq")
+            self.assertEqual(urls, ["opencode", "groq"])
+            a = self.d.ia_dominios.averia("opencode")
+            self.assertEqual((a["motivo"], a["codigo"]), (ia_proveedores.OPENCODE_SIN_SALDO, 402))
+            self.assertAlmostEqual(a["hasta"] - time.time(), ia_proveedores.AVERIA_REINTENTO, delta=5)
+            self.assertEqual(int(self.d._ia_estado().get("gastadas_opencode", 0)), 0)   # no cuenta
+            self.assertEqual(self.d.ia_dominios.pausa_restante("opencode"), 0)          # no es un 429
+            self.assertEqual([r["ranura"] for r in self.d.ia_ranuras_utiles()], ["groq"])
+            urls.clear()
+            self.d._ia_chat({"messages": []})
+            self.assertEqual(urls, ["groq"])
+
+    def test_402_de_otro_proveedor_no_habla_de_opencode(self):
+        self._estado(gastadas=5)                                         # groq 50 %: openrouter primero
+        urls, abrir = self._fallan({"openrouter": error_http(402, "Insufficient credits")})
+        with self._con(ficha("openrouter"), ficha("groq")), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "groq")
+        self.assertEqual(self.d.ia_dominios.averia("openrouter")["motivo"],
+                         "OpenRouter respondió HTTP 402: Insufficient credits")
+
+    def test_todas_averiadas_no_pregunta_y_lo_dice(self):
+        urls, abrir = self._fallan({"groq": error_http(401, "Invalid API Key"),
+                                    "opencode": error_http(404, "model not found")})
+        with self._con(ficha("groq"), ficha("opencode")), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.assertEqual(self.d._ia_chat({"messages": []}), (None, None))
+            self.assertEqual(sorted(urls), ["groq", "opencode"])
+            urls.clear()
+            self.assertEqual(self.d._ia_chat({"messages": []}), (None, None))
+            self.assertEqual(urls, [])
+            self.assertFalse(self.d.ia_con_cupo())
+
+    def test_reintento_a_la_hora_y_reparar(self):
+        urls, abrir = self._fallan({})
+        with self._con(ficha("groq"), ficha("opencode")), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.d.ia_dominios.averiar("opencode", "OpenCode respondió HTTP 401", 401)
+            self.assertEqual([r["ranura"] for r in self.d.ia_ranuras_utiles()], ["groq"])
+            # pasada la hora vuelve sola al reparto (si vuelve a fallar, otra hora fuera)
+            self.d.ia_dominios.averiar("opencode", "OpenCode respondió HTTP 401", 401, reintento=-1)
+            self.assertIsNone(self.d.ia_dominios.averia("opencode"))
+            self.assertIn("opencode", [r["ranura"] for r in self.d.ia_ranuras_utiles()])
+            # y reparar (guardar clave/modelo, «Comprobar» bien o una respuesta buena) la devuelve ya
+            self.d.ia_dominios.averiar("opencode", "OpenCode respondió HTTP 401", 401)
+            self.d.ia_dominios.reparar("opencode")
+            self.assertIn("opencode", [r["ranura"] for r in self.d.ia_ranuras_utiles()])
+
+    def test_respuesta_buena_repara(self):
+        self.d.ia_dominios.averiar("opencode", "x", 401, reintento=-1)   # le toca el reintento
+        urls, abrir = self._fallan({})
+        with self._con(ficha("opencode")), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "opencode")
+        self.assertNotIn("opencode", self.d.ia_dominios._averias_leer())
+
+    def test_5xx_y_timeout_pasan_a_la_siguiente_sin_sacarla(self):
+        self._estado(gastadas=5)                                         # opencode primero
+        urls, abrir = self._fallan({"opencode": error_http(503, "upstream unavailable")})
+        with self._con(ficha("groq"), ficha("opencode")), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "groq")
+        self.assertEqual(urls, ["opencode", "groq"])
+        self.assertIsNone(self.d.ia_dominios.averia("opencode"))
+        self.assertEqual(self.d.ia_dominios.pausa_restante("opencode"), 0)
+        self.assertEqual(int(self.d._ia_estado().get("gastadas_opencode", 0)), 1)   # el intento sí cuenta
+        urls, abrir = self._fallan({"opencode": TimeoutError("timed out")})
+        with self._con(ficha("groq"), ficha("opencode")), \
+                mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "groq")
+        self.assertEqual(urls, ["opencode", "groq"])
+        self.assertIsNone(self.d.ia_dominios.averia("opencode"))
+
+
+class Averias(unittest.TestCase):
+    """Qué fallos sacan a una IA del reparto (ia_proveedores.es_averia) y el lote de dominios."""
+
+    def test_tabla_de_codigos(self):
+        casos = [(401, "", True), (402, "", True), (403, "error code: 1010", True), (404, "", True),
+                 (302, "", True), (307, "", True),
+                 (400, "Request is missing x-opencode-session and cannot be routed", True),
+                 (400, "model `foo` does not exist", True),
+                 (400, "This model's maximum context length is 8192 tokens", False),
+                 (400, "Request too large for model", False),
+                 (429, "", False), (500, "", False), (502, "", False), (503, "", False), (None, "", False),
+                 (True, "", False), ("401", "", False)]
+        for codigo, detalle, esperado in casos:
+            self.assertEqual(ia_proveedores.es_averia(codigo, detalle), esperado, (codigo, detalle))
+
+    def test_textos_de_opencode(self):
+        self.assertEqual(ia_proveedores.texto_opencode(400, "Request is missing x-opencode-session"),
+                         ia_proveedores.GO_SOLO_AGENTES)
+        self.assertEqual(ia_proveedores.texto_opencode(402, "Insufficient balance"), ia_proveedores.OPENCODE_SIN_SALDO)
+        self.assertEqual(ia_proveedores.texto_opencode(401, "Invalid API Key"), "")
+        self.assertEqual(ia_proveedores.texto_opencode(402, "Insufficient credits", "https://openrouter.ai/api/v1"), "")
+        self.assertEqual(ia_proveedores.texto_opencode(402, "Insufficient balance", "https://opencode.ai/inference/openai/v1"),
+                         ia_proveedores.OPENCODE_SIN_SALDO)
+
+    def test_en_reparto_mira_la_averia(self):
+        r = ficha("groq")
+        self.assertTrue(ia_proveedores.en_reparto(r))
+        r["averia"] = {"motivo": "x", "codigo": 401, "hasta": int(time.time()) + 60}
+        self.assertFalse(ia_proveedores.en_reparto(r))
+
+    def test_lote_de_dominios_salta_la_averiada_y_devuelve_el_cupo(self):
+        import ia_dominios
+        import tempfile
+        viejo = ia_dominios.AVERIAS_RUTA
+        ia_dominios.AVERIAS_RUTA = None
+        ia_dominios._AVERIAS.clear()
+        ia_dominios._PAUSA.clear()
+
+        def limpiar():
+            ia_dominios._AVERIAS.clear()
+            ia_dominios.AVERIAS_RUTA = viejo
+        self.addCleanup(limpiar)
+        llamadas, devueltas = [], []
+
+        def abrir(req, timeout=None):
+            quien = req.full_url.split("//")[1].split(".")[0]
+            llamadas.append(quien)
+            if quien == "groq":
+                raise error_http(401, "Invalid API Key clave-groq", req.full_url)
+            mensaje = json.loads(json.loads(req.data)["messages"][1]["content"])
+            datos = {d: {"veredicto": "dudoso", "motivo": "Sin certeza"} for d in mensaje["dominios"]}
+            return respuesta({"choices": [{"message": {"content": json.dumps({"dominios": datos})}}]})
+
+        def prov(eid):
+            return {"ranura": eid, "nombre": ia_proveedores.NOMBRE_ENTRADA[eid], "url": "https://%s.example.net/v1" % eid,
+                    "key": "clave-" + eid, "modelo": "m", "reservar": lambda: True,
+                    "devolver": lambda: devueltas.append(eid)}
+        with tempfile.TemporaryDirectory() as carpeta, \
+                mock.patch.object(ia_dominios.urllib.request, "urlopen", side_effect=abrir):
+            ruta = os.path.join(carpeta, "cache.json")
+            res = ia_dominios.revisar(["uno.example.net"], "prueba", ruta=ruta, timeout=1,
+                                      proveedores=[prov("groq"), prov("opencode")])
+            self.assertEqual(set(res), {"uno.example.net"})
+            self.assertEqual((llamadas, devueltas), (["groq", "opencode"], ["groq"]))
+            a = ia_dominios.averia("groq")
+            self.assertEqual(a["codigo"], 401)
+            self.assertNotIn("clave-groq", a["motivo"])                      # la clave nunca sale
+            llamadas.clear()
+            ia_dominios.revisar(["dos.example.net"], "prueba", ruta=ruta, timeout=1,
+                                proveedores=[prov("groq"), prov("opencode")])
+            self.assertEqual(llamadas, ["opencode"])                        # la averiada ni se prueba
+
+
 class ApiReparto(unittest.TestCase):
     """Interruptor «En el reparto» (todas a la vez), contador recortado y mensajes viejos limpios."""
 
@@ -233,6 +413,8 @@ class ApiReparto(unittest.TestCase):
         self.d = self.panel.d
         self.d.ia_dominios._PAUSA.clear()
         self.addCleanup(self.d.ia_dominios._PAUSA.clear)
+        limpiar_averias(self.d)
+        self.addCleanup(limpiar_averias, self.d)
 
     def pedir(self, ruta, cuerpo, metodo="PUT"):
         conexion = http.client.HTTPConnection("127.0.0.1", self.panel.puerto, timeout=30)
@@ -282,6 +464,26 @@ class ApiReparto(unittest.TestCase):
         self.assertEqual((oc["gastadas"], oc["cuota"], oc["atendidas"]), (45, 45, 40))   # nunca «60 de 45»
         self.assertNotIn("org_01abcdefghijklmnopqrstuv", oc["modelo_estado"]["msg"])
         self.assertNotIn("user_AbCdEf123456", oc["modelo_estado"]["msg"])
+
+    def test_ficha_fuera_del_reparto_por_error_y_guardar_la_arregla(self):
+        base = "/api/v1/ajustes/ia/"
+        with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=self.abrir):
+            for eid, clave in (("groq", "gsk_prueba"), ("opencode", "clave-1")):
+                self.assertEqual(self.pedir(base + eid, {"clave": clave, "modelo": "modelo-a"})[0], 200)
+        self.d.ia_dominios.averiar("opencode", ia_proveedores.OPENCODE_SIN_SALDO, 402)
+        ia = self.ia()
+        oc = next(x for x in ia["ias"] if x["id"] == "opencode")
+        self.assertEqual(ia["orden"], ["groq"])
+        self.assertEqual((oc["activa"], oc["en_reparto"]), (True, False))      # el interruptor no se toca
+        self.assertEqual((oc["averia"]["motivo"], oc["averia"]["codigo"]), (ia_proveedores.OPENCODE_SIN_SALDO, 402))
+        self.assertTrue(oc["averia"]["hasta"])
+        self.assertNotIn("clave-1", json.dumps(ia))
+        self.assertIsNone(next(x for x in ia["ias"] if x["id"] == "groq")["averia"])
+        with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=self.abrir):
+            self.assertEqual(self.pedir(base + "opencode", {"clave": "clave-2"})[0], 200)
+        ia = self.ia()
+        self.assertEqual(ia["orden"], ["groq", "opencode"])
+        self.assertIsNone(next(x for x in ia["ias"] if x["id"] == "opencode")["averia"])
 
     def test_migracion_desde_la_api(self):
         """Con Groq de principal y OpenCode de respaldo (como el .149), el GET ya enseña las dos fichas

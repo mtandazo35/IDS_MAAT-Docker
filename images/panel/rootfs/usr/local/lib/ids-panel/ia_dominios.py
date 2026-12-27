@@ -1,4 +1,5 @@
 """Revisión consultiva de dominios y caché local de veredictos."""
+import contextlib
 import json
 import http.client
 import os
@@ -11,6 +12,7 @@ import urllib.error
 import urllib.request
 
 import dns_ids
+import ia_cupo
 import ia_esquema
 import ia_privacidad
 import ia_proveedores
@@ -84,6 +86,86 @@ def pausa_restante(ranura="groq"):
     return max(0, int(_PAUSA.get(ranura, 0.0) - time.time() + 0.999))
 
 
+# Averías (fallo de cuenta o configuración, ia_proveedores.es_averia): a diferencia de la pausa por
+# 429 se guardan en un archivo, porque las ve la pantalla (otro proceso que el refrescador) y no se
+# arreglan solas. {ranura: {"motivo", "codigo", "desde", "hasta"}}; `hasta` = próximo reintento solo.
+AVERIAS_RUTA = None          # dashboard la fija (estado/ia-averias.json); sin ella, solo en memoria
+_AVERIAS = {}
+_AVERIAS_LOCK = threading.RLock()
+
+
+def _cerrojo_averias():
+    """Cerrojo entre procesos sobre el archivo de averías; sin archivo (pruebas), ninguno."""
+    if AVERIAS_RUTA and os.path.isdir(os.path.dirname(AVERIAS_RUTA) or "."):
+        return ia_cupo.cerrojo(AVERIAS_RUTA)
+    return contextlib.nullcontext()
+
+
+def _averias_leer():
+    if not AVERIAS_RUTA or not os.path.isdir(os.path.dirname(AVERIAS_RUTA) or "."):
+        return dict(_AVERIAS)
+    try:
+        with open(AVERIAS_RUTA, encoding="utf-8") as f:
+            d = json.load(f)
+        return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _averias_guardar(d):
+    if not AVERIAS_RUTA:
+        _AVERIAS.clear()
+        _AVERIAS.update(d)
+        return
+    if not os.path.isdir(os.path.dirname(AVERIAS_RUTA) or "."):
+        _AVERIAS.clear()               # carpeta de estado que ya no existe (pruebas): solo en memoria
+        _AVERIAS.update(d)
+        return
+    try:
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(AVERIAS_RUTA) or ".", prefix=".ia-averias.")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False)
+        os.replace(tmp, AVERIAS_RUTA)
+    except OSError:
+        pass
+
+
+def averiar(ranura, motivo, codigo=None, ahora=None, reintento=None):
+    """Saca a esa IA del reparto por un fallo de cuenta o configuración hasta que se arregle o hasta
+    el próximo reintento solo (ia_proveedores.AVERIA_REINTENTO)."""
+    ahora = time.time() if ahora is None else float(ahora)
+    espera = ia_proveedores.AVERIA_REINTENTO if reintento is None else float(reintento)
+    with _AVERIAS_LOCK, _cerrojo_averias():
+        d = _averias_leer()
+        previa = d.get(ranura) or {}
+        d[ranura] = {"motivo": " ".join(str(motivo or "").split())[:200],
+                     "codigo": codigo if isinstance(codigo, int) and not isinstance(codigo, bool) else None,
+                     "desde": int(previa.get("desde") or ahora), "hasta": int(ahora + espera)}
+        _averias_guardar(d)
+
+
+def averia(ranura, ahora=None):
+    """La avería vigente de esa IA ({motivo, codigo, desde, hasta}) o None (sin avería, o ya toca el
+    reintento solo: entonces vuelve al reparto y, si falla otra vez, se avería otra hora)."""
+    ahora = time.time() if ahora is None else float(ahora)
+    a = _averias_leer().get(ranura)
+    if not a:
+        return None
+    try:
+        return a if float(a.get("hasta") or 0) > ahora else None
+    except (TypeError, ValueError):
+        return None
+
+
+def reparar(ranura):
+    """Quita la avería (se guardó clave/modelo/URL, «Comprobar» salió bien o la IA contestó)."""
+    with _AVERIAS_LOCK, _cerrojo_averias():
+        d = _averias_leer()
+        if ranura in d:
+            d.pop(ranura)
+            _averias_guardar(d)
+
+
 def _leer_cache(ruta):
     try:
         with open(ruta, encoding="utf-8") as archivo:
@@ -155,6 +237,24 @@ def _guardar_cache(ruta, nuevos):
             return
 
 
+def _detalle_http(error, secreto=""):
+    """El `error.message` del cuerpo JSON de un HTTP de error (sin la clave ni ids de cuenta)."""
+    try:
+        crudo = error.read()
+        crudo = crudo.decode("utf-8", "replace") if isinstance(crudo, bytes) else str(crudo or "")
+    except Exception:
+        return ""
+    try:
+        detalle = json.loads(crudo).get("error", {})
+        detalle = detalle.get("message", "") if isinstance(detalle, dict) else str(detalle or "")
+    except (ValueError, AttributeError):
+        detalle = ""
+    detalle = str(detalle)
+    if secreto:
+        detalle = detalle.replace(secreto, "[oculto]")
+    return ia_cupo.limpiar_ids(" ".join(detalle.split()))[:160]
+
+
 def _pedir_lote(p, lote, contexto, timeout):
     """POST del lote a un proveedor. Devuelve {dominio del lote: {veredicto, motivo}} validado con el
     esquema cerrado (issue #13): lo que no se pidió se descarta y se apunta; si no queda ningún
@@ -206,10 +306,11 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
         if parar:
             break
         lote = pendientes[pos:pos + 20]
-        nuevos = None
+        nuevos = fallido = None
         for p in proveedores:
             ranura = p.get("ranura", "groq")
-            if pausa_restante(ranura) or not p.get("key") or not p.get("modelo") or not p.get("url"):
+            if (pausa_restante(ranura) or averia(ranura) or not p.get("key") or not p.get("modelo")
+                    or not p.get("url")):
                 continue
             if not p["reservar"]():
                 continue
@@ -242,6 +343,7 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                                        "criterio": CRITERIO}
                 if p.get("atendida"):
                     p["atendida"]()        # reparto: cuenta las consultas que contestó cada IA hoy
+                reparar(ranura)
             except urllib.error.HTTPError as error:
                 if error.code == 429:
                     espera = espera_429(error)
@@ -250,16 +352,32 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                                      % (nombre, espera, ranura))
                     nuevos = None          # sin marcar intento: prueba la siguiente ranura
                     continue
-                if ia_proveedores.es_redireccion(error):
-                    # issue #14: el 3xx no se sigue; sin pausa ni intento marcado, prueba la siguiente IA
-                    sys.stderr.write("ia_dominios: %s\n" % ia_proveedores.texto_redireccion(error, nombre))
+                detalle = _detalle_http(error, p.get("key", ""))
+                if ia_proveedores.es_averia(error.code, detalle):
+                    # fallo de cuenta o configuración (clave, saldo, modelo, URL, redirección del
+                    # issue #14): esa IA sale del reparto, la consulta no cuenta en su cupo y el lote
+                    # va a la siguiente sin marcar el intento
+                    motivo = (ia_proveedores.texto_redireccion(error, nombre)
+                              if ia_proveedores.es_redireccion(error)
+                              else "%s respondió HTTP %s%s" % (nombre, error.code, (": " + detalle) if detalle else ""))
+                    averiar(ranura, ia_proveedores.texto_opencode(error.code, detalle, p.get("url", "")) or motivo, error.code)
+                    if p.get("devolver"):
+                        p["devolver"]()
+                    sys.stderr.write("ia_dominios: %s; fuera del reparto hasta que se arregle\n" % motivo[:200])
                     nuevos = None
                     continue
+                # 5xx u otro: la siguiente IA lo intenta; si ninguna contesta, se marca el intento
                 sys.stderr.write("ia_dominios: %s HTTP %s en un lote de %d dominios\n" % (nombre, error.code, len(lote)))
+                fallido, nuevos = nuevos, None
+                continue
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as error:
                 sys.stderr.write("ia_dominios: %s, lote de %d dominios fallido (%s: %s)\n" % (
                     nombre, len(lote), type(error).__name__, str(error)[:150]))
+                fallido, nuevos = nuevos, None
+                continue
             break
+        if nuevos is None and fallido:
+            nuevos = fallido           # todas fallaron por red/5xx: el intento queda marcado (como antes)
         if nuevos is None:
             # nadie disponible (pausa por 429 o sin cupo): sin marcar nada, se revisan al volver el cupo
             if any(pausa_restante(p.get("ranura", "groq")) for p in proveedores):

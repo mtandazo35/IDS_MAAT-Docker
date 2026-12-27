@@ -181,6 +181,11 @@ def feeds(pet):
                  "ia": _ia_ajustes(pet, estados)}
 
 
+def util_y_activa(d, r):
+    """La avería solo se enseña si la IA estaría en el reparto sin ella (útil e interruptor encendido)."""
+    return d.ia_proveedores.util(r) and r.get("activa", True) is not False
+
+
 def _ia_ficha_api(pet, r, estados, est):
     """Una ficha de IA para la pantalla (la clave nunca sale de aquí)."""
     d = pet.d
@@ -189,6 +194,7 @@ def _ia_ficha_api(pet, r, estados, est):
     clave = estados.get(est_clave) or {}
     modelo = estados.get(est_modelo) or {}
     pausa = d.ia_dominios.pausa_restante(eid)
+    averia = r.get("averia") if util_y_activa(d, r) else None
     limpiar = d.ia_cupo.limpiar_ids                  # mensajes viejos guardados con org_/user_/proj_
     util = d.ia_proveedores.util(r)
     return {"id": eid, "proveedor": r["proveedor"], "nombre": r["nombre"], "url": r["url"],
@@ -201,8 +207,12 @@ def _ia_ficha_api(pet, r, estados, est):
             "gastadas": d.ia_cupo.visible(est.get(d._ia_contador(eid), 0), r["cuota"]),
             "atendidas": int(est.get("atendidas_" + eid, 0) or 0),
             "activa": bool(r.get("activa", True)), "preferida": bool(r.get("preferida")),
-            "util": util, "en_reparto": util and bool(r.get("activa", True)),
-            "pausa_hasta": _fecha(time.time() + pausa, d.TZ_EC) if pausa else None}
+            "util": util, "en_reparto": d.ia_proveedores.en_reparto(r),
+            "pausa_hasta": _fecha(time.time() + pausa, d.TZ_EC) if pausa else None,
+            # fallo de cuenta o configuración: fuera del reparto hasta arreglarlo o hasta `hasta`
+            "averia": ({"motivo": limpiar(str(averia.get("motivo") or "")),
+                        "codigo": averia.get("codigo"),
+                        "hasta": _fecha(averia.get("hasta"), d.TZ_EC)} if averia else None)}
 
 
 def _ia_ajustes(pet, estados):

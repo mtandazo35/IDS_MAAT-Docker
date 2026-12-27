@@ -10493,17 +10493,21 @@ def ia_ranura(nombre):
     """La ficha `nombre` (groq, opencode, openrouter, ollama, otro). «principal» y «respaldo» (llamadas
     viejas) dan la ficha a la que fue a parar esa ranura. None si no existe."""
     eid = ia_proveedores.alias(nombre, _ia_conf)
-    return ia_proveedores.entrada(eid, _ia_conf) if eid else None
+    r = ia_proveedores.entrada(eid, _ia_conf) if eid else None
+    if r is not None:
+        r["averia"] = ia_dominios.averia(eid)   # fallo de cuenta/configuración: fuera del reparto
+    return r
 
 def ia_fichas():
     """Todas las fichas, útiles o no, en el orden de la lista."""
     return [ia_ranura(e) for e in ia_proveedores.ENTRADAS]
 
 def ia_ranuras_utiles():
-    """Las IAs del reparto (clave + modelo + interruptor encendido) en el orden en que se les pregunta:
+    """Las IAs del reparto (clave + modelo + interruptor encendido y sin avería) en el orden en que se les pregunta:
     las que pueden responder primero, las preferidas delante y luego la de más cupo restante en %."""
     est = _ia_estado()
-    lista = [r for r in ia_fichas() if ia_proveedores.en_reparto(r)]
+    lista = [r for r in ia_fichas()
+             if r and ia_proveedores.en_reparto(r) and not ia_dominios.averia(r["ranura"])]
     return ia_proveedores.ordenar_reparto(
         lista, lambda r: est.get(_ia_contador(r["ranura"]), 0),
         lambda r: ia_dominios.pausa_restante(r["ranura"]) > 0)
@@ -10580,24 +10584,25 @@ def ia_modelos_detalle(nombre, url="", clave=""):
         if cuenta is None:
             return fallo(codigo, err)
         solo_gratis = ia_proveedores.openrouter_solo_gratis(cuenta)
-    if prov == "opencode":
-        # Go (suscripción) y saldo tienen catálogos distintos (https://opencode.ai/docs/console/api/models/):
-        # con Go se ofrecen los de Go; sin Go (403 EntitlementError) los del saldo.
-        go, codigo, err = _ia_get_json(ia_proveedores.PROVEEDORES["opencode"]["modelos_go"], k)
-        if go is not None:
-            out, ocultos = ia_proveedores.filtrar_compatibles(prov, go, catalogo="go")
-            if out:
-                return res(True, "%d modelos de tu suscripción Go." % len(out), out, ocultos)
-        elif codigo not in (403, None):
-            return fallo(codigo, err)
     datos, codigo, err = _ia_get_json(murl, k)
+    if prov == "opencode":
+        # Go (suscripción) y saldo tienen catálogos distintos (https://opencode.ai/docs/console/api/models/).
+        # Los de Go solo sirven para agentes de programación (https://opencode.ai/docs/console/go/:
+        # piden `x-opencode-session` y tráfico de agente): desde el panel solo el de saldo (pago por uso).
+        compatibles = ia_proveedores.filtrar_compatibles(prov, datos)[0] if datos is not None else []
+        if not compatibles:
+            go, _cgo, _ego = _ia_get_json(ia_proveedores.PROVEEDORES["opencode"]["modelos_go"], k)
+            if go is not None:
+                ocultos_go = len(go.get("data") or []) if isinstance(go, dict) else 0
+                return res(None, ia_proveedores.GO_SOLO_AGENTES + ".", [], ocultos_go)
     if datos is None:
         return fallo(codigo, err)
-    out, ocultos = ia_proveedores.filtrar_compatibles(prov, datos, solo_gratis=solo_gratis,
-                                                      catalogo="saldo" if prov == "opencode" else "")
+    out, ocultos = ia_proveedores.filtrar_compatibles(prov, datos, solo_gratis=solo_gratis)
     if not out:
         return res(None, "%s contestó pero no listó ningún modelo que esta cuenta pueda usar." % nom, [], ocultos)
     texto = "%d modelos disponibles" % len(out)
+    if prov == "opencode":
+        texto += " (pago por uso con el saldo de OpenCode; la suscripción Go no sirve para el panel)"
     if solo_gratis:
         texto += " (tu cuenta de OpenRouter solo puede usar los gratis)"
     return res(True, texto + ".", out, ocultos)
@@ -10636,6 +10641,10 @@ def _ia_probar_chat(nom, chat, key, modelo):
         detalle = ia_cupo.limpiar_ids(str(detalle).replace(key, "[oculto]"))   # issue #18
         if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
             return False, ia_proveedores.texto_redireccion(error, nom), error.code
+        if chat.startswith("https://opencode.ai/"):       # Go sin x-opencode-session / sin saldo
+            claro = ia_proveedores.texto_opencode(error.code, detalle)
+            if claro:
+                return False, claro, error.code
         return False, "%s respondió HTTP %s%s" % (nom, error.code, (": " + detalle[:160]) if detalle else ""), error.code
     except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
         return False, "El modelo respondió pero no en JSON", None
@@ -10646,7 +10655,7 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
     """Llamada mínima de chat con el modelo de la ficha (o `modelo`): {ok, msg, ms}."""
     inicio = time.monotonic()
     r = ia_ranura(nombre)
-    ok, mensaje = False, ""
+    ok, mensaje, _codigo = False, "", None
     modelo = (modelo or (r["modelo"] if r else "")).strip()
     if not r:
         mensaje = "Esa IA no está en la lista"
@@ -10663,6 +10672,11 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
         mensaje = "El modelo responde en %d ms" % ms
     if r and modelo == r["modelo"]:
         claves_estado_set(ia_claves_estado(r["ranura"])[1], "valida" if ok else "invalida", mensaje)
+        # «Comprobar» con éxito devuelve la IA al reparto; un fallo de cuenta/configuración la saca
+        if ok:
+            ia_dominios.reparar(r["ranura"])
+        elif r["key"] and ia_proveedores.es_averia(_codigo, mensaje):
+            ia_dominios.averiar(r["ranura"], mensaje, _codigo)
     return {"ok": ok, "msg": mensaje, "ms": ms}
 
 def ia_modelo_rechazado(ok, mensaje, codigo):
@@ -10782,6 +10796,8 @@ def ia_guardar_ranura(nombre, datos):
         _feeds_conf_set(campos["activa"], "1" if activa else "0")
     if preferida is not None:
         _feeds_conf_set(campos["preferida"], "1" if preferida else "")
+    if clave or modelo is not None or cambia_url:
+        ia_dominios.reparar(nombre)            # algo cambió: vuelve al reparto (si falla, sale otra vez)
     r = ia_ranura(nombre)
     if probado:
         claves_estado_set(est_modelo, "valida" if not aviso_prueba else None,
@@ -10884,6 +10900,17 @@ def _ia_reservar(r):
         _ia_guardar_estado(estado)
         return True
 
+def _ia_devolver(r):
+    """Devuelve la consulta reservada de una IA que falló por avería (cuenta o configuración): ese
+    intento no gasta su cupo del día."""
+    if not r:
+        return
+    with _IA_LOCK, ia_cupo.cerrojo(IA_ESTADO):
+        estado = _ia_estado()
+        campo = _ia_contador(r["ranura"])
+        estado[campo] = max(0, int(estado.get(campo, 0) or 0) - 1)
+        _ia_guardar_estado(estado)
+
 def _ia_atendida(r):
     """Apunta que esa IA contestó una consulta (las «atendidas hoy» de su ficha)."""
     if not r:
@@ -10934,20 +10961,31 @@ def _ia_chat(peticion):
                 resp = json.load(resp_http)
             txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             _ia_atendida(r)
+            ia_dominios.reparar(r["ranura"])
             return txt, r
         except urllib.error.HTTPError as _e:
-            _ia_http_fallo(_e, r)
             if getattr(_e, "code", None) == 429:
+                _ia_http_fallo(_e, r)
                 continue                   # esa IA queda en pausa: prueba la siguiente
-            if ia_proveedores.es_redireccion(_e):
-                continue                   # issue #14: redirección no seguida, prueba la siguiente
-            return None, None
+            detalle = ia_dominios._detalle_http(_e, r["key"])
+            if ia_proveedores.es_averia(getattr(_e, "code", None), detalle):
+                # fallo de cuenta o configuración (clave, saldo, modelo, URL o redirección del #14):
+                # fuera del reparto hasta que se arregle; ese intento no gasta su cupo
+                motivo = (ia_proveedores.texto_redireccion(_e, r["nombre"]) if ia_proveedores.es_redireccion(_e)
+                          else "%s respondió HTTP %s%s" % (r["nombre"], _e.code, (": " + detalle) if detalle else ""))
+                motivo = ia_proveedores.texto_opencode(_e.code, detalle, r["chat"]) or motivo
+                ia_dominios.averiar(r["ranura"], motivo, _e.code)
+                _ia_devolver(r)
+                _ia_apuntar(False, "%s; fuera del reparto hasta que se arregle" % motivo)
+                continue
+            _ia_apuntar(False, "%s respondió HTTP %s" % (r["nombre"], getattr(_e, "code", "?")))
+            continue                       # 5xx u otro: prueba la siguiente, sin sacarla del reparto
         except (urllib.error.URLError, TimeoutError, OSError):
             _ia_apuntar(False, "no se pudo llegar a %s (red o timeout)" % r["nombre"])
-            return None, None
+            continue
         except (ValueError, IndexError, AttributeError, TypeError):
             _ia_apuntar(False, "respuesta de %s ilegible" % r["nombre"])
-            return None, None
+            continue
     return None, None
 
 def ia_restantes(ranura=None, disponibles=False):
@@ -10978,7 +11016,8 @@ def ia_revisar_dominios(dominios, contexto, cuota_agotada=None, criterio=None):
         return reservar
     proveedores = [{"ranura": r["ranura"], "nombre": r["nombre"], "url": r["chat"], "key": r["key"],
                     "modelo": r["modelo"], "etiqueta": ia_proveedores.etiqueta_modelo(r),
-                    "reservar": reservador(r), "atendida": (lambda r=r: _ia_atendida(r))}
+                    "reservar": reservador(r), "atendida": (lambda r=r: _ia_atendida(r)),
+                    "devolver": (lambda r=r: _ia_devolver(r))}
                    for r in ia_ranuras_utiles()]
     return ia_dominios.revisar(dominios, contexto, ruta=nodos.ruta("estado", "ia-dominios.json"),
                                 timeout=IA_TIMEOUT, criterio=criterio, proveedores=proveedores)
@@ -11119,6 +11158,10 @@ def ia_estado_txt():
     if not any(r["key"] for r in fichas):
         return "off", "sin clave: el panel funciona igual, solo que sin la lectura"
     reparto = ia_ranuras_utiles()
+    averiadas = [r for r in fichas if r.get("averia") and ia_proveedores.util(r) and r.get("activa", True)]
+    if not reparto and averiadas:
+        return "malo", "todas las IAs del reparto están fuera por un error de cuenta o configuración: " + "; ".join(
+            "%s (%s)" % (r["nombre"], r["averia"].get("motivo", "")) for r in averiadas)
     if not reparto:
         return "aviso", "ninguna IA en el reparto: falta elegir el modelo o encender el interruptor"
     d = _ia_estado()
@@ -11135,6 +11178,8 @@ def ia_estado_txt():
             time.strftime("%H:%M", time.localtime(time.time() + pausa)), base)
     if pausadas:
         base += " · en pausa por 429: %s (responden las demás)" % ", ".join(r["nombre"] for r in pausadas)
+    if averiadas:
+        base += " · fuera por error: %s" % ", ".join(r["nombre"] for r in averiadas)
     if not quedan:
         return "aviso", base + " — hasta mañana no se consulta más"
     ts = int(d.get("ultimo_ts", 0) or 0)
@@ -12664,6 +12709,8 @@ import eventos_web  # noqa: E402  (pagina Eventos; tampoco importa el dashboard)
 import api_v1       # noqa: E402  (API /api/v1; carga sus rutas al primer uso, no al importarse)
 import dns_ids      # noqa: E402  (listas y zona RPZ del DNS del IDS)
 import ia_dominios  # noqa: E402
+# averías de las IAs (fallo de cuenta o configuración): las ven la pantalla y el refrescador
+ia_dominios.AVERIAS_RUTA = nodos.ruta("estado", "ia-averias.json")
 import ia_proveedores  # noqa: E402
 import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402

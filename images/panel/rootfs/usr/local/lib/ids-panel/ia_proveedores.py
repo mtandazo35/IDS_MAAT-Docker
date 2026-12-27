@@ -12,11 +12,55 @@ Issue #14: toda petición a una IA pasa por `abrir`, que NO sigue redirecciones:
 la clave (cabecera Authorization) y los datos a otra máquina, sobre todo con Ollama/Otro por http.
 """
 import ipaddress
+import re
 import urllib.parse
 import urllib.request
 
 # Códigos de redirección: con `abrir` llegan como urllib.error.HTTPError y nunca se siguen.
 REDIRECCIONES = (301, 302, 303, 307, 308)
+
+# OpenCode Go (https://opencode.ai/docs/console/go/): «designed for OpenCode and other coding agents»;
+# el cliente debe mandar tráfico típico de agente de programación y un `x-opencode-session` estable por
+# conversación, y «Traffic is monitored for abuse». El panel NO es un agente de programación y no
+# falsea esa cabecera: los modelos de texto de Go no le sirven (dan HTTP 400 «missing
+# x-opencode-session»). Desde el panel solo vale el catálogo de saldo (pago por uso).
+GO_SOLO_AGENTES = ("Tu suscripción OpenCode Go solo sirve para agentes de programación; para usar OpenCode "
+                   "desde el panel hace falta saldo (pago por uso) en opencode.ai")
+OPENCODE_SIN_SALDO = ("Ese modelo se cobra del saldo de OpenCode (pago por uso) y la cuenta no tiene saldo: "
+                      "recárgalo en opencode.ai (la suscripción Go no sirve para el panel)")
+
+# Avería de una IA del reparto: un fallo de CUENTA o CONFIGURACIÓN (clave, saldo, permiso, modelo,
+# URL) no se arregla solo en la siguiente consulta, así que esa IA sale del reparto hasta que alguien
+# la arregle (guardar clave/modelo/URL o «Comprobar» con éxito) o, como red de seguridad, hasta que
+# pase AVERIA_REINTENTO y se vuelva a probar sola. El 429 (límite) tiene su propia pausa; los 5xx y
+# los cortes de red no son avería: la consulta pasa a la siguiente IA y esta sigue en el reparto.
+AVERIA_REINTENTO = 3600
+CODIGOS_AVERIA = (401, 402, 403, 404)
+# un 400 por la PETICIÓN (demasiado larga) no dice que la IA esté mal configurada
+_RE_400_PETICION = re.compile(r"context|token|too long|too large|maximum|length", re.I)
+
+
+def es_averia(codigo, detalle=""):
+    """¿Ese HTTP del proveedor es un fallo de cuenta o configuración que saca a la IA del reparto?
+    401/402/403/404, una redirección (issue #14) o un 400 que no es por el tamaño de la petición."""
+    if not isinstance(codigo, int) or isinstance(codigo, bool):
+        return False
+    if codigo in CODIGOS_AVERIA or codigo in REDIRECCIONES:
+        return True
+    return codigo == 400 and not _RE_400_PETICION.search(str(detalle or ""))
+
+
+def texto_opencode(codigo, detalle, url=None):
+    """Mensaje claro para dos errores de OpenCode desde el panel; "" si no es ninguno de los dos.
+    Con `url`, solo si es de opencode.ai (un 402 «credits» de OpenRouter no es de OpenCode)."""
+    if url is not None and not str(url).startswith("https://opencode.ai/"):
+        return ""
+    d = str(detalle or "").lower()
+    if "x-opencode-session" in d:
+        return GO_SOLO_AGENTES
+    if codigo == 402 and ("balance" in d or "saldo" in d or "credit" in d):
+        return OPENCODE_SIN_SALDO
+    return ""
 
 
 class _SinRedireccion(urllib.request.HTTPRedirectHandler):
@@ -63,12 +107,14 @@ PROVEEDORES = {
         "nombre": "OpenCode",
         "chat": "https://opencode.ai/inference/openai/v1",
         "modelos": "https://opencode.ai/inference/v1/models",
-        # suscripción Go: su propio catálogo y sus propias bases (https://opencode.ai/docs/go)
+        # suscripción Go: su propio catálogo (https://opencode.ai/docs/go). Solo se consulta para decir
+        # «tu Go no sirve para el panel» cuando no hay modelos de saldo: sus modelos NO se ofrecen.
         "modelos_go": "https://opencode.ai/inference/go/v1/models",
         "consola": "https://opencode.ai/console",
         "claves": "https://opencode.ai/console",
-        "aviso": ("Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el "
-                  "panel dan HTTP 403): hace falta crédito o la suscripción Go."),
+        "aviso": ("Desde el panel solo sirven los modelos de pago por uso (saldo en opencode.ai): los "
+                  "gratis solo funcionan dentro de su aplicación y la suscripción Go solo sirve para "
+                  "agentes de programación."),
     },
     "openrouter": {
         "nombre": "OpenRouter",
@@ -220,11 +266,17 @@ def filtrar_modelos(proveedor, datos):
 
 
 def es_base_opencode(url):
-    """¿Es una base de chat de OpenCode (saldo o Go)? Sale del catálogo (api.chat-completions.base_url)
-    y se guarda; solo se acepta https://opencode.ai/inference/… para que nunca mande la clave a otro sitio."""
+    """¿Es una base de chat de OpenCode de SALDO? Sale del catálogo (api.chat-completions.base_url) y
+    se guarda; solo se acepta https://opencode.ai/inference/… para que nunca mande la clave a otro
+    sitio, y nunca una base de Go (/inference/go/…: solo para agentes de programación)."""
     u = str(url or "").strip()
-    return (u.startswith("https://opencode.ai/inference/") and u.isprintable() and len(u) <= 200
-            and not any(c in u for c in "?#@ \\"))
+    return (u.startswith("https://opencode.ai/inference/") and not es_base_go(u) and u.isprintable()
+            and len(u) <= 200 and not any(c in u for c in "?#@ \\"))
+
+
+def es_base_go(url):
+    """¿Es una base del catálogo de OpenCode Go? (https://opencode.ai/inference/go/…)"""
+    return str(url or "").strip().lower().startswith("https://opencode.ai/inference/go/")
 
 
 def _precio_cero(v):
@@ -261,8 +313,9 @@ def filtrar_compatibles(proveedor, datos, solo_gratis=False, catalogo=""):
       `solo_gratis`.
     - OpenCode (https://opencode.ai/docs/console/api/models/): cada modelo trae `api` por protocolo;
       solo sirven los que tienen `chat-completions` con base https://opencode.ai/inference/… (los de
-      `responses` o `messages` no hablan el formato del panel). Nunca los «-free» (403 fuera de su app).
-      Cada modelo lleva su `chat` (base de esa API) y `catalogo` ("go" o "saldo").
+      `responses` o `messages` no hablan el formato del panel). Nunca los «-free» (403 fuera de su app)
+      ni los de la suscripción Go (`catalogo="go"` o base /inference/go/…: solo agentes de
+      programación, https://opencode.ai/docs/console/go/). Cada modelo lleva su `chat` (base de saldo).
     - Groq (https://console.groq.com/docs/api-reference#models-list): la respuesta no dice el tipo; se
       quitan por nombre los que no son de chat (voz, guardas, embeddings) y los `active: false`.
     - Otro/Ollama: no hay metadatos; se ofrecen todos los de chat y se comprueban al guardar."""
@@ -294,7 +347,8 @@ def filtrar_compatibles(proveedor, datos, solo_gratis=False, catalogo=""):
             elif proveedor == "opencode":
                 tipo = m.get("type")
                 api = m.get("api")
-                if mid.lower().endswith("-free") or (tipo is not None and tipo != "chat"):
+                if (catalogo == "go" or mid.lower().endswith("-free")
+                        or (tipo is not None and tipo != "chat")):
                     item = None
                 elif isinstance(api, dict):
                     cc = api.get("chat-completions")
@@ -303,11 +357,10 @@ def filtrar_compatibles(proveedor, datos, solo_gratis=False, catalogo=""):
                         item = None
                     else:
                         item["chat"] = base
-                else:   # sin datos de models.dev: la base de siempre del catálogo, y se comprueba al guardar
-                    item["chat"] = (PROVEEDORES["opencode"]["chat"] if catalogo != "go"
-                                    else "https://opencode.ai/inference/go/openai/v1")
+                else:   # sin datos de models.dev: la base de saldo de siempre, y se comprueba al guardar
+                    item["chat"] = PROVEEDORES["opencode"]["chat"]
                 if item is not None:
-                    item["catalogo"] = catalogo or "saldo"
+                    item["catalogo"] = "saldo"
         if item is None:
             ocultos += 1
         else:
@@ -450,8 +503,9 @@ def entrada(eid, conf_get):
 
 
 def en_reparto(r):
-    """¿Entra en el reparto? Útil (clave + modelo) y con el interruptor encendido."""
-    return util(r) and r.get("activa", True) is not False
+    """¿Entra en el reparto? Útil (clave + modelo), con el interruptor encendido y sin avería vigente
+    (`r["averia"]`, ver es_averia: fallo de cuenta o configuración)."""
+    return util(r) and r.get("activa", True) is not False and not r.get("averia")
 
 
 def ordenar_reparto(lista, gastadas, pausada):

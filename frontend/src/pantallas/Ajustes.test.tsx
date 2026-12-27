@@ -679,7 +679,7 @@ describe('Ajustes: lo que traía la página anterior', () => {
   // --- IA: reparto entre todas las IAs (el user, 2026-12-26) ---
   const proveedoresIa = [
     { id: 'groq', proveedor: 'groq', nombre: 'Groq', consola: 'https://console.groq.com/', claves: 'https://console.groq.com/keys', aviso: 'La cuenta gratuita da 100 peticiones al día con algunos modelos.', url_libre: false, preferible: false, cuota_defecto: 90 },
-    { id: 'opencode', proveedor: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el panel dan HTTP 403): hace falta crédito o la suscripción Go.', url_libre: false, preferible: false, cuota_defecto: 45 },
+    { id: 'opencode', proveedor: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Desde el panel solo sirven los modelos de pago por uso (saldo en opencode.ai): los gratis solo funcionan dentro de su aplicación y la suscripción Go solo sirve para agentes de programación.', url_libre: false, preferible: false, cuota_defecto: 45 },
     { id: 'openrouter', proveedor: 'openrouter', nombre: 'OpenRouter', consola: 'https://openrouter.ai/', claves: 'https://openrouter.ai/keys', aviso: 'Los modelos «:free» dan 50 peticiones al día.', url_libre: false, preferible: false, cuota_defecto: 45 },
     { id: 'ollama', proveedor: 'otro', nombre: 'Ollama (tu red)', consola: '', claves: '', aviso: 'Un Ollama de tu red: http://10.0.0.5:11434/v1 y cualquier palabra como clave.', url_libre: true, preferible: true, cuota_defecto: 1000 },
     { id: 'otro', proveedor: 'otro', nombre: 'Otro (compatible con OpenAI)', consola: '', claves: '', aviso: 'Cualquier servicio con la API de OpenAI.', url_libre: true, preferible: true, cuota_defecto: 90 },
@@ -751,6 +751,33 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(within(groq).queryByRole('button', { name: /preferida/ })).not.toBeInTheDocument()
   })
 
+  it('IA: una IA con error de cuenta sale del reparto y dice el motivo y la hora del reintento', async () => {
+    const ias = [
+      fichaIa('groq', activaIa),
+      fichaIa('opencode', {
+        ...activaIa, en_reparto: false,
+        averia: { motivo: 'OpenCode respondió HTTP 402: sin saldo', codigo: 402, hasta: '2026-12-26T23:40:00-05:00' },
+      }),
+      fichaIa('openrouter', { ...activaIa, en_reparto: false, averia: { motivo: 'OpenRouter respondió HTTP 401', codigo: 401, hasta: null } }),
+      fichaIa('ollama'),
+      fichaIa('otro'),
+    ]
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(ias, ['groq']))
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    const opencode = fichaEn('opencode')
+    expect(within(opencode).getByText('Fuera del reparto por error')).toBeInTheDocument()
+    const linea = within(opencode).getByText(/Fuera del reparto: OpenCode respondió HTTP 402: sin saldo/)
+    expect(linea.textContent).toMatch(/se reintenta a las \d{2}:\d{2}/)
+    // el interruptor sigue encendido: no es el usuario quien la apagó
+    expect(within(opencode).getByRole('switch', { name: 'En el reparto: OpenCode' })).toHaveAttribute('aria-checked', 'true')
+    const openrouter = fichaEn('openrouter')
+    expect(within(openrouter).getByText(/Fuera del reparto: OpenRouter respondió HTTP 401/).textContent).not.toMatch(/se reintenta/)
+    expect(within(fichaEn('groq')).getByText(/En el reparto · 1/)).toBeInTheDocument()
+  })
+
   it('IA: el selector de modelos solo enseña los que la cuenta puede usar y dice cuántos oculta', async () => {
     const ias = [fichaIa('groq', activaIa), fichaIa('opencode', { tiene_clave: true, estado: 'valida' }),
       fichaIa('openrouter'), fichaIa('ollama'), fichaIa('otro')]
@@ -759,7 +786,7 @@ describe('Ajustes: lo que traía la página anterior', () => {
       if (url === '/api/v1/ajustes/ia/opencode/modelos' && init?.method === 'POST') {
         return crearRespuesta({
           ok: true,
-          msg: '2 modelos de tu suscripción Go.',
+          msg: '2 modelos compatibles (pago por uso con el saldo de OpenCode; la suscripción Go no sirve para el panel).',
           modelos: [
             { id: 'deepseek-v4.1-flash', dueno: '', contexto: 128000 },
             { id: 'kimi-k3', dueno: '', contexto: null },

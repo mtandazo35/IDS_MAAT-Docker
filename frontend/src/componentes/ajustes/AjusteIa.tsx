@@ -230,6 +230,8 @@ function FichaIa({
   })
 
   const pausa = horaCorta(info.pausa_hasta)
+  const averia = info.averia ?? null
+  const reintento = horaCorta(averia?.hasta ?? null)
   const ocupado = mutGuardar.isPending || mutReparto.isPending || mutPreferida.isPending
   const idUrl = `url-ia-${id}`
 
@@ -243,6 +245,8 @@ function FichaIa({
         <strong className="text-sm text-ink">{nombre}</strong>
         {info.en_reparto ? (
           <Chip variante="ok">En el reparto{posicion ? ` · ${posicion}.ª` : ''}</Chip>
+        ) : averia ? (
+          <Chip variante="bad">Fuera del reparto por error</Chip>
         ) : (
           <Chip variante="muted">Fuera del reparto</Chip>
         )}
@@ -271,6 +275,12 @@ function FichaIa({
         </span>
       </div>
       {motivo && <p className="text-xs font-semibold text-warn">{motivo}</p>}
+      {averia && (
+        <p data-prueba={`ia-averia-${id}`} className="text-xs font-semibold text-bad">
+          Fuera del reparto: {averia.motivo || 'error de cuenta o configuración'}
+          {reintento ? ` · se reintenta a las ${reintento}` : ''}
+        </p>
+      )}
       {prov?.aviso && <p className="text-xs text-ink-2">{prov.aviso}</p>}
       {(prov?.consola || prov?.claves) && (
         <div className="flex flex-wrap gap-1.5">

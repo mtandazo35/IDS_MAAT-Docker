@@ -29,7 +29,7 @@ RAIZ = extraer.RAIZ
 DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
-PIEZAS = ("GROQ_URL", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "_ia_sin_cupo", "_ia_http_fallo", "_ia_contador", "_ia_reservar", "_ia_chat", "_ia_atendida", "_ia_conf", "ia_ranura", "ia_fichas", "ia_ranuras_utiles", "IA_TIMEOUT", "IA_CACHE_MAX",
+PIEZAS = ("GROQ_URL", "IA_CACHE", "IA_ESTADO", "IA_CUOTA", "_ia_sin_cupo", "_ia_http_fallo", "_ia_contador", "_ia_reservar", "_ia_devolver", "_ia_chat", "_ia_atendida", "_ia_conf", "ia_ranura", "ia_fichas", "ia_ranuras_utiles", "IA_TIMEOUT", "IA_CACHE_MAX",
           "_IA_LOCK", "_RE_IP", "IA_SISTEMA", "ia_activa", "_ia_estado",
           "_ia_guardar_estado", "ia_restantes", "ia_datos", "_ia_huella", "_ia_cache",
           "_ia_guardar_cache", "_ia_apuntar", "ia_estado_txt", "ia_preguntar")
@@ -73,6 +73,8 @@ def _ia_dominios():
         sys.path.insert(0, extraer.LIB)
     import ia_dominios
     ia_dominios._PAUSA.clear()
+    ia_dominios.AVERIAS_RUTA = None       # las averías de IA (fuera del reparto) solo en memoria
+    ia_dominios._AVERIAS.clear()
     return ia_dominios
 
 
