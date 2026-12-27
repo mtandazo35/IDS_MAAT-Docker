@@ -35,7 +35,7 @@ import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './Cabece
 import { formatearFechaHora } from '../../lib/fechas'
 
 const claseHora =
-  'h-9 w-28 rounded-[8px] border border-line bg-surface px-3 font-mono text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:opacity-50'
+  'h-9 w-36 rounded-[8px] border border-line bg-surface px-2.5 font-mono text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:opacity-50'
 
 /** 20261226T081500Z (UTC) → texto en la hora del panel. */
 function fechaRelease(ts: string | null | undefined): string {
