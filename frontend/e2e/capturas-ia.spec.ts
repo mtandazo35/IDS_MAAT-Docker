@@ -135,7 +135,7 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
     // 2. Tarjeta Groq con modelo que no responde
     await preparar(page, feedsFallo)
     await page.goto('/ajustes/ia')
-    await expect(page.getByText('No responde: Ese modelo no es de chat')).toBeVisible()
+    await expect(page.getByText(/No responde( \(comprobado [^)]+\))?: Ese modelo no es de chat/)).toBeVisible()
     await page.locator('#feed-groq').scrollIntoViewIfNeeded()
     await capturar(page, `ia-groq-error-${sufijo}`)
 
