@@ -1005,6 +1005,7 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
     image: %s
     container_name: ids-core-web
     restart: unless-stopped
+    labels: { ids-maat.parte: "web", ids-maat.version: "%s" }
     user: "10510:10510"
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -1025,7 +1026,7 @@ def render_core(cfg, imagen_panel, version, raiz_host="/", imagen_web=None):
       timeout: 10s
       retries: 3
       start_period: 30s
-''' % (imagen_web, ", ".join('"%s/tcp"' % x for x in puertos), redes["web_ip"], redes["panel_ip"], PANEL_PUERTO,
+''' % (imagen_web, version, ", ".join('"%s/tcp"' % x for x in puertos), redes["web_ip"], redes["panel_ip"], PANEL_PUERTO,
        '\n      IDS_WEB_DOMINIO: "%s"' % cfg.dominio if cfg.dominio else "", prefijo,
        "\n      - %s%s:/acme:ro" % (prefijo, ACME_DIR) if cfg.dominio else "")
         texto = texto.replace("networks:\n  core:\n", web + "networks:\n  core:\n")

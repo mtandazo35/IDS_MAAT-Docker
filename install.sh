@@ -940,16 +940,17 @@ EOF
 comprobar_puertos_ajenos() {
   # El firewall del IDS descarta todo lo publicado por Docker fuera de @puertos_vpn y del panel, y
   # deja el host con política drop salvo SSH: en un VPS con otros servicios los cortaría.
-  # Los del IDS llevan la etiqueta ids-maat.parte (vpn, suricata o panel).
+  # Los del IDS llevan la etiqueta ids-maat.parte (vpn, suricata, dns, panel o web). La web interna
+  # (ids-core-web) no la llevaba hasta la v0.1.29: se reconoce también por el nombre, que es fijo.
   local contenedores ajenos propios p escuchan=""
   contenedores=$(docker ps --format '{{.Names}}|{{.Label "ids-maat.parte"}}|{{.Ports}}' 2>/dev/null || true)
-  ajenos=$(awk -F'|' '$2 == "" && $3 ~ /->/ {print $1 " (" $3 ")"}' <<<"$contenedores")
+  ajenos=$(awk -F'|' '$2 == "" && $1 != "ids-core-web" && $3 ~ /->/ {print $1 " (" $3 ")"}' <<<"$contenedores")
   if [ -n "$ajenos" ]; then
     fallar "hay contenedores ajenos al IDS con puertos publicados; el firewall del IDS los cortaría (el VPS debe ser dedicado): $ajenos"
   fi
   # lo que publican los contenedores del IDS (VPN de los puntos y panel) no es un servicio del host:
   # en una reinstalación salían 1194 y 5637 como «cerrados» y siguen abiertos
-  propios=" $(awk -F'|' '$2 != "" {print $3}' <<<"$contenedores" | grep -oE ':[0-9]+->' | tr -d ':>-' | sort -u | tr '\n' ' ' || true)"
+  propios=" $(awk -F'|' '$2 != "" || $1 == "ids-core-web" {print $3}' <<<"$contenedores" | grep -oE ':[0-9]+->' | tr -d ':>-' | sort -u | tr '\n' ' ' || true)"
   for p in $(ss -Hltn 2>/dev/null | awk '{print $4}' | grep -Ev '^(127\.|\[::1\]|::1)' | sed 's/.*://' | sort -un); do
     [ "$p" = 22 ] && continue
     case "$propios" in *" $p "*) continue ;; esac
