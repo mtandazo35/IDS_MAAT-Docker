@@ -9,6 +9,8 @@ Anexo de [ARQUITECTURA.md](ARQUITECTURA.md). Este anexo cubre:
 
 Las reglas ET y los feeds se actualizan aparte ([INSTANCIA.md](INSTANCIA.md) §11).
 
+¿Viene de una versión antigua? Siga [ACTUALIZAR-DESDE-VERSIONES-ANTERIORES.md](ACTUALIZAR-DESDE-VERSIONES-ANTERIORES.md).
+
 ## 1. Imágenes
 
 | Imagen | Contiene |

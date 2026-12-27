@@ -18,6 +18,8 @@ OpenVPN y su propio Suricata.
   espejo llega por UDP al puerto del punto, desde cualquier IP del router, y el panel entra a su API
   por la LAN (docs/RED-Y-FIREWALL.md §11).
 
+**¿Ya tiene una instalación antigua?** Vea [cómo actualizar desde versiones anteriores](docs/ACTUALIZAR-DESDE-VERSIONES-ANTERIORES.md).
+
 ## ⚡ Quick install (one-liner)
 
 En un VPS **Debian 13 (trixie) amd64** recién instalado, como `root` y entrando por SSH:
