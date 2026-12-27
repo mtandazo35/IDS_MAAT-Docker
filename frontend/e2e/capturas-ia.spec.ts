@@ -205,6 +205,10 @@ test('capturas del apartado IA con principal y respaldo', async ({ page }) => {
     await page.goto('/ajustes/ia')
     await expect(page.getByRole('heading', { name: 'Respaldo (opcional)' })).toBeVisible()
     await capturar(page, `ia-proveedores-${sufijo}`)
+    // «IAs soportadas» (el user, 2026-12-26): las cuatro de serie más Ollama, con lo que da cada una
+    await page.getByRole('heading', { name: 'IAs soportadas' }).scrollIntoViewIfNeeded()
+    await expect(page.locator('[data-prueba="ia-soportada-ollama"]')).toBeVisible()
+    await capturar(page, `ia-soportadas-${sufijo}`)
     if (ancho > 820 && tema === 'light') {
       await page.locator('#ia-respaldo').getByRole('button', { name: 'Cambiar proveedor' }).click()
       await expect(page.getByRole('dialog')).toBeVisible()

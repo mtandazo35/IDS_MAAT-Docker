@@ -66,6 +66,7 @@ function VentanaProveedorIa({
   info,
   proveedores,
   guardando,
+  inicial,
   onCerrar,
   onGuardar,
 }: {
@@ -74,17 +75,21 @@ function VentanaProveedorIa({
   info: IaRanuraEstado
   proveedores: IaProveedor[]
   guardando: boolean
+  /** Desde «IAs soportadas»: el proveedor ya elegido (y la URL de partida con «Otro»). */
+  inicial?: { proveedor: string; url: string; marcador?: string }
   onCerrar: () => void
   onGuardar: (proveedor: string, url: string) => void
 }) {
-  const [prov, setProv] = React.useState(info.proveedor || proveedores[0]?.id || '')
-  const [url, setUrl] = React.useState(info.url)
+  const provInicial = inicial?.proveedor || info.proveedor || proveedores[0]?.id || ''
+  const urlInicial = inicial ? inicial.url : info.url
+  const [prov, setProv] = React.useState(provInicial)
+  const [url, setUrl] = React.useState(urlInicial)
   React.useEffect(() => {
     if (abierto) {
-      setProv(info.proveedor || proveedores[0]?.id || '')
-      setUrl(info.url)
+      setProv(provInicial)
+      setUrl(urlInicial)
     }
-  }, [abierto, info.proveedor, info.url, proveedores])
+  }, [abierto, provInicial, urlInicial])
   const elegido = proveedores.find((p) => p.id === prov)
   const cambia = Boolean(info.proveedor) && (prov !== info.proveedor || (elegido?.url_libre && url.trim() !== info.url))
   const valido = Boolean(elegido) && (!elegido?.url_libre || urlIaValida(url))
@@ -136,7 +141,7 @@ function VentanaProveedorIa({
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://ia.example.net/v1"
+              placeholder={inicial?.marcador || 'https://ia.example.net/v1'}
               className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
             />
           </div>
@@ -445,6 +450,165 @@ function BloqueRanuraIa({
   )
 }
 
+/** Fila de «IAs soportadas»: un proveedor (u Ollama, que va por «Otro» con http a una IP privada). */
+type FilaCatalogo = {
+  clave: string
+  proveedor: string
+  nombre: string
+  aviso: string
+  consola: string
+  claves: string
+  marcador?: string
+  /** ¿Esta fila es lo que usa la ranura? «Otro» con http:// es Ollama; con https://, un servicio externo. */
+  enUso: (r: IaRanuraEstado) => boolean
+}
+
+const OLLAMA_AVISO =
+  'Gratis y sin salir de tu red: un Ollama en otra máquina de tu red privada, por http con su IP ' +
+  '(http://IP-privada:11434/v1) y cualquier palabra como clave. Gasta la RAM y la CPU de esa máquina; ' +
+  'con poca, un modelo pequeño cuantizado (Qwen o Gemma de 4 a 8 B). No publiques el puerto 11434 a internet.'
+
+function filasCatalogo(proveedores: IaProveedor[]): FilaCatalogo[] {
+  const filas: FilaCatalogo[] = []
+  for (const p of proveedores) {
+    if (p.url_libre) {
+      filas.push({
+        clave: 'ollama', proveedor: p.id, nombre: 'Ollama (red privada)', aviso: OLLAMA_AVISO,
+        consola: 'https://ollama.com/', claves: '', marcador: 'http://10.0.0.5:11434/v1',
+        enUso: (r) => r.proveedor === p.id && /^http:\/\//i.test(r.url),
+      })
+      filas.push({
+        clave: p.id, proveedor: p.id, nombre: p.nombre, aviso: p.aviso, consola: p.consola, claves: p.claves,
+        enUso: (r) => r.proveedor === p.id && !/^http:\/\//i.test(r.url),
+      })
+    } else {
+      filas.push({
+        clave: p.id, proveedor: p.id, nombre: p.nombre, aviso: p.aviso, consola: p.consola, claves: p.claves,
+        enUso: (r) => r.proveedor === p.id,
+      })
+    }
+  }
+  return filas
+}
+
+/** Tarjeta «IAs soportadas» (el user, 2026-12-26: «aquí deben salir todas las IAs soportadas»): cada
+ * proveedor con lo que da, sus enlaces, si está en uso y botones para ponerlo de principal o de respaldo. */
+function CatalogoIa({
+  proveedores,
+  principal,
+  respaldo,
+  onAviso,
+  recargar,
+}: {
+  proveedores: IaProveedor[]
+  principal: IaRanuraEstado
+  respaldo: IaRanuraEstado
+  onAviso: (a: AvisoIa) => void
+  recargar: () => void
+}) {
+  const queryClient = useQueryClient()
+  const [eleccion, setEleccion] = React.useState<{ ranura: RanuraIa; fila: FilaCatalogo } | null>(null)
+  const info = (r: RanuraIa) => (r === 'principal' ? principal : respaldo)
+  const mutGuardar = useMutation({
+    mutationFn: ({ ranura, datos }: { ranura: RanuraIa; datos: GuardarIaDatos }) => guardarIa(ranura, datos),
+    onSuccess: (res, { ranura }) => {
+      setEleccion(null)
+      recargar()
+      void queryClient.invalidateQueries({ queryKey: ['ia-modelos', ranura] })
+      onAviso({
+        titulo: `${TITULO_RANURA[ranura]} actualizada`,
+        mensaje: `${res.mensaje || 'Guardado.'} Falta pegar su clave y elegir el modelo en la tarjeta de arriba.`,
+        tono: 'ok',
+      })
+    },
+    onError: (err, { ranura }) => {
+      onAviso({
+        titulo: `No se guardó la ${TITULO_RANURA[ranura]}`,
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar la IA.',
+        tono: 'bad',
+      })
+    },
+  })
+  const filas = filasCatalogo(proveedores)
+  return (
+    <Tarjeta id="ia-soportadas" aria-labelledby="ia-soportadas-titulo">
+      <TarjetaCabecera>
+        <div>
+          <TarjetaTitulo id="ia-soportadas-titulo">IAs soportadas</TarjetaTitulo>
+          <p className="text-xs text-ink-2">
+            Todas hablan la API de OpenAI. Elige una como principal o como respaldo; la clave y el modelo se
+            ponen después en su tarjeta.
+          </p>
+        </div>
+      </TarjetaCabecera>
+      <TarjetaCuerpo>
+        <ul className="grid gap-3 md:grid-cols-2">
+          {filas.map((f) => {
+            const usoP = f.enUso(principal)
+            const usoR = Boolean(respaldo.proveedor) && f.enUso(respaldo)
+            return (
+              <li
+                key={f.clave}
+                data-prueba={`ia-soportada-${f.clave}`}
+                className="flex flex-col gap-2 rounded-[10px] border border-line-2 bg-surface-2/40 p-3"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-sm text-ink">{f.nombre}</strong>
+                  {usoP && <Chip variante="ok">En uso: principal</Chip>}
+                  {usoR && <Chip variante="ok">En uso: respaldo</Chip>}
+                </div>
+                <p className="text-xs text-ink-2">{f.aviso}</p>
+                {(f.consola || f.claves) && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {f.consola && <EnlaceServicio href={f.consola}>{f.clave === 'ollama' ? 'ollama.com' : 'Consola'}</EnlaceServicio>}
+                    {f.claves && f.claves !== f.consola && <EnlaceServicio href={f.claves}>Claves de API</EnlaceServicio>}
+                  </div>
+                )}
+                <div className="mt-auto flex flex-wrap gap-2 pt-1">
+                  <Boton
+                    tamano="sm"
+                    variante="contorno"
+                    disabled={usoP}
+                    onClick={() => setEleccion({ ranura: 'principal', fila: f })}
+                  >
+                    Usar como principal
+                  </Boton>
+                  <Boton
+                    tamano="sm"
+                    variante="contorno"
+                    disabled={usoR}
+                    onClick={() => setEleccion({ ranura: 'respaldo', fila: f })}
+                  >
+                    Usar como respaldo
+                  </Boton>
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+        {eleccion && (
+          <VentanaProveedorIa
+            abierto
+            ranura={eleccion.ranura}
+            info={info(eleccion.ranura)}
+            proveedores={proveedores}
+            guardando={mutGuardar.isPending}
+            inicial={{
+              proveedor: eleccion.fila.proveedor,
+              url: eleccion.fila.enUso(info(eleccion.ranura)) ? info(eleccion.ranura).url : '',
+              marcador: eleccion.fila.marcador,
+            }}
+            onCerrar={() => setEleccion(null)}
+            onGuardar={(proveedor, url) =>
+              mutGuardar.mutate({ ranura: eleccion.ranura, datos: { proveedor, ...(url ? { url } : {}) } })
+            }
+          />
+        )}
+      </TarjetaCuerpo>
+    </Tarjeta>
+  )
+}
+
 /** Sub-ruta `/ajustes/ia`: proveedor principal y de respaldo, cada uno con clave, modelo y tope diario. */
 export function AjusteIa() {
   const { puede } = useSesion()
@@ -651,6 +815,16 @@ export function AjusteIa() {
             </Tarjeta>
           )}
         </div>
+      )}
+
+      {permitido && datos?.ia && (
+        <CatalogoIa
+          proveedores={datos.ia.proveedores}
+          principal={datos.ia.principal}
+          respaldo={datos.ia.respaldo}
+          onAviso={setAviso}
+          recargar={recargar}
+        />
       )}
 
       {verDns && <IaDns onAviso={setAviso} />}

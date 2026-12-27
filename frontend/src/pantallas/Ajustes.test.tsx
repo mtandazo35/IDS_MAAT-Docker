@@ -694,6 +694,63 @@ describe('Ajustes: lo que traía la página anterior', () => {
     })
   })
 
+  it('IA: «IAs soportadas» lista los proveedores y Ollama, marca el que está en uso y lo pone de respaldo', async () => {
+    const fetchSpy = montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa())
+      if (url === '/api/v1/ajustes/ia/respaldo' && init?.method === 'PUT') {
+        return crearRespuesta({ ok: true, mensaje: 'IA de respaldo guardada.' })
+      }
+      return undefined
+    })
+
+    const titulo = await screen.findByRole('heading', { name: 'IAs soportadas' })
+    const tarjeta = titulo.closest('#ia-soportadas') as HTMLElement
+    for (const nombre of ['Groq', 'OpenCode', 'OpenRouter', 'Ollama (red privada)', 'Otro (compatible con OpenAI)']) {
+      expect(within(tarjeta).getByText(nombre)).toBeInTheDocument()
+    }
+    const groq = tarjeta.querySelector('[data-prueba="ia-soportada-groq"]') as HTMLElement
+    expect(within(groq).getByText('En uso: principal')).toBeInTheDocument()
+    expect(within(groq).getByRole('button', { name: 'Usar como principal' })).toBeDisabled()
+    expect(within(groq).getByRole('link', { name: /Claves de API/ })).toHaveAttribute('href', 'https://console.groq.com/keys')
+    const ollama = tarjeta.querySelector('[data-prueba="ia-soportada-ollama"]') as HTMLElement
+    expect(within(ollama).getByText(/11434/)).toBeInTheDocument()
+
+    // OpenRouter como respaldo: abre la misma ventana con el proveedor ya elegido
+    const openrouter = tarjeta.querySelector('[data-prueba="ia-soportada-openrouter"]') as HTMLElement
+    fireEvent.click(within(openrouter).getByRole('button', { name: 'Usar como respaldo' }))
+    const dialogo = await screen.findByRole('dialog')
+    expect(within(dialogo).getByLabelText('Proveedor')).toHaveValue('openrouter')
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        '/api/v1/ajustes/ia/respaldo',
+        expect.objectContaining({ method: 'PUT', body: JSON.stringify({ proveedor: 'openrouter' }) }),
+      )
+    })
+    expect(await screen.findByText(/Falta pegar su clave y elegir el modelo/)).toBeInTheDocument()
+  })
+
+  it('IA: en «IAs soportadas», Ollama como principal pide una IP privada y avisa que se borra la clave', async () => {
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa())
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    const ollama = document.querySelector('[data-prueba="ia-soportada-ollama"]') as HTMLElement
+    fireEvent.click(within(ollama).getByRole('button', { name: 'Usar como principal' }))
+    const dialogo = await screen.findByRole('dialog')
+    expect(within(dialogo).getByLabelText('Proveedor')).toHaveValue('otro')
+    const campo = within(dialogo).getByLabelText(/URL base/)
+    expect(campo).toHaveAttribute('placeholder', 'http://10.0.0.5:11434/v1')
+    expect(within(dialogo).getByText(/se borran la clave y el modelo/)).toBeInTheDocument()
+    const guardar = within(dialogo).getByRole('button', { name: 'Guardar' })
+    expect(guardar).toBeDisabled()
+    fireEvent.change(campo, { target: { value: 'http://192.0.2.10:11434/v1' } })
+    expect(guardar).toBeDisabled()
+    fireEvent.change(campo, { target: { value: 'http://10.0.0.5:11434/v1' } })
+    expect(guardar).toBeEnabled()
+  })
+
   it('IA: «Otro» pide una URL https y quitar el respaldo pide confirmación', async () => {
     const respaldo = {
       ...ranuraVacia, proveedor: 'openrouter', nombre: 'OpenRouter', tiene_clave: true, modelo: 'modelo-libre',
