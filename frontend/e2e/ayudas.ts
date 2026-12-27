@@ -285,7 +285,7 @@ export async function capturar(page: Page, nombre: string, completa = true) {
 
 /** Ajustes → DNS del IDS: las tarjetas plegables vienen cerradas; las despliega si hace falta. */
 export async function desplegarListasDnsIds(page: Page) {
-  for (const titulo of ['Listas que bloquea el DNS', 'Bloqueados por la IA', 'Dominios que nunca se bloquean']) {
+  for (const titulo of ['Listas que bloquea el DNS', 'Dominios que nunca se bloquean']   // «Bloqueados por la IA» está en Ajustes → IA) {
     const boton = page.getByRole('button', { name: titulo })
     await expect(boton).toBeVisible()
     if ((await boton.getAttribute('aria-expanded')) === 'false') await boton.click()
