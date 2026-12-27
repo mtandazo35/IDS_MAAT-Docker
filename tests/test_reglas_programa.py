@@ -8,6 +8,7 @@ que ni install.sh ni ids-actualizar.sh pisan, y el apagado se respeta al reinsta
 import http.client
 import json
 import pathlib
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -114,6 +115,11 @@ class Orquestador(unittest.TestCase):
             (rel / ts).mkdir(parents=True, exist_ok=True)
             (rel / ts / "LISTO").write_text("")
         (rel / "20261226T081500Z" / "MANIFEST.json").write_text(json.dumps({"reglas": {"completo": 41000}}))
+        cur = self.e.ruta("/srv/ids/reglas/current")
+        if cur.is_symlink() or cur.is_file():
+            cur.unlink()           # el entorno de prueba ya trae un current
+        elif cur.is_dir():
+            shutil.rmtree(cur)
         A.enlazar_current(self.e.ruta("/srv/ids/reglas"), "20261226T081500Z")
         self.orq.db.execute("INSERT INTO op (op_id, orden, params_sha256, estado, codigo, mensaje, creado, fin) "
                             "VALUES ('op-1', 'reglas.actualizar', 'x', 'terminada', 'OK', 'reglas 20261226T081500Z', 1, 1766737000)")

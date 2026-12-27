@@ -872,7 +872,7 @@ describe('Ajustes: reglas de Suricata', () => {
     })
 
     expect(await screen.findByText('Actualizaciones automáticas')).toBeInTheDocument()
-    expect(screen.getByText('Recomendado: una vez al día')).toBeInTheDocument()
+    expect(await screen.findByText('Recomendado: una vez al día')).toBeInTheDocument()
     expect(await screen.findByText('Correcta')).toBeInTheDocument()
     expect(screen.getByText(/41\.000|41,000|41000/)).toBeInTheDocument()
     expect(screen.getByText(/· en uso/)).toBeInTheDocument()
