@@ -90,6 +90,7 @@ func servir(cfg config) int {
 
 	ahora := ahoraS()
 	r := nuevoReceptor(cfg.allow, cfg.recorte, cfg.estado, cfg.punto, ahora)
+	r.puertoUDP, r.ifSalida = cfg.puerto, cfg.outIf // pérdidas antes de la captura en tzsp.json
 	r.escribirEstado(ahora)
 
 	// Todo se reserva una vez: los búferes, sus iovec, las direcciones de origen y las cabeceras.

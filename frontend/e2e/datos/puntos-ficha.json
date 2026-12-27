@@ -23,7 +23,14 @@
       "suricata": {
         "estado": "sano",
         "paquetes": 1842310,
-        "descartados": 45
+        "descartados": 45,
+        "descarte_pct": 0.0,
+        "descarte_ventana_pct": 0.0,
+        "descarte_nivel": "ok",
+        "descarte_tzsp_pct": 0.12,
+        "descarte_tzsp_ventana_pct": 0.1,
+        "descarte_tzsp_nivel": "ok",
+        "stats_edad_s": 20
       },
       "alertas_24h": 128,
       "retencion": {

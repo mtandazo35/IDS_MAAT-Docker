@@ -118,6 +118,8 @@ test('capturas de Ficha de punto en escritorio, teléfono, oscuro y modales', as
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
   await expect(page.getByText('p001-norte').first()).toBeVisible()
   await expect(page.getByText(/OpenVPN 2\.6\.9/)).toBeVisible()
+  // descarte de la captura y lo que se pierde antes (receptor TZSP)
+  await expect(page.locator('[data-prueba="ficha-descarte-tzsp"]')).toContainText('antes de la captura 0,10 %')
   await capturar(page, 'puntos-ficha-escritorio-claro')
 
   // Captura específica de la sección VPN con credenciales y comandos

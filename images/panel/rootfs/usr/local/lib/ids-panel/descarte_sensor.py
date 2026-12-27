@@ -12,6 +12,15 @@ Reglas: reinicio (uptime que baja), contador que baja, contador ausente o denomi
 (None), nunca 0 % ni un número negativo. Avisar exige que el descarte se SOSTENGA durante la ventana
 (de serie 5 min): un intervalo malo suelto no despierta a nadie.
 
+Antes de la captura (2026-12-26): el espejo llega como TZSP (UDP) al contenedor vpn y tzsp-decap lo
+reinyecta en la veth que Suricata captura. Lo que se pierde ahí no sale en kernel_drops. tzsp.json
+trae `udp_drops` (sk_drops del socket TZSP: llegó y el kernel lo tiró, sobre todo por búfer lleno) y
+`muy_grandes` (envíos a la veth que fallaron, incluido lo que tira veth_xmit). Con eso, el mismo
+cálculo por diferencias: perdidos = udp_drops + muy_grandes sobre llegados = rx + udp_drops.
+`muestra_tzsp` lo pone en la misma forma {t, up, kp, kd} y `evaluar` sirve tal cual; el nivel del
+punto es el PEOR de los dos (`peor`): son dos etapas en serie y cada una tiene sus umbrales; sumarlas
+apenas cambia nada con porcentajes pequeños y escondería dónde está el problema.
+
 Sin dependencias del panel: se prueba con muestras sintéticas (tests/test_descarte_sensor.py).
 """
 import os
@@ -68,6 +77,40 @@ def muestra(stats, t):
     cap = stats.get("capture") if isinstance(stats.get("capture"), dict) else {}
     return {"t": int(t), "up": _entero(stats.get("uptime")),
             "kp": _entero(cap.get("kernel_packets")), "kd": _entero(cap.get("kernel_drops"))}
+
+
+def muestra_tzsp(d):
+    """La muestra de un tzsp.json del receptor: {t, up, kp, kd} como las de Suricata.
+
+    - t: su `ts`; up: segundos desde su `inicio` (baja si el receptor reinicia → N/D);
+    - kp (llegados): rx + udp_drops; kd (perdidos antes de la captura): udp_drops + muy_grandes.
+    Un receptor viejo sin `udp_drops` (o que no lo pudo leer, null) deja kp/kd en None → N/D, nunca
+    0 %. None si no hay tzsp.json o no trae marca."""
+    if not isinstance(d, dict) or not d:
+        return None
+    t, inicio = _entero(d.get("ts")), _entero(d.get("inicio"))
+    if not t:
+        return None
+    rx, udp, mg = _entero(d.get("rx")), _entero(d.get("udp_drops")), _entero(d.get("muy_grandes"))
+    up = t - inicio if inicio is not None and inicio <= t else None
+    if None in (rx, udp, mg):
+        return {"t": t, "up": up, "kp": None, "kd": None}
+    return {"t": t, "up": up, "kp": rx + udp, "kd": udp + mg}
+
+
+NIVELES = ("nd", "ok", "aviso", "critico")
+
+
+def peor(captura, antes):
+    """El nivel del punto con las dos etapas: el peor de los dos `evaluar` (nd < ok < aviso < crítico).
+    Devuelve (nivel, cuál: "captura" | "antes" | None)."""
+    def rango(e):
+        n = (e or {}).get("nivel")
+        return NIVELES.index(n) if n in NIVELES else 0
+    rc, ra = rango(captura), rango(antes)
+    if max(rc, ra) == 0:
+        return "nd", None
+    return (NIVELES[rc], "captura") if rc >= ra else (NIVELES[ra], "antes")
 
 
 def agregar(historial, m, ahora, historia=HISTORIA_S):

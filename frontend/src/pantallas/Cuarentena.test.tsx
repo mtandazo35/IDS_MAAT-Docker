@@ -254,6 +254,34 @@ describe('Cuarentena: lo que traía la página anterior', () => {
     expect(screen.getByText('Reglas del 26/12/2026')).toBeInTheDocument()
   })
 
+  it('lo que se pierde antes de la captura (receptor TZSP) sale en su propio chip', async () => {
+    montar({
+      ...cuarentenaEjemplo,
+      estado_envio: 'activo',
+      sensor: {
+        nivel: 'warn',
+        titulo: 'Espejo (antes de la captura) con pérdidas: 3,00% de los paquetes en los últimos 5 min',
+        suricata: true,
+        drop_ratio: 0,
+        descarte: { pct: 0, pct_ventana: 0, nivel: 'ok' },
+        descarte_tzsp: { pct: 3, pct_ventana: 3, nivel: 'aviso' },
+        ts: Math.floor(Date.now() / 1000),
+      },
+    })
+    expect(await screen.findByText('Antes de la captura: 3,00 %')).toBeInTheDocument()
+    expect(screen.getByText('Pérdidas: 0,00 %')).toBeInTheDocument()
+  })
+
+  it('un sensor sin la medida del TZSP no enseña ese chip', async () => {
+    montar({
+      ...cuarentenaEjemplo,
+      estado_envio: 'activo',
+      sensor: { nivel: 'ok', titulo: 'Viendo tráfico', suricata: true, drop_ratio: 0, ts: Math.floor(Date.now() / 1000) },
+    })
+    expect(await screen.findByText('Pérdidas: 0,00 %')).toBeInTheDocument()
+    expect(screen.queryByText(/Antes de la captura/)).not.toBeInTheDocument()
+  })
+
   it('sin dato fiable del descarte dice N/D, no 0 %', async () => {
     montar({
       ...cuarentenaEjemplo,

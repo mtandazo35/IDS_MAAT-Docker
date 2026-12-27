@@ -712,12 +712,20 @@ proceso, `ventana` = desde la escritura anterior):
  "recortados": 0, "recorte_bytes": 10000,
  "ventana": {"segundos": 30, "aceptados": {"100.64.3.2": 40}, "rechazados": {"192.0.2.9": 2}},
  "ultimo_visto": {"100.64.3.2": 1760089990},
- "esperados": ["100.64.3.2/32"]}
+ "esperados": ["100.64.3.2/32"],
+ "udp_drops": 0, "veth_tx_dropped": 0}
 ```
 
 F2: `rx_bytes` (bytes de los datagramas TZSP recibidos, también los rechazados) y `tx_bytes` (bytes
 de las tramas reenviadas a `ids-in`), acumulados como `rx`/`tx`: el panel calcula los Mbps del espejo
 con la diferencia entre dos lecturas.
+
+Pérdidas antes de la captura (2026-12-26): `udp_drops` es la columna «drops» de su socket en
+`/proc/net/udp` (`sk_drops`: datagramas que llegaron y el kernel tiró por búfer lleno, checksum o
+filtro; vuelve a 0 si el receptor reinicia) y `veth_tx_dropped` el `tx_dropped` de `ids-in`
+(informativo: lo que tira la veth ya vuelve como error a `sendmmsg` y cuenta en `muy_grandes`).
+`null` si no se pudo leer. El panel calcula con ellos el descarte «antes de la captura»:
+`(udp_drops + muy_grandes) / (rx + udp_drops)` entre dos latidos.
 
 ### 5.5 Relés de la API (A)
 

@@ -470,6 +470,24 @@ export function PuntoFicha() {
                   Descarte {textoPct(punto.resumen.suricata.descarte_ventana_pct ?? punto.resumen.suricata.descarte_pct)}
                 </span>
                 {' · '}
+                {/* lo que se pierde antes de la captura: el receptor TZSP (socket UDP y envío a la veth) */}
+                <span
+                  data-prueba="ficha-descarte-tzsp"
+                  title="Paquetes del espejo que llegan al receptor TZSP y el kernel tira antes de que Suricata los vea"
+                  className={
+                    punto.resumen.suricata.descarte_tzsp_nivel === 'critico'
+                      ? 'font-semibold text-bad'
+                      : punto.resumen.suricata.descarte_tzsp_nivel === 'aviso'
+                        ? 'font-semibold text-warn'
+                        : undefined
+                  }
+                >
+                  antes de la captura{' '}
+                  {textoPct(
+                    punto.resumen.suricata.descarte_tzsp_ventana_pct ?? punto.resumen.suricata.descarte_tzsp_pct,
+                  )}
+                </span>
+                {' · '}
                 <span className={statsCallado(punto.resumen.suricata.stats_edad_s) ? 'text-warn' : undefined}>
                   stats {textoEdad(punto.resumen.suricata.stats_edad_s)}
                 </span>

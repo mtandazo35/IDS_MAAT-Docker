@@ -62,6 +62,9 @@ const fichaEjemplo = {
         descarte_pct: 2.4,
         descarte_ventana_pct: 2.1,
         descarte_nivel: 'aviso',
+        descarte_tzsp_pct: 0.4,
+        descarte_tzsp_ventana_pct: 0.35,
+        descarte_tzsp_nivel: 'ok',
         stats_edad_s: 25,
         reglas_fecha: '2026-12-26T03:00:00-05:00',
       },
@@ -194,6 +197,10 @@ describe('PuntoFicha', () => {
     expect(descarte).toHaveTextContent('Descarte 2,10 %')
     expect(descarte).toHaveTextContent('stats hace 25 s')
     expect(descarte).toHaveTextContent('reglas del 26/12/2026')
+    // lo que se pierde antes de la captura (receptor TZSP), con su propio nivel
+    const tzsp = document.querySelector('[data-prueba="ficha-descarte-tzsp"]')
+    expect(tzsp).toHaveTextContent('antes de la captura 0,35 %')
+    expect(tzsp).not.toHaveClass('text-warn')
     expect(screen.getByText('Cortar atacantes de internet')).toBeInTheDocument()
     expect(screen.getByText('Avisos por Telegram')).toBeInTheDocument()
     expect(screen.getByText('Logs del punto')).toBeInTheDocument()

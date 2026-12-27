@@ -118,6 +118,12 @@ export interface SaludSensor {
     critico?: number
     ventana?: number
   } | null
+  /** Lo que se pierde ANTES de la captura (receptor TZSP), mismo cálculo y forma que `descarte`. */
+  descarte_tzsp?: {
+    pct?: number | null
+    pct_ventana?: number | null
+    nivel?: 'nd' | 'ok' | 'aviso' | 'critico' | string
+  } | null
   /** Segundos desde el último evento «stats» del Suricata. */
   stats_edad?: number | null
   /** Cuándo se publicaron las reglas en uso (epoch) y hace cuánto (s). */

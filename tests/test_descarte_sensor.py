@@ -120,6 +120,81 @@ def marca(t):
     return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f+0000")
 
 
+def tzsp(t, inicio, rx, udp, mg):
+    """Un tzsp.json mínimo del receptor (solo lo que usa el descarte)."""
+    return {"v": 1, "ts": t, "inicio": inicio, "rx": rx, "udp_drops": udp, "muy_grandes": mg}
+
+
+def serie_tzsp(pct, n=12, paso=30, llegan=100_000, t0=T0, inicio=T0 - 1000, rx0=5_000_000):
+    """tzsp.json cada `paso` s con `pct` % de lo que llega tirado por el socket UDP."""
+    out, rx, udp = [], rx0, 0
+    for i in range(n):
+        out.append(tzsp(t0 + i * paso, inicio, rx, udp, 0))
+        perdidos = int(llegan * pct / 100)
+        rx += llegan - perdidos
+        udp += perdidos
+    return out
+
+
+class AntesDeLaCaptura(unittest.TestCase):
+    """Receptor TZSP: lo que se pierde antes de que Suricata capture."""
+
+    def hist(self, docs):
+        h = []
+        for d in docs:
+            h = D.agregar(h, D.muestra_tzsp(d), d["ts"] + 1, historia=10_000)
+        return h
+
+    def test_muestra(self):
+        m = D.muestra_tzsp(tzsp(T0, T0 - 50, 1000, 7, 3))
+        self.assertEqual(m, {"t": T0, "up": 50, "kp": 1007, "kd": 10})
+
+    def test_receptor_viejo_sin_udp_drops_es_nd(self):
+        d = tzsp(T0, T0 - 50, 1000, None, 0)
+        del d["udp_drops"]
+        m = D.muestra_tzsp(d)
+        self.assertIsNone(m["kp"])
+        h = self.hist([dict(d, ts=T0 + i * 30) for i in range(12)])
+        self.assertEqual(D.evaluar(h, T0 + 11 * 30, aviso=1, critico=5, ventana=300)["nivel"], "nd")
+        self.assertIsNone(D.muestra_tzsp(None))
+        self.assertIsNone(D.muestra_tzsp({"rx": 5}))                    # sin marca
+
+    def test_null_porque_no_se_pudo_leer_es_nd(self):
+        self.assertIsNone(D.muestra_tzsp(tzsp(T0, T0, 10, None, 0))["kd"])
+
+    def test_tres_por_ciento_en_el_socket_es_aviso(self):
+        h = self.hist(serie_tzsp(3))
+        r = D.evaluar(h, h[-1]["t"], aviso=1, critico=5, ventana=300)
+        self.assertEqual((r["pct"], r["pct_ventana"], r["nivel"]), (3.0, 3.0, "aviso"))
+
+    def test_envios_fallidos_cuentan(self):
+        docs = [tzsp(T0 + i * 30, T0 - 100, 1000 * i, 0, 60 * i) for i in range(12)]
+        r = D.evaluar(self.hist(docs), T0 + 11 * 30, aviso=1, critico=5, ventana=300)
+        self.assertEqual((r["pct"], r["nivel"]), (6.0, "critico"))
+
+    def test_reinicio_del_receptor_es_nd(self):
+        viejo = serie_tzsp(0, n=4)
+        nuevo = [tzsp(viejo[-1]["ts"] + 30, viejo[-1]["ts"] + 25, 100, 0, 0)]     # inicio nuevo: up baja
+        h = self.hist(viejo + nuevo)
+        r = D.evaluar(h, h[-1]["t"], aviso=1, critico=5, ventana=300)
+        self.assertIsNone(r["pct"])
+        self.assertEqual(r["nivel"], "nd")
+
+    def test_contador_que_baja_es_nd(self):
+        docs = serie_tzsp(0, n=4)
+        docs[-1] = dict(docs[-1], udp_drops=0, rx=1)           # mismo inicio, contadores que bajan
+        r = D.evaluar(self.hist(docs), docs[-1]["ts"], aviso=1, critico=5, ventana=300)
+        self.assertIsNone(r["pct"])
+
+    def test_peor_de_los_dos(self):
+        ok, aviso, crit, nd = ({"nivel": n} for n in ("ok", "aviso", "critico", "nd"))
+        self.assertEqual(D.peor(ok, aviso), ("aviso", "antes"))
+        self.assertEqual(D.peor(crit, aviso), ("critico", "captura"))
+        self.assertEqual(D.peor(nd, ok), ("ok", "antes"))
+        self.assertEqual(D.peor(nd, None), ("nd", None))
+        self.assertEqual(D.peor(ok, ok), ("ok", "captura"))
+
+
 class EnElPanel(unittest.TestCase):
     """medir_sensor guarda el historial en sensor.json y salud_punto usa el descarte real."""
 
@@ -162,6 +237,28 @@ class EnElPanel(unittest.TestCase):
         o = self.medir(viejo + nuevo)
         self.assertIsNone(o["drop_ratio"])
         self.assertEqual(o["descarte"]["nivel"], "nd")
+
+    def test_perdidas_antes_de_la_captura_avisan(self):
+        """La captura de Suricata limpia y el socket TZSP tirando el 3 %: el punto avisa por el TZSP."""
+        ahora = int(time.time())
+        ruta_tz = self.d.nodos.tzsp_json("p001")
+        os.makedirs(os.path.dirname(ruta_tz), exist_ok=True)
+        docs = serie_tzsp(3, t0=ahora - 11 * 30, inicio=ahora - 5000)
+        o = None
+        for m, d in zip(serie(0, t0=ahora - 11 * 30), docs):
+            with open(ruta_tz, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            o = self.medir([m])
+        self.assertEqual(o["descarte"]["nivel"], "ok")
+        self.assertEqual(o["descarte_tzsp"]["nivel"], "aviso", o["descarte_tzsp"])
+        self.assertEqual((o["descarte_nivel"], o["descarte_donde"]), ("aviso", "antes"))
+        et = self.d.salud_punto("p001")["etapas_por_id"]["suricata"]
+        self.assertEqual((et["descarte_tzsp_nivel"], et["estado"]), ("aviso", "fallo"))
+
+    def test_sin_tzsp_json_la_parte_tzsp_es_nd(self):
+        o = self.medir(serie(0, t0=int(time.time()) - 11 * 30))
+        self.assertEqual(o["descarte_tzsp"]["nivel"], "nd")
+        self.assertEqual(o["descarte_nivel"], "ok")
 
     def test_stats_callado_con_suricata_viva(self):
         o = self.medir(serie(0, n=1, t0=int(time.time()) - 900))

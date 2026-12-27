@@ -193,6 +193,11 @@ type Receptor struct {
 	ultimoResumen float64
 	permitidos    map[uint32]bool
 	salidaErrores *os.File
+
+	// Pérdidas ANTES de la captura (lo que el descarte de Suricata no ve). Solo con sockets de
+	// verdad: en --vectores quedan a 0/"" y tzsp.json lleva null (como el de Python).
+	puertoUDP int    // puerto del socket TZSP, para buscar su línea en /proc/net/udp
+	ifSalida  string // interfaz donde se inyecta (ids-in), para su tx_dropped
 }
 
 func nuevoReceptor(allow []red, recorte int, estadoJSON, punto string, ahora float64) *Receptor {
@@ -325,6 +330,72 @@ type estadoJSON struct {
 	Ventana      ventanaJSON      `json:"ventana"`
 	UltimoVisto  map[string]int64 `json:"ultimo_visto"`
 	Esperados    []string         `json:"esperados"`
+	// null = no se pudo leer (o modo --vectores). Ver contadoresKernel.
+	UDPDrops      *uint64 `json:"udp_drops"`
+	VethTxDropped *uint64 `json:"veth_tx_dropped"`
+}
+
+// Contadores del kernel de lo que se pierde antes de que Suricata capture (issue del descarte TZSP):
+//
+//   - udp_drops: última columna «drops» de la línea de NUESTRO socket en /proc/net/udp, que es
+//     sk_drops (udp4_format_sock en net/ipv4/udp.c:
+//     https://github.com/torvalds/linux/blob/master/net/ipv4/udp.c). Sube cuando el datagrama llega
+//     al socket pero el kernel lo tira: búfer de recepción lleno (__udp_enqueue_schedule_skb →
+//     udp_drops_inc; es lo que también suma UDP_MIB_RCVBUFERRORS) o checksum/filtro. Es por socket:
+//     vuelve a 0 cuando el receptor reinicia (lo detecta el panel por `inicio`).
+//   - veth_tx_dropped: /sys/class/net/<ids-in>/statistics/tx_dropped (priv->dropped de veth_xmit en
+//     drivers/net/veth.c, https://github.com/torvalds/linux/blob/master/drivers/net/veth.c;
+//     significado en https://www.kernel.org/doc/html/latest/networking/statistics.html). Solo
+//     informativo: cuando veth_xmit tira, AF_PACKET devuelve -ENOBUFS a sendmmsg y ese paquete ya
+//     cuenta en muy_grandes; sumarlo sería contarlo dos veces.
+func (r *Receptor) contadoresKernel() (udp, veth *uint64) {
+	if r.puertoUDP > 0 {
+		udp = dropsUDP("/proc/net/udp", r.puertoUDP)
+	}
+	if r.ifSalida != "" && !strings.ContainsAny(r.ifSalida, "/.") {
+		veth = leerContador("/sys/class/net/" + r.ifSalida + "/statistics/tx_dropped")
+	}
+	return udp, veth
+}
+
+// dropsUDP: suma de la columna «drops» de los sockets con puerto local `puerto` (solo hay uno: el
+// nuestro, en el netns del contenedor vpn). nil si el archivo no se lee o no aparece.
+func dropsUDP(ruta string, puerto int) *uint64 {
+	b, err := os.ReadFile(ruta)
+	if err != nil {
+		return nil
+	}
+	sufijo := fmt.Sprintf(":%04X", puerto)
+	var total uint64
+	visto := false
+	for i, linea := range strings.Split(string(b), "\n") {
+		campos := strings.Fields(linea)
+		if i == 0 || len(campos) < 13 || !strings.HasSuffix(campos[1], sufijo) {
+			continue
+		}
+		v, err := strconv.ParseUint(campos[len(campos)-1], 10, 64)
+		if err != nil {
+			continue
+		}
+		total += v
+		visto = true
+	}
+	if !visto {
+		return nil
+	}
+	return &total
+}
+
+func leerContador(ruta string) *uint64 {
+	b, err := os.ReadFile(ruta)
+	if err != nil {
+		return nil
+	}
+	v, err := strconv.ParseUint(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &v
 }
 
 func porTexto[V any](m map[uint32]V) map[string]V {
@@ -347,7 +418,7 @@ func (r *Receptor) estado(ahora float64) estadoJSON {
 	for _, n := range r.allow {
 		esperados = append(esperados, n.texto)
 	}
-	return estadoJSON{
+	e := estadoJSON{
 		V: 1, Punto: r.punto, Ts: int64(ahora), Inicio: r.inicio,
 		Rx: r.rx, Tx: r.tx, RxBytes: r.rxBytes, TxBytes: r.txBytes,
 		Descartados: r.descartados, MuyGrandes: r.muyGrandes, Rechazados: r.rechazados,
@@ -357,6 +428,8 @@ func (r *Receptor) estado(ahora float64) estadoJSON {
 		UltimoVisto: porTexto(r.ultimoVisto),
 		Esperados:   esperados,
 	}
+	e.UDPDrops, e.VethTxDropped = r.contadoresKernel()
+	return e
 }
 
 // escribirEstado: tzsp.json de forma atómica (tmp + rename) y ventana nueva.

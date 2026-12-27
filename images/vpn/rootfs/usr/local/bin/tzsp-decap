@@ -133,6 +133,9 @@ class Receptor:
         self.ultimo_visto = {}         # origen autorizado -> epoch del último paquete
         self.ultimo_origen = "-"
         self.ultima_escritura = None
+        # pérdidas ANTES de la captura (como el de Go): solo con sockets de verdad; si no, null
+        self.puerto_udp = None
+        self.if_salida = None
         self.ultimo_resumen = ahora
 
     # --- filtro de origen ---------------------------------------------------------------
@@ -226,6 +229,9 @@ class Receptor:
             },
             "ultimo_visto": dict(self.ultimo_visto),
             "esperados": [str(r) for r in self.allow],
+            "udp_drops": drops_udp("/proc/net/udp", self.puerto_udp) if self.puerto_udp else None,
+            "veth_tx_dropped": (leer_contador("/sys/class/net/%s/statistics/tx_dropped" % self.if_salida)
+                                if self.if_salida and not set("/.") & set(self.if_salida) else None),
         }
 
     def escribir_estado(self, ahora):
@@ -352,6 +358,34 @@ class Receptor:
                 proximo = min(self.ultima_escritura + LATIDO_S, self.ultimo_resumen + RESUMEN_S)
 
 
+def drops_udp(ruta, puerto):
+    """Columna «drops» (sk_drops, udp4_format_sock en net/ipv4/udp.c) de nuestro socket en
+    /proc/net/udp: datagramas que llegaron pero el kernel tiró (búfer lleno, checksum). None si no
+    se lee o no aparece. Igual que dropsUDP del receptor en Go."""
+    try:
+        lineas = open(ruta, encoding="ascii", errors="replace").read().splitlines()
+    except OSError:
+        return None
+    sufijo, total, visto = ":%04X" % puerto, 0, False
+    for linea in lineas[1:]:
+        campos = linea.split()
+        if len(campos) < 13 or not campos[1].endswith(sufijo):
+            continue
+        try:
+            total += int(campos[-1])
+            visto = True
+        except ValueError:
+            continue
+    return total if visto else None
+
+
+def leer_contador(ruta):
+    try:
+        return int(open(ruta, encoding="ascii").read().strip())
+    except (OSError, ValueError):
+        return None
+
+
 def config_desde_entorno(env):
     """Lee y valida el entorno. Lanza ErrorConfig (fail-closed) si algo no vale."""
     try:
@@ -406,6 +440,7 @@ def main(env=None):
     tx = socket.socket(socket.AF_PACKET, socket.SOCK_RAW)
     tx.bind((cfg["out_if"], 0))
     receptor = Receptor(cfg["allow"], cfg["recorte"], cfg["estado"], cfg["punto"])
+    receptor.puerto_udp, receptor.if_salida = cfg["puerto"], cfg["out_if"]
     print(f"tzsp-decap: escuchando UDP {cfg['puerto']} -> {cfg['out_if']} "
           f"(solo desde {','.join(str(r) for r in cfg['allow'])}, recorte {cfg['recorte']} B)",
           flush=True)

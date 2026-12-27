@@ -6422,6 +6422,17 @@ def medir_sensor(pid=None):
     o["descarte_hist"] = descarte_sensor.agregar(prev.get("descarte_hist"), descarte_sensor.muestra(_st, _t_st), now)
     o["descarte"] = descarte_sensor.evaluar(o["descarte_hist"], now)
     o["drop_ratio"] = None if o["descarte"]["pct"] is None else round(o["descarte"]["pct"] / 100.0, 4)
+    # lo que se pierde ANTES de la captura (socket UDP del TZSP y envío a la veth): mismo cálculo por
+    # diferencias con el tzsp.json del receptor; un receptor viejo sin `udp_drops` da N/D
+    try:
+        with open(nodos.tzsp_json(pid), encoding="utf-8") as _f:
+            _tz = json.load(_f)
+    except (OSError, ValueError):
+        _tz = None
+    o["descarte_tzsp_hist"] = descarte_sensor.agregar(prev.get("descarte_tzsp_hist"),
+                                                      descarte_sensor.muestra_tzsp(_tz), now)
+    o["descarte_tzsp"] = descarte_sensor.evaluar(o["descarte_tzsp_hist"], now)
+    o["descarte_nivel"], o["descarte_donde"] = descarte_sensor.peor(o["descarte"], o["descarte_tzsp"])
     # antigüedad de las reglas en uso (las publica el orquestador para todos los puntos)
     try:
         _rt = int(datetime.strptime(((est.get("reglas") or {}).get("current") or ""), "%Y%m%dT%H%M%SZ")
@@ -6491,13 +6502,16 @@ def medir_sensor(pid=None):
         o["nivel"] = "warn"
         o["titulo"] = ("Memoria de Suricata agotada: %s (%s). Se están perdiendo "
                        "detecciones" % (_k[0], "{:,}".format(_k[1]).replace(",", ".")))
-    elif o["descarte"]["nivel"] in ("aviso", "critico"):
+    elif o["descarte_nivel"] in ("aviso", "critico"):
         # sostenido toda la ventana (de serie >1 % aviso, >5 % crítico durante 5 min); el acumulado
-        # desde el arranque (drops_pct) ya no decide: un pico viejo no avisa y uno nuevo no se diluye
-        _d = o["descarte"]
+        # desde el arranque (drops_pct) ya no decide: un pico viejo no avisa y uno nuevo no se diluye.
+        # Dos etapas: la captura de Suricata y lo de antes (receptor TZSP); manda la peor
+        _antes = o["descarte_donde"] == "antes"
+        _d = o["descarte_tzsp"] if _antes else o["descarte"]
         o["nivel"] = "down" if _d["nivel"] == "critico" else "warn"
-        o["titulo"] = ("Captura con pérdidas%s: %.2f%% de los paquetes en los últimos %d min"
-                       % (" críticas" if _d["nivel"] == "critico" else "", _d["pct_ventana"] or _d["pct"] or 0,
+        o["titulo"] = ("%s con pérdidas%s: %.2f%% de los paquetes en los últimos %d min"
+                       % ("Espejo (antes de la captura)" if _antes else "Captura",
+                          " críticas" if _d["nivel"] == "critico" else "", _d["pct_ventana"] or _d["pct"] or 0,
                           max(1, _d["ventana"] // 60)))
     elif o["suricata"] and o["stats_edad"] is not None and o["stats_edad"] > SALUD_EVE_MUDO:
         o["nivel"] = "warn"
@@ -6769,9 +6783,12 @@ def salud_punto(pid):
     st_edad = su.get("stats_edad_s")
     su_ok = (_vivo(cont, "suricata") and isinstance(kp, int) and kp > 0
              and st_edad is not None and st_edad < SALUD_EVE_MUDO)
-    _desc = (estado_sensor(pid) or {}).get("descarte") or {}
-    if _desc.get("nivel") in ("ok", "aviso", "critico"):
-        drops_ok = _desc["nivel"] == "ok"           # issue #12: diferencias entre stats, sostenidas
+    _sen = estado_sensor(pid) or {}
+    _desc = _sen.get("descarte") or {}
+    # el peor de la captura y de lo de antes (receptor TZSP); un sensor.json viejo solo trae «descarte»
+    _niv_desc = _sen.get("descarte_nivel") or _desc.get("nivel")
+    if _niv_desc in ("ok", "aviso", "critico"):
+        drops_ok = _niv_desc == "ok"                # issue #12: diferencias entre stats, sostenidas
     else:
         drops_ok = drops_pct is None or drops_pct <= SALUD_DROPS * 100
     et["suricata"] = _etapa(su_ok and drops_ok,
@@ -6784,6 +6801,8 @@ def salud_punto(pid):
                             kernel_packets=kp, kernel_drops=kd, drops_pct=drops_pct,
                             alcance="acumulado desde el último arranque del Suricata del punto",
                             descarte_pct=_desc.get("pct"), descarte_nivel=_desc.get("nivel") or "nd",
+                            descarte_tzsp_pct=(_sen.get("descarte_tzsp") or {}).get("pct"),
+                            descarte_tzsp_nivel=(_sen.get("descarte_tzsp") or {}).get("nivel") or "nd",
                             reglas=su.get("reglas_cargadas"))
     # un Suricata caido o enfermo es un fallo aunque falte el MikroTik; vivo y sin paquetes, pendiente
     if pend and (p.get("estado") == "creando" or _vivo(cont, "suricata")):

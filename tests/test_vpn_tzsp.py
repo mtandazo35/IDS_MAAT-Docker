@@ -294,7 +294,11 @@ class Latido(unittest.TestCase):
         e = self.leer()
         self.assertEqual(set(e), {"v", "punto", "ts", "inicio", "rx", "tx", "rx_bytes", "tx_bytes", "descartados",
                                   "muy_grandes", "rechazados", "recortados", "recorte_bytes",
-                                  "ventana", "ultimo_visto", "esperados"})
+                                  "ventana", "ultimo_visto", "esperados",
+                                  "udp_drops", "veth_tx_dropped"})
+        # sin sockets de verdad (prueba), las pérdidas antes de la captura van a null, nunca 0
+        self.assertIsNone(e["udp_drops"])
+        self.assertIsNone(e["veth_tx_dropped"])
         self.assertEqual(e["v"], 1)
         self.assertEqual(e["punto"], "p003")
         self.assertEqual(e["ts"], 1760090000)
@@ -451,6 +455,35 @@ class BucleIgualQueProcesar(unittest.TestCase):
         r.bucle(rx, lambda x: enviadas.append(bytes(x)), salida=io.StringIO(), max_vueltas=2)
         self.assertEqual(enviadas, [f])
         self.assertGreater(time.monotonic() - t0, 0.8 * td.ESPERA_S)     # la 2.ª vuelta esperó
+
+
+
+class PerdidasAntesDeLaCaptura(unittest.TestCase):
+    """udp_drops / veth_tx_dropped: los contadores del kernel que lee el receptor real."""
+
+    def test_drops_de_nuestro_puerto(self):
+        with tempfile.TemporaryDirectory() as d:
+            ruta = os.path.join(d, "udp")
+            with open(ruta, "w", encoding="ascii") as fh:
+                fh.write("   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt"
+                         "   uid  timeout inode ref pointer drops\n"
+                         "  101: 00000000:9090 00000000:0000 07 00000000:00000000 00:00000000 00000000"
+                         "     0        0 4242 2 0000000000000000 17\n"
+                         "  102: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000"
+                         "     0        0 4243 2 0000000000000000 99\n")
+            self.assertEqual(td.drops_udp(ruta, 37008), 17)
+            self.assertIsNone(td.drops_udp(ruta, 4789))           # no está: None, no 0
+            self.assertIsNone(td.drops_udp(os.path.join(d, "no"), 37008))
+            with open(os.path.join(d, "tx"), "w", encoding="ascii") as fh:
+                fh.write("5\n")
+            self.assertEqual(td.leer_contador(os.path.join(d, "tx")), 5)
+            self.assertIsNone(td.leer_contador(os.path.join(d, "no")))
+
+    def test_con_puerto_se_leen(self):
+        r = receptor()
+        r.puerto_udp, r.if_salida = 37008, "../etc"            # una interfaz con «/» o «.» no se lee
+        e = r.estado(1000.0)
+        self.assertIsNone(e["veth_tx_dropped"])
 
 
 if __name__ == "__main__":

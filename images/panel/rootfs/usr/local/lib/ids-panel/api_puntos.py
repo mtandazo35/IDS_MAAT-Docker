@@ -107,6 +107,7 @@ def ficha(pet):
     # issue #12: descarte real (diferencias entre stats), edad del último stats y fecha de las reglas
     sensor = (getattr(pet.d, "estado_sensor", None) or (lambda _pid: {}))(pid) or {}
     desc = sensor.get("descarte") or {}
+    desc_tz = sensor.get("descarte_tzsp") or {}     # lo que se pierde antes de la captura (receptor TZSP)
     datos = {"id": pid, "nombre": p.get("nombre") or pid,
              "resumen": {"estado": p.get("estado"), "avisos": p.get("avisos") or [],
                          "salud": base["salud"], "espejo_pps": base["espejo"][0],
@@ -116,6 +117,9 @@ def ficha(pet):
                                       "descarte_pct": desc.get("pct"),
                                       "descarte_ventana_pct": desc.get("pct_ventana"),
                                       "descarte_nivel": desc.get("nivel") or "nd",
+                                      "descarte_tzsp_pct": desc_tz.get("pct"),
+                                      "descarte_tzsp_ventana_pct": desc_tz.get("pct_ventana"),
+                                      "descarte_tzsp_nivel": desc_tz.get("nivel") or "nd",
                                       "stats_edad_s": sensor.get("stats_edad"),
                                       "reglas_fecha": _fecha(sensor.get("reglas_ts"))},
                          "alertas_24h": puntos_web.alertas_24h_html(pid, punto=p)[1],

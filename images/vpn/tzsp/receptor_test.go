@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 )
@@ -127,5 +128,41 @@ func TestEstadoSinNulos(t *testing.T) {
 	}
 	if !strings.HasPrefix(r.resumen(), "tzsp-decap: rx=0 tx=0 ") || !strings.HasSuffix(r.resumen(), "ultimo_origen=-") {
 		t.Fatal(r.resumen())
+	}
+}
+
+// Pérdidas antes de la captura: la columna «drops» de /proc/net/udp de NUESTRO puerto (37008 = 0x9090).
+func TestDropsUDP(t *testing.T) {
+	dir := t.TempDir()
+	ruta := dir + "/udp"
+	contenido := "   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode ref pointer drops\n" +
+		"  101: 00000000:9090 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 4242 2 0000000000000000 17\n" +
+		"  102: 00000000:0035 00000000:0000 07 00000000:00000000 00:00000000 00000000     0        0 4243 2 0000000000000000 99\n"
+	if err := os.WriteFile(ruta, []byte(contenido), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := dropsUDP(ruta, 37008); v == nil || *v != 17 {
+		t.Fatalf("drops de nuestro socket: %v", v)
+	}
+	if v := dropsUDP(ruta, 4789); v != nil {
+		t.Fatal("un puerto que no está da nil, no 0")
+	}
+	if v := dropsUDP(dir+"/no-existe", 37008); v != nil {
+		t.Fatal("sin archivo, nil")
+	}
+	if err := os.WriteFile(dir+"/tx", []byte("5\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := leerContador(dir + "/tx"); v == nil || *v != 5 {
+		t.Fatalf("tx_dropped: %v", v)
+	}
+}
+
+// Sin sockets (--vectores, pruebas) los contadores del kernel van a null en tzsp.json.
+func TestEstadoSinSocketsLlevaNull(t *testing.T) {
+	r := receptor(t, "100.64.3.2/32", 0)
+	b, _ := json.Marshal(r.estado(1000))
+	if !strings.Contains(string(b), `"udp_drops":null`) || !strings.Contains(string(b), `"veth_tx_dropped":null`) {
+		t.Fatalf("esperaba null: %s", b)
 	}
 }

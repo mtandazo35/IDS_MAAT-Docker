@@ -56,6 +56,13 @@ export function SaludSensor({ sensor, refrescoS = 300 }: PropsSaludSensor) {
     texto: `Pérdidas: ${textoPct(pct)}`,
     variante: varianteDescarte(sensor.descarte?.nivel),
   })
+  // lo que se pierde antes de la captura (receptor TZSP): solo si el panel ya lo mide
+  if (sensor.descarte_tzsp) {
+    chips.push({
+      texto: `Antes de la captura: ${textoPct(sensor.descarte_tzsp.pct)}`,
+      variante: varianteDescarte(sensor.descarte_tzsp.nivel),
+    })
+  }
   if (sensor.stats_edad !== undefined) {
     chips.push({
       texto: `Estadísticas: ${textoEdad(sensor.stats_edad)}`,
