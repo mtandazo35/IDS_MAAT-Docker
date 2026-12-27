@@ -10510,41 +10510,118 @@ def _ia_url_modelos(prov, url):
         return ("", error) if error else (ia_proveedores.normalizar_url(url) + "/models", "")
     return ia_proveedores.PROVEEDORES[prov]["modelos"], ""
 
-def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
-    """(True|False|None, mensaje, modelos) para ELEGIR el modelo de una ficha. Sin url/clave se
-    pregunta con lo guardado; con ellas, por lo que se está escribiendo (antes de guardar).
-    `proveedor` queda por compatibilidad: lo fija la ficha."""
+def _ia_get_json(url, clave):
+    """GET con la clave; (datos, código HTTP o None, error de red/lectura o "")."""
+    req = urllib.request.Request(url, headers={"Authorization": "Bearer " + clave,
+                                               "User-Agent": "suricata-panel/1.0"})
+    try:
+        with ia_proveedores.abrir(req, timeout=12, urlopen=urllib.request.urlopen) as resp:
+            return json.load(resp), None, ""
+    except urllib.error.HTTPError as e:
+        return None, e.code, ""
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+        return None, None, "red"
+    except ValueError:
+        return None, None, "ilegible"
+
+def ia_modelos_detalle(nombre, url="", clave=""):
+    """{estado: True|False|None, msg, modelos, ocultos} para ELEGIR el modelo de una ficha: solo los
+    que el panel puede usar con ESA cuenta (ia_proveedores.filtrar_compatibles). Sin url/clave se
+    pregunta con lo guardado; con ellas, por lo que se está escribiendo (antes de guardar)."""
+    def res(estado, msg, modelos=None, ocultos=0):
+        return {"estado": estado, "msg": msg, "modelos": modelos or [], "ocultos": ocultos}
     r = ia_ranura(nombre)
     if not r:
-        return False, "Esa IA no está en la lista.", []
+        return res(False, "Esa IA no está en la lista.")
     prov, nom = r["proveedor"], r["nombre"]
     murl, error = _ia_url_modelos(prov, url or r["url"])
     if error:
-        return False, error, []
+        return res(False, error)
     k = (clave or r["key"] or "").strip()
     if not k:
-        return False, "No hay clave de %s guardada." % nom, []
-    req = urllib.request.Request(murl, headers={"Authorization": "Bearer " + k,
-                                                "User-Agent": "suricata-panel/1.0"})
-    try:
-        with ia_proveedores.abrir(req, timeout=12, urlopen=urllib.request.urlopen) as resp:
-            datos = json.load(resp)
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            return False, "%s rechazó la clave (HTTP %d)." % (nom, e.code), []
-        if e.code == 429:
-            return None, "%s está limitando las consultas ahora mismo; prueba en un minuto." % nom, []
-        if ia_proveedores.es_redireccion(e):                  # issue #14
-            return None, ia_proveedores.texto_redireccion(e, nom) + ".", []
-        return None, "%s no devolvió la lista (HTTP %d)." % (nom, e.code), []
-    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
-        return None, "No se pudo preguntar a %s ahora (¿sin red?)." % nom, []
-    except ValueError:
-        return None, "Respuesta ilegible de %s." % nom, []
-    out = ia_proveedores.filtrar_modelos(prov, datos)
+        return res(False, "No hay clave de %s guardada." % nom)
+
+    def fallo(codigo, err):
+        if codigo in (401, 403):
+            return res(False, "%s rechazó la clave (HTTP %d)." % (nom, codigo))
+        if codigo == 429:
+            return res(None, "%s está limitando las consultas ahora mismo; prueba en un minuto." % nom)
+        if codigo in ia_proveedores.REDIRECCIONES:             # issue #14
+            return res(None, ia_proveedores.texto_redireccion(type("E", (), {"code": codigo})(), nom) + ".")
+        if codigo:
+            return res(None, "%s no devolvió la lista (HTTP %d)." % (nom, codigo))
+        if err == "ilegible":
+            return res(None, "Respuesta ilegible de %s." % nom)
+        return res(None, "No se pudo preguntar a %s ahora (¿sin red?)." % nom)
+
+    solo_gratis = False
+    if prov == "openrouter":
+        # /models no pide clave: GET /api/v1/key la valida y dice si la cuenta solo puede usar gratis
+        cuenta, codigo, err = _ia_get_json(ia_proveedores.PROVEEDORES["openrouter"]["cuenta"], k)
+        if cuenta is None:
+            return fallo(codigo, err)
+        solo_gratis = ia_proveedores.openrouter_solo_gratis(cuenta)
+    if prov == "opencode":
+        # Go (suscripción) y saldo tienen catálogos distintos (https://opencode.ai/docs/console/api/models/):
+        # con Go se ofrecen los de Go; sin Go (403 EntitlementError) los del saldo.
+        go, codigo, err = _ia_get_json(ia_proveedores.PROVEEDORES["opencode"]["modelos_go"], k)
+        if go is not None:
+            out, ocultos = ia_proveedores.filtrar_compatibles(prov, go, catalogo="go")
+            if out:
+                return res(True, "%d modelos de tu suscripción Go." % len(out), out, ocultos)
+        elif codigo not in (403, None):
+            return fallo(codigo, err)
+    datos, codigo, err = _ia_get_json(murl, k)
+    if datos is None:
+        return fallo(codigo, err)
+    out, ocultos = ia_proveedores.filtrar_compatibles(prov, datos, solo_gratis=solo_gratis,
+                                                      catalogo="saldo" if prov == "opencode" else "")
     if not out:
-        return None, "%s contestó pero no listó ningún modelo de chat." % nom, []
-    return True, "%d modelos disponibles." % len(out), out
+        return res(None, "%s contestó pero no listó ningún modelo que esta cuenta pueda usar." % nom, [], ocultos)
+    texto = "%d modelos disponibles" % len(out)
+    if solo_gratis:
+        texto += " (tu cuenta de OpenRouter solo puede usar los gratis)"
+    return res(True, texto + ".", out, ocultos)
+
+def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
+    """(True|False|None, mensaje, modelos): ia_modelos_detalle sin el recuento de ocultos.
+    `proveedor` queda por compatibilidad: lo fija la ficha."""
+    det = ia_modelos_detalle(nombre, url, clave)
+    return det["estado"], det["msg"], det["modelos"]
+
+def _ia_probar_chat(nom, chat, key, modelo):
+    """Llamada mínima de chat pidiendo JSON (lo que hace el panel). (ok, mensaje, código HTTP o None)."""
+    # 300 tokens: los modelos que razonan gastan tokens pensando antes del JSON (ver groq_probar_modelo)
+    cuerpo = json.dumps({"model": modelo, "max_tokens": 300, "temperature": 0,
+                         "response_format": {"type": "json_object"},
+                         "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
+    req = urllib.request.Request(chat + "/chat/completions", data=cuerpo,
+                                 headers={"Authorization": "Bearer " + key,
+                                          "Content-Type": "application/json",
+                                          "User-Agent": "suricata-panel/1.0"})
+    try:
+        with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
+            contenido = json.load(respuesta)["choices"][0]["message"]["content"]
+        if not isinstance(json.loads(contenido), dict):
+            raise ValueError("La respuesta no es un objeto")
+        return True, "", None
+    except urllib.error.HTTPError as error:
+        try:
+            crudo = error.read().decode("utf-8", "replace")
+        except (AttributeError, OSError, http.client.HTTPException):
+            crudo = ""
+        try:
+            detalle = json.loads(crudo).get("error", {}).get("message", "")
+        except (ValueError, AttributeError):
+            detalle = ""
+        detalle = ia_cupo.limpiar_ids(str(detalle).replace(key, "[oculto]"))   # issue #18
+        if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
+            return False, ia_proveedores.texto_redireccion(error, nom), error.code
+        return False, "%s respondió HTTP %s%s" % (nom, error.code, (": " + detalle[:160]) if detalle else ""), error.code
+    except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
+        return False, "El modelo respondió pero no en JSON", None
+    except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
+        return False, "No se pudo contactar con %s o se agotó el tiempo de espera" % nom, None
 
 def ia_probar_modelo_ranura(nombre, modelo=""):
     """Llamada mínima de chat con el modelo de la ficha (o `modelo`): {ok, msg, ms}."""
@@ -10561,43 +10638,23 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
     elif not r["chat"]:
         mensaje = "Falta la URL de %s" % r["nombre"]
     else:
-        # 300 tokens: los modelos que razonan gastan tokens pensando antes del JSON (ver groq_probar_modelo)
-        cuerpo = json.dumps({"model": modelo, "max_tokens": 300, "temperature": 0,
-                             "response_format": {"type": "json_object"},
-                             "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}).encode("utf-8")
-        req = urllib.request.Request(r["chat"] + "/chat/completions", data=cuerpo,
-                                     headers={"Authorization": "Bearer " + r["key"],
-                                              "Content-Type": "application/json",
-                                              "User-Agent": "suricata-panel/1.0"})
-        try:
-            with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
-                contenido = json.load(respuesta)["choices"][0]["message"]["content"]
-            if not isinstance(json.loads(contenido), dict):
-                raise ValueError("La respuesta no es un objeto")
-            ok = True
-        except urllib.error.HTTPError as error:
-            try:
-                crudo = error.read().decode("utf-8", "replace")
-            except (AttributeError, OSError, http.client.HTTPException):
-                crudo = ""
-            try:
-                detalle = json.loads(crudo).get("error", {}).get("message", "")
-            except (ValueError, AttributeError):
-                detalle = ""
-            detalle = ia_cupo.limpiar_ids(str(detalle).replace(r["key"], "[oculto]"))   # issue #18
-            mensaje = "%s respondió HTTP %s%s" % (r["nombre"], error.code, (": " + detalle[:160]) if detalle else "")
-            if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
-                mensaje = ia_proveedores.texto_redireccion(error, r["nombre"])
-        except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
-            mensaje = "El modelo respondió pero no en JSON"
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
-            mensaje = "No se pudo contactar con %s o se agotó el tiempo de espera" % r["nombre"]
+        ok, mensaje, _codigo = _ia_probar_chat(r["nombre"], r["chat"], r["key"], modelo)
     ms = int((time.monotonic() - inicio) * 1000)
     if ok:
         mensaje = "El modelo responde en %d ms" % ms
     if r and modelo == r["modelo"]:
         claves_estado_set(ia_claves_estado(r["ranura"])[1], "valida" if ok else "invalida", mensaje)
     return {"ok": ok, "msg": mensaje, "ms": ms}
+
+def ia_modelo_rechazado(ok, mensaje, codigo):
+    """¿Una prueba de chat impide GUARDAR el modelo? Sí si el proveedor lo rechaza (4xx salvo 429:
+    clave, saldo, permiso, modelo inexistente o parámetro no soportado) o si no contesta en JSON.
+    Un 429 (límite), un 5xx o la red caída no dicen que el modelo no sirva: se guarda avisando."""
+    if ok:
+        return False
+    if codigo is not None:      # un 3xx (issue #14) también: la URL no es la buena
+        return (400 <= codigo < 500 and codigo != 429) or codigo in ia_proveedores.REDIRECCIONES
+    return mensaje == "El modelo respondió pero no en JSON"
 
 def ia_guardar_ranura(nombre, datos):
     """Guarda clave/modelo/url/tope/reparto/preferida de una ficha. (ok, mensaje, campos con error).
@@ -10654,16 +10711,33 @@ def ia_guardar_ranura(nombre, datos):
         msg = ia_proveedores.validar_url("")
         return False, msg, {"url": msg}
     # validar ANTES de guardar: la clave nueva (o la guardada) contra el servidor y el modelo
-    estado_clave = det = None
+    estado_clave = det = elegido = None
     vigente = clave if clave and clave != "BORRAR" else ("" if clave == "BORRAR" else actual["key"])
     if vigente and (clave or modelo or cambia_url):
         estado_clave, det, modelos = ia_modelos_ranura(nombre, prov, url, vigente)
         if estado_clave is False:
             bitacora("CONFIG-IA", "%s: clave rechazada (%s)" % (titulo, det))
             return False, "No se guardó: la clave no es válida — %s" % det, {"clave": det}
-        if estado_clave and modelo and modelo not in [m["id"] for m in modelos]:
-            msg = "Tu cuenta de %s no tiene el modelo «%s»." % (titulo, modelo)
+        elegido = next((m for m in modelos if m["id"] == modelo), None) if modelo else None
+        if estado_clave and modelo and elegido is None:
+            msg = "%s no ofrece «%s» para esta cuenta o el panel no puede usarlo." % (titulo, modelo)
             return False, "No se guardó: " + msg, {"modelo": msg}
+    # el modelo se prueba con una llamada de chat ANTES de guardarlo: lo que no responde no se guarda
+    base_chat = actual["chat"]
+    if libre:
+        base_chat = url
+    elif elegido and elegido.get("chat"):
+        base_chat = elegido["chat"]            # OpenCode: la base de su catálogo (Go o saldo)
+    aviso_prueba = ""
+    probado = False
+    if modelo and vigente and base_chat:
+        p_ok, p_msg, p_codigo = _ia_probar_chat(titulo, base_chat, vigente, modelo)
+        if ia_modelo_rechazado(p_ok, p_msg, p_codigo):
+            bitacora("CONFIG-IA", "%s: modelo %s no guardado (%s)" % (titulo, modelo, p_msg))
+            return False, "No se guardó el modelo: " + p_msg, {"modelo": p_msg}
+        probado = True
+        if not p_ok:
+            aviso_prueba = " Aviso: no se pudo comprobar ahora (%s); se guarda igual." % p_msg
     if clave and clave != "BORRAR" and _feeds_conf_set(campos["key"], clave) is False:
         bitacora("CONFIG-IA", "%s: clave no guardada (sin clave maestra)" % titulo)
         return False, ("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una "
@@ -10681,6 +10755,8 @@ def ia_guardar_ranura(nombre, datos):
         claves_estado_set(est_clave, _estado_de(estado_clave), det or "")
     if modelo is not None and clave != "BORRAR":
         _feeds_conf_set(campos["modelo"], modelo)
+        if nombre == "opencode":
+            _feeds_conf_set(campos["url"], elegido.get("chat", "") if (modelo and elegido) else "")
     if cuota is not None:
         _feeds_conf_set(campos["cuota"], str(cuota))
     if activa is not None:
@@ -10688,7 +10764,10 @@ def ia_guardar_ranura(nombre, datos):
     if preferida is not None:
         _feeds_conf_set(campos["preferida"], "1" if preferida else "")
     r = ia_ranura(nombre)
-    if ia_proveedores.util(r) and (clave or modelo or cambia_url):
+    if probado:
+        claves_estado_set(est_modelo, "valida" if not aviso_prueba else None,
+                          "El modelo responde" if not aviso_prueba else "")
+    elif ia_proveedores.util(r) and (clave or modelo or cambia_url):
         ia_probar_modelo_ranura(nombre)
     partes = []
     if cambia_url:
@@ -10708,7 +10787,7 @@ def ia_guardar_ranura(nombre, datos):
     bitacora("CONFIG-IA", "%s: %s" % (titulo, ", ".join(partes) or "sin cambios"))
     if activa is not None and not any((clave, modelo, cuota, cambia_url, preferida is not None)):
         return True, ("%s entra en el reparto." if activa else "%s queda fuera del reparto.") % titulo, {}
-    return True, "%s guardada." % titulo, {}
+    return True, ("%s guardada." % titulo) + aviso_prueba, {}
 
 IA_CACHE = nodos.ruta("estado", "ia-cache.json")
 IA_ESTADO = nodos.ruta("estado", "ia-estado.json")

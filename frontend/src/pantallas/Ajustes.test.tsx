@@ -751,6 +751,35 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(within(groq).queryByRole('button', { name: /preferida/ })).not.toBeInTheDocument()
   })
 
+  it('IA: el selector de modelos solo enseña los que la cuenta puede usar y dice cuántos oculta', async () => {
+    const ias = [fichaIa('groq', activaIa), fichaIa('opencode', { tiene_clave: true, estado: 'valida' }),
+      fichaIa('openrouter'), fichaIa('ollama'), fichaIa('otro')]
+    const fetchSpy = montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(ias, ['groq']))
+      if (url === '/api/v1/ajustes/ia/opencode/modelos' && init?.method === 'POST') {
+        return crearRespuesta({
+          ok: true,
+          msg: '2 modelos de tu suscripción Go.',
+          modelos: [
+            { id: 'deepseek-v4.1-flash', dueno: '', contexto: 128000 },
+            { id: 'kimi-k3', dueno: '', contexto: null },
+          ],
+          ocultos: 5,
+          actual: '',
+        })
+      }
+      return undefined
+    })
+    await screen.findByRole('heading', { name: 'IAs soportadas' })
+    fireEvent.click(within(fichaEn('opencode')).getByRole('button', { name: /Elegir modelo/ }))
+    const dialogo = await screen.findByRole('dialog', { name: 'Modelo de OpenCode' })
+    const lista = await within(dialogo).findByLabelText(/Modelo \(2 disponibles en tu cuenta\)/)
+    expect(Array.from((lista as HTMLSelectElement).options).map((o) => o.value)).toEqual(['', 'deepseek-v4.1-flash', 'kimi-k3'])
+    expect(within(dialogo).getByText('Se ocultan 5 modelos que esta cuenta no puede usar.')).toBeInTheDocument()
+    expect(within(dialogo).queryByText(/claude-opus/)).not.toBeInTheDocument()
+    expect(fetchSpy).toHaveBeenCalledWith('/api/v1/ajustes/ia/opencode/modelos', expect.objectContaining({ method: 'POST' }))
+  })
+
   it('IA: en una ficha sin configurar se agrega la clave directamente y se enciende con otras dos ya activas', async () => {
     const ias = [
       fichaIa('groq', activaIa),

@@ -332,6 +332,13 @@ function SelectorModeloGroq({
   const datos = consulta.data
   const modelos = datos?.ok ? datos.modelos : []
   const actual = datos?.actual ?? ''
+  const ocultos = datos?.ocultos ?? 0
+  const lineaOcultos =
+    ocultos > 0 ? (
+      <p className="text-xs text-ink-3" data-prueba="modelos-ocultos">
+        Se ocultan {ocultos} {ocultos === 1 ? 'modelo que esta cuenta no puede usar' : 'modelos que esta cuenta no puede usar'}.
+      </p>
+    ) : null
 
   if (consulta.isPending) {
     return (
@@ -350,6 +357,7 @@ function SelectorModeloGroq({
     return (
       <div className="space-y-2">
         <p className="text-xs text-warn">{motivo} Puedes escribir el nombre a mano o reintentar.</p>
+        {lineaOcultos}
         <label htmlFor={idCampo} className="mb-1 block text-xs font-semibold text-ink-2">
           Modelo
         </label>
@@ -407,13 +415,15 @@ function SelectorModeloGroq({
       </div>
       {retirado ? (
         <p className="text-xs text-warn">
-          El modelo guardado («{actual}») ya no está en tu cuenta: elige otro.
+          El modelo guardado («{actual}») ya no está en tu cuenta o esta cuenta no puede usarlo: elige otro.
         </p>
       ) : (
         <p className="text-xs text-ink-3">
-          Sale de tu cuenta de {servicio} ahora mismo; solo aparecen los modelos de chat.
+          Sale de tu cuenta de {servicio} ahora mismo; solo aparecen los modelos que esta cuenta puede usar
+          con el panel, y al guardar se prueba con una consulta.
         </p>
       )}
+      {lineaOcultos}
     </div>
   )
 }

@@ -63,6 +63,8 @@ PROVEEDORES = {
         "nombre": "OpenCode",
         "chat": "https://opencode.ai/inference/openai/v1",
         "modelos": "https://opencode.ai/inference/v1/models",
+        # suscripción Go: su propio catálogo y sus propias bases (https://opencode.ai/docs/go)
+        "modelos_go": "https://opencode.ai/inference/go/v1/models",
         "consola": "https://opencode.ai/console",
         "claves": "https://opencode.ai/console",
         "aviso": ("Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el "
@@ -72,6 +74,8 @@ PROVEEDORES = {
         "nombre": "OpenRouter",
         "chat": "https://openrouter.ai/api/v1",
         "modelos": "https://openrouter.ai/api/v1/models",
+        # GET /api/v1/key: valida la clave (/models no la pide) y dice si solo puede usar gratis
+        "cuenta": "https://openrouter.ai/api/v1/key",
         "consola": "https://openrouter.ai/",
         "claves": "https://openrouter.ai/keys",
         "aviso": "Los modelos «:free» dan 50 peticiones al día (1.000 con 10 créditos comprados).",
@@ -212,22 +216,117 @@ def etiqueta_modelo(r):
 
 def filtrar_modelos(proveedor, datos):
     """[{id, dueno, contexto}] de los modelos de chat de una respuesta GET /models."""
-    out = []
+    return filtrar_compatibles(proveedor, datos)[0]
+
+
+def es_base_opencode(url):
+    """¿Es una base de chat de OpenCode (saldo o Go)? Sale del catálogo (api.chat-completions.base_url)
+    y se guarda; solo se acepta https://opencode.ai/inference/… para que nunca mande la clave a otro sitio."""
+    u = str(url or "").strip()
+    return (u.startswith("https://opencode.ai/inference/") and u.isprintable() and len(u) <= 200
+            and not any(c in u for c in "?#@ \\"))
+
+
+def _precio_cero(v):
+    try:
+        return float(str(v).strip()) == 0.0
+    except (TypeError, ValueError):
+        return False
+
+
+def _sale_texto(m):
+    """False si el catálogo dice que el modelo NO devuelve texto (OpenRouter `architecture.
+    output_modalities`; OpenCode `modalities.output`); None si no lo dice."""
+    salidas = None
+    arq = m.get("architecture")
+    if isinstance(arq, dict) and isinstance(arq.get("output_modalities"), list):
+        salidas = arq["output_modalities"]
+    mod = m.get("modalities")
+    if isinstance(mod, dict) and isinstance(mod.get("output"), list):
+        salidas = mod["output"]
+    if salidas is None:
+        return None
+    return any(str(x).lower().startswith("text") for x in salidas)
+
+
+def filtrar_compatibles(proveedor, datos, solo_gratis=False, catalogo=""):
+    """(modelos, ocultos): los modelos de una respuesta GET /models que el panel puede usar con ESA
+    cuenta, y cuántos se quitaron. El panel llama a /chat/completions pidiendo JSON
+    (response_format json_object), así que un modelo vale si es de chat, devuelve texto y:
+
+    - OpenRouter (https://openrouter.ai/docs/api-reference/list-available-models): si el modelo trae
+      `supported_parameters`, ha de incluir `response_format` o `structured_outputs`; con `solo_gratis`
+      (cuenta free tier o sin saldo según GET /api/v1/key) solo los de precio 0 (`pricing.prompt` y
+      `pricing.completion` = "0") o con sufijo «:free». Precio "-1" = enrutador dinámico: fuera con
+      `solo_gratis`.
+    - OpenCode (https://opencode.ai/docs/console/api/models/): cada modelo trae `api` por protocolo;
+      solo sirven los que tienen `chat-completions` con base https://opencode.ai/inference/… (los de
+      `responses` o `messages` no hablan el formato del panel). Nunca los «-free» (403 fuera de su app).
+      Cada modelo lleva su `chat` (base de esa API) y `catalogo` ("go" o "saldo").
+    - Groq (https://console.groq.com/docs/api-reference#models-list): la respuesta no dice el tipo; se
+      quitan por nombre los que no son de chat (voz, guardas, embeddings) y los `active: false`.
+    - Otro/Ollama: no hay metadatos; se ofrecen todos los de chat y se comprueban al guardar."""
+    out, ocultos = [], 0
     lista = datos.get("data") if isinstance(datos, dict) else None
     for m in lista if isinstance(lista, list) else ():
         if not isinstance(m, dict):
             continue
         mid = str(m.get("id") or "").strip()
-        if not mid or not mid.isprintable() or m.get("active") is False or es_no_chat(mid):
+        if not mid or not mid.isprintable():
             continue
-        # los gratis de OpenCode responden 403 fuera de su aplicación: no se ofrecen
-        if proveedor == "opencode" and mid.lower().endswith("-free"):
-            continue
-        ctx = m.get("context_window", m.get("context_length"))
-        out.append({"id": mid[:120], "dueno": str(m.get("owned_by") or "")[:60],
-                    "contexto": ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None})
+        item = None
+        if m.get("active") is not False and not es_no_chat(mid) and _sale_texto(m) is not False:
+            ctx = m.get("context_window", m.get("context_length"))
+            if ctx is None and isinstance(m.get("limit"), dict):
+                ctx = m["limit"].get("context")
+            item = {"id": mid[:120], "dueno": str(m.get("owned_by") or "")[:60],
+                    "contexto": ctx if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0 else None}
+            if proveedor == "openrouter":
+                params = m.get("supported_parameters")
+                if isinstance(params, list) and not ({"response_format", "structured_outputs"} & set(params)):
+                    item = None
+                elif solo_gratis:
+                    precio = m.get("pricing") if isinstance(m.get("pricing"), dict) else {}
+                    gratis = mid.endswith(":free") or (_precio_cero(precio.get("prompt"))
+                                                       and _precio_cero(precio.get("completion")))
+                    if not gratis:
+                        item = None
+            elif proveedor == "opencode":
+                tipo = m.get("type")
+                api = m.get("api")
+                if mid.lower().endswith("-free") or (tipo is not None and tipo != "chat"):
+                    item = None
+                elif isinstance(api, dict):
+                    cc = api.get("chat-completions")
+                    base = str(cc.get("base_url") or "").rstrip("/") if isinstance(cc, dict) else ""
+                    if not es_base_opencode(base):
+                        item = None
+                    else:
+                        item["chat"] = base
+                else:   # sin datos de models.dev: la base de siempre del catálogo, y se comprueba al guardar
+                    item["chat"] = (PROVEEDORES["opencode"]["chat"] if catalogo != "go"
+                                    else "https://opencode.ai/inference/go/openai/v1")
+                if item is not None:
+                    item["catalogo"] = catalogo or "saldo"
+        if item is None:
+            ocultos += 1
+        else:
+            out.append(item)
     out.sort(key=lambda x: x["id"])
-    return out
+    return out, ocultos
+
+
+def openrouter_solo_gratis(datos_key):
+    """¿La clave de OpenRouter solo puede usar modelos gratis? GET /api/v1/key
+    (https://openrouter.ai/docs/api/api-reference/api-keys/get-current-api-key): `is_free_tier` (la
+    cuenta nunca compró créditos) o `limit_remaining` <= 0 (la clave gastó su límite)."""
+    d = datos_key.get("data") if isinstance(datos_key, dict) else None
+    if not isinstance(d, dict):
+        return False
+    if d.get("is_free_tier") is True:
+        return True
+    resto = d.get("limit_remaining")
+    return isinstance(resto, (int, float)) and not isinstance(resto, bool) and resto <= 0
 
 
 def lista_publica():
@@ -263,6 +362,8 @@ def _campos_entrada(eid):
               "activa": base + "ACTIVA", "preferida": base + "PREFERIDA"}
     if eid == "groq":
         campos.update(key="GROQ_API_KEY", modelo="GROQ_MODEL", url="", preferida="")
+    elif eid == "opencode":
+        campos.update(preferida="")          # url = base de chat del modelo elegido (Go o saldo)
     elif eid not in URL_LIBRE:
         campos.update(url="", preferida="")
     return campos
@@ -332,9 +433,14 @@ def entrada(eid, conf_get):
         viejo = mapa_legado(conf_get).get(eid, {})
         key, modelo, url = viejo.get("key", ""), viejo.get("modelo", ""), viejo.get("url", "")
         cuota = leer("cuota") or viejo.get("cuota", "")
-    url = normalizar_url(url) if eid in URL_LIBRE else ""
     datos = PROVEEDORES[prov]
-    chat = url if eid in URL_LIBRE else datos["chat"]
+    if eid == "opencode":
+        base = leer("url")
+        chat = base if es_base_opencode(base) else datos["chat"]
+        url = ""
+    else:
+        url = normalizar_url(url) if eid in URL_LIBRE else ""
+        chat = url if eid in URL_LIBRE else datos["chat"]
     modelos = (url + "/models") if (eid in URL_LIBRE and url) else ("" if eid in URL_LIBRE else datos["modelos"])
     return {"ranura": eid, "id": eid, "proveedor": prov, "nombre": NOMBRE_ENTRADA[eid], "url": url,
             "chat": chat, "modelos_url": modelos, "key": key, "modelo": modelo,

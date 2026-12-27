@@ -281,11 +281,12 @@ def preferida_ia(pet):
 def modelos_ia(pet):
     ranura = _ranura(pet)
     datos = _cuerpo_ia(pet, ("url", "clave"))
-    estado, mensaje, modelos = pet.d.ia_modelos_ranura(ranura, "", datos.get("url", "").strip(),
-                                                         datos.get("clave", "").strip())
+    det = pet.d.ia_modelos_detalle(ranura, datos.get("url", "").strip(), datos.get("clave", "").strip())
     r = pet.d.ia_ranura(ranura)
-    return 200, {"ok": estado is True, "msg": pet.d.ia_cupo.limpiar_ids(mensaje), "modelos": modelos,
-                 "actual": r["modelo"] if r else ""}
+    # solo los modelos que esta cuenta puede usar; «ocultos» = cuántos se quitaron (sin listarlos)
+    modelos = [{k: m[k] for k in ("id", "dueno", "contexto") if k in m} for m in det["modelos"]]
+    return 200, {"ok": det["estado"] is True, "msg": pet.d.ia_cupo.limpiar_ids(det["msg"]), "modelos": modelos,
+                 "ocultos": int(det.get("ocultos") or 0), "actual": r["modelo"] if r else ""}
 
 
 def comprobar_ia(pet):

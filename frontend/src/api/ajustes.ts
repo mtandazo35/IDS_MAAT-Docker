@@ -517,7 +517,7 @@ export function preferidaIa(id: IdIa, preferida: boolean) {
   return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${id}/preferida`, { preferida })
 }
 
-/** Modelos de chat de esa IA (con lo guardado, o con la URL/clave que se está escribiendo). */
+/** Modelos de esa IA que la cuenta puede usar con el panel (con lo guardado, o con la URL/clave que se está escribiendo). */
 export function listarModelosIa(id: IdIa, datos: { url?: string; clave?: string } = {}) {
   return enviarApi<ModelosGroqRespuesta>('POST', `/api/v1/ajustes/ia/${id}/modelos`, datos)
 }
@@ -569,6 +569,8 @@ export interface ModelosGroqRespuesta {
   msg: string
   modelos: ModeloGroq[]
   actual: string
+  /** Modelos que la IA listó pero esta cuenta o el panel no pueden usar (no se enseñan). */
+  ocultos?: number
 }
 
 /** Modelos de chat de la cuenta de Groq (GET /openai/v1/models, filtrado en el panel). */
