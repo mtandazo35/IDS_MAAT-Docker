@@ -246,7 +246,7 @@ def _cuerpo_ia(pet, campos):
         valor = pet.cuerpo[campo]
         if campo == "cuota" and isinstance(valor, int) and not isinstance(valor, bool):
             datos[campo] = valor
-        elif campo in ("activa", "preferida"):
+        elif campo in ("activa", "preferida", "probar"):
             if not isinstance(valor, bool):
                 raise ErrorApi(422, "DATOS_INVALIDOS", "El campo debe ser sí o no.", {campo: "Debe ser true o false."})
             datos[campo] = valor
