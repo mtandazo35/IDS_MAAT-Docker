@@ -96,6 +96,8 @@ class Servidor(http.server.BaseHTTPRequestHandler):
                            "https://192.0.2.1/x\nhttps://[2001:db8::1]/x\nhttps://github.com/x\n"
                            "https://mal.ejemplo.test:puerto/x\n"),
             "/phishing-army": "# lista\notro-phish.test\nnotifications.googleapis.com\nx.storage.googleapis.com\n",
+            # CIRCL (issue #21): manifest vacío de serie; las pruebas de test_feed_circl ponen eventos
+            "/circl/manifest.json": "{}",
         }
         cuerpos.update(Servidor.cuerpos_extra)
         ruta = self.path.split("?")[0]
@@ -166,6 +168,7 @@ class Feeds(unittest.TestCase):
                 "OPENPHISH_URL=%s/openphish" % b, "PHISHING_ARMY_URL=%s/phishing-army" % b,
                 # issue #20: también las nuevas, al servidor local (si no, saldrían a internet)
                 "IPSUM_URL=%s/ipsum" % b, "PHISHDB_URL=%s/phishdb" % b,
+                "CIRCL_OSINT_URL=%s/circl/manifest.json" % b,
                 "ABUSEIPDB_KEY=" + sec.cifrar(AIDB, "feeds:ABUSEIPDB_KEY"),
                 "ABUSE_CH_AUTH_KEY=" + sec.cifrar(ABUSECH, "feeds:ABUSE_CH_AUTH_KEY")]
         (self.panel / "conf" / "feeds.conf").write_text("\n".join(conf) + "\n", encoding="utf-8")

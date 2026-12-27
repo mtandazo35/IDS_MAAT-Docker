@@ -581,6 +581,30 @@ describe('Ajustes: lo que traía la página anterior', () => {
     )
   })
 
+  it('Feeds: la fila de CIRCL muestra la atribución que pide su licencia (issue #21)', async () => {
+    const fila = (nombre: string, extra: string) =>
+      `<tr><td class=mono${extra}>${nombre}</td><td><span>valido</span></td><td>si</td>` +
+      `<td class=num>1,234</td><td class=mono>26/12 03:00</td><td class=mono>29/12 03:00</td></tr>`
+    montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') {
+        return crearRespuesta({
+          ok: true,
+          tabla:
+            fila('circl-osint', " data-atribucion='CIRCL (CC-BY 4.0)' title='Datos: CIRCL (CC-BY 4.0)'") +
+            fila('feodo', ''),
+          generado: '2026-12-26T03:00:00-05:00',
+          generado_texto: '26/12 03:00',
+          corriendo: false,
+          abusech: { tiene_clave: false, estado: null, comprobada: null },
+          aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+        })
+      }
+      return undefined
+    })
+    expect(await screen.findByText('Datos: CIRCL (CC-BY 4.0)')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Datos:/)).toHaveLength(1)
+  })
+
   it('IA: Groq muestra estado del modelo y permite comprobarlo en modal', async () => {
     const feedsBase = {
       ok: true,

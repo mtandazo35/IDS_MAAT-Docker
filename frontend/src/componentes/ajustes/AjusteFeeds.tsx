@@ -28,6 +28,8 @@ import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './Cabece
 
 interface FilaFeedTabla {
   fuente: string
+  /** Atribución que pide la licencia de la fuente (p. ej. «CIRCL (CC-BY 4.0)»); vacío si no pide. */
+  atribucion: string
   estado: string
   /** «reintenta 24/12 19:00»: cuota agotada o intento fallido reciente (vacío si no hay espera). */
   reintento: string
@@ -53,6 +55,7 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
       if (tds.length < 6) continue
       const fuente = (tds[0].textContent || '').trim()
       if (!fuente) continue
+      const atribucion = (tds[0].getAttribute('data-atribucion') || '').trim()
       const spanEstado = tds[1].querySelector('span')
       const estado = (spanEstado?.textContent || tds[1].textContent || '?')
         .replace(/Configurar/gi, '')
@@ -74,6 +77,7 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
       const caduca = (tds[5].textContent || '—').trim()
       salida.push({
         fuente,
+        atribucion,
         estado,
         reintento,
         configurarId,

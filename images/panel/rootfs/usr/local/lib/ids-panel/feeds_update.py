@@ -15,6 +15,7 @@ import ipaddress, json, os, sys, time, urllib.request, urllib.error, urllib.pars
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nodos  # noqa: E402
 import secretos  # noqa: E402
+import feed_circl  # noqa: E402  (feed OSINT de CIRCL, MISP, issue #21)
 
 DIR = nodos.FEEDS
 SRCDIR = os.path.join(DIR, "src")
@@ -152,6 +153,20 @@ ATRIBUCION = {"spamhaus-drop": "The Spamhaus Project", "spamhaus-drop-v6": "The 
 # copia sigue valiendo sin volver a bajarla.
 CONDICIONAL = {"spamhaus-drop", "spamhaus-drop-v6", "spamhaus-asndrop"}
 _ULTIMA = {"last_modified": ""}       # cabecera Last-Modified de la última respuesta de _fetch
+
+# Feed OSINT de CIRCL (MISP, CC-BY 4.0; issue #21): se baja el manifest una vez al día y, en la
+# misma vuelta, solo los eventos nuevos o cambiados (feed_circl.py). Mezcla IPs y dominios: las IPv4
+# van a reputación como CONTEXTO (categoría «osint», fuera de DST_FEED_OK: no se cortan como
+# destino) y los dominios a domains.lst con las mismas protecciones que el resto.
+CIRCL_URL = _conf("CIRCL_OSINT_URL", "https://www.circl.lu/doc/misp/feed-osint/manifest.json")
+try:
+    CIRCL_DIAS = max(1, min(3650, int(_conf("CIRCL_DIAS", str(feed_circl.DIAS)))))
+except ValueError:
+    CIRCL_DIAS = feed_circl.DIAS
+MISPF = [
+    ("circl-osint", CIRCL_URL, 72, "misp", "osint", "", 1440),
+]
+ATRIBUCION["circl-osint"] = feed_circl.ATRIBUCION
 
 def _fetch(url, auth="", post=None, desde=""):
     hdrs = {"User-Agent": "suricata-feeds/2.0", "Accept": "text/plain, application/json"}
@@ -477,10 +492,23 @@ def _parse_spamhaus_asn(body):
             out.add("AS%d" % int(txt))
     return out
 
+def _parse_circl(body):
+    """Manifest de CIRCL: baja en esta vuelta hasta feed_circl.TOPE_POR_VUELTA eventos nuevos o
+    cambiados y devuelve los indicadores vigentes (IPs y dominios juntos; se separan al rearmar)."""
+    def _bajar(url):
+        cuerpo, ctype = _fetch(url)
+        if "text/html" in ctype or _es_html(cuerpo):
+            raise ValueError("el evento respondió HTML")
+        return cuerpo
+    items, _quedan = feed_circl.actualizar(body, CIRCL_URL, _bajar, os.path.join(SRCDIR, "circl-osint.estado.json"),
+                                           now, _dom_valido, _compartido, dias=CIRCL_DIAS)
+    return items
+
 PARSERS = {"dom": _parse_dom, "ipport": _parse_ipport}
 PARSERS_FUENTE = {"urlhaus": _parse_urlhaus, "threatfox": _parse_tfx_dom, "openphish": _parse_openphish,
                   "spamhaus-drop": _parse_spamhaus, "spamhaus-drop-v6": _parse_spamhaus_v6,
-                  "spamhaus-asndrop": _parse_spamhaus_asn, "phishing-database": _parse_phishdb}
+                  "spamhaus-asndrop": _parse_spamhaus_asn, "phishing-database": _parse_phishdb,
+                  "circl-osint": _parse_circl}
 
 def _cargar_meta():
     try:
@@ -570,7 +598,9 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         estado = prev.get("estado", "error")
         reintento = int(prev.get("reintento") or 0)
     elif fv and prev.get("estado") == "valido" and (now - fv) < min_min * 60 \
-            and os.path.exists(os.path.join(SRCDIR, name + ".lst")):
+            and os.path.exists(os.path.join(SRCDIR, name + ".lst")) \
+            and not (tipo == "misp" and feed_circl.pendientes(os.path.join(SRCDIR, name + ".estado.json"))):
+        # (CIRCL con eventos pendientes de la vuelta anterior sigue en la próxima, sin esperar al día)
         estado = "valido"                   # descargado hace poco: no re-bajar (respeta el upstream)
     elif auth and not _clave_de(auth):
         estado = "sin-clave"                # necesita clave y no hay -> se conserva lo viejo
@@ -659,7 +689,7 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     if name in CONDICIONAL_ETAG:
         sources[name].update(validadores)
 
-for f in IPF + DOMF:
+for f in IPF + DOMF + MISPF:
     procesar(*f)
 
 def _leer_src(name):
@@ -683,6 +713,12 @@ for name, s in sources.items():
             dom_lines.append(f"{ind}\t{name}"); n_dom += 1
         elif s["tipo"] == "asn":
             asn_lines.append(f"{ind}\t{name}")     # contexto: un ASN no es una IP, aparte
+        elif s["tipo"] == "misp":
+            # CIRCL mezcla: IPv4 a reputación (contexto), dominios a domains.lst
+            if feed_circl.es_ip(ind):
+                rep_lines.append(f"{ind}\t{name}"); n_ip += 1
+            elif not _compartido(ind):
+                dom_lines.append(f"{ind}\t{name}"); n_dom += 1
         elif s["tipo"] == "ipport":
             # la IP va a la lista general (casa con el cruce que ya existe); el puerto,
             # aparte: es lo que permite decir "hablo con el C2 POR SU PUERTO"

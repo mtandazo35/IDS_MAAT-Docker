@@ -37,3 +37,4 @@ test_vpn_tzsp
 test_descarte_sensor
 test_dns_sondas
 test_feeds_listas_nuevas
+test_feed_circl
