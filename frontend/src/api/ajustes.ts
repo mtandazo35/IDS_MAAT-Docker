@@ -482,6 +482,8 @@ export interface IaFicha extends EstadoClaveFeed {
   util: boolean
   /** Útil y con el interruptor encendido. */
   en_reparto: boolean
+  /** Modelo de decisión (OpenCode Go): solo revisa dominios, no escribe fichas ni planes. */
+  decision?: boolean
   /** ISO de hasta cuándo el proveedor pidió esperar (HTTP 429), o null. */
   pausa_hasta: string | null
   /**

@@ -41,6 +41,67 @@ SISTEMA = ("Eres experto en seguridad de un ISP. Los dominios son consultas DNS 
            '"motivo": "explicación en español"}}}.')
 _CACHE_LOCK = threading.RLock()
 
+# Modelos de decisión (ia_proveedores.es_decision): no escriben texto; una pregunta «choice» por
+# dominio con las mismas exigencias que SISTEMA. «malicioso» solo con esta confianza o más.
+CONFIANZA_BLOQUEO = 0.85
+OPCIONES_DECISION = {
+    "malicious": ("Only with a concrete indicator about THIS domain: a known malware or botnet family or C2 "
+                  "server, listed in threat reports, or it impersonates a specific brand or bank. A TLD, a "
+                  "random-looking or unknown name, adult or download sites are NOT enough."),
+    "legitimate": ("A known legitimate service: banks, platforms, CDN, IPTV and streaming, TV, box and app "
+                   "telemetry, system and device updates."),
+    "uncertain": "Anything else, or not enough evidence. When in doubt choose this.",
+}
+
+
+def pedir_decision(key, modelo, estado, preguntas, timeout):
+    """POST a los modelos de decisión de OpenCode Go. `preguntas` = {nombre: instrucciones}. Devuelve
+    las respuestas ({nombre: {choice, confidence}}); Invalida si no trae ninguna usable."""
+    cuerpo = json.dumps({"model": modelo, "state": estado, "questions": {
+        n: {"type": "choice", "instructions": t, "criteria": OPCIONES_DECISION}
+        for n, t in preguntas.items()}}).encode("utf-8")
+    req = urllib.request.Request(ia_proveedores.DECISION_URL, data=cuerpo,
+                                 headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                                          "User-Agent": ia_proveedores.DECISION_AGENTE})
+    with ia_proveedores.abrir(req, timeout=timeout, urlopen=urllib.request.urlopen) as respuesta:
+        resp = json.load(respuesta)
+    crudas = resp.get("answers") if isinstance(resp, dict) and not resp.get("error") else None
+    buenas = {n: r for n, r in (crudas or {}).items()
+              if n in preguntas and isinstance(r, dict) and r.get("choice") in OPCIONES_DECISION} \
+        if isinstance(crudas, dict) else {}
+    if not buenas:
+        raise ia_esquema.Invalida("el modelo de decisión no devolvió ninguna respuesta usable")
+    return buenas
+
+
+def _veredicto_decision(respuesta):
+    try:
+        confianza = min(1.0, max(0.0, float(respuesta.get("confidence"))))
+    except (TypeError, ValueError):
+        confianza = 0.0
+    eleccion, por_ciento = respuesta["choice"], round(confianza * 100)
+    veredicto = {"legitimate": "legitimo", "uncertain": "dudoso",
+                 "malicious": "malicioso" if confianza >= CONFIANZA_BLOQUEO else "dudoso"}[eleccion]
+    motivo = "Modelo de decisión: confianza %d %%" % por_ciento
+    if eleccion == "malicious" and veredicto == "dudoso":
+        motivo = "Modelo de decisión: posible malicioso, confianza %d %% (no basta para bloquear)" % por_ciento
+    return {"veredicto": veredicto, "motivo": motivo}
+
+
+def _lote_decision(p, lote, contexto, timeout):
+    """Como _pedir_lote, con un modelo de decisión: una pregunta por dominio en la misma petición."""
+    # issue #11: solo nombres que se pueden sacar fuera (ni locales, ni inversos, ni con una IP dentro)
+    enviables = [d for d in lote if ia_privacidad.dominio_enviable(d)]
+    if not enviables:
+        raise ia_esquema.Invalida("ningún dominio del lote se puede enviar")
+    estado = ("Domain names seen in the DNS queries of an ISP's subscribers and flagged by a Suricata "
+              "signature. Many signatures fire on normal services. Context: %s" % ia_privacidad.limpiar(contexto))
+    preguntas = {"d%d" % i: "Classify the domain %s for a network security blocklist." % d
+                 for i, d in enumerate(enviables)}
+    respuestas = pedir_decision(p["key"], p["modelo"], estado, preguntas, timeout)
+    return {d: _veredicto_decision(respuestas["d%d" % i])
+            for i, d in enumerate(enviables) if "d%d" % i in respuestas}
+
 # Pausa de la IA por ficha (el user, 2026-12-26): el proveedor devuelve HTTP 429 cuando se agota el
 # límite de la cuenta (la gratuita de Groq da 100 peticiones al día con algunos modelos, en ventana
 # móvil). Entonces a esa IA (groq, opencode, openrouter, ollama u otro) no se le pregunta nada más
@@ -291,6 +352,8 @@ def _pedir_lote(p, lote, contexto, timeout, formato=True):
     esquema cerrado (issue #13): lo que no se pidió se descarta y se apunta; si no queda ningún
     veredicto válido lanza ia_esquema.Invalida (la respuesta no se usa). `formato=False` pide sin
     `response_format` (reintento tras un json_validate_failed del proveedor)."""
+    if ia_proveedores.es_decision(p.get("ranura"), p.get("modelo")):
+        return _lote_decision(p, lote, contexto, timeout)
     peticion = {"temperature": 0, "max_tokens": 2000, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": SISTEMA},
                              {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}

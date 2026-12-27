@@ -25,10 +25,35 @@ REDIRECCIONES = (301, 302, 303, 307, 308)
 # conversación, y «Traffic is monitored for abuse». El panel NO es un agente de programación y no
 # falsea esa cabecera: los modelos de texto de Go no le sirven (dan HTTP 400 «missing
 # x-opencode-session»). Desde el panel solo vale el catálogo de saldo (pago por uso).
-GO_SOLO_AGENTES = ("Tu suscripción OpenCode Go solo sirve para agentes de programación; para usar OpenCode "
-                   "desde el panel hace falta saldo (pago por uso) en opencode.ai")
+GO_SOLO_AGENTES = ("Los modelos de texto de OpenCode Go solo sirven para agentes de programación; desde el panel, "
+                   "con la suscripción Go elige un modelo de decisión (solo revisa dominios) o usa saldo "
+                   "(pago por uso) en opencode.ai")
 OPENCODE_SIN_SALDO = ("Ese modelo se cobra del saldo de OpenCode (pago por uso) y la cuenta no tiene saldo: "
-                      "recárgalo en opencode.ai (la suscripción Go no sirve para el panel)")
+                      "recárgalo en opencode.ai o, con la suscripción Go, elige un modelo de decisión (solo "
+                      "revisa dominios)")
+
+# Modelos de DECISIÓN de OpenCode Go (https://opencode.ai/docs/go/): a diferencia de los de texto, la
+# documentación los ofrece a cualquier cliente con la clave de Go («a script»), sin x-opencode-session.
+# No escriben texto: responden preguntas tipadas sobre un `state`, así que solo revisan dominios.
+DECISION_BASE = "https://opencode.ai/inference/go/systemone/v1"
+DECISION_URL = DECISION_BASE + "/systemone"
+DECISION_ETIQUETA = "decisión · suscripción Go · solo revisa dominios"
+DECISION_AGENTE = "ids-maat-panel/1.0"
+_RE_DECISION = re.compile(r"jev-\d[\w.]*|[a-z0-9][\w.-]*-decision(?:-\d[\w.]*)?", re.I)
+
+
+def es_decision(proveedor, modelo):
+    """¿Es un modelo de decisión de OpenCode Go? (jev-1.16, gemini-decision-2, gpt-6-luna-decision…)"""
+    return proveedor == "opencode" and bool(_RE_DECISION.fullmatch(str(modelo or "").strip()))
+
+
+def modelos_decision(datos):
+    """[{id, dueno, contexto, chat, catalogo}] de los modelos de decisión del catálogo de Go."""
+    lista = datos.get("data") if isinstance(datos, dict) else None
+    ids = sorted({str(m.get("id") or "").strip() for m in lista or () if isinstance(m, dict)}) if isinstance(lista, list) else []
+    return [{"id": mid[:120], "dueno": DECISION_ETIQUETA, "contexto": None, "chat": DECISION_BASE, "catalogo": "go"}
+            for mid in ids if mid.isprintable() and es_decision("opencode", mid)]
+
 
 # Avería de una IA del reparto: un fallo de CUENTA o CONFIGURACIÓN (clave, saldo, permiso, modelo,
 # URL) no se arregla solo en la siguiente consulta, así que esa IA sale del reparto hasta que alguien
@@ -184,14 +209,14 @@ PROVEEDORES = {
         "nombre": "OpenCode",
         "chat": "https://opencode.ai/inference/openai/v1",
         "modelos": "https://opencode.ai/inference/v1/models",
-        # suscripción Go: su propio catálogo (https://opencode.ai/docs/go). Solo se consulta para decir
-        # «tu Go no sirve para el panel» cuando no hay modelos de saldo: sus modelos NO se ofrecen.
+        # suscripción Go: su propio catálogo (https://opencode.ai/docs/go). De él solo se ofrecen los
+        # modelos de decisión; los de texto son para agentes de programación.
         "modelos_go": "https://opencode.ai/inference/go/v1/models",
         "consola": "https://opencode.ai/console",
         "claves": "https://opencode.ai/console",
-        "aviso": ("Desde el panel solo sirven los modelos de pago por uso (saldo en opencode.ai): los "
-                  "gratis solo funcionan dentro de su aplicación y la suscripción Go solo sirve para "
-                  "agentes de programación."),
+        "aviso": ("Con la suscripción Go sirven sus modelos de decisión (solo revisan dominios). Los "
+                  "modelos de chat piden saldo (pago por uso) en opencode.ai; los gratis solo funcionan "
+                  "dentro de su aplicación."),
     },
     "openrouter": {
         "nombre": "OpenRouter",
@@ -564,9 +589,10 @@ def entrada(eid, conf_get):
         key, modelo, url = viejo.get("key", ""), viejo.get("modelo", ""), viejo.get("url", "")
         cuota = leer("cuota") or viejo.get("cuota", "")
     datos = PROVEEDORES[prov]
+    decision = es_decision(prov, modelo)
     if eid == "opencode":
         base = leer("url")
-        chat = base if es_base_opencode(base) else datos["chat"]
+        chat = DECISION_BASE if decision else (base if es_base_opencode(base) else datos["chat"])
         url = ""
     else:
         url = normalizar_url(url) if eid in URL_LIBRE else ""
@@ -575,6 +601,7 @@ def entrada(eid, conf_get):
     return {"ranura": eid, "id": eid, "proveedor": prov, "nombre": NOMBRE_ENTRADA[eid], "url": url,
             "chat": chat, "modelos_url": modelos, "key": key, "modelo": modelo,
             "cuota": cuota_valida(cuota) or CUOTA_ENTRADA[eid],
+            "decision": decision,                        # solo revisa dominios
             "activa": leer("activa") != "0",            # sin valor = en el reparto: todas se pueden usar
             "preferida": eid in URL_LIBRE and leer("preferida") == "1"}
 

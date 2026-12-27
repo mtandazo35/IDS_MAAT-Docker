@@ -823,6 +823,16 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(linea.textContent).not.toMatch(/agrega la clave/)
   })
 
+  it('IA: con solo un modelo de decisión, la ficha y el orden dicen que solo revisa dominios', async () => {
+    const ias = [fichaIa('groq'), fichaIa('opencode', { ...activaIa, modelo: 'jev-1.16', decision: true })]
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(ias, ['opencode']))
+      return undefined
+    })
+    expect(await screen.findByText(/Solo hay modelos de decisión/)).toBeInTheDocument()
+    expect(within(fichaEn('opencode')).getByText('Solo revisa dominios')).toBeInTheDocument()
+  })
+
   it('IA: todas en pausa por 429 o todas apagadas, la línea de arriba lo dice', async () => {
     const luego = new Date(Date.now() + 30 * 60 * 1000).toISOString()
     const pausadas = [

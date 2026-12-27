@@ -199,7 +199,8 @@ class ApiModelos(unittest.TestCase):
         self.assertEqual(datos["ocultos"], 6)
         self.assertIn("pago por uso", datos["msg"])
         self.assertNotIn("chat", datos["modelos"][0])            # la pantalla solo ve id/dueño/contexto
-        self.assertFalse(any("/inference/go/" in u for u in self.urls))   # con saldo, Go ni se pregunta
+        # de Go solo se pide el catálogo (por los de decisión); ningún modelo de texto de Go se usa
+        self.assertFalse(any("/inference/go/" in u and not u.endswith("/v1/models") for u in self.urls))
 
     def test_opencode_solo_con_go_dice_que_hace_falta_saldo(self):
         for saldo in (403, {"data": [m_opencode("solo-responses", ["responses"], base=SALDO)]}):

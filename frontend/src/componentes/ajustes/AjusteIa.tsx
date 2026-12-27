@@ -251,6 +251,7 @@ function FichaIa({
           <Chip variante="muted">Fuera del reparto</Chip>
         )}
         {info.preferida && <Chip variante="ok">Preferida</Chip>}
+        {info.decision && <Chip variante="muted">Solo revisa dominios</Chip>}
         {pausa && <Chip variante="warn">En pausa (429) hasta las {pausa}</Chip>}
         <span className="ml-auto flex items-center gap-2 text-xs text-ink-2">
           En el reparto
@@ -408,9 +409,12 @@ function textoOrdenIa(ia: IaAjustes): string {
         .sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0]
       return `Todas las IAs del reparto están en pausa por límite (429); la primera se reanuda a las ${horaCorta(primera)}.`
     }
-    return `Orden ahora: ${enOrden
+    const orden = `Orden ahora: ${enOrden
       .map((f) => (enPausa(f, ahora) ? `${f.nombre} (en pausa hasta las ${horaCorta(f.pausa_hasta)})` : f.nombre))
       .join(' → ')}`
+    return enOrden.every((f) => f.decision)
+      ? `${orden}. Solo hay modelos de decisión: revisan dominios; para las fichas, el plan y las denuncias hace falta una IA de chat.`
+      : orden
   }
   const averiadas = ia.ias.filter((f) => f.averia && f.util && f.activa)
   if (averiadas.length) {

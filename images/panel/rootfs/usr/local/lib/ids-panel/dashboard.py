@@ -9999,7 +9999,7 @@ def ia_senal_denuncias(ejemplos, nombres_validos):
     Lo que devuelve se FILTRA: los puertos tienen que ser numeros de puerto y los
     comportamientos tienen que existir de verdad en el sensor. La IA no amplia la busqueda
     con cosas inventadas; solo puede señalar entre lo que ya sabemos reconocer."""
-    if not ia_activa() or not ejemplos:
+    if not ia_activa(chat=True) or not ejemplos:
         return None
     # los textos son publicos pero hablan de NUESTRA IP: fuera cualquier direccion
     textos = [_RE_IP.sub("(ip)", str(t))[:300] for t in ejemplos][:3]
@@ -10060,7 +10060,7 @@ def ia_plan_bloqueo(perfil, listas):
     en los datos se tira. Un puerto inventado aqui no es un detalle cosmetico: es una regla
     de firewall que alguien va a pegar, y cortaria trafico de abonados que no han hecho
     nada."""
-    if not ia_activa():
+    if not ia_activa(chat=True):
         return None
     validos = [p["puerto"] for p in (perfil.get("puertos") or [])]
     if not validos:
@@ -10602,24 +10602,30 @@ def ia_modelos_detalle(nombre, url="", clave=""):
             return fallo(codigo, err)
         solo_gratis = ia_proveedores.openrouter_solo_gratis(cuenta)
     datos, codigo, err = _ia_get_json(murl, k)
-    if prov == "opencode":
+    decision = []
+    if prov == "opencode" and codigo != 401:
         # Go (suscripción) y saldo tienen catálogos distintos (https://opencode.ai/docs/console/api/models/).
-        # Los de Go solo sirven para agentes de programación (https://opencode.ai/docs/console/go/:
-        # piden `x-opencode-session` y tráfico de agente): desde el panel solo el de saldo (pago por uso).
+        # De Go solo los modelos de decisión: sus modelos de texto son para agentes de programación
+        # (https://opencode.ai/docs/go/: piden `x-opencode-session` y tráfico de agente).
+        go, _cgo, _ego = _ia_get_json(ia_proveedores.PROVEEDORES["opencode"]["modelos_go"], k)
+        if go is not None:
+            decision = ia_proveedores.modelos_decision(go)
         compatibles = ia_proveedores.filtrar_compatibles(prov, datos)[0] if datos is not None else []
-        if not compatibles:
-            go, _cgo, _ego = _ia_get_json(ia_proveedores.PROVEEDORES["opencode"]["modelos_go"], k)
-            if go is not None:
-                ocultos_go = len(go.get("data") or []) if isinstance(go, dict) else 0
-                return res(None, ia_proveedores.GO_SOLO_AGENTES + ".", [], ocultos_go)
+        if not compatibles and not decision and go is not None:
+            ocultos_go = len(go.get("data") or []) if isinstance(go, dict) else 0
+            return res(None, ia_proveedores.GO_SOLO_AGENTES + ".", [], ocultos_go)
+        if datos is None and decision:
+            datos = {"data": []}
     if datos is None:
         return fallo(codigo, err)
     out, ocultos = ia_proveedores.filtrar_compatibles(prov, datos, solo_gratis=solo_gratis)
+    out = out + decision
     if not out:
         return res(None, "%s contestó pero no listó ningún modelo que esta cuenta pueda usar." % nom, [], ocultos)
     texto = "%d modelos disponibles" % len(out)
     if prov == "opencode":
-        texto += " (pago por uso con el saldo de OpenCode; la suscripción Go no sirve para el panel)"
+        texto += " (de chat: pago por uso con el saldo de OpenCode"
+        texto += "; de decisión: suscripción Go, solo revisan dominios)" if decision else ")"
     if solo_gratis:
         texto += " (tu cuenta de OpenRouter solo puede usar los gratis)"
     return res(True, texto + ".", out, ocultos)
@@ -10697,7 +10703,8 @@ def ia_modelos_probados(nombre, url="", clave=""):
     if det["estado"] is not True or not r or nombre == "ollama":
         return det
     modelos = det["modelos"]
-    if len(modelos) > IA_PRUEBA_MAX:
+    # los de decisión no cuentan para el tope: cada prueba cuesta fracciones de céntimo
+    if sum(1 for m in modelos if m.get("catalogo") != "go") > IA_PRUEBA_MAX:
         det["prueba"] = ("Son más de %d modelos: no se prueban al abrir la lista; el que elijas se "
                          "comprueba al guardarlo." % IA_PRUEBA_MAX)
         return det
@@ -10784,6 +10791,7 @@ def _ia_probar_chat(nom, chat, key, modelo):
     `code` y el mensaje completos) y en _IA_PRUEBA.espera los segundos de un 429."""
     _IA_PRUEBA.averia, _IA_PRUEBA.espera = False, None
     formato = True
+    decision = chat.startswith("https://opencode.ai/") and ia_proveedores.es_decision("opencode", modelo)
     while True:
         # 300 tokens: los modelos que razonan gastan tokens pensando antes del JSON (ver
         # groq_probar_modelo); gpt-oss en Groq, además, razonamiento «low» y más margen
@@ -10798,6 +10806,13 @@ def _ia_probar_chat(nom, chat, key, modelo):
                                               "Content-Type": "application/json",
                                               "User-Agent": "suricata-panel/1.0"})
         try:
+            if decision:                  # no escribe texto: se prueba con una pregunta de decisión
+                try:
+                    ia_dominios.pedir_decision(key, modelo, "Domain: example.com",
+                                               {"v": "Classify the domain example.com."}, IA_TIMEOUT)
+                except ia_esquema.Invalida:
+                    raise ValueError("Sin respuesta usable")
+                return True, "", None
             with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
                 contenido = json.load(respuesta)["choices"][0]["message"]["content"]
             if not ia_esquema.es_objeto_json(contenido):
@@ -11046,10 +11061,11 @@ IA_CACHE_MAX = 400
 _IA_LOCK = threading.RLock()
 _RE_IP = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
 
-def ia_activa():
+def ia_activa(chat=False):
     """Hay con que preguntar? Sin ninguna IA en el reparto (clave, modelo e interruptor), el panel
-    se comporta como siempre."""
-    return bool(ia_ranuras_utiles())
+    se comporta como siempre. Con `chat`, solo cuentan las que escriben texto (fichas, plan y
+    denuncias): un modelo de decisión solo revisa dominios."""
+    return any(not (chat and r.get("decision")) for r in ia_ranuras_utiles())
 
 def _ia_estado():
     try:
@@ -11163,7 +11179,7 @@ def _ia_chat(peticion, excluir=()):
     de un 200 o que no es un objeto JSON cuenta como fallo de esa IA (no «atendida») y la consulta
     pasa a la siguiente. Un 400 del modo JSON (Groq json_validate_failed) se repite UNA vez en la
     misma IA sin `response_format`."""
-    ranuras = ia_ranuras_utiles()
+    ranuras = [r for r in ia_ranuras_utiles() if not r.get("decision")]   # no escriben texto
     if excluir:
         ranuras = ([r for r in ranuras if r["ranura"] not in excluir]
                    + [r for r in ranuras if r["ranura"] in excluir])
@@ -11440,10 +11456,14 @@ def ia_estado_txt():
     if not reparto:
         return "aviso", "ninguna IA en el reparto: falta elegir el modelo o encender el interruptor"
     d = _ia_estado()
+    solo_dominios = ("" if any(not r.get("decision") for r in reparto) else
+                     " · solo hay modelos de decisión (revisan dominios): para las fichas, el plan y las "
+                     "denuncias hace falta una IA de chat")
     base = "reparto: " + ", ".join(
         "%s %d consultas hoy, quedan %d de %d" % (
             r["nombre"], ia_cupo.visible(d.get(_ia_contador(r["ranura"]), 0), r["cuota"]),
             max(0, r["cuota"] - int(d.get(_ia_contador(r["ranura"]), 0) or 0)), r["cuota"]) for r in reparto)
+    base += solo_dominios
     pausadas = [r for r in reparto if ia_dominios.pausa_restante(r["ranura"])]
     quedan = sum(ia_restantes(r["ranura"]) for r in reparto if r not in pausadas)
     if pausadas and not quedan:
@@ -11549,7 +11569,7 @@ def ia_preguntar(c):
     ilegible devuelve None y la ficha se ve exactamente igual que sin IA. Esto es un extra
     que explica; no puede llevarse por delante la pagina donde se decide cortarle el
     internet a alguien."""
-    if not ia_activa():
+    if not ia_activa(chat=True):
         return None
     modelo = groq_modelo()
     datos = ia_datos(c)
