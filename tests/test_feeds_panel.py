@@ -43,6 +43,7 @@ class Servidor(http.server.BaseHTTPRequestHandler):
     caidas = set()
     cuota = {}          # ruta -> X-RateLimit-Reset (epoch): responde 429 como AbuseIPDB
     cuerpos_extra = {}  # ruta -> cuerpo (pisa al de siempre)
+    ultima_mod = {}     # ruta -> Last-Modified: lo manda y responde 304 a un If-Modified-Since igual
 
     def log_message(self, *a):
         pass
@@ -65,6 +66,12 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             "/feodo": "# feodo\n192.0.2.10\n",
             "/cins": "198.51.100.20\n",
             "/drop": "203.0.113.0/24 ; SBL1\n",
+            # Spamhaus en JSON (issue #19): un objeto por línea + metadatos con «records»
+            "/drop-v6": ('{"cidr": "2001:db8:dead::/48", "sblid": "SBL9", "rir": "ripencc"}\n'
+                         '{"type": "metadata", "timestamp": 1798250000, "records": 1, "copyright": "x"}\n'),
+            "/asndrop": ('{"asn": 64500, "rir": "arin", "domain": "malo.example", "cc": "ZZ", "asname": "X"}\n'
+                         '{"asn": 64501, "rir": "arin", "domain": "otro.example", "cc": "ZZ", "asname": "Y"}\n'
+                         '{"type": "metadata", "timestamp": 1798250000, "records": 2}\n'),
             "/aidb": "192.0.2.30\n",
             "/et": "192.0.2.40\n",
             "/tor": "192.0.2.50\n",
@@ -90,8 +97,16 @@ class Servidor(http.server.BaseHTTPRequestHandler):
             "/phishing-army": "# lista\notro-phish.test\nnotifications.googleapis.com\nx.storage.googleapis.com\n",
         }
         cuerpos.update(Servidor.cuerpos_extra)
-        cuerpo = cuerpos.get(self.path.split("?")[0], "").encode()
+        ruta = self.path.split("?")[0]
+        lm = Servidor.ultima_mod.get(ruta)
+        if lm and self.headers.get("If-Modified-Since") == lm:
+            self.send_response(304)
+            self.end_headers()
+            return
+        cuerpo = cuerpos.get(ruta, "").encode()
         self.send_response(200)
+        if lm:
+            self.send_header("Last-Modified", lm)
         self.send_header("Content-Type", "application/json" if self.path.startswith(("/tfx", "/urlhaus-api"))
                          else "text/plain")
         self.send_header("Content-Length", str(len(cuerpo)))
@@ -125,6 +140,7 @@ class Feeds(unittest.TestCase):
         Servidor.caidas = set()
         Servidor.cuota = {}
         Servidor.cuerpos_extra = {}
+        Servidor.ultima_mod = {}
         self.dir = Path(tempfile.mkdtemp(prefix="ids-feeds-"))
         self.panel = self.dir / "panel"
         (self.panel / "conf").mkdir(parents=True)
@@ -133,6 +149,7 @@ class Feeds(unittest.TestCase):
         sec = cargar_secretos(self.clave)
         b = self.base
         conf = ["FEODO_URL=%s/feodo" % b, "CINS_URL=%s/cins" % b, "SPAMHAUS_DROP_URL=%s/drop" % b,
+                "SPAMHAUS_DROP_V6_URL=%s/drop-v6" % b, "SPAMHAUS_ASNDROP_URL=%s/asndrop" % b,
                 "ABUSEIPDB_URL=%s/aidb" % b, "ET_COMPROMISED_URL=%s/et" % b, "TOR_EXIT_URL=%s/tor" % b,
                 "THREATFOX_API_URL=%s/tfx-api" % b, "URLHAUS_URL=%s/urlhaus" % b,
                 "THREATFOX_URL=%s/threatfox" % b,
@@ -218,6 +235,101 @@ class Feeds(unittest.TestCase):
 
     def pedidas(self, ruta):
         return sum(1 for r, _h in Servidor.vistas if r.split("?")[0] == ruta)
+
+    # --- Spamhaus DROP en JSON, IPv6 y ASN-DROP (issue #19) ---------------------------------------
+    DROP_V4 = ('{"cidr": "203.0.113.0/24", "sblid": "SBL1", "rir": "lacnic"}\n'
+               '{"cidr": "198.51.100.0/25", "sblid": "SBL2", "rir": "arin"}\n'
+               '{"type": "metadata", "timestamp": 1798250000, "records": 2, "copyright": "(c) Spamhaus"}\n')
+
+    def envejecer(self, *fuentes, minutos=1441):
+        """Como si la última descarga válida de esas fuentes fuera de hace `minutos`."""
+        m = self.meta()
+        for f in fuentes:
+            m["sources"][f]["fetched_valid"] = int(time.time()) - minutos * 60
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+
+    def test_spamhaus_json_v4_v6_y_asn(self):
+        Servidor.cuerpos_extra = {"/drop": self.DROP_V4}
+        r = self.correr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        feeds = self.panel / "feeds"
+        rep = (feeds / "reputation.lst").read_text(encoding="utf-8").splitlines()
+        self.assertIn("203.0.113.0/24\tspamhaus-drop", rep)
+        self.assertIn("198.51.100.0/25\tspamhaus-drop", rep)
+        self.assertIn("2001:db8:dead::/48\tspamhaus-drop-v6", rep)        # contexto, categoría propia
+        self.assertFalse(any("AS64500" in x for x in rep))                  # un ASN no es una IP
+        self.assertEqual((feeds / "asndrop.lst").read_text(encoding="utf-8").splitlines(),
+                         ["AS64500\tspamhaus-asndrop", "AS64501\tspamhaus-asndrop"])
+        src = self.meta()["sources"]
+        self.assertEqual((src["spamhaus-drop"]["estado"], src["spamhaus-drop"]["count"],
+                          src["spamhaus-drop"]["categoria"]), ("valido", 2, "infra-delictiva"))
+        self.assertEqual(src["spamhaus-drop-v6"]["categoria"], "infra-delictiva-ipv6")
+        self.assertEqual(src["spamhaus-asndrop"]["count"], 2)
+        for f in ("spamhaus-drop", "spamhaus-drop-v6", "spamhaus-asndrop"):
+            self.assertEqual(src[f]["atribucion"], "The Spamhaus Project")
+        self.assertEqual(src["feodo"]["atribucion"], "")
+
+    def test_spamhaus_records_que_no_cuadran_conserva_la_copia(self):
+        """La lista solo vale entera: si la metadata no cuadra con las filas (descarga cortada) o
+        falta, se descarta y queda la copia anterior, que sigue vigente hasta su caducidad."""
+        Servidor.cuerpos_extra = {"/drop": self.DROP_V4}
+        self.assertEqual(self.correr().returncode, 0)
+        self.envejecer("spamhaus-drop")
+        Servidor.cuerpos_extra = {"/drop": ('{"cidr": "192.0.2.0/24", "sblid": "SBL3"}\n'
+                                            '{"type": "metadata", "timestamp": 1798260000, "records": 5}\n')}
+        r = self.correr()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        s = self.meta()["sources"]["spamhaus-drop"]
+        self.assertEqual((s["estado"], s["count"], s["vigente"]), ("error", 2, True))
+        self.assertGreaterEqual(s["reintento"], int(time.time()) + 3500)   # no antes de una hora
+        rep = (self.panel / "feeds" / "reputation.lst").read_text(encoding="utf-8")
+        self.assertIn("203.0.113.0/24\tspamhaus-drop", rep)
+        self.assertNotIn("192.0.2.0/24", rep)
+        # sin línea de metadatos, igual
+        self.envejecer("spamhaus-drop")
+        s0 = self.meta()["sources"]["spamhaus-drop"]["intentado"]
+        m = self.meta(); m["sources"]["spamhaus-drop"]["reintento"] = 0
+        (self.panel / "feeds" / "reputation.meta").write_text(json.dumps(m), encoding="utf-8")
+        Servidor.cuerpos_extra = {"/drop": '{"cidr": "192.0.2.0/24", "sblid": "SBL3"}\n'}
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertNotIn("192.0.2.0/24", (self.panel / "feeds" / "reputation.lst").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(self.meta()["sources"]["spamhaus-drop"]["intentado"], s0)
+
+    def test_el_ciclo_baja_spamhaus_cuando_le_toca_y_no_antes(self):
+        """Las fuentes nuevas van en el ciclo de siempre (el panel corre feeds_update cada 15 min):
+        una vuelta las baja la primera vez, las siguientes no hasta pasar su intervalo (1440 min, como
+        pide Spamhaus), y entonces sí."""
+        rutas = ("/drop", "/drop-v6", "/asndrop")
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual([self.pedidas(r) for r in rutas], [1, 1, 1])
+        self.assertEqual(self.correr().returncode, 0)                 # 15 min después: nada
+        self.assertEqual([self.pedidas(r) for r in rutas], [1, 1, 1])
+        self.envejecer("spamhaus-drop-v6", "spamhaus-asndrop", minutos=1430)   # aún no le toca
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual([self.pedidas(r) for r in rutas], [1, 1, 1])
+        self.envejecer("spamhaus-drop-v6", "spamhaus-asndrop")        # pasaron 24 h: le toca
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual([self.pedidas(r) for r in rutas], [1, 2, 2])
+        s = self.meta()["sources"]["spamhaus-drop-v6"]
+        self.assertEqual((s["estado"], s["vigente"]), ("valido", True))
+
+    def test_spamhaus_sin_cambios_responde_304_y_sigue_valida(self):
+        lm = "Sat, 26 Dec 2026 08:00:00 GMT"
+        Servidor.ultima_mod = {"/drop-v6": lm}
+        self.assertEqual(self.correr().returncode, 0)
+        s = self.meta()["sources"]["spamhaus-drop-v6"]
+        self.assertEqual((s["estado"], s["last_modified"]), ("valido", lm))
+        self.envejecer("spamhaus-drop-v6")
+        antes = self.meta()["sources"]["spamhaus-drop-v6"]["fetched_valid"]
+        self.assertEqual(self.correr().returncode, 0)
+        self.assertEqual(self.pedidas("/drop-v6"), 2)
+        cab = [h for r, h in Servidor.vistas if r == "/drop-v6"][-1]
+        self.assertEqual(cab.get("If-Modified-Since"), lm)
+        s = self.meta()["sources"]["spamhaus-drop-v6"]
+        self.assertEqual((s["estado"], s["count"], s["vigente"]), ("valido", 1, True))
+        self.assertGreater(s["fetched_valid"], antes)                 # la caducidad se renueva
+        self.assertIn("2001:db8:dead::/48\tspamhaus-drop-v6",
+                      (self.panel / "feeds" / "reputation.lst").read_text(encoding="utf-8"))
 
     def test_cuota_agotada_no_es_error_ni_se_repite(self):
         """2026-12-24 (.149): AbuseIPDB da 5 descargas al día de la blacklist. La fuente nunca había
@@ -444,7 +556,7 @@ class ClaveSoloASuProveedor(unittest.TestCase):
     un subdominio suyo), tampoco tras una redireccion; a otra URL la fuente se baja sin clave."""
 
     def setUp(self):
-        self.f = piezas("CABECERA", "PROVEEDOR", "_de_su_proveedor", "_RedirClave", "_fetch",
+        self.f = piezas("CABECERA", "PROVEEDOR", "_de_su_proveedor", "_RedirClave", "_ULTIMA", "_fetch",
                         _clave_de=lambda a: {"abusech": ABUSECH, "aidb": AIDB}.get(a, ""))
 
     def test_solo_https_al_dominio_del_proveedor(self):

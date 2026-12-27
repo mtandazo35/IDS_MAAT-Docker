@@ -3867,6 +3867,10 @@ FEEDS_IP_INFO = {
              "https://cinsscore.com/"),
     "spamhaus-drop": ("Spamhaus DROP", "redes secuestradas o en manos de delincuentes",
                       "https://www.spamhaus.org/drop/"),
+    "spamhaus-drop-v6": ("Spamhaus DROP (IPv6)", "las mismas redes de Spamhaus DROP en IPv6: "
+                         "contexto, el bloqueo en el MikroTik es solo IPv4", "https://www.spamhaus.org/drop/"),
+    "spamhaus-asndrop": ("Spamhaus ASN-DROP", "sistemas autónomos (ASN) enteros en manos de "
+                         "delincuentes: contexto, no bloquea", "https://www.spamhaus.org/drop/"),
     "abuseipdb": ("AbuseIPDB", "IPs denunciadas por muchos administradores, con confianza de "
                   "abuso del 100 %", "https://www.abuseipdb.com/"),
     "et-compromised": ("ET Compromised", "equipos comprometidos que se han visto atacando, de "
@@ -4074,6 +4078,12 @@ def destinos_feed(tope=DST_FEED_TOPE):
                     break
                 ind, _tab, fuente = linea.strip().partition("\t")
                 if not ind or fuente not in buenas or ind in dest_ok:
+                    continue
+                # solo IPv4: la address-list del MikroTik es de IPv4 (Spamhaus DROP v6 va aparte, issue #19)
+                try:
+                    if ipaddress.ip_network(ind, strict=False).version != 4:
+                        continue
+                except ValueError:
                     continue
                 # nunca lo propio: ni tus redes ni tus publicas declaradas
                 if _propia(ind.split("/", 1)[0]):
@@ -7992,7 +8002,12 @@ def feeds_tabla():
         _rtxt = (f" <small class=frein title='No se vuelve a pedir antes de esa hora'>reintenta "
                  f"{time.strftime('%d/%m %H:%M', time.localtime(_rein))}</small>"
                  if _rein > time.time() else "")
-        filas += (f"<tr><td class=mono>{esc(name)}</td><td>{_estb(s.get('estado', '?'))}{_cfg}{_rtxt}</td>"
+        # atribución que pide la licencia (Spamhaus): en un atributo, no en el texto, porque el texto de
+        # la celda es el nombre de la fuente que lee el frontend
+        _atr = str(s.get("atribucion") or "")
+        _atrh = (f" data-atribucion='{esc(_atr, quote=True)}' title='Datos: {esc(_atr, quote=True)}'"
+                 if _atr else "")
+        filas += (f"<tr><td class=mono{_atrh}>{esc(name)}</td><td>{_estb(s.get('estado', '?'))}{_cfg}{_rtxt}</td>"
                   f"<td>{vig}</td><td class=num>{s.get('count', 0):,}</td>"
                   f"<td class=mono>{ult}</td><td class=mono>{exp}</td></tr>")
     if not filas:

@@ -186,6 +186,7 @@ def main():
         fh.write("2.2.2.2\tabuseipdb\n")           # denunciada -> NO entra
         fh.write("190.0.2.7\tfeodo\n")             # una publica TUYA -> jamas
         fh.write("10.6.1.10\tfeodo\n")             # una privada tuya -> jamas
+        fh.write("2001:db8:dead::/48\tspamhaus-drop\n")   # IPv6 -> jamas (la address-list es IPv4, #19)
     with io.open(ns["FEEDS_META"], "w", encoding="utf-8") as fh:
         fh.write("{}")
 
@@ -196,6 +197,8 @@ def main():
           "9.9.9.9" not in feed and "2.2.2.2" not in feed, list(feed))
     check("NUNCA una publica tuya, aunque el feed la fiche", "190.0.2.7" not in feed, list(feed))
     check("ni una privada tuya", "10.6.1.10" not in feed, list(feed))
+    check("ni una red IPv6, aunque la fuente sea confiable (la lista del MikroTik es IPv4)",
+          "2001:db8:dead::/48" not in feed, list(feed))
 
     # lo marcado como confiable tampoco entra al preventivo
     ns4 = entorno(tmp, confiables=("1.1.1.1",))

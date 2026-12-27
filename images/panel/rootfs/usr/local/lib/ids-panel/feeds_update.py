@@ -90,7 +90,17 @@ urllib.request.install_opener(urllib.request.build_opener(_RedirClave))   # el d
 IPF = [
     ("feodo",         _conf("FEODO_URL", "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"), 6, "ip", "c2-activo", "", 10),
     ("cins",          _conf("CINS_URL", "https://cinsscore.com/list/ci-badguys.txt"), 48, "ip", "atacante-observado", "", 720),
-    ("spamhaus-drop", _conf("SPAMHAUS_DROP_URL", "https://www.spamhaus.org/drop/drop.txt"), 192, "cidr", "infra-delictiva", "", 1440),
+    # Spamhaus DROP en JSON (issue #19): los .txt se van a dejar de publicar. Un objeto por línea y una
+    # línea final de metadatos con «records». La FAQ: «once per day is more than enough», nunca más de
+    # una vez por hora (bloquean la IP). Se reemplaza entera en cada descarga: una copia vieja bloquearía
+    # espacio ya reasignado. Atribución: The Spamhaus Project (ATRIBUCION, sale en la tabla de Feeds).
+    ("spamhaus-drop", _conf("SPAMHAUS_DROP_URL", "https://www.spamhaus.org/drop/drop_v4.json"), 192, "cidr", "infra-delictiva", "", 1440),
+    # IPv6: el panel y la address-list del MikroTik son IPv4 (eve, _parse_ip, destinos_rsc): entra como
+    # reputación con una categoría propia que NO está en DST_FEED_OK, así que nunca va al .rsc.
+    ("spamhaus-drop-v6", _conf("SPAMHAUS_DROP_V6_URL", "https://www.spamhaus.org/drop/drop_v6.json"), 192, "cidr6", "infra-delictiva-ipv6", "", 1440),
+    # ASN-DROP: sistemas autónomos enteros en manos de delincuentes. CONTEXTO: no son IPs, no entran en
+    # reputation.lst ni bloquean nada; quedan en asndrop.lst para quien quiera cruzar el ASN de un destino.
+    ("spamhaus-asndrop", _conf("SPAMHAUS_ASNDROP_URL", "https://www.spamhaus.org/drop/asndrop.json"), 192, "asn", "asn-delictivo", "", 1440),
     # AbuseIPDB: IPs denunciadas por la comunidad. El plan gratuito da 5 descargas al dia
     # y devuelve las de confianza 100 (acotar el umbral es de pago). Se baja cada 48 h (decision
     # del user 2026-12-25: la cuota se agotaba) y caduca a las 72 h, para que la lista no quede
@@ -123,8 +133,18 @@ DOMF = [
      {"query": "get_iocs", "days": 7}),
 ]
 
-def _fetch(url, auth="", post=None):
+# Atribución que pide la licencia de cada fuente: va en reputation.meta y la tabla de Feeds la enseña.
+ATRIBUCION = {"spamhaus-drop": "The Spamhaus Project", "spamhaus-drop-v6": "The Spamhaus Project",
+              "spamhaus-asndrop": "The Spamhaus Project"}
+# Fuentes que se piden con If-Modified-Since (Last-Modified de la anterior): si no cambió, 304 y la
+# copia sigue valiendo sin volver a bajarla.
+CONDICIONAL = {"spamhaus-drop", "spamhaus-drop-v6", "spamhaus-asndrop"}
+_ULTIMA = {"last_modified": ""}       # cabecera Last-Modified de la última respuesta de _fetch
+
+def _fetch(url, auth="", post=None, desde=""):
     hdrs = {"User-Agent": "suricata-feeds/2.0", "Accept": "text/plain, application/json"}
+    if desde:
+        hdrs["If-Modified-Since"] = desde
     clave = _clave_de(auth)
     if clave and not _de_su_proveedor(url, auth):       # ni en la cabecera ni en {AUTH}
         sys.stderr.write("una fuente con clave '%s' apunta fuera de su proveedor (o sin https): "
@@ -142,8 +162,10 @@ def _fetch(url, auth="", post=None):
         datos = json.dumps(post).encode("utf-8")
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=datos, headers=hdrs)
+    _ULTIMA["last_modified"] = ""
     with urllib.request.urlopen(req, timeout=30) as r:
         ctype = (r.headers.get("Content-Type", "") or "").lower()
+        _ULTIMA["last_modified"] = str(r.headers.get("Last-Modified", "") or "")[:64]
         body = r.read().decode("utf-8", "replace")
     return body, ctype
 
@@ -313,8 +335,80 @@ def _parse_ipport(body):
         out.add(f"{ip}:{int(port)}")
     return out
 
+def _spamhaus_lineas(body, campo):
+    """Las filas del JSON de Spamhaus DROP: un objeto por línea y, al final, la línea de metadatos
+    (`type: metadata`, `records`). Devuelve (valores de `campo`, filas con ese campo, records o None).
+    None si el cuerpo no es ese formato (p. ej. feeds.conf apunta todavía al .txt)."""
+    valores, filas, records, alguno = [], 0, None, False
+    for linea in body.splitlines():
+        linea = linea.strip()
+        if not linea:
+            continue
+        try:
+            d = json.loads(linea)
+        except ValueError:
+            return None
+        if not isinstance(d, dict):
+            return None
+        alguno = True
+        if d.get("type") == "metadata":
+            try:
+                records = int(d.get("records"))
+            except (TypeError, ValueError):
+                records = None
+            continue
+        if campo in d:
+            filas += 1
+            valores.append(d[campo])
+    return (valores, filas, records) if alguno else None
+
+def _spamhaus_cuadra(filas, records):
+    """La lista solo vale entera: si la metadata no está o no cuadra con las filas, se descarta (y
+    procesar conserva la copia anterior). Mejor la de ayer completa que media de hoy."""
+    if records is None:
+        raise ValueError("Spamhaus: falta la línea de metadatos con «records»")
+    if filas != records:
+        raise ValueError("Spamhaus: %d filas pero la metadata dice %d" % (filas, records))
+
+def _parse_spamhaus(body, version=4):
+    """drop_v4.json / drop_v6.json → CIDRs de esa versión. Un .txt (lo de antes) se lee como lista plana."""
+    lineas = _spamhaus_lineas(body, "cidr")
+    if lineas is None:
+        return _parse_ip(body) if version == 4 else set()
+    valores, filas, records = lineas
+    _spamhaus_cuadra(filas, records)
+    out = set()
+    for v in valores:
+        try:
+            net = ipaddress.ip_network(str(v).strip(), strict=False)
+        except ValueError:
+            continue
+        if net.version == version:
+            out.add(str(net))
+    return out
+
+def _parse_spamhaus_v6(body):
+    return _parse_spamhaus(body, 6)
+
+def _parse_spamhaus_asn(body):
+    """asndrop.json → «AS<número>». Solo contexto."""
+    lineas = _spamhaus_lineas(body, "asn")
+    if lineas is None:
+        return set()
+    valores, filas, records = lineas
+    _spamhaus_cuadra(filas, records)
+    out = set()
+    for v in valores:
+        txt = str(v).strip().upper()
+        txt = txt[2:] if txt.startswith("AS") else txt
+        if txt.isdigit() and 0 < int(txt) < 2 ** 32:
+            out.add("AS%d" % int(txt))
+    return out
+
 PARSERS = {"dom": _parse_dom, "ipport": _parse_ipport}
-PARSERS_FUENTE = {"urlhaus": _parse_urlhaus, "threatfox": _parse_tfx_dom, "openphish": _parse_openphish}
+PARSERS_FUENTE = {"urlhaus": _parse_urlhaus, "threatfox": _parse_tfx_dom, "openphish": _parse_openphish,
+                  "spamhaus-drop": _parse_spamhaus, "spamhaus-drop-v6": _parse_spamhaus_v6,
+                  "spamhaus-asndrop": _parse_spamhaus_asn}
 
 def _cargar_meta():
     try:
@@ -392,6 +486,7 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     intentado = int(prev.get("intentado") or 0)
     estado = "error"; n = prev.get("count", 0); fv = prev.get("fetched_valid", 0)
     reintento = 0                           # 0 = sin espera; si no, no se pide antes de esa hora
+    lm = prev.get("last_modified", "")      # Last-Modified de la copia que hay en disco
     parse = PARSERS_FUENTE.get(name) or PARSERS.get(tipo, _parse_ip)
     if cat == "phishing" and intentado and now - intentado < min_min * 60:
         estado = prev.get("estado", "error")
@@ -407,8 +502,13 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         estado = prev.get("estado", "error"); reintento = int(prev["reintento"])
     else:
         intentado = now
+        # Last-Modified de la descarga válida anterior: solo si la copia sigue en disco (sin ella un
+        # 304 dejaría la fuente sin datos)
+        desde = (prev.get("last_modified") or "") if (name in CONDICIONAL and fv and os.path.exists(
+            os.path.join(SRCDIR, name + ".lst"))) else ""
         try:
-            body, ctype = _fetch(url, auth, post)
+            body, ctype = _fetch(url, auth, post, desde)
+            lm_nuevo = _ULTIMA["last_modified"]
             d_api = _json_o_none(body) if name in ACUMULAR else None
             if "text/html" in ctype or _es_html(body):
                 estado = "error"            # respuesta HTML (login/portal/error), NO una lista
@@ -428,8 +528,12 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
                     open(tmp, "w", encoding="utf-8").write("\n".join(sorted(items)) + "\n")
                     os.replace(tmp, os.path.join(SRCDIR, name + ".lst"))
                     estado, n, fv = "valido", len(items), now
+                    lm = lm_nuevo       # solo si la copia nueva quedó escrita
         except urllib.error.HTTPError as e:
-            if e.code in (401, 403) and auth:
+            if e.code == 304 and desde:
+                # no cambió desde la última descarga: la copia en disco sigue siendo la vigente
+                estado, fv, lm = "valido", now, desde
+            elif e.code in (401, 403) and auth:
                 estado = "sin-clave"
             elif e.code == 429:
                 # cuota agotada: con una descarga válida anterior, lo de antes vale; sin ninguna,
@@ -438,7 +542,8 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
                 reintento = _hora_reinicio(e, now)
             else:
                 estado = "error"
-            sys.stderr.write(f"{name}: HTTP {e.code}\n")
+            if e.code != 304:
+                sys.stderr.write(f"{name}: HTTP {e.code}\n")
         except Exception as e:
             estado = "error"; sys.stderr.write(f"{name}: {e}\n")
         if estado in ("error", "vacio") and not fv and not reintento:
@@ -446,12 +551,17 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
             # fuente tiene cuota diaria). Tras arreglar una clave (401/403 =
             # sin-clave) no hay espera.
             reintento = now + min(min_min, ESPERA_FALLO_CUOTA_MIN if auth in CON_CUOTA else 60) * 60
+        elif estado in ("error", "vacio") and name in CONDICIONAL and not reintento:
+            # con copia válida un fallo no espera en las demás fuentes; Spamhaus bloquea la IP que pide
+            # más de una vez por hora: como mínimo una hora hasta el siguiente intento
+            reintento = now + 3600
     expira = (fv + ttl_h * 3600) if fv else 0
     caducado = fv and now > expira
     sources[name] = {"estado": estado, "count": n, "url": url, "tipo": tipo, "categoria": cat,
                      "ttl_horas": ttl_h, "fetched_valid": fv, "expira": expira,
                      "vigente": bool(fv and not caducado), "requiere_auth": bool(auth),
-                     "auth": auth, "reintento": reintento, "intentado": intentado}
+                     "auth": auth, "reintento": reintento, "intentado": intentado,
+                     "last_modified": lm, "atribucion": ATRIBUCION.get(name, "")}
 
 for f in IPF + DOMF:
     procesar(*f)
@@ -464,7 +574,7 @@ def _leer_src(name):
 
 # rearmar reputation.lst / domains.lst uniendo SOLO fuentes vigentes (no caducadas),
 # con la fuente en cada linea: "indicador<TAB>fuente".
-rep_lines = []; dom_lines = []; phishing_lines = []; port_lines = []; n_ip = 0; n_dom = 0
+rep_lines = []; dom_lines = []; phishing_lines = []; port_lines = []; asn_lines = []; n_ip = 0; n_dom = 0
 for name, s in sources.items():
     if not s["vigente"]:
         continue
@@ -475,6 +585,8 @@ for name, s in sources.items():
                 phishing_lines.append(f"{ind}\t{name}")
         elif s["tipo"] == "dom":
             dom_lines.append(f"{ind}\t{name}"); n_dom += 1
+        elif s["tipo"] == "asn":
+            asn_lines.append(f"{ind}\t{name}")     # contexto: un ASN no es una IP, aparte
         elif s["tipo"] == "ipport":
             # la IP va a la lista general (casa con el cruce que ya existe); el puerto,
             # aparte: es lo que permite decir "hablo con el C2 POR SU PUERTO"
@@ -489,6 +601,10 @@ if port_lines:
     tmp = os.path.join(DIR, "c2ports.lst.tmp")
     open(tmp, "w", encoding="utf-8").write("\n".join(port_lines) + "\n")
     os.replace(tmp, os.path.join(DIR, "c2ports.lst"))
+# siempre, vacío si ASN-DROP caducó (como domains.lst): no se arrastra una lista vieja
+tmp = os.path.join(DIR, "asndrop.lst.tmp")
+open(tmp, "w", encoding="utf-8").write("\n".join(asn_lines) + ("\n" if asn_lines else ""))
+os.replace(tmp, os.path.join(DIR, "asndrop.lst"))
 if rep_lines:
     tmp = os.path.join(DIR, "reputation.lst.tmp")
     open(tmp, "w", encoding="utf-8").write("\n".join(rep_lines) + "\n")

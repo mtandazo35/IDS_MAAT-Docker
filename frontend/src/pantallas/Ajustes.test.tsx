@@ -494,6 +494,27 @@ describe('Ajustes', () => {
 })
 
 describe('Ajustes: lo que traía la página anterior', () => {
+  it('Feeds: la fila de Spamhaus enseña la atribución que pide su licencia (#19)', async () => {
+    const fila = (nombre: string, atr = '') =>
+      `<tr><td class=mono${atr ? ` data-atribucion='${atr}'` : ''}>${nombre}</td><td><span>valido</span></td>` +
+      '<td>si</td><td class=num>1,769</td><td class=mono>26/12 03:20</td><td class=mono>03/01 03:20</td></tr>'
+    montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url) =>
+      url === '/api/v1/ajustes/feeds'
+        ? crearRespuesta({
+            ok: true,
+            tabla: fila('spamhaus-drop', 'The Spamhaus Project') + fila('feodo'),
+            generado: '2026-12-26T03:20:00-05:00',
+            generado_texto: '26/12 03:20',
+            corriendo: false,
+            abusech: { tiene_clave: false, estado: null, comprobada: null },
+            aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+          })
+        : undefined,
+    )
+    expect(await screen.findByText('Datos: The Spamhaus Project')).toBeInTheDocument()
+    expect(screen.getAllByText(/^Datos: /)).toHaveLength(1)        // feodo no pide atribución
+  })
+
   it('IPs de confianza: «Tu IP ahora» y «Usar mi IP» rellena el alta', async () => {
     montar('/ajustes/confianza', { ...sesion('admin', ['ajustes.confianza']), ip: '198.51.100.25' }, (url) =>
       url === '/api/v1/ajustes/confianza' ? crearRespuesta(confianza) : undefined,
