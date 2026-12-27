@@ -44,6 +44,7 @@ class Servidor(http.server.BaseHTTPRequestHandler):
     cuota = {}          # ruta -> X-RateLimit-Reset (epoch): responde 429 como AbuseIPDB
     cuerpos_extra = {}  # ruta -> cuerpo (pisa al de siempre)
     ultima_mod = {}     # ruta -> Last-Modified: lo manda y responde 304 a un If-Modified-Since igual
+    etags = {}          # ruta -> ETag: con If-None-Match igual responde 304 (issue #20)
 
     def log_message(self, *a):
         pass
@@ -99,6 +100,12 @@ class Servidor(http.server.BaseHTTPRequestHandler):
         cuerpos.update(Servidor.cuerpos_extra)
         ruta = self.path.split("?")[0]
         lm = Servidor.ultima_mod.get(ruta)
+        etag = Servidor.etags.get(ruta)
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.end_headers()
+            return
         if lm and self.headers.get("If-Modified-Since") == lm:
             self.send_response(304)
             self.end_headers()
@@ -107,6 +114,8 @@ class Servidor(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         if lm:
             self.send_header("Last-Modified", lm)
+        if etag:
+            self.send_header("ETag", etag)
         self.send_header("Content-Type", "application/json" if self.path.startswith(("/tfx", "/urlhaus-api"))
                          else "text/plain")
         self.send_header("Content-Length", str(len(cuerpo)))
@@ -141,6 +150,7 @@ class Feeds(unittest.TestCase):
         Servidor.cuota = {}
         Servidor.cuerpos_extra = {}
         Servidor.ultima_mod = {}
+        Servidor.etags = {}
         self.dir = Path(tempfile.mkdtemp(prefix="ids-feeds-"))
         self.panel = self.dir / "panel"
         (self.panel / "conf").mkdir(parents=True)
@@ -154,6 +164,8 @@ class Feeds(unittest.TestCase):
                 "THREATFOX_API_URL=%s/tfx-api" % b, "URLHAUS_URL=%s/urlhaus" % b,
                 "THREATFOX_URL=%s/threatfox" % b,
                 "OPENPHISH_URL=%s/openphish" % b, "PHISHING_ARMY_URL=%s/phishing-army" % b,
+                # issue #20: también las nuevas, al servidor local (si no, saldrían a internet)
+                "IPSUM_URL=%s/ipsum" % b, "PHISHDB_URL=%s/phishdb" % b,
                 "ABUSEIPDB_KEY=" + sec.cifrar(AIDB, "feeds:ABUSEIPDB_KEY"),
                 "ABUSE_CH_AUTH_KEY=" + sec.cifrar(ABUSECH, "feeds:ABUSE_CH_AUTH_KEY")]
         (self.panel / "conf" / "feeds.conf").write_text("\n".join(conf) + "\n", encoding="utf-8")

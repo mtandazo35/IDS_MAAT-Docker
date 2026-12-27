@@ -1703,7 +1703,7 @@ REP_PORTS = {}                  # ip -> {puertos} de C2 (ThreatFox ip:port), par
 # Categorias que son CONTEXTO y no prueba: se ensenan en la celda del destino, pero no
 # suman al riesgo ni a las evidencias ni al barrido, ni se proponen para cortar. Hablar
 # con una salida Tor no es estar infectado.
-REP_CONTEXTO = ("anonimizador",)
+REP_CONTEXTO = ("anonimizador", "reputacion-agregada")   # Tor e IPsum: contexto, no prueba
 
 def _ip4_int(ip):
     try:

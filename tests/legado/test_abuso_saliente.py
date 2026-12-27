@@ -123,7 +123,7 @@ def main():
                       # tus publicas declaradas tampoco se cortan (revision 2026-10-15, Q14)
                       "_redes_publicas_propias", "_en_redes", "cargar_publicas", "PUBLICAS_CONF",
                       # la tabla de atacantes con detalle (dueño, que hizo, feeds; 2026-10-16)
-                      "BL_VISTAS", "FEEDS_IP_INFO", "rep_fuentes", "_JS_DUENOS",
+                      "BL_VISTAS", "FEEDS_IP_INFO", "rep_fuentes", "_JS_DUENOS", "_FAST_REP_CONTEXTO",
                       "ros_lista", "_RE_ROS_RARO",
                       # CONTRATO-F2 §1/§3: rutas por nodo, nodo en los enlaces, clave pid|ip
                       "cuarentena_json", "_salida_ctx", "_CPES_LOCK", "qs_nodo",

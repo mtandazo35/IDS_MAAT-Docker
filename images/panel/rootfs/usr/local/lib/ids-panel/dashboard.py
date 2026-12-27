@@ -3879,6 +3879,8 @@ FEEDS_IP_INFO = {
                  "https://check.torproject.org/"),
     "threatfox-c2": ("ThreatFox", "servidores de control (C2) de malware, con su puerto, de abuse.ch",
                      "https://threatfox.abuse.ch/"),
+    "ipsum": ("IPsum", "IPs que están en 3 o más de ~30 listas públicas (stamparm/ipsum): es contexto, "
+              "no prueba de ataque", "https://github.com/stamparm/ipsum"),
 }
 
 # ips: la fuente de cada IP (la ultima linea manda, como siempre); mas: solo las IPs que estan en
@@ -7198,7 +7200,9 @@ _FAST_CNC = ("cnc", "c2 ", "command and control", "checkin", "check-in", "botnet
 # infectado y basta UNA vez; una IP que alguna vez escaneo a alguien (CINS) puede ser
 # coincidencia, y ahi se exige insistencia.
 _FAST_REP_C2 = ("c2-activo", "c2-ioc")
-_FAST_REP_CONTEXTO = ("anonimizador",)   # Tor: se ensena, no cuenta (ni como "otras")
+# Tor e IPsum (agregado de listas, pensado para tráfico entrante): se enseñan, no cuentan (ni como
+# "otras")
+_FAST_REP_CONTEXTO = ("anonimizador", "reputacion-agregada")
 _FAST_REP_OTRAS = 3
 try:                      # umbral de confirmacion; alinear con el del reporte (report.conf)
     _u = 3
@@ -8002,6 +8006,11 @@ def feeds_tabla():
         _rtxt = (f" <small class=frein title='No se vuelve a pedir antes de esa hora'>reintenta "
                  f"{time.strftime('%d/%m %H:%M', time.localtime(_rein))}</small>"
                  if _rein > time.time() else "")
+        # Phishing.Database: si trae más que su tope, se dice (nunca se recorta en silencio)
+        if s.get("recortada") and not _rtxt:
+            _rtxt = (f" <small class=frein title='Se usan los primeros en el orden publicado; el tope es "
+                     f"PHISHDB_MAX en feeds.conf'>recortada: {int(s.get('count') or 0):,} de "
+                     f"{int(s.get('publicados') or 0):,}</small>")
         # atribución que pide la licencia (Spamhaus): en un atributo, no en el texto, porque el texto de
         # la celda es el nombre de la fuente que lee el frontend
         _atr = str(s.get("atribucion") or "")
@@ -20934,7 +20943,7 @@ def datos_feed_ip(k, meta=None):
         meta = cargar_feeds_meta().get("sources") or {}
     m = meta.get(k) or {}
     return {"id": k, "nombre": nom, "que": que, "url": url, "ips": int(m.get("count") or 0),
-            "bajada": m.get("fetched_valid") or None, "contexto": m.get("categoria") == "anonimizador"}
+            "bajada": m.get("fetched_valid") or None, "contexto": m.get("categoria") in _FAST_REP_CONTEXTO}
 
 
 def datos_historico(dias_n=7):
@@ -21118,7 +21127,7 @@ def historico_page(dias_n=7):
             for k in fs:
                 nom, que, _url = FEEDS_IP_INFO.get(k, (k, "", ""))
                 # Tor es contexto, no prueba: gris, como en el resto del panel
-                cls = "none" if (_meta_f.get(k) or {}).get("categoria") == "anonimizador" else "bad"
+                cls = "none" if (_meta_f.get(k) or {}).get("categoria") in _FAST_REP_CONTEXTO else "bad"
                 ttl = nom + (": " + que if que else "")
                 out.append(f"<span class='obadge {cls}' title='{esc(ttl)}'>{esc(nom)}</span>")
             return " ".join(out)

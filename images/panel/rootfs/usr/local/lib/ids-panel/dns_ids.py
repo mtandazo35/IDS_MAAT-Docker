@@ -677,11 +677,12 @@ def fuentes(st=None):
             "detalle": "urlhaus, threatfox", "activa": st["feeds_activa"], "dominios": len(doms),
             "actualizada": meta.get("generated") or None, "estado": estado,
             "error": "Error en: " + ", ".join(fallidas) if fallidas else ""}
-    ph_meta = {k: v for k, v in meta.get("sources", {}).items() if k in ("openphish", "phishing-army")}
+    ph_meta = {k: v for k, v in meta.get("sources", {}).items()
+               if k in ("openphish", "phishing-army", "phishing-database")}
     ph_doms = _leer(os.path.join(nodos.FEEDS, "phishing.lst"))
     ph_fallidas = [k for k, v in ph_meta.items() if v.get("estado") == "error"]
     phishing = {"id": "phishing", "tipo": "feeds", "nombre": "Feeds de phishing",
-                "detalle": "openphish, phishing-army", "activa": st["phishing_activa"],
+                "detalle": "openphish, phishing-army, phishing-database", "activa": st["phishing_activa"],
                 "dominios": len(ph_doms), "actualizada": meta.get("generated") or None,
                 "estado": "error" if ph_fallidas else "ok" if ph_doms else "vacia",
                 "error": "Error en: " + ", ".join(ph_fallidas) if ph_fallidas else ""}

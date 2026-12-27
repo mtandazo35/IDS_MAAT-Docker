@@ -88,6 +88,13 @@ urllib.request.install_opener(urllib.request.build_opener(_RedirClave))   # el d
 # EDROP se ELIMINO como fuente aparte: se fusiono en Spamhaus DROP (abr-2024).
 # Feodo: lista RECOMENDADA (servidores C2 activos/recientes), refresca cada 5 min upstream.
 IPF = [
+    # IPsum (issue #20): IPs que aparecen en 3 o más de las ~30 listas públicas que agrega
+    # (stamparm/ipsum, Unlicense). Su autor la pensó para tráfico ENTRANTE y en los niveles altos
+    # salen escáneres de investigación: es CONTEXTO (categoría 'reputacion-agregada': se enseña,
+    # no suma riesgo a un CPE ni entra en la lista de destinos a cortar). Va la PRIMERA: en
+    # reputation.lst «la última línea manda», así que si la IP está también en Feodo, ThreatFox o
+    # CINS, gana esa categoría y no la de contexto. Upstream se regenera una vez al día.
+    ("ipsum",         _conf("IPSUM_URL", "https://raw.githubusercontent.com/stamparm/ipsum/master/levels/3.txt"), 48, "ip", "reputacion-agregada", "", 1440),
     ("feodo",         _conf("FEODO_URL", "https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt"), 6, "ip", "c2-activo", "", 10),
     ("cins",          _conf("CINS_URL", "https://cinsscore.com/list/ci-badguys.txt"), 48, "ip", "atacante-observado", "", 720),
     # Spamhaus DROP en JSON (issue #19): los .txt se van a dejar de publicar. Un objeto por línea y una
@@ -128,6 +135,11 @@ TFX_CONFIANZA_MIN = 50   # ThreatFox: confidence_level por debajo no entra (meno
 DOMF = [
     ("openphish", _conf("OPENPHISH_URL", "https://openphish.com/feed.txt"), 24, "dom", "phishing", "", 60),
     ("phishing-army", _conf("PHISHING_ARMY_URL", "https://phishing.army/download/phishing_army_blocklist.txt"), 48, "dom", "phishing", "", 720),
+    # Phishing.Database (issue #20, MIT, Phishing-Database/Phishing.Database): dominios de phishing
+    # activos. Cada 6 h con descarga condicional (su servidor pide ETag/If-Modified-Since y corta
+    # 4 h a quien abusa). Trae miles de subdominios de plataformas compartidas (x.pages.dev,
+    # y.vercel.app...): se guarda el NOMBRE EXACTO, nunca el padre, y las compartidas no entran.
+    ("phishing-database", _conf("PHISHDB_URL", "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"), 48, "dom", "phishing", "", 360),
     ("urlhaus",   _conf("URLHAUS_URL", "https://urlhaus-api.abuse.ch/v1/urls/recent/"), 24, "dom", "distribucion-malware", "abusech", 30),
     ("threatfox", _conf("THREATFOX_URL", "https://threatfox-api.abuse.ch/api/v1/"), 24, "dom", "c2-ioc", "abusech", 60,
      {"query": "get_iocs", "days": 7}),
@@ -168,6 +180,57 @@ def _fetch(url, auth="", post=None, desde=""):
         _ULTIMA["last_modified"] = str(r.headers.get("Last-Modified", "") or "")[:64]
         body = r.read().decode("utf-8", "replace")
     return body, ctype
+
+# Fuentes que se piden con ETag/If-Modified-Since: un 304 conserva la copia (y la da por fresca).
+CONDICIONAL_ETAG = {"ipsum", "phishing-database"}   # (las de Spamhaus van por Last-Modified: CONDICIONAL)
+# Phishing.Database trae ~393 000 dominios y la zona del DNS tiene un tope (dns_ids.TOPE_PUBLICADOS,
+# compartido con los demás feeds y las listas): sin límite se comería el hueco de todo lo demás. Se
+# toman los primeros PHISHDB_MAX en el ORDEN PUBLICADO (feeds.conf lo cambia) y la tabla de Feeds lo
+# dice («recortada: N de M»): nunca se recorta en silencio.
+try:
+    PHISHDB_MAX = max(1, int(_conf("PHISHDB_MAX", "100000")))
+except ValueError:
+    PHISHDB_MAX = 100000
+
+
+def _fetch_cond(url, validadores):
+    """GET condicional de una fuente abierta (sin clave). Devuelve (cuerpo, ctype, validadores
+    nuevos) o None si el servidor contesta 304 (no cambió)."""
+    if not url.lower().startswith(("http://", "https://")):
+        raise ValueError("la URL de la fuente no es http:// ni https://: no se descarga")
+    hdrs = {"User-Agent": "suricata-feeds/2.0", "Accept": "text/plain"}
+    if validadores.get("etag"):
+        hdrs["If-None-Match"] = validadores["etag"]
+    if validadores.get("modificado"):
+        hdrs["If-Modified-Since"] = validadores["modificado"]
+    req = urllib.request.Request(url, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            ctype = (r.headers.get("Content-Type", "") or "").lower()
+            nuevos = {"etag": (r.headers.get("ETag") or "")[:200],
+                      "modificado": (r.headers.get("Last-Modified") or "")[:100]}
+            body = r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        if e.code == 304:
+            return None
+        raise
+    return body, ctype, nuevos
+
+
+def _parse_phishdb(body):
+    """Dominios de Phishing.Database en el orden publicado, sin repetidos ni compartidos: nombre
+    exacto (x.pages.dev entra; pages.dev nunca)."""
+    vistos = set()
+    out = []
+    for line in body.splitlines():
+        line = line.strip()
+        if not line or line[0] == "#":
+            continue
+        dom = _dom_valido(line.split()[-1])
+        if dom and dom not in vistos and not _compartido(dom) and not _raiz_plataforma(dom):
+            vistos.add(dom)
+            out.append(dom)
+    return out
 
 def _es_html(body):
     b = body.lstrip()[:400].lower()
@@ -217,6 +280,15 @@ COMPARTIDOS = ("github.com", "githubusercontent.com", "gitlab.com", "bitbucket.o
 
 def _compartido(dom):
     return any(dom == c or dom.endswith("." + c) for c in COMPARTIDOS)
+
+# Plataformas de alojamiento con subdominio por cliente: x.pages.dev es del atacante y SÍ entra; la
+# raíz (pages.dev) es de todos y nunca (issue #20: Phishing.Database trae miles de subdominios suyos).
+RAICES_PLATAFORMA = ("pages.dev", "vercel.app", "github.io", "weebly.com", "web.app", "blogspot.com",
+                     "netlify.app", "workers.dev", "firebaseapp.com", "herokuapp.com", "wixsite.com",
+                     "godaddysites.com", "azurewebsites.net", "appspot.com", "r2.dev", "trycloudflare.com")
+
+def _raiz_plataforma(dom):
+    return dom in RAICES_PLATAFORMA
 
 def _parse_dom(body):
     out = set()
@@ -408,7 +480,7 @@ def _parse_spamhaus_asn(body):
 PARSERS = {"dom": _parse_dom, "ipport": _parse_ipport}
 PARSERS_FUENTE = {"urlhaus": _parse_urlhaus, "threatfox": _parse_tfx_dom, "openphish": _parse_openphish,
                   "spamhaus-drop": _parse_spamhaus, "spamhaus-drop-v6": _parse_spamhaus_v6,
-                  "spamhaus-asndrop": _parse_spamhaus_asn}
+                  "spamhaus-asndrop": _parse_spamhaus_asn, "phishing-database": _parse_phishdb}
 
 def _cargar_meta():
     try:
@@ -481,6 +553,10 @@ def _acumular(name, items, ahora_, ventana):
     return set(visto)
 
 
+class _NoCambio(Exception):
+    """La fuente condicional contestó 304."""
+
+
 def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     prev = src_prev.get(name, {})
     intentado = int(prev.get("intentado") or 0)
@@ -488,6 +564,8 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     reintento = 0                           # 0 = sin espera; si no, no se pide antes de esa hora
     lm = prev.get("last_modified", "")      # Last-Modified de la copia que hay en disco
     parse = PARSERS_FUENTE.get(name) or PARSERS.get(tipo, _parse_ip)
+    validadores = {k: prev.get(k, "") for k in ("etag", "modificado")} if name in CONDICIONAL_ETAG else {}
+    extra = {k: prev[k] for k in ("publicados", "recortada") if k in prev}
     if cat == "phishing" and intentado and now - intentado < min_min * 60:
         estado = prev.get("estado", "error")
         reintento = int(prev.get("reintento") or 0)
@@ -507,8 +585,15 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
         desde = (prev.get("last_modified") or "") if (name in CONDICIONAL and fv and os.path.exists(
             os.path.join(SRCDIR, name + ".lst"))) else ""
         try:
-            body, ctype = _fetch(url, auth, post, desde)
-            lm_nuevo = _ULTIMA["last_modified"]
+            lm_nuevo = ""
+            if name in CONDICIONAL_ETAG:
+                cond = _fetch_cond(url, validadores if os.path.exists(os.path.join(SRCDIR, name + ".lst")) else {})
+                if cond is None:
+                    raise _NoCambio()
+                body, ctype, validadores = cond
+            else:
+                body, ctype = _fetch(url, auth, post, desde)
+                lm_nuevo = _ULTIMA["last_modified"]
             d_api = _json_o_none(body) if name in ACUMULAR else None
             if "text/html" in ctype or _es_html(body):
                 estado = "error"            # respuesta HTML (login/portal/error), NO una lista
@@ -517,8 +602,13 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
                 sys.stderr.write("%s: query_status=%s\n" % (name, str(d_api.get("query_status"))[:60]))
             else:
                 items = parse(body)
+                if name == "phishing-database":
+                    extra = {"publicados": len(items), "recortada": len(items) > PHISHDB_MAX}
+                    items = items[:PHISHDB_MAX]     # en el orden publicado, y la tabla lo dice
+                items = set(items)
                 if cat == "phishing":
-                    items = {dominio for dominio in items if not _compartido(dominio)}
+                    items = {dominio for dominio in items
+                             if not _compartido(dominio) and not _raiz_plataforma(dominio)}
                 if name in ACUMULAR:
                     items = _acumular(name, items, now, ACUMULAR[name])
                 if not items:
@@ -529,6 +619,9 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
                     os.replace(tmp, os.path.join(SRCDIR, name + ".lst"))
                     estado, n, fv = "valido", len(items), now
                     lm = lm_nuevo       # solo si la copia nueva quedó escrita
+        except _NoCambio:
+            # 304 de una fuente con ETag: la copia sigue siendo la de upstream; se da por fresca
+            estado, fv = "valido", now
         except urllib.error.HTTPError as e:
             if e.code == 304 and desde:
                 # no cambió desde la última descarga: la copia en disco sigue siendo la vigente
@@ -562,6 +655,9 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
                      "vigente": bool(fv and not caducado), "requiere_auth": bool(auth),
                      "auth": auth, "reintento": reintento, "intentado": intentado,
                      "last_modified": lm, "atribucion": ATRIBUCION.get(name, "")}
+    sources[name].update(extra)
+    if name in CONDICIONAL_ETAG:
+        sources[name].update(validadores)
 
 for f in IPF + DOMF:
     procesar(*f)
@@ -581,7 +677,7 @@ for name, s in sources.items():
     vistas = set()
     for ind in _leer_src(name):
         if s["categoria"] == "phishing":
-            if not _compartido(ind):
+            if not _compartido(ind) and not _raiz_plataforma(ind):
                 phishing_lines.append(f"{ind}\t{name}")
         elif s["tipo"] == "dom":
             dom_lines.append(f"{ind}\t{name}"); n_dom += 1
