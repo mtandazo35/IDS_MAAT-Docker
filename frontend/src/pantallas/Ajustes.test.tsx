@@ -104,6 +104,7 @@ describe('Ajustes', () => {
       'Roles y permisos',
       'IPs de confianza',
       'Feeds y reputación',
+      'IA',
       'DNS resolutores',
       'Telegram',
       'DNS del IDS',
@@ -546,7 +547,7 @@ describe('Ajustes: lo que traía la página anterior', () => {
     )
   })
 
-  it('Feeds: Groq muestra estado del modelo y permite comprobarlo en modal', async () => {
+  it('IA: Groq muestra estado del modelo y permite comprobarlo en modal', async () => {
     const feedsBase = {
       ok: true,
       tabla: '',
@@ -568,7 +569,7 @@ describe('Ajustes: lo que traía la página anterior', () => {
       },
     }
 
-    const fetchSpy = montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+    const fetchSpy = montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url, init) => {
       if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsBase)
       if (url === '/api/v1/ajustes/feeds/groq/comprobar-modelo' && init?.method === 'POST') {
         return crearRespuesta({ ok: true, msg: 'El modelo responde en 520 ms', ms: 520 })
@@ -589,8 +590,8 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(screen.getByText('El modelo responde en 520 ms')).toBeInTheDocument()
   })
 
-  it('Feeds: Groq muestra chip rojo cuando el modelo no responde', async () => {
-    montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url) => {
+  it('IA: Groq muestra chip rojo cuando el modelo no responde', async () => {
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
       if (url !== '/api/v1/ajustes/feeds') return undefined
       return crearRespuesta({
         ok: true,
@@ -650,8 +651,8 @@ describe('Ajustes: lo que traía la página anterior', () => {
     }
   }
 
-  it('Feeds: la tarjeta IA muestra principal y respaldo, y añade un respaldo de OpenCode', async () => {
-    const fetchSpy = montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+  it('IA: el apartado muestra principal y respaldo, y añade un respaldo de OpenCode', async () => {
+    const fetchSpy = montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url, init) => {
       if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa())
       if (url === '/api/v1/ajustes/ia/respaldo' && init?.method === 'PUT') {
         return crearRespuesta({ ok: true, mensaje: 'IA de respaldo guardada.' })
@@ -680,12 +681,12 @@ describe('Ajustes: lo que traía la página anterior', () => {
     })
   })
 
-  it('Feeds: «Otro» pide una URL https y quitar el respaldo pide confirmación', async () => {
+  it('IA: «Otro» pide una URL https y quitar el respaldo pide confirmación', async () => {
     const respaldo = {
       ...ranuraVacia, proveedor: 'openrouter', nombre: 'OpenRouter', tiene_clave: true, modelo: 'modelo-libre',
       estado: 'valida',
     }
-    const fetchSpy = montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+    const fetchSpy = montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url, init) => {
       if (url === '/api/v1/ajustes/feeds') return crearRespuesta(feedsConIa(respaldo))
       if (url.startsWith('/api/v1/ajustes/ia/') && init?.method === 'PUT') {
         return crearRespuesta({ ok: true, mensaje: 'Guardado.' })

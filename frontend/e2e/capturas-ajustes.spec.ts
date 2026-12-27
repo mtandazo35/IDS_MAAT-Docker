@@ -40,6 +40,7 @@ const SUBRUTAS: { ruta: string; nombre: string; titulo: string }[] = [
   { ruta: 'roles', nombre: 'roles', titulo: 'Roles y permisos' },
   { ruta: 'confianza', nombre: 'confianza', titulo: 'IPs de confianza y bloqueos' },
   { ruta: 'feeds', nombre: 'feeds', titulo: 'Feeds y reputación' },
+  { ruta: 'ia', nombre: 'ia', titulo: 'IA' },
   { ruta: 'dns', nombre: 'dns', titulo: 'DNS resolutores' },
   { ruta: 'telegram', nombre: 'telegram', titulo: 'Telegram' },
   { ruta: 'dns-ids', nombre: 'dns-ids', titulo: 'DNS del IDS' },
@@ -137,6 +138,8 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await capturar(page, 'ajustes-feeds-confirmar-eliminar', false)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toBeHidden()
+  await page.goto('/ajustes/ia')
+  await expect(page.getByRole('heading', { level: 2, name: 'IA', exact: true })).toBeVisible()
   await page.locator('#feed-groq').getByRole('button', { name: 'Cambiar modelo' }).click()
   await expect(page.getByRole('dialog').getByLabel(/Modelo \(4 disponibles/)).toHaveValue('llama-3.3-70b-versatile')
   await capturar(page, 'ajustes-feeds-modelo-groq', false)

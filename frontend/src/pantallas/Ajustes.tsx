@@ -13,6 +13,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   User,
   Users,
   type LucideIcon,
@@ -24,6 +25,7 @@ import { AjusteTelegram } from '../componentes/ajustes/AjusteTelegram'
 import { AjusteDns } from '../componentes/ajustes/AjusteResolutores'
 import { AjusteEmpresa } from '../componentes/ajustes/AjusteEmpresa'
 import { AjusteFeeds } from '../componentes/ajustes/AjusteFeeds'
+import { AjusteIa } from '../componentes/ajustes/AjusteIa'
 import { AjusteMikrotik } from '../componentes/ajustes/AjusteMikrotik'
 import { AjustePerfil } from '../componentes/ajustes/AjustePerfil'
 import { AjusteRoles } from '../componentes/ajustes/AjusteRoles'
@@ -91,8 +93,16 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
     id: 'feeds',
     ruta: '/ajustes/feeds',
     titulo: 'Feeds y reputación',
-    descripcion: 'Claves de abuse.ch, AbuseIPDB y Groq, estado y actualización',
+    descripcion: 'Claves de abuse.ch y AbuseIPDB, estado y actualización',
     icono: Rss,
+    visible: (puede) => puede('ajustes.feeds'),
+  },
+  {
+    id: 'ia',
+    ruta: '/ajustes/ia',
+    titulo: 'IA',
+    descripcion: 'Proveedor principal y de respaldo, modelo, tope diario y uso de hoy',
+    icono: Sparkles,
     visible: (puede) => puede('ajustes.feeds'),
   },
   {
@@ -271,6 +281,7 @@ export function Ajustes() {
       <Route path="roles" element={<AjusteRoles />} />
       <Route path="confianza" element={<AjusteConfianza />} />
       <Route path="feeds" element={<AjusteFeeds />} />
+      <Route path="ia" element={<AjusteIa />} />
       <Route path="dns" element={<AjusteDns />} />
       <Route path="telegram" element={<AjusteTelegram />} />
       <Route path="dns-ids" element={<AjusteDnsIds />} />

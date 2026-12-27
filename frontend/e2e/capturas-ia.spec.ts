@@ -119,7 +119,7 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
 
     // 1. Tarjeta Groq con modelo operativo + modal de comprobar
     await preparar(page, feedsOperativo)
-    await page.goto('/ajustes/feeds')
+    await page.goto('/ajustes/ia')
     await expect(page.getByText('Modelo operativo · 640 ms')).toBeVisible()
     await page.locator('#feed-groq').scrollIntoViewIfNeeded()
     await capturar(page, `ia-groq-operativo-${sufijo}`)
@@ -134,7 +134,7 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
 
     // 2. Tarjeta Groq con modelo que no responde
     await preparar(page, feedsFallo)
-    await page.goto('/ajustes/feeds')
+    await page.goto('/ajustes/ia')
     await expect(page.getByText('No responde: Ese modelo no es de chat')).toBeVisible()
     await page.locator('#feed-groq').scrollIntoViewIfNeeded()
     await capturar(page, `ia-groq-error-${sufijo}`)
@@ -171,7 +171,7 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
   }
 })
 
-// Proveedor de IA configurable (el user, 2026-12-26): principal + respaldo en la tarjeta «IA».
+// Proveedor de IA configurable (el user, 2026-12-26): principal + respaldo, en su apartado Ajustes → IA.
 const feedsConIa = {
   ...feedsOperativo,
   ia: {
@@ -195,19 +195,18 @@ const feedsConIa = {
   },
 }
 
-test('capturas de la tarjeta IA con principal y respaldo', async ({ page }) => {
+test('capturas del apartado IA con principal y respaldo', async ({ page }) => {
   test.setTimeout(120_000)
   for (const [ancho, tema] of [[1440, 'light'], [1440, 'dark'], [390, 'light']] as const) {
     const sufijo = `${ancho > 820 ? 'escritorio' : 'movil'}-${tema === 'dark' ? 'oscuro' : 'claro'}`
     await page.setViewportSize(ancho > 820 ? { width: 1440, height: 900 } : { width: 390, height: 844 })
     await preparar(page, feedsConIa)
     await ponerTema(page, tema)
-    await page.goto('/ajustes/feeds')
+    await page.goto('/ajustes/ia')
     await expect(page.getByRole('heading', { name: 'Respaldo (opcional)' })).toBeVisible()
-    await page.locator('#feed-groq').scrollIntoViewIfNeeded()
     await capturar(page, `ia-proveedores-${sufijo}`)
     if (ancho > 820 && tema === 'light') {
-      await page.locator('#feed-groq').getByRole('button', { name: 'Cambiar proveedor' }).last().click()
+      await page.locator('#ia-respaldo').getByRole('button', { name: 'Cambiar proveedor' }).click()
       await expect(page.getByRole('dialog')).toBeVisible()
       await capturar(page, 'ia-proveedores-modal', false)
       await page.keyboard.press('Escape')
