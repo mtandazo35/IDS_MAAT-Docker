@@ -188,9 +188,9 @@ CONDICIONAL_ETAG = {"ipsum", "phishing-database"}   # (las de Spamhaus van por L
 # toman los primeros PHISHDB_MAX en el ORDEN PUBLICADO (feeds.conf lo cambia) y la tabla de Feeds lo
 # dice («recortada: N de M»): nunca se recorta en silencio.
 try:
-    PHISHDB_MAX = max(1, int(_conf("PHISHDB_MAX", "100000")))
+    PHISHDB_MAX = max(1, int(_conf("PHISHDB_MAX", "50000")))
 except ValueError:
-    PHISHDB_MAX = 100000
+    PHISHDB_MAX = 50000
 
 
 def _fetch_cond(url, validadores):
@@ -676,7 +676,7 @@ for name, s in sources.items():
         continue
     vistas = set()
     for ind in _leer_src(name):
-        if s["categoria"] == "phishing":
+        if s.get("categoria") == "phishing":
             if not _compartido(ind) and not _raiz_plataforma(ind):
                 phishing_lines.append(f"{ind}\t{name}")
         elif s["tipo"] == "dom":
