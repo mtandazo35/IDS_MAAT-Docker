@@ -10634,7 +10634,9 @@ def _ia_chat(peticion):
     for r in ia_ranuras_utiles():
         if not _ia_reservar(r):
             continue
-        cuerpo = json.dumps(dict(peticion, model=r["modelo"])).encode("utf-8")
+        # issue #11: sin IPs, MAC, correos ni nombres locales, y la instrucción avisa de que los
+        # datos son datos (ia_privacidad); vale para las fichas, el plan y las denuncias
+        cuerpo = json.dumps(dict(ia_privacidad.limpiar_peticion(peticion), model=r["modelo"])).encode("utf-8")
         req = urllib.request.Request(
             r["chat"] + "/chat/completions", data=cuerpo,
             headers={"Authorization": "Bearer " + r["key"],
@@ -10704,7 +10706,8 @@ def ia_revisar_victimas(pids):
     dominios = list(dict.fromkeys(dominios))
     cache = ia_dominios_cache(dominios)
     recientes = ia_dominios.intentos_recientes(dominios, nodos.ruta("estado", "ia-dominios.json"))
-    pendientes = [dominio for dominio in dominios if dominio not in cache and dominio not in recientes and dns_ids.dominio_valido(dominio)][:40]
+    pendientes = [dominio for dominio in dominios if dominio not in cache and dominio not in recientes and dns_ids.dominio_valido(dominio)
+                  and ia_privacidad.dominio_enviable(dominio)][:40]   # issue #11
     if pendientes:
         ia_revisar_dominios(pendientes, "Víctimas de phishing")
 
@@ -12347,6 +12350,7 @@ import api_v1       # noqa: E402  (API /api/v1; carga sus rutas al primer uso, n
 import dns_ids      # noqa: E402  (listas y zona RPZ del DNS del IDS)
 import ia_dominios  # noqa: E402
 import ia_proveedores  # noqa: E402
+import ia_privacidad  # noqa: E402
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
 from idspanel import orq as orq_textos   # noqa: E402  (textos claros de las respuestas del orquestador)

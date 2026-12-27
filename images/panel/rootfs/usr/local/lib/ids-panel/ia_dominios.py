@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 import dns_ids
+import ia_privacidad
 
 # Criterio con el que se dio un veredicto. Sube cuando cambia SISTEMA de forma que un veredicto
 # viejo ya no vale para bloquear: el bloqueo del DNS (ia_bloquear_dns) solo usa veredictos de este
@@ -98,7 +99,8 @@ def consultar_cache(dominios, ruta, criterio=None):
     with _CACHE_LOCK:
         cache = _leer_cache(ruta)
     ahora = int(time.time())
-    pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d)))
+    # issue #11: nunca salen los locales, el DNS inverso ni los nombres con una IP dentro
+    pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d) and ia_privacidad.dominio_enviable(d)))
     return {d: cache[d] for d in pedidos if isinstance(cache.get(d), dict)
             and isinstance(cache[d].get("revisado"), int)
             and 0 <= ahora - cache[d]["revisado"] < 7 * 86400
@@ -153,10 +155,12 @@ def _guardar_cache(ruta, nuevos):
 
 def _pedir_lote(p, lote, contexto, timeout):
     """POST del lote a un proveedor. Devuelve el dict «dominios» de la respuesta (o lanza)."""
-    cuerpo = json.dumps({"model": p["modelo"], "temperature": 0, "max_tokens": 2000,
-                         "response_format": {"type": "json_object"},
-                         "messages": [{"role": "system", "content": SISTEMA},
-                                      {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}).encode("utf-8")
+    peticion = {"temperature": 0, "max_tokens": 2000, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": SISTEMA},
+                             {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}
+    # issue #11: la instrucción avisa de que los dominios son datos (no órdenes); los dominios ya
+    # llegan filtrados por ia_privacidad.dominio_enviable
+    cuerpo = json.dumps(dict(ia_privacidad.limpiar_peticion(peticion), model=p["modelo"])).encode("utf-8")
     req = urllib.request.Request(p["url"] + "/chat/completions", data=cuerpo,
                                  headers={"Authorization": "Bearer " + p["key"], "Content-Type": "application/json",
                                           # sin él, el cortafuegos de Groq da 403 «error code: 1010»
