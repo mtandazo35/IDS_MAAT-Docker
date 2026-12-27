@@ -1,4 +1,4 @@
-"""Proveedores de IA del panel: datos y validaciones, sin red.
+"""Proveedores de IA del panel: datos y validaciones; la única pieza de red es `abrir` (issue #14).
 
 Reparto entre todas las IAs (el user, 2026-12-26): ya no hay «principal» y «respaldo». Cada IA de
 la lista (Groq, OpenCode, OpenRouter, Ollama y Otro) tiene su ficha con clave, modelo, URL (Ollama y
@@ -8,9 +8,46 @@ va a la IA útil con MÁS cupo restante en porcentaje (las preferidas primero mi
 Todos los proveedores hablan la API de OpenAI (POST {chat}/chat/completions con Bearer).
 Las peticiones las hace dashboard.py; aquí solo está qué es cada proveedor, cómo se lee cada ficha y
 cómo se pasa la configuración vieja (principal/respaldo) a las fichas sin perder nada.
+Issue #14: toda petición a una IA pasa por `abrir`, que NO sigue redirecciones: un 3xx podría llevar
+la clave (cabecera Authorization) y los datos a otra máquina, sobre todo con Ollama/Otro por http.
 """
 import ipaddress
 import urllib.parse
+import urllib.request
+
+# Códigos de redirección: con `abrir` llegan como urllib.error.HTTPError y nunca se siguen.
+REDIRECCIONES = (301, 302, 303, 307, 308)
+
+
+class _SinRedireccion(urllib.request.HTTPRedirectHandler):
+    """No sigue ninguna redirección: sin petición nueva, urllib lanza el 3xx como HTTPError."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_ABRIDOR = urllib.request.build_opener(_SinRedireccion)
+_URLOPEN = urllib.request.urlopen
+
+
+def abrir(req, timeout, urlopen=None):
+    """Abre la petición a una IA sin seguir redirecciones (issue #14). `urlopen` es el que ve quien
+    llama (urllib.request.urlopen en su espacio de nombres): si no es el de la biblioteca (una prueba
+    lo sustituyó), se usa ese tal cual; en el panel siempre es el real y va por el abridor sin
+    redirecciones."""
+    if urlopen is not None and urlopen is not _URLOPEN:
+        return urlopen(req, timeout=timeout)
+    return _ABRIDOR.open(req, timeout=timeout)
+
+
+def es_redireccion(error):
+    return getattr(error, "code", None) in REDIRECCIONES
+
+
+def texto_redireccion(error, nombre=""):
+    """Mensaje para el usuario de un 3xx no seguido (sin la URL de destino ni datos de la cuenta)."""
+    quien = (nombre + ": ") if nombre else ""
+    return ("%sel servicio respondió con una redirección (HTTP %s) y no se sigue: revisa la URL"
+            % (quien, getattr(error, "code", "3xx")))
 
 # id -> datos del proveedor. `chat` es la base de /chat/completions; `modelos`, la lista de modelos.
 PROVEEDORES = {

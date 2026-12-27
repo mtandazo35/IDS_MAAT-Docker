@@ -94,7 +94,7 @@ def entorno(respuesta=None, conf=None):
     # cifrada en feeds.conf con la clave maestra de prueba y se descifra al leerla
     ns = {"nodos": _PAN[0][0], "secretos": _PAN[0][1], "threading": __import__("threading"),
           "json": json, "os": os, "urllib": urllib_falso,
-          "TimeoutError": TimeoutError,
+          "TimeoutError": TimeoutError, "ia_proveedores": _ia_proveedores(),
           "FEEDS_CONF": conf or os.path.join(tempfile.mkdtemp(), "feeds.conf")}
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (
@@ -103,6 +103,15 @@ def entorno(respuesta=None, conf=None):
             exec(ast.get_source_segment(DASH, n) or "", ns)
     ns["_visto"] = visto
     return ns
+
+
+def _ia_proveedores():
+    """El ia_proveedores real: groq_modelos/groq_probar abren con ia_proveedores.abrir (issue #14),
+    que usa el urlopen falso de esta prueba."""
+    if extraer.LIB not in sys.path:
+        sys.path.insert(0, extraer.LIB)
+    import ia_proveedores
+    return ia_proveedores
 
 
 def main():

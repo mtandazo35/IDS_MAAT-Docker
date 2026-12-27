@@ -13,6 +13,7 @@ import urllib.request
 import dns_ids
 import ia_esquema
 import ia_privacidad
+import ia_proveedores
 
 # Criterio con el que se dio un veredicto. Sube cuando cambia SISTEMA de forma que un veredicto
 # viejo ya no vale para bloquear: el bloqueo del DNS (ia_bloquear_dns) solo usa veredictos de este
@@ -168,7 +169,8 @@ def _pedir_lote(p, lote, contexto, timeout):
                                  headers={"Authorization": "Bearer " + p["key"], "Content-Type": "application/json",
                                           # sin él, el cortafuegos de Groq da 403 «error code: 1010»
                                           "User-Agent": "suricata-panel/1.0"})
-    with urllib.request.urlopen(req, timeout=timeout) as respuesta:
+    # issue #14: sin seguir redirecciones (la clave no sale hacia otra máquina)
+    with ia_proveedores.abrir(req, timeout=timeout, urlopen=urllib.request.urlopen) as respuesta:
         contenido = json.load(respuesta)["choices"][0]["message"]["content"]
     limpio, descartes = ia_esquema.leer(contenido, ia_esquema.DOMINIOS)
     datos, ajenos = ia_esquema.dominios_pedidos(limpio, lote)
@@ -247,6 +249,11 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                     sys.stderr.write("ia_dominios: %s HTTP 429 (límite de la cuenta); pausa de %d s en la %s\n"
                                      % (nombre, espera, ranura))
                     nuevos = None          # sin marcar intento: prueba la siguiente ranura
+                    continue
+                if ia_proveedores.es_redireccion(error):
+                    # issue #14: el 3xx no se sigue; sin pausa ni intento marcado, prueba la siguiente IA
+                    sys.stderr.write("ia_dominios: %s\n" % ia_proveedores.texto_redireccion(error, nombre))
+                    nuevos = None
                     continue
                 sys.stderr.write("ia_dominios: %s HTTP %s en un lote de %d dominios\n" % (nombre, error.code, len(lote)))
             except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError, UnicodeError) as error:

@@ -10297,7 +10297,7 @@ def groq_modelos(key=""):
                                  headers={"Authorization": "Bearer " + k,
                                           "User-Agent": "suricata-panel/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as r:
+        with ia_proveedores.abrir(req, timeout=12, urlopen=urllib.request.urlopen) as r:
             d = json.load(r)
     except (urllib.error.URLError, TimeoutError, OSError, ValueError):
         return []
@@ -10334,7 +10334,7 @@ def groq_probar_modelo(modelo, key=""):
                                               "Content-Type": "application/json",
                                               "User-Agent": "suricata-panel/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as respuesta:
+            with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
                 contenido = json.load(respuesta)["choices"][0]["message"]["content"]
             objeto = json.loads(contenido)
             if not isinstance(objeto, dict):
@@ -10353,6 +10353,8 @@ def groq_probar_modelo(modelo, key=""):
                 detalle = "el cortafuegos de Groq rechazó la petición (no es la clave)"
             detalle = ia_cupo.limpiar_ids(str(detalle).replace(key or groq_key(), "[oculto]"))   # issue #18
             mensaje = "Groq respondió HTTP %s%s" % (error.code, (": " + detalle[:160]) if detalle else "")
+            if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
+                mensaje = ia_proveedores.texto_redireccion(error, "Groq")
         except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
             mensaje = "El modelo respondió pero no en JSON"
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
@@ -10377,13 +10379,15 @@ def groq_modelos_detalle(key=""):
                                  headers={"Authorization": "Bearer " + k,
                                           "User-Agent": "suricata-panel/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as r:
+        with ia_proveedores.abrir(req, timeout=12, urlopen=urllib.request.urlopen) as r:
             d = json.load(r)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False, "Groq rechazó la clave (HTTP %d)." % e.code, []
         if e.code == 429:
             return None, "Groq está limitando las consultas ahora mismo; prueba en un minuto.", []
+        if ia_proveedores.es_redireccion(e):                  # issue #14
+            return None, ia_proveedores.texto_redireccion(e, "Groq") + ".", []
         return None, "Groq no devolvió la lista (HTTP %d)." % e.code, []
     except (urllib.error.URLError, TimeoutError, OSError):
         return None, "No se pudo preguntar a Groq ahora (¿sin red?).", []
@@ -10432,13 +10436,15 @@ def groq_probar(key):
                                  headers={"Authorization": "Bearer " + key,
                                           "User-Agent": "suricata-panel/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as r:
+        with ia_proveedores.abrir(req, timeout=12, urlopen=urllib.request.urlopen) as r:
             d = json.load(r)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False, "Groq rechazó la clave (HTTP %d)" % e.code, []
         if e.code == 429:
             return True, "válida (ahora mismo está limitada por cuota)", []
+        if ia_proveedores.es_redireccion(e):                  # issue #14
+            return None, ia_proveedores.texto_redireccion(e), []
         return None, "no se pudo comprobar (HTTP %d)" % e.code, []
     except (urllib.error.URLError, TimeoutError, OSError):
         return None, "no se pudo comprobar ahora (sin red?)", []
@@ -10521,13 +10527,15 @@ def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
     req = urllib.request.Request(murl, headers={"Authorization": "Bearer " + k,
                                                 "User-Agent": "suricata-panel/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with ia_proveedores.abrir(req, timeout=12, urlopen=urllib.request.urlopen) as resp:
             datos = json.load(resp)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
             return False, "%s rechazó la clave (HTTP %d)." % (nom, e.code), []
         if e.code == 429:
             return None, "%s está limitando las consultas ahora mismo; prueba en un minuto." % nom, []
+        if ia_proveedores.es_redireccion(e):                  # issue #14
+            return None, ia_proveedores.texto_redireccion(e, nom) + ".", []
         return None, "%s no devolvió la lista (HTTP %d)." % (nom, e.code), []
     except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
         return None, "No se pudo preguntar a %s ahora (¿sin red?)." % nom, []
@@ -10562,7 +10570,7 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
                                               "Content-Type": "application/json",
                                               "User-Agent": "suricata-panel/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as respuesta:
+            with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as respuesta:
                 contenido = json.load(respuesta)["choices"][0]["message"]["content"]
             if not isinstance(json.loads(contenido), dict):
                 raise ValueError("La respuesta no es un objeto")
@@ -10578,6 +10586,8 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
                 detalle = ""
             detalle = ia_cupo.limpiar_ids(str(detalle).replace(r["key"], "[oculto]"))   # issue #18
             mensaje = "%s respondió HTTP %s%s" % (r["nombre"], error.code, (": " + detalle[:160]) if detalle else "")
+            if ia_proveedores.es_redireccion(error):          # issue #14: un 3xx no se sigue
+                mensaje = ia_proveedores.texto_redireccion(error, r["nombre"])
         except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
             mensaje = "El modelo respondió pero no en JSON"
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
@@ -10797,6 +10807,10 @@ def _ia_http_fallo(error, r=None):
         ia_dominios.pausar(espera, ranura)
         _ia_apuntar(False, "%s: límite de la cuenta agotado (HTTP 429), se reanuda a las %s" % (
             nombre, time.strftime("%H:%M", time.localtime(time.time() + espera))))
+    elif ia_proveedores.es_redireccion(error):
+        # issue #14: un 3xx no se sigue (podría llevar la clave a otra máquina); cuenta como fallo de
+        # esa IA, sin pausa, y la consulta pasa a la siguiente del reparto
+        _ia_apuntar(False, ia_proveedores.texto_redireccion(error, nombre))
     else:
         _ia_apuntar(False, "%s respondió HTTP %s" % (nombre, code))
 
@@ -10818,7 +10832,7 @@ def _ia_chat(peticion):
                      # sin él, el cortafuegos de Groq (Cloudflare) da 403 «error code: 1010»
                      "User-Agent": "suricata-panel/1.0"})
         try:
-            with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as resp_http:
+            with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as resp_http:
                 resp = json.load(resp_http)
             txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             _ia_atendida(r)
@@ -10827,6 +10841,8 @@ def _ia_chat(peticion):
             _ia_http_fallo(_e, r)
             if getattr(_e, "code", None) == 429:
                 continue                   # esa IA queda en pausa: prueba la siguiente
+            if ia_proveedores.es_redireccion(_e):
+                continue                   # issue #14: redirección no seguida, prueba la siguiente
             return None, None
         except (urllib.error.URLError, TimeoutError, OSError):
             _ia_apuntar(False, "no se pudo llegar a %s (red o timeout)" % r["nombre"])
