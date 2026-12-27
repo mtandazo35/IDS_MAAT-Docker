@@ -26,6 +26,7 @@ from datetime import datetime, timezone, timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nodos
+import anycast  # noqa: E402  (DNS públicos anycast: sin país físico en el mapa, issue #17)
 
 try:
     import tramos
@@ -732,6 +733,12 @@ MAX_PAIS_CARD = 800
 pais_ips = defaultdict(Counter)     # cc -> Counter(ip_destino -> alertas)
 pais_ports = defaultdict(Counter)   # cc -> Counter("dport/proto" -> alertas)
 pais_srcs = defaultdict(Counter)    # cc -> Counter(cpe_origen -> alertas)
+# Issue #17: los DNS públicos anycast (1.1.1.x, 8.8.8.8...) no tienen ubicación física: la base
+# GeoIP da el país donde está registrado el bloque (1.1.1.0/24 sale «Australia»). Sus alertas
+# van aparte, por IP exacta del catálogo (anycast.py); se conservan todas y suman al total.
+anycast_dst = Counter()               # ip -> alertas (el catálogo es corto: no hace falta tope)
+anycast_ports = defaultdict(Counter)  # ip -> Counter("dport/proto" -> alertas)
+anycast_srcs = defaultdict(Counter)   # ip -> Counter(cpe_origen -> alertas)
 
 def _cuenta_acotada(contador, clave):
     """Suma 1 solo si la clave ya existe o aun hay sitio: cota la RAM por pais."""
@@ -1157,7 +1164,13 @@ for _pid, line in _fuente_lineas():
             by_src[src] += 1
             if ts and ts > ultima_by_src.get(src, 0):
                 ultima_by_src[src] = ts
-            _cc = pais(dst)                    # pais del destino (mapa "a donde atacan")
+            _es_any = anycast.es_anycast(dst)
+            _cc = "" if _es_any else pais(dst)   # pais del destino (mapa "a donde atacan")
+            if _es_any:
+                anycast_dst[dst] += 1          # infraestructura global: sin pais fisico (issue #17)
+                _cuenta_acotada(anycast_srcs[dst], src)
+                if dport != "":
+                    _cuenta_acotada(anycast_ports[dst], f"{dport}/{proto}")
             if _cc:
                 pais_dst[_cc] += 1
                 _cuenta_acotada(pais_ips[_cc], dst)    # detalle del mapa: a que IPs, puertos y desde que CPE
@@ -2009,8 +2022,36 @@ def datos_mapa():
     return datos, total, det
 
 
+def datos_anycast():
+    """Alertas hacia DNS públicos anycast (issue #17): por IP, con su proveedor y el país que da
+    la base GeoIP solo como referencia («no es la ubicación física»). No se dibujan en un país."""
+    servicios = []
+    for ip, n in anycast_dst.most_common():
+        s = anycast.servicio(ip) or {}
+        servicios.append({
+            "ip": ip, "proveedor": s.get("proveedor", ""), "servicio": s.get("servicio", ""),
+            "geoip": pais(ip), "ubicacion": "no verificada", "alertas": n,
+            "ports": [[p, c] for p, c in anycast_ports[ip].most_common(6)],
+            "srcs": [[_etq_cpe(x), c] for x, c in anycast_srcs[ip].most_common(4)],
+            "npt": len(anycast_ports[ip]), "nsr": len(anycast_srcs[ip])})
+    return {"categoria": anycast.CATEGORIA, "total": sum(anycast_dst.values()), "servicios": servicios}
+
+
+def _anycast_html(datos):
+    """Lista de la categoría anycast debajo del mapa del reporte HTML (sin arcos ni país)."""
+    if not datos["total"]:
+        return ""
+    filas = "".join(
+        "<div class=it><span>%s &middot; %s %s &middot; GeoIP: %s (no es la ubicación física)</span><b>%d</b></div>"
+        % (html.escape(s["ip"]), html.escape(s["proveedor"]), html.escape(s["servicio"]),
+           html.escape(s["geoip"] or "sin dato"), s["alertas"]) for s in datos["servicios"][:8])
+    return ("<div class=maptop id=mapanycast><div class=maptophdr>%s<span class=sub>%d alertas &middot; "
+            "ubicación física no verificada</span></div>%s</div>" % (html.escape(datos["categoria"]), datos["total"], filas))
+
+
 def mapa_ataques_section():
     datos, total, det = datos_mapa()
+    _any = datos_anycast()
     intro = ("Los países <b>destino</b> de las alertas (a donde va el tráfico sospechoso de tus "
              "CPEs). El color sube con el nº de alertas; los <b>arcos animados</b> muestran el flujo "
              "desde tu red hacia cada país. <b>Pasa el mouse</b> por un país para ver a qué IPs y "
@@ -2085,7 +2126,7 @@ def mapa_ataques_section():
         "<div class=mapdet id=mapdet></div>"
         "<p class=maphint>Clic en un país para acercarlo y ver su detalle &middot; arrastra para mover "
         "&middot; <b>Ctrl + rueda</b> para zoom &middot; <b>Vista completa</b> para volver.</p>"
-        "<div class=maptop id=attacktop></div></div>"
+        "<div class=maptop id=attacktop></div>" + _anycast_html(_any) + "</div>"
         "<script>window.__ATTACK_GEO=" + _json_js(datos) + ";window.__ATTACK_TOTAL=" + str(total) +
         ";window.__ATTACK_DET=" + _json_js(det) +
         ";window.__ATTACK_HOME=" + json.dumps(_mapa_origen()) + ";</script>"
@@ -2953,6 +2994,7 @@ out = os.path.join(OUTDIR, "report-" + datetime.now(TZ_EC).strftime("%Y%m%d-%H%M
 _json_out = out[:-5] + ".json"
 try:
     _mapa, _mapa_total, _mapa_detalle = datos_mapa()
+    _mapa_anycast = datos_anycast()
     _reporte = {
         "generado": datetime.now(TZ_EC).isoformat(), "ventana_min": VENTANA_MIN, "punto": NODO,
         "nombre": host, "cobertura": COB, "victimas_phishing": victimas_phishing,
@@ -2962,8 +3004,10 @@ try:
                     "intervalo_s": BUCKET, "atacantes_puerto": src_dport_top,
                     "origenes_top": top(by_src, fmt=lambda k: _cols_cpe(k, "")),
                     "destinos_top": dst_top, "firmas_top": firmas_top,
-                    "mapa": {"paises": _mapa, "total": _mapa_total, "detalle": _mapa_detalle,
-                             "origen": _mapa_origen()}},
+                    # total = alertas con pais + las de DNS anycast: ninguna se pierde (issue #17)
+                    "mapa": {"paises": _mapa, "total": _mapa_total + _mapa_anycast["total"],
+                             "detalle": _mapa_detalle, "origen": _mapa_origen(),
+                             "anycast": _mapa_anycast}},
         "top": top_origenes_datos, "top_destinos": top_destinos_datos,
         "dominios": dominios_datos, "entrantes": entrantes_datos,
         "resolutores": [{"ip": d, "consultas": n, "cpes": len(via_dns_src.get(d, ()))}

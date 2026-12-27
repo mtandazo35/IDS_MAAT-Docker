@@ -80,7 +80,7 @@
         "FR": 4,
         "CL": 2
       },
-      "total": 331,
+      "total": 451,
       "detalle": {
         "US": {
           "ips": [["198.51.100.10", 110], ["203.0.113.20", 30]],
@@ -99,7 +99,16 @@
           "nsr": 1
         }
       },
-      "origen": [-78.1, -1.8]
+      "origen": [-78.1, -1.8],
+      "anycast": {
+        "categoria": "Infraestructura global (anycast)",
+        "total": 120,
+        "servicios": [
+          {"ip": "1.1.1.2", "proveedor": "Cloudflare", "servicio": "DNS que bloquea malware", "geoip": "AU", "ubicacion": "no verificada", "alertas": 104, "ports": [["53/UDP", 104]], "srcs": [["192.0.2.15", 60], ["192.0.2.24", 44]], "npt": 1, "nsr": 2},
+          {"ip": "2606:4700:4700::1112", "proveedor": "Cloudflare", "servicio": "DNS que bloquea malware", "geoip": "", "ubicacion": "no verificada", "alertas": 10, "ports": [["53/UDP", 10]], "srcs": [["192.0.2.31", 10]], "npt": 1, "nsr": 1},
+          {"ip": "8.8.8.8", "proveedor": "Google", "servicio": "DNS público", "geoip": "US", "ubicacion": "no verificada", "alertas": 6, "ports": [["53/UDP", 6]], "srcs": [["192.0.2.15", 6]], "npt": 1, "nsr": 1}
+        ]
+      }
     }
   }
 }

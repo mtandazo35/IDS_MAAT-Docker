@@ -13,11 +13,34 @@ export interface DetallePaisMapa {
   nsr: number
 }
 
+/** Un DNS público anycast (issue #17): sin ubicación física; `geoip` es solo el país del registro. */
+export interface ServicioAnycast {
+  ip: string
+  proveedor: string
+  servicio: string
+  geoip: string
+  ubicacion: string
+  alertas: number
+  ports: [string, number][]
+  srcs: [string, number][]
+  npt: number
+  nsr: number
+}
+
+export interface AnycastMapa {
+  categoria: string
+  total: number
+  servicios: ServicioAnycast[]
+}
+
 export interface MapaResumen {
   paises: Record<string, number>
+  /** Alertas con país + las de DNS anycast (ninguna se pierde). */
   total: number
   detalle: Record<string, DetallePaisMapa>
   origen: [number, number]
+  /** Ausente en reportes anteriores al issue #17. */
+  anycast?: AnycastMapa
 }
 
 export interface EstadoVentana {

@@ -26,6 +26,7 @@ from servicios import servicio_de   # noqa: E402  (nombre del servicio del puert
 import permisos          # noqa: E402  (permisos a la carta por secciones, 2026-10-22)
 import geo_base          # noqa: E402  (base GeoIP del mapa: la de la imagen y la que renueva el panel)
 import descarte_sensor   # noqa: E402  (% de descarte real con deltas de stats, issue #12)
+import anycast           # noqa: E402  (catálogo de DNS públicos anycast: proveedor por IP exacta, issue #17)
 
 IDS_TZ = (os.environ.get("IDS_TZ") or "America/Guayaquil").strip() or "America/Guayaquil"
 
@@ -5581,12 +5582,8 @@ RESOLUTORES_FILE = nodos.ruta("conf", "resolutores.lst")
 RESOLUTORES_DEFECTO = ("1.1.1.1", "1.1.1.2", "1.1.1.3", "1.0.0.1", "8.8.8.8", "8.8.4.4",
                        "9.9.9.9", "149.112.112.112", "208.67.222.222", "208.67.220.220",
                        "208.67.222.123", "208.67.220.123")   # OpenDNS FamilyShield
-RESOLUTORES_PUBLICOS = {"1.1.1.1": "Cloudflare", "1.0.0.1": "Cloudflare",
-    "1.1.1.2": "Cloudflare (bloquea malware)", "1.0.0.2": "Cloudflare (bloquea malware)",
-    "1.1.1.3": "Cloudflare (familiar)", "1.0.0.3": "Cloudflare (familiar)",
-    "8.8.8.8": "Google", "8.8.4.4": "Google", "9.9.9.9": "Quad9",
-    "149.112.112.112": "Quad9", "208.67.222.222": "OpenDNS", "208.67.220.220": "OpenDNS",
-    "208.67.222.123": "OpenDNS FamilyShield", "208.67.220.123": "OpenDNS FamilyShield"}
+# un solo catálogo (anycast.py, issue #17): el mismo que aparta estos DNS del mapa por país
+RESOLUTORES_PUBLICOS = anycast.etiquetas()
 
 def _resolutores_lista(texto):
     return list(dict.fromkeys(x for linea in texto.splitlines()

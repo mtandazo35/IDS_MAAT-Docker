@@ -347,6 +347,9 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
   )
 
   const totalPaises = Object.keys(datos).length
+  // Issue #17: los DNS públicos anycast no tienen país físico; van en su propia lista, sin arco
+  const anycast = mapa.anycast && mapa.anycast.total > 0 ? mapa.anycast : null
+  const alertasPaises = mapa.total - (anycast?.total ?? 0)
 
   const encuadrarPais = (iso: string) => {
     setSeleccionado(iso)
@@ -667,7 +670,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 Top países destino
               </h3>
               <span className="text-xs text-ink-3">
-                {mapa.total.toLocaleString('es-EC')} alertas · {totalPaises}{' '}
+                {alertasPaises.toLocaleString('es-EC')} alertas · {totalPaises}{' '}
                 {totalPaises === 1 ? 'país' : 'países'}
               </span>
             </div>
@@ -701,6 +704,46 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                     </span>
                     <span className="text-right font-mono text-ink-3">{pctTxt}</span>
                   </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {anycast && (
+          <div data-prueba="mapa-anycast">
+            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink-2">{anycast.categoria}</h3>
+              <span className="text-xs text-ink-3">
+                {anycast.total.toLocaleString('es-EC')} alertas · ubicación física no verificada
+              </span>
+            </div>
+            <p className="mb-2 text-xs text-ink-3">
+              DNS públicos que responden desde muchos sitios a la vez: no se dibujan en un país porque la
+              base GeoIP da dónde está registrado el bloque, no el nodo que contesta. Sus alertas se cuentan igual.
+            </p>
+            <div className="grid gap-x-8 gap-y-1 md:grid-cols-2">
+              {anycast.servicios.map((s) => {
+                const pct = mapa.total > 0 ? (s.alertas / mapa.total) * 100 : 0
+                const pctTxt = pct > 0 && pct < 1 ? '<1%' : `${Math.round(pct)}%`
+                return (
+                  <div
+                    key={s.ip}
+                    className="grid grid-cols-[minmax(0,1fr)_48px_36px] items-center gap-2 rounded px-1.5 py-1.5 text-xs"
+                    title={`Puertos: ${s.ports.map(([p, n]) => `${p} (${n})`).join(', ') || '-'} · CPEs: ${s.nsr}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium text-ink">
+                        <span className="font-mono">{s.ip}</span> · {s.proveedor} · {s.servicio}
+                      </span>
+                      <span className="block truncate text-ink-3">
+                        GeoIP: {s.geoip ? nombresMapa[s.geoip] || s.geoip : 'sin dato'} (no es la ubicación física)
+                        {' · '}Ubicación física: {s.ubicacion}
+                      </span>
+                    </span>
+                    <span className="text-right font-mono font-bold text-ink">{s.alertas.toLocaleString('es-EC')}</span>
+                    <span className="text-right font-mono text-ink-3">{pctTxt}</span>
+                  </div>
                 )
               })}
             </div>

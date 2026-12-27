@@ -64,6 +64,40 @@ describe('Mapa de destinos', () => {
     expect(leyenda).toHaveTextContent('Pocos1 a 8 alertas · 1 país')
   })
 
+  it('los DNS anycast salen aparte, sin país físico, y sus alertas cuentan (issue #17)', () => {
+    const conAnycast = {
+      ...mapa,
+      paises: { US: 4 },
+      total: 1091,
+      anycast: {
+        categoria: 'Infraestructura global (anycast)',
+        total: 1087,
+        servicios: [
+          { ip: '1.1.1.2', proveedor: 'Cloudflare', servicio: 'DNS que bloquea malware', geoip: 'AU',
+            ubicacion: 'no verificada', alertas: 1073, ports: [['53/UDP', 1073]] as [string, number][],
+            srcs: [], npt: 1, nsr: 3 },
+          { ip: '2606:4700:4700::1112', proveedor: 'Cloudflare', servicio: 'DNS que bloquea malware', geoip: '',
+            ubicacion: 'no verificada', alertas: 14, ports: [], srcs: [], npt: 0, nsr: 1 },
+        ],
+      },
+    }
+    render(<MapaDestinos mapa={conAnycast} />)
+    const bloque = document.querySelector('[data-prueba="mapa-anycast"]') as HTMLElement
+    expect(bloque).toHaveTextContent('Infraestructura global (anycast)')
+    expect(bloque).toHaveTextContent(/1\.?087 alertas · ubicación física no verificada/)
+    expect(bloque).toHaveTextContent('1.1.1.2 · Cloudflare · DNS que bloquea malware')
+    expect(bloque).toHaveTextContent('GeoIP: Australia (no es la ubicación física)')
+    expect(bloque).toHaveTextContent('GeoIP: sin dato (no es la ubicación física)')
+    expect(bloque).toHaveTextContent('Ubicación física: no verificada')
+    // el ranking de países solo cuenta lo que tiene país: 4 alertas en 1 país
+    expect(screen.getByText(/^4 alertas · 1 país$/)).toBeInTheDocument()
+  })
+
+  it('sin anycast no aparece la categoría', () => {
+    render(<MapaDestinos mapa={mapa} />)
+    expect(document.querySelector('[data-prueba="mapa-anycast"]')).toBeNull()
+  })
+
   it('un país que cruza el antimeridiano no deja una franja de lado a lado', () => {
     const rusia = [[170, 60], [179, 65], [-175, 66], [-170, 62], [178, 60], [170, 60]]
     const lon = desenrollar(rusia).map((p) => p[0])

@@ -32,6 +32,8 @@ test('capturas de En vivo en escritorio y teléfono (claro y oscuro)', async ({ 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto('/')
     await expect(page.getByText('342').first()).toBeVisible()
+    // issue #17: los DNS anycast salen aparte, sin país (la captura lo muestra)
+    await expect(page.locator('[data-prueba="mapa-anycast"]')).toContainText('Infraestructura global (anycast)')
     await capturar(page, `envivo-escritorio-${sufijo}`)
 
     await page.setViewportSize({ width: 390, height: 844 })
