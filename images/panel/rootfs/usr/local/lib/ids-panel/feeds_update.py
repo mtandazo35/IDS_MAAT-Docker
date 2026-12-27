@@ -700,7 +700,7 @@ def _leer_src(name):
 
 # rearmar reputation.lst / domains.lst uniendo SOLO fuentes vigentes (no caducadas),
 # con la fuente en cada linea: "indicador<TAB>fuente".
-rep_lines = []; dom_lines = []; phishing_lines = []; port_lines = []; asn_lines = []; n_ip = 0; n_dom = 0
+rep_lines = []; dom_lines = []; phishing_lines = []; port_lines = []; asn_lines = []; ctx_dom_lines = []; n_ip = 0; n_dom = 0
 for name, s in sources.items():
     if not s["vigente"]:
         continue
@@ -714,11 +714,13 @@ for name, s in sources.items():
         elif s["tipo"] == "asn":
             asn_lines.append(f"{ind}\t{name}")     # contexto: un ASN no es una IP, aparte
         elif s["tipo"] == "misp":
-            # CIRCL mezcla: IPv4 a reputación (contexto), dominios a domains.lst
+            # CIRCL mezcla: IPv4 a reputación (contexto) y dominios a contexto-dominios.lst, que NO
+            # bloquea (el user, 2026-12-26: son indicadores de hasta 180 días y poco frescos; un
+            # dominio viejo bloqueado en el DNS sería un falso positivo para los abonados)
             if feed_circl.es_ip(ind):
                 rep_lines.append(f"{ind}\t{name}"); n_ip += 1
             elif not _compartido(ind):
-                dom_lines.append(f"{ind}\t{name}"); n_dom += 1
+                ctx_dom_lines.append(f"{ind}\t{name}")
         elif s["tipo"] == "ipport":
             # la IP va a la lista general (casa con el cruce que ya existe); el puerto,
             # aparte: es lo que permite decir "hablo con el C2 POR SU PUERTO"
@@ -729,6 +731,10 @@ for name, s in sources.items():
                 rep_lines.append(f"{ip}\t{name}"); n_ip += 1
         else:
             rep_lines.append(f"{ind}\t{name}"); n_ip += 1
+# dominios de contexto (CIRCL): se guardan para consultarlos, pero no entran en la zona RPZ
+_tmp_ctx = os.path.join(DIR, "contexto-dominios.lst.tmp")
+open(_tmp_ctx, "w", encoding="utf-8").write("\n".join(ctx_dom_lines) + ("\n" if ctx_dom_lines else ""))
+os.replace(_tmp_ctx, os.path.join(DIR, "contexto-dominios.lst"))
 if port_lines:
     tmp = os.path.join(DIR, "c2ports.lst.tmp")
     open(tmp, "w", encoding="utf-8").write("\n".join(port_lines) + "\n")

@@ -148,7 +148,7 @@ class Puro(unittest.TestCase):
 @unittest.skipUnless(TF.HAY_CRYPTO, "falta cryptography (python3-cryptography en la imagen)")
 class EnElCiclo(unittest.TestCase):
     """feeds_update.py de verdad contra un servidor local: la fuente se baja SOLA dentro del ciclo de
-    15 min cuando le toca (intervalo diario) y no antes; IPs a reputación, dominios a domains.lst."""
+    15 min cuando le toca (intervalo diario) y no antes; IPs a reputación, dominios a contexto-dominios.lst (no bloquean)."""
 
     setUpClass = classmethod(TF.Feeds.setUpClass.__func__)
     tearDownClass = classmethod(TF.Feeds.tearDownClass.__func__)
@@ -176,18 +176,21 @@ class EnElCiclo(unittest.TestCase):
                                                         "/circl/manifest.json"])
         feeds = self.panel / "feeds"
         rep = (feeds / "reputation.lst").read_text(encoding="utf-8").splitlines()
-        dom = (feeds / "domains.lst").read_text(encoding="utf-8").splitlines()
+        dom = (feeds / "contexto-dominios.lst").read_text(encoding="utf-8").splitlines()
         self.assertIn("192.0.2.10\tcircl-osint", rep)
         self.assertIn("c2.example.net\tcircl-osint", dom)
         self.assertNotIn("192.0.2.10\tcircl-osint", dom)
         self.assertFalse(any(l.startswith("github.com") for l in dom))
+        # solo contexto: los dominios de CIRCL no entran en la lista que bloquea el DNS
+        bloquea = (feeds / "domains.lst").read_text(encoding="utf-8") if (feeds / "domains.lst").exists() else ""
+        self.assertNotIn("circl-osint", bloquea)
 
         # siguiente vuelta del ciclo (15 min después): dentro del intervalo diario, no se pide nada
         TF.Servidor.vistas = []
         self.correr()
         self.assertEqual(self.pedidas_circl(), [])
         self.assertIn("c2.example.net\tcircl-osint",
-                      (feeds / "domains.lst").read_text(encoding="utf-8").splitlines())
+                      (feeds / "contexto-dominios.lst").read_text(encoding="utf-8").splitlines())
 
         # pasado el día: le toca; baja el manifest y solo el evento que cambió
         ruta_meta = feeds / "reputation.meta"
@@ -224,7 +227,7 @@ class EnElCiclo(unittest.TestCase):
         s = self.meta()["sources"]["circl-osint"]
         self.assertEqual((s["estado"], s["vigente"]), ("error", True))    # dentro del TTL de 72 h
         self.assertIn("c2.example.net\tcircl-osint",
-                      (self.panel / "feeds" / "domains.lst").read_text(encoding="utf-8").splitlines())
+                      (self.panel / "feeds" / "contexto-dominios.lst").read_text(encoding="utf-8").splitlines())
 
 
 if __name__ == "__main__":
