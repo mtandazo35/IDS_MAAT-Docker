@@ -66,8 +66,8 @@ Si al pulsar **Actualizar** el tercer paso dice:
 | Texto del tercer paso | El actualizador instalado es de |
 |---|---|
 | «construir la imagen del panel» (7 pasos) | v0.1.4 a v0.1.18 (no construye la web) |
-| «construir las imágenes del panel y DNS» | v0.1.19 a v0.1.21 (la v0.1.19 no construye la web; las otras dos sí) |
-| «construir solo lo que cambió: …», «construir las imágenes: panel, dns, web» o «construir: nada…» | v0.1.22 o posterior |
+| «construir las imágenes del panel y DNS» | v0.1.19 (no construye la web) o v0.1.20 (sí) |
+| «construir solo lo que cambió: …», «construir las imágenes: panel, dns, web» o «construir: nada…» | v0.1.21 o posterior |
 
 La pantalla la dibuja el actualizador **que ya está instalado**, no el de la versión a la que se va.
 En caso de duda, mande lo que dice `imagenes.json` y la comprobación 1.3.
