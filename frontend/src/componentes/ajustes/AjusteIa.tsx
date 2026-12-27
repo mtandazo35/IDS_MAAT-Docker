@@ -448,7 +448,7 @@ function ReparteIa({
           <TarjetaTitulo id="ia-soportadas-titulo">IAs soportadas</TarjetaTitulo>
           <p className="text-xs text-ink-2">
             El trabajo se reparte entre todas las que estén en el reparto: cada consulta va a la que tenga más cupo
-            del día en porcentaje (las preferidas primero); si una responde que se agotó su límite (HTTP 429) o
+            del día en porcentaje (las preferidas primero y, entre ellas, la de más cupo); si una responde que se agotó su límite (HTTP 429) o
             gasta su tope, la misma consulta pasa a la siguiente. Puedes encenderlas todas a la vez.
           </p>
         </div>

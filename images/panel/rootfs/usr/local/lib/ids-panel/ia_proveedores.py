@@ -2,7 +2,7 @@
 
 Reparto entre todas las IAs (el user, 2026-12-26): ya no hay «principal» y «respaldo». Cada IA de
 la lista (Groq, OpenCode, OpenRouter, Ollama y Otro) tiene su ficha con clave, modelo, URL (Ollama y
-Otro), tope diario, interruptor «En el reparto» y, en Ollama/Otro, la marca «preferida». Cada consulta
+Otro), tope diario, interruptor «En el reparto» y la marca «preferida». Cada consulta
 va a la IA útil con MÁS cupo restante en porcentaje (las preferidas primero mientras tengan cupo); un
 429 o el tope gastado deja fuera solo a esa IA y la consulta pasa a la siguiente.
 Todos los proveedores hablan la API de OpenAI (POST {chat}/chat/completions con Bearer).
@@ -500,7 +500,7 @@ PROVEEDOR_ENTRADA = {"groq": "groq", "opencode": "opencode", "openrouter": "open
                      "ollama": "otro", "otro": "otro"}
 NOMBRE_ENTRADA = {"groq": "Groq", "opencode": "OpenCode", "openrouter": "OpenRouter",
                   "ollama": "Ollama (tu red)", "otro": "Otro (compatible con OpenAI)"}
-URL_LIBRE = ("ollama", "otro")              # llevan URL propia y pueden ser «preferidas»
+URL_LIBRE = ("ollama", "otro")              # llevan URL propia
 CUOTA_ENTRADA = {"groq": 90, "opencode": 45, "openrouter": 45, "ollama": 1000, "otro": 90}
 AVISO_OLLAMA = ("Un Ollama de tu red: su URL va por http con la IP privada de la máquina "
                 "(http://10.0.0.5:11434/v1) y cualquier palabra como clave. Gasta la RAM y la CPU de esa "
@@ -516,11 +516,9 @@ def _campos_entrada(eid):
     campos = {"key": base + "KEY", "modelo": base + "MODEL", "url": base + "URL", "cuota": base + "CUOTA",
               "activa": base + "ACTIVA", "preferida": base + "PREFERIDA"}
     if eid == "groq":
-        campos.update(key="GROQ_API_KEY", modelo="GROQ_MODEL", url="", preferida="")
-    elif eid == "opencode":
-        campos.update(preferida="")          # url = base de chat del modelo elegido (Go o saldo)
-    elif eid not in URL_LIBRE:
-        campos.update(url="", preferida="")
+        campos.update(key="GROQ_API_KEY", modelo="GROQ_MODEL", url="")
+    elif eid != "opencode" and eid not in URL_LIBRE:    # opencode: url = base de chat del modelo (Go o saldo)
+        campos.update(url="")
     return campos
 
 
@@ -603,7 +601,7 @@ def entrada(eid, conf_get):
             "cuota": cuota_valida(cuota) or CUOTA_ENTRADA[eid],
             "decision": decision,                        # solo revisa dominios
             "activa": leer("activa") != "0",            # sin valor = en el reparto: todas se pueden usar
-            "preferida": eid in URL_LIBRE and leer("preferida") == "1"}
+            "preferida": leer("preferida") == "1"}
 
 
 def en_reparto(r):
@@ -660,6 +658,6 @@ def lista_entradas():
         out.append({"id": eid, "proveedor": PROVEEDOR_ENTRADA[eid], "nombre": NOMBRE_ENTRADA[eid],
                     "consola": prov["consola"], "claves": prov["claves"],
                     "aviso": AVISO_OLLAMA if eid == "ollama" else prov["aviso"],
-                    "url_libre": eid in URL_LIBRE, "preferible": eid in URL_LIBRE,
+                    "url_libre": eid in URL_LIBRE, "preferible": True,
                     "cuota_defecto": CUOTA_ENTRADA[eid]})
     return out

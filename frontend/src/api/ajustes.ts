@@ -458,7 +458,7 @@ export interface IaProveedor {
   aviso: string
   /** Ollama y Otro: el admin escribe la URL base. */
   url_libre: boolean
-  /** Ollama y Otro se pueden marcar como preferidas. */
+  /** Todas las IAs se pueden marcar como preferidas. */
   preferible: boolean
   cuota_defecto: number
 }
@@ -520,7 +520,7 @@ export function repartoIa(id: IdIa, activa: boolean) {
   return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${id}/reparto`, { activa })
 }
 
-/** Ollama u Otro como preferida: recibe las consultas antes que las demás mientras tenga cupo. */
+/** Una IA preferida recibe las consultas antes que las demás mientras tenga cupo. */
 export function preferidaIa(id: IdIa, preferida: boolean) {
   return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${id}/preferida`, { preferida })
 }

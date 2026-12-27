@@ -283,7 +283,7 @@ def reparto_ia(pet):
 
 
 def preferida_ia(pet):
-    """Marca (o desmarca) Ollama u Otro como preferida: recibe las consultas antes que las demás."""
+    """Marca (o desmarca) una IA como preferida: recibe las consultas antes que las no preferidas."""
     ranura = _ranura(pet)
     datos = _cuerpo_ia(pet, ("preferida",))
     if "preferida" not in datos:

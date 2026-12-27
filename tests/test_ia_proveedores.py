@@ -225,7 +225,7 @@ class ApiIa(unittest.TestCase):
         self.assertEqual(self.pedir(ia + "opencode", {})[0], 422)
         self.assertEqual(self.pedir(ia + "groq", {"clave": "no-es-de-groq"})[0], 422)
         self.assertEqual(self.pedir(ia + "opencode", {"cuota": 0})[0], 422)
-        self.assertEqual(self.pedir(ia + "groq/preferida", {"preferida": True})[0], 422)
+        self.assertEqual(self.pedir(ia + "groq/preferida", {"preferida": "si"})[0], 422)
 
     def test_ollama_de_la_red_privada_y_otro_conviven(self):
         """Issue #14: Ollama con http://IP-privada:11434/v1 y una clave cualquiera; Otro va aparte."""

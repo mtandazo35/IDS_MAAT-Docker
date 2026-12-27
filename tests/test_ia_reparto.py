@@ -2,7 +2,7 @@
 
 Tipo: mejora. Se acaba el esquema principal/respaldo: cada IA de «IAs soportadas» (Groq, OpenCode,
 OpenRouter, Ollama y Otro) tiene su ficha con clave, modelo, tope e interruptor «En el reparto». Cada
-consulta va a la IA útil con MÁS cupo restante en porcentaje; las «preferidas» (Ollama/Otro) primero
+consulta va a la IA útil con MÁS cupo restante en porcentaje; las «preferidas» (cualquier IA) primero
 mientras tengan cupo; un 429 o el tope gastado deja fuera solo a esa IA y la consulta pasa a la
 siguiente. La configuración vieja y los contadores de hoy pasan a las fichas sin perder nada.
 Datos de ejemplo: example.net, 10.0.0.x, claves falsas.
@@ -85,6 +85,18 @@ class Datos(unittest.TestCase):
         gastadas["ollama"] = 10                                           # sin cupo: va al final
         orden = ia_proveedores.ordenar_reparto(lista, lambda r: gastadas[r["ranura"]], lambda r: False)
         self.assertEqual([r["ranura"] for r in orden], ["groq", "ollama"])
+
+    def test_cualquier_ia_puede_ser_preferida(self):
+        """Tipo: nueva (el user, 2026-12-27): antes solo Ollama y Otro; entre preferidas manda el %."""
+        conf = {"IA_REPARTO_MIGRADO": "1"}
+        for eid in ia_proveedores.ENTRADAS:
+            conf[ia_proveedores.CAMPOS_ENTRADA[eid]["preferida"]] = "1"
+            self.assertTrue(ia_proveedores.entrada(eid, lambda c: conf.get(c, ""))["preferida"], eid)
+        self.assertTrue(all(x["preferible"] for x in ia_proveedores.lista_entradas()))
+        lista = [ficha("groq", 10, preferida=True), ficha("opencode", 10, preferida=True), ficha("openrouter", 10)]
+        gastadas = {"groq": 6, "opencode": 1, "openrouter": 0}
+        orden = ia_proveedores.ordenar_reparto(lista, lambda r: gastadas[r["ranura"]], lambda r: False)
+        self.assertEqual([r["ranura"] for r in orden], ["opencode", "groq", "openrouter"])
 
     def test_pausada_al_final(self):
         lista = [ficha("groq"), ficha("opencode")]

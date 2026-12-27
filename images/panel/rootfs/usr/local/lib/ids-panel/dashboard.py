@@ -10951,9 +10951,6 @@ def ia_guardar_ranura(nombre, datos):
         if datos.get(campo) is not None and not isinstance(datos.get(campo), bool):
             return False, "«%s» tiene que ser sí o no." % campo, {campo: "Valor no válido."}
     activa, preferida = datos.get("activa"), datos.get("preferida")
-    if preferida is not None and not libre:
-        msg = "Solo Ollama y Otro se pueden marcar como preferidas."
-        return False, msg, {"preferida": msg}
     clave = str(datos.get("clave") or "").strip()
     if clave and (not clave.isprintable() or len(clave) > 400):
         return False, "La clave tiene que ir en una sola línea.", {"clave": "Clave no válida."}
