@@ -9877,20 +9877,16 @@ def ia_senal_denuncias(ejemplos, nombres_validos):
         cache = _ia_cache()
         if h in cache:
             return cache[h]
-    txt, _ranura = _ia_chat({
+    # issue #13: esquema cerrado; fuera de él se pide una vez más y, si sigue mal, no se usa
+    d, error = ia_esquema.pedir(_ia_chat, {
         "temperature": 0.1, "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_DENUNCIA_SISTEMA},
-                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]})
-    if txt is None:
-        return None
-    try:
-        d = json.loads(txt)
-    except ValueError:
-        _ia_apuntar(False, "el modelo no devolvió JSON")
-        return None
-    if not isinstance(d, dict):
-        _ia_apuntar(False, "el modelo no devolvió un objeto")
+                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]},
+        ia_esquema.DENUNCIA)
+    if d is None:
+        if error:
+            _ia_apuntar(False, error)
         return None
     # EL FILTRO: puertos que sean puertos, y comportamientos que el sensor reconozca
     puertos, inventados = set(), []
@@ -9947,20 +9943,16 @@ def ia_plan_bloqueo(perfil, listas):
         cache = _ia_cache()
         if h in cache:
             return cache[h]
-    txt, _ranura = _ia_chat({
+    # issue #13: esquema cerrado; fuera de él se pide una vez más y, si sigue mal, no se usa
+    d, error = ia_esquema.pedir(_ia_chat, {
         "temperature": 0.2, "max_tokens": 2000,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_PLAN_SISTEMA},
-                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]})
-    if txt is None:
-        return None
-    try:
-        d = json.loads(txt)
-    except ValueError:
-        _ia_apuntar(False, "el modelo no devolvió JSON")
-        return None
-    if not isinstance(d, dict):
-        _ia_apuntar(False, "el modelo no devolvió un objeto")
+                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]},
+        ia_esquema.PLAN)
+    if d is None:
+        if error:
+            _ia_apuntar(False, error)
         return None
     # EL FILTRO: solo sobreviven los puertos que se midieron, y sin repetir
     orden, vistos = [], set()
@@ -10947,26 +10939,19 @@ def ia_preguntar(c):
         cache = _ia_cache()
         if h in cache:
             return cache[h]
-    # _ia_chat apunta la consulta ANTES de hacerla: si falla, ya se gasto el intento
-    txt, _ranura = _ia_chat({
+    # _ia_chat apunta la consulta ANTES de hacerla: si falla, ya se gasto el intento.
+    # issue #13: esquema cerrado (veredicto del enum, explicacion obligatoria, largos acotados);
+    # fuera de él se pide una vez más y, si sigue mal, la ficha queda sin lectura
+    d, error = ia_esquema.pedir(_ia_chat, {
         "temperature": 0.2,
         "max_tokens": 1500,
         "response_format": {"type": "json_object"},
         "messages": [{"role": "system", "content": IA_SISTEMA},
-                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]})
-    if txt is None:
-        return None
-    txt = txt.strip()
-    if txt.startswith("```"):            # algunos modelos devuelven el JSON en un bloque
-        txt = txt.strip("`")
-        txt = txt.split("\n", 1)[1] if "\n" in txt else txt
-    try:
-        d = json.loads(txt)
-    except ValueError:
-        _ia_apuntar(False, "el modelo no devolvió JSON")
-        return None
-    if not isinstance(d, dict):
-        _ia_apuntar(False, "el modelo no devolvió un objeto")
+                     {"role": "user", "content": json.dumps(datos, ensure_ascii=False)}]},
+        ia_esquema.FICHA)
+    if d is None:
+        if error:
+            _ia_apuntar(False, error)
         return None
     out = {"veredicto": str(d.get("veredicto", ""))[:40],
            "explicacion": str(d.get("explicacion", ""))[:800],
@@ -12351,6 +12336,7 @@ import dns_ids      # noqa: E402  (listas y zona RPZ del DNS del IDS)
 import ia_dominios  # noqa: E402
 import ia_proveedores  # noqa: E402
 import ia_privacidad  # noqa: E402
+import ia_esquema  # noqa: E402
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
 from idspanel import orq as orq_textos   # noqa: E402  (textos claros de las respuestas del orquestador)

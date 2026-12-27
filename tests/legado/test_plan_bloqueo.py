@@ -115,7 +115,7 @@ def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     # nodos real sobre el arbol temporal de main() (y abajo se apuntan a `tmp`, como antes)
     ns = {"json": json, "os": os, "re": re, "time": time, "sys": sys,
           "threading": threading, "urllib": urllib_falso, "nodos": NODOS[0],
-          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "ia_dominios": _ia_dominios(), "ia_proveedores": _ia_dominios.proveedores(), "ia_privacidad": __import__("ia_privacidad"), "_feeds_conf_get": lambda clave: "",
+          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "ia_dominios": _ia_dominios(), "ia_proveedores": _ia_dominios.proveedores(), "ia_privacidad": __import__("ia_privacidad"), "ia_esquema": __import__("ia_esquema"), "_feeds_conf_get": lambda clave: "",
           "groq_key": lambda: clave, "groq_modelo": lambda: modelo}
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (

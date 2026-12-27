@@ -11,6 +11,7 @@ import urllib.error
 import urllib.request
 
 import dns_ids
+import ia_esquema
 import ia_privacidad
 
 # Criterio con el que se dio un veredicto. Sube cuando cambia SISTEMA de forma que un veredicto
@@ -154,7 +155,9 @@ def _guardar_cache(ruta, nuevos):
 
 
 def _pedir_lote(p, lote, contexto, timeout):
-    """POST del lote a un proveedor. Devuelve el dict «dominios» de la respuesta (o lanza)."""
+    """POST del lote a un proveedor. Devuelve {dominio del lote: {veredicto, motivo}} validado con el
+    esquema cerrado (issue #13): lo que no se pidió se descarta y se apunta; si no queda ningún
+    veredicto válido lanza ia_esquema.Invalida (la respuesta no se usa)."""
     peticion = {"temperature": 0, "max_tokens": 2000, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": SISTEMA},
                              {"role": "user", "content": json.dumps({"contexto": contexto, "dominios": lote}, ensure_ascii=False)}]}
@@ -167,9 +170,16 @@ def _pedir_lote(p, lote, contexto, timeout):
                                           "User-Agent": "suricata-panel/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as respuesta:
         contenido = json.load(respuesta)["choices"][0]["message"]["content"]
-    datos = json.loads(contenido)["dominios"]
-    if not isinstance(datos, dict):
-        raise ValueError("Dominios inválidos")
+    limpio, descartes = ia_esquema.leer(contenido, ia_esquema.DOMINIOS)
+    datos, ajenos = ia_esquema.dominios_pedidos(limpio, lote)
+    if ajenos:
+        sys.stderr.write("ia_dominios: %s devolvió %d dominios que no se pidieron (descartados): %s\n"
+                         % (p.get("nombre") or p.get("ranura", "principal"), len(ajenos), ", ".join(ajenos[:5])))
+    if descartes:
+        sys.stderr.write("ia_dominios: %d entradas fuera del esquema descartadas (%s)\n"
+                         % (len(descartes), "; ".join(descartes[:3])[:300]))
+    if not datos:
+        raise ia_esquema.Invalida("ningún veredicto válido sobre los dominios pedidos")
     return datos
 
 
@@ -189,7 +199,10 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
     resultado = consultar_cache(pedidos, ruta, criterio)
     recientes = intentos_recientes(pedidos, ruta)
     pendientes = [d for d in pedidos if d not in resultado and d not in recientes]
+    parar = False
     for pos in range(0, len(pendientes), 20):
+        if parar:
+            break
         lote = pendientes[pos:pos + 20]
         nuevos = None
         for p in proveedores:
@@ -201,7 +214,22 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
             nombre = p.get("nombre") or ranura
             nuevos = {dominio: {"intento": int(time.time())} for dominio in lote}
             try:
-                datos = _pedir_lote(p, lote, contexto, timeout)
+                # issue #13: respuesta fuera del esquema = se pide una vez más como mucho; si sigue
+                # mal (o ya no hay cupo), el lote queda pendiente SIN marcar el intento
+                datos, invalida = None, None
+                for vez in range(2):
+                    if vez and not p["reservar"]():
+                        break
+                    try:
+                        datos = _pedir_lote(p, lote, contexto, timeout)
+                        break
+                    except ia_esquema.Invalida as error:
+                        invalida = error
+                if datos is None:
+                    sys.stderr.write("ia_dominios: %s, respuesta fuera del esquema en un lote de %d dominios (%s); "
+                                     "quedan pendientes\n" % (nombre, len(lote), invalida))
+                    nuevos, parar = {}, True
+                    break
                 for dominio in lote:
                     dato = datos.get(dominio)
                     if (not isinstance(dato, dict) or dato.get("veredicto") not in ("malicioso", "legitimo", "dudoso")
@@ -230,5 +258,6 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                                  % (len(pendientes) - pos))
             break
         resultado.update({d: dato for d, dato in nuevos.items() if "veredicto" in dato})
-        _guardar_cache(ruta, nuevos)
+        if nuevos:
+            _guardar_cache(ruta, nuevos)
     return resultado
