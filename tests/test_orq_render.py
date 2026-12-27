@@ -117,6 +117,9 @@ server 100.64.3.0 255.255.255.0
 # hand-window: quien no termina el TLS y la autenticación en 20 s pierde su plaza (VPN-03).
 max-clients 32
 hand-window 20
+# max-routes-per-client: cada IP de abonado que entra por el túnel (DNS, tráfico enrutado) ocupa una
+# ruta aprendida; con el valor de serie (256) OpenVPN rechazaba las demás y llenaba el journal.
+max-routes-per-client 65536
 tls-server
 tls-version-min 1.2
 ca /etc/ids/vpn/ca.crt
