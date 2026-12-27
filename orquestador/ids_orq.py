@@ -2899,8 +2899,10 @@ def dns_parsear_stats(texto):
     return datos
 
 
-def dns_muestra(anterior, actual, t):
-    """Calcula una muestra completa, o ninguna tras un reinicio de contadores."""
+def dns_muestra(anterior, actual, t, sonda=None):
+    """Calcula una muestra completa, o ninguna tras un reinicio de contadores. `sonda`: consultas que
+    hicieron las sondas en el intervalo (dns_sonda_delta); se restan para que la tarjeta cuente solo a
+    los clientes (sin bajar de 0). Los aciertos de caché no se restan, pero nunca superan a las consultas."""
     if not anterior or t <= anterior["ts"]:
         return None
     prev = anterior["contadores"]
@@ -2910,19 +2912,26 @@ def dns_muestra(anterior, actual, t):
             or any(actual[k] < prev.get(k, 0) for k in claves)):
         return None
     delta = {k: actual[k] - prev.get(k, 0) for k in claves}
-    consultas = delta.get("total.num.queries", 0)
+    sonda = sonda or {}
+    consultas = max(0, delta.get("total.num.queries", 0) - sonda.get("consultas", 0))
+    hits = min(delta.get("total.num.cachehits", 0), consultas)
     segundos = t - anterior["ts"]
-    cache = 100 * delta.get("total.num.cachehits", 0) / consultas if consultas else 0
+    cache = 100 * hits / consultas if consultas else 0
+    # acciones RPZ de Unbound (extended-statistics): num.rpz.action.nxdomain, .nodata, .drop...;
+    # passthru y disabled no bloquean
+    bloqueadas = sum(v for k, v in delta.items() if k.startswith("num.rpz.action.")
+                     and k not in ("num.rpz.action.passthru", "num.rpz.action.disabled"))
+    tipos = {k[15:]: int(v) for k, v in delta.items() if k.startswith("num.query.type.")}
+    for k, v in (sonda.get("tipos") or {}).items():
+        if k in tipos:
+            tipos[k] = max(0, tipos[k] - int(v))
     return {"ts": int(t), "qps": consultas / segundos,
-            # acciones RPZ de Unbound (extended-statistics): num.rpz.action.nxdomain, .nodata, .drop...;
-            # passthru y disabled no bloquean
-            "bloqueadas": sum(v for k, v in delta.items() if k.startswith("num.rpz.action.")
-                              and k not in ("num.rpz.action.passthru", "num.rpz.action.disabled")),
-            "nxdomain": delta.get("num.answer.rcode.NXDOMAIN", 0),
+            "bloqueadas": max(0, bloqueadas - sonda.get("bloqueadas", 0)),
+            "nxdomain": max(0, delta.get("num.answer.rcode.NXDOMAIN", 0) - sonda.get("nxdomain", 0)),
             "consultas": consultas, "cache": cache,
-            "hits": delta.get("total.num.cachehits", 0), "segundos": segundos,
+            "hits": hits, "segundos": segundos,
             "descartadas": delta.get("total.requestlist.exceeded", 0) + delta.get("total.requestlist.overwritten", 0),
-            "tipos": {k[15:]: int(v) for k, v in delta.items() if k.startswith("num.query.type.")}}
+            "tipos": tipos}
 
 
 def _dns_contadores_utiles(contadores):
@@ -2974,12 +2983,18 @@ def dns_migrar(registro):
     return registro
 
 
-def dns_actualizar(registro, contadores, t):
+def dns_actualizar(registro, contadores, t, sonda_total=None):
+    """`sonda_total`: el acumulado de consultas de las sondas al punto (registro["consultas_sonda"] de
+    las sondas); se guarda con la lectura y la diferencia se descuenta de la muestra."""
     if any(isinstance(x, dict) for x in registro.get("muestras") or []):
         dns_migrar(registro)
     contadores = _dns_contadores_utiles(contadores)
-    muestra = dns_muestra(registro.get("ultima"), contadores, t)
+    ultima = registro.get("ultima") or {}
+    sonda = dns_sonda_delta(ultima.get("sonda"), sonda_total)
+    muestra = dns_muestra(registro.get("ultima"), contadores, t, sonda)
     registro["ultima"] = {"ts": int(t), "contadores": contadores}
+    if isinstance(sonda_total, dict):
+        registro["ultima"]["sonda"] = json.loads(json.dumps(sonda_total))
     historial = [x for x in registro.get("muestras", []) if x[0] > t - 86400]
     if muestra:
         # la mediana base excluye las muestras que ya superaron el umbral: un ataque sostenido
@@ -3026,7 +3041,10 @@ DNS_SONDA_MIN_MUESTRAS = 5           # con menos muestras en la ventana, sin p95
 # lo que se pregunta y los umbrales; /srv/ids/estado/dns-sondas.json puede cambiar cualquiera
 DNS_SONDA_CONF = {
     "referencia": "example.com",           # A por UDP y TCP, y AAAA
-    "inexistente": "example.com",          # se pregunta <aleatorio>.<esto>: NXDOMAIN
+    # se pregunta <aleatorio>.<esto>: NXDOMAIN. No example.com ni example.net: responden NOERROR sin
+    # datos (NODATA) a cualquier nombre, así que la prueba fallaba en todos los puntos con el DNS sano.
+    # iana.org da NXDOMAIN a una etiqueta inventada y está firmado con DNSSEC.
+    "inexistente": "iana.org",
     "dnssec_valido": "example.com",        # firmado: respuesta correcta (sin AD no es fallo por sí solo)
     "dnssec_roto": "dnssec-failed.org",    # firma rota a propósito: SERVFAIL si el resolutor valida
     "p95_aviso_ms": 100,
@@ -3188,14 +3206,49 @@ def _sonda(r, detalle="", ms=None):
     return {"r": r, "detalle": detalle[:120], "ms": ms}
 
 
-def dns_sondear(destino, conf, rpz=None, consultar=dns_consultar, timeout=DNS_SONDA_TIMEOUT_S):
+def dns_sonda_sumar(registro, cuenta):
+    """Acumula en registro["consultas_sonda"] lo que las sondas le preguntaron al Unbound del punto
+    (contadores que solo suben, como los de Unbound; vuelven a 0 si se reinicia el orquestador)."""
+    viejo = registro.get("consultas_sonda") if isinstance(registro.get("consultas_sonda"), dict) else {}
+    total = {k: int(viejo.get(k, 0)) + int(cuenta.get(k, 0)) for k in ("consultas", "nxdomain", "bloqueadas")}
+    tipos = dict(viejo.get("tipos") or {})
+    for k, v in (cuenta.get("tipos") or {}).items():
+        tipos[k] = int(tipos.get(k, 0)) + int(v)
+    total["tipos"] = tipos
+    # se sustituye entero (no se modifica): el hilo de las estadísticas lo lee sin cerrojo
+    registro["consultas_sonda"] = total
+
+
+def dns_sonda_delta(anterior, actual):
+    """Consultas de las sondas entre dos lecturas de las estadísticas. Si el total bajó (se reinició el
+    orquestador), lo contado desde entonces; sin lectura anterior, nada (no se sabe cuándo empezó)."""
+    if not isinstance(actual, dict) or not isinstance(anterior, dict):
+        return {}
+    bajo = any(int(actual.get(k, 0)) < int(anterior.get(k, 0)) for k in ("consultas", "nxdomain", "bloqueadas"))
+    base = {} if bajo else anterior
+    delta = {k: max(0, int(actual.get(k, 0)) - int(base.get(k, 0))) for k in ("consultas", "nxdomain", "bloqueadas")}
+    ta, tb = actual.get("tipos") or {}, (base.get("tipos") or {}) if not bajo else {}
+    delta["tipos"] = {k: max(0, int(v) - int(tb.get(k, 0))) for k, v in ta.items()}
+    return delta
+
+
+def dns_sondear(destino, conf, rpz=None, consultar=dns_consultar, timeout=DNS_SONDA_TIMEOUT_S, cuenta=None):
     """Una ronda de pruebas contra un Unbound. Cada prueba: {r: ok|fallo|inconcluso, detalle, ms}.
-    `rpz`: un dominio que está en la zona RPZ del punto (None: zona vacía, la prueba queda inconclusa)."""
+    `rpz`: un dominio que está en la zona RPZ del punto (None: zona vacía, la prueba queda inconclusa).
+    `cuenta` (dict): suma las consultas de la ronda (consultas, tipos, nxdomain, bloqueadas) para
+    descontarlas de las estadísticas del punto (dns_muestra)."""
     def preguntar(nombre, tipo, transporte="udp", do=False):
+        if cuenta is not None:           # cada pregunta llega al Unbound y suma en sus contadores
+            cuenta["consultas"] = cuenta.get("consultas", 0) + 1
+            tipos = cuenta.setdefault("tipos", {})
+            tipos[tipo] = tipos.get(tipo, 0) + 1
         try:
-            return consultar(destino, nombre, DNS_TIPO[tipo], transporte=transporte, do=do, timeout=timeout), ""
+            r = consultar(destino, nombre, DNS_TIPO[tipo], transporte=transporte, do=do, timeout=timeout)
         except ErrorDns as e:
             return None, str(e)
+        if cuenta is not None and r.get("rcode") == "NXDOMAIN":
+            cuenta["nxdomain"] = cuenta.get("nxdomain", 0) + 1
+        return r, ""
 
     p = {}
     ref = conf["referencia"]
@@ -3217,9 +3270,14 @@ def dns_sondear(destino, conf, rpz=None, consultar=dns_consultar, timeout=DNS_SO
     r, err = preguntar("ids-sonda-%s.%s" % (secrets.token_hex(6), conf["inexistente"]), "A")
     if r is None:
         p["nxdomain"] = _sonda("fallo", err)
+    elif r["rcode"] == "NXDOMAIN":
+        p["nxdomain"] = _sonda("ok", "", r["ms"])
+    elif r["rcode"] == "NOERROR":
+        # el DNS contestó bien: es el dominio de referencia el que responde a cualquier nombre
+        p["nxdomain"] = _sonda("inconcluso", "el dominio de referencia responde a cualquier nombre (%s): "
+                               "cambia el dominio de la sonda" % ("comodín" if r["tipos"] else "NODATA"), r["ms"])
     else:
-        p["nxdomain"] = _sonda("ok" if r["rcode"] == "NXDOMAIN" else "fallo",
-                               "" if r["rcode"] == "NXDOMAIN" else "%s en vez de NXDOMAIN" % r["rcode"], r["ms"])
+        p["nxdomain"] = _sonda("fallo", "%s en vez de NXDOMAIN" % r["rcode"], r["ms"])
     r, err = preguntar(conf["dnssec_valido"], "A", do=True)
     if r is None:
         p["dnssec"] = _sonda("fallo", err)
@@ -3245,6 +3303,8 @@ def dns_sondear(destino, conf, rpz=None, consultar=dns_consultar, timeout=DNS_SO
         elif r["rcode"] == "NXDOMAIN" and not r["ra"]:
             # rpz-signal-nxdomain-ra: el bloqueo de la RPZ va sin RA; un NXDOMAIN normal lleva RA
             p["rpz"] = _sonda("ok", "", r["ms"])
+            if cuenta is not None:
+                cuenta["bloqueadas"] = cuenta.get("bloqueadas", 0) + 1
         elif r["rcode"] == "NXDOMAIN":
             p["rpz"] = _sonda("inconcluso", "NXDOMAIN sin la marca de la RPZ", r["ms"])
         else:
@@ -3352,15 +3412,15 @@ def estado_dns_alguno():
         return False
 
 
-def dns_sondear_en_netns(pid_proceso, conf, rpz):
+def dns_sondear_en_netns(pid_proceso, conf, rpz, cuenta=None):
     """dns_sondear contra 127.0.0.1:53 dentro de la red del contenedor, en un hilo propio que muere al
-    terminar (así el resto del orquestador nunca cambia de red)."""
+    terminar (así el resto del orquestador nunca cambia de red). `cuenta`: ver dns_sondear."""
     salida = {}
 
     def trabajo():
         try:
             _entrar_netns(pid_proceso)
-            salida["pruebas"] = dns_sondear(("127.0.0.1", 53), conf, rpz)
+            salida["pruebas"] = dns_sondear(("127.0.0.1", 53), conf, rpz, cuenta=cuenta)
         except Exception as e:  # noqa: BLE001 - un punto que falla no para la ronda
             salida["error"] = "%s: %s" % (type(e).__name__, e)
 
@@ -4594,7 +4654,8 @@ class Orquestador:
                 if resultado.rc or "total.num.queries" not in datos:
                     registro["estado"] = "error"
                     continue
-                dns_actualizar(registro, datos, t)
+                sondas = (self._dns_sondas or {}).get(pid) or {}
+                dns_actualizar(registro, datos, t, sondas.get("consultas_sonda"))
             except Exception as e:  # noqa: BLE001
                 log("estadísticas DNS de %s: %r" % (pid, e))
                 if isinstance(registros.get(pid), dict):
@@ -4642,7 +4703,9 @@ class Orquestador:
                     pruebas = {k: _sonda("fallo", "el contenedor del DNS no está en marcha")
                                for k in ("udp", "tcp", "aaaa", "nxdomain", "dnssec", "dnssec_roto", "rpz")}
                 else:
-                    pruebas = dns_sondear_en_netns(proc, conf, rpz)
+                    cuenta = {}
+                    pruebas = dns_sondear_en_netns(proc, conf, rpz, cuenta)
+                    dns_sonda_sumar(registro, cuenta)
                 cambio = dns_sonda_actualizar(registro, pruebas, t, conf)
                 if cambio:
                     log("sondas DNS de %s: %s" % (pid, "caído (3 fallos seguidos)" if cambio == "caido"

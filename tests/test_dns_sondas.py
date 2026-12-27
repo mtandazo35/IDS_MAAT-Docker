@@ -35,7 +35,7 @@ def respuestas_normales(nombre, tipo, do):
     """(rcode, ra, ad, tipos) como contestaría un Unbound sano que valida y bloquea con la RPZ."""
     if nombre == "example.com":
         return 0, True, do, [A_] if tipo == A_ else [AAAA]
-    if nombre.endswith(".example.com"):
+    if nombre.endswith(".example.com") or nombre.endswith(".iana.org"):
         return 3, True, False, []
     if nombre == "dnssec-failed.org":
         return 2, True, False, []
@@ -154,6 +154,72 @@ class Sondas(unittest.TestCase):
                          {k: "ok" for k in ("udp", "tcp", "aaaa", "nxdomain", "dnssec", "dnssec_roto", "rpz")})
         self.assertEqual(p["dnssec"]["detalle"], "validada (AD)")
         self.assertIsInstance(p["udp"]["ms"], float)
+
+    def test_nombre_inexistente_va_a_iana_y_da_nxdomain(self):
+        self.assertEqual(self.mod.DNS_SONDA_CONF["inexistente"], "iana.org")
+        vistos = []
+
+        def contestar(nombre, tipo, do):
+            vistos.append(nombre)
+            return respuestas_normales(nombre, tipo, do)
+        p = self.sondear(self.servidor(contestar=contestar))
+        self.assertEqual(p["nxdomain"]["r"], "ok")
+        self.assertTrue(any(n.startswith("ids-sonda-") and n.endswith(".iana.org") for n in vistos), vistos)
+
+    def test_dominio_que_responde_a_todo_no_culpa_al_dns(self):
+        """example.com/example.net contestan NOERROR sin datos (NODATA) a cualquier nombre: inconcluso."""
+        self.conf["inexistente"] = "example.net"
+
+        def nodata(nombre, tipo, do):
+            if nombre.endswith(".example.net") and nombre.startswith("ids-sonda-"):
+                return 0, True, False, []
+            return respuestas_normales(nombre, tipo, do)
+        p = self.sondear(self.servidor(contestar=nodata))
+        self.assertEqual(p["nxdomain"]["r"], "inconcluso")
+        self.assertIn("responde a cualquier nombre (NODATA)", p["nxdomain"]["detalle"])
+        self.assertIn("cambia el dominio de la sonda", p["nxdomain"]["detalle"])
+
+    def test_cuenta_las_consultas_de_la_ronda(self):
+        cuenta = {}
+        p = self.mod.dns_sondear(self.servidor(), self.conf, RPZ, timeout=0.5, cuenta=cuenta)
+        self.assertEqual(p["rpz"]["r"], "ok")
+        # udp, tcp, aaaa, inexistente, dnssec, dnssec roto, rpz
+        self.assertEqual(cuenta["consultas"], 7)
+        self.assertEqual(cuenta["tipos"], {"A": 6, "AAAA": 1})
+        self.assertEqual(cuenta["nxdomain"], 2)          # el inexistente y el bloqueo de la RPZ
+        self.assertEqual(cuenta["bloqueadas"], 1)
+
+    def test_estadisticas_descuentan_las_sondas(self):
+        """Un punto sin clientes: lo que cuenta Unbound es solo de las sondas -> la muestra queda en 0."""
+        r = {}
+        self.mod.dns_sonda_sumar(r, {"consultas": 7, "nxdomain": 2, "bloqueadas": 1, "tipos": {"A": 6, "AAAA": 1}})
+        reg = {}
+        base = {"time.up": 100, "total.num.queries": 1000, "total.num.cachehits": 900, "num.rpz.action.nxdomain": 50,
+                "num.answer.rcode.NXDOMAIN": 80, "num.query.type.A": 800, "num.query.type.AAAA": 200}
+        self.mod.dns_actualizar(reg, dict(base), 100, r["consultas_sonda"])
+        for _ in range(2):                                      # dos rondas más entre lecturas
+            self.mod.dns_sonda_sumar(r, {"consultas": 7, "nxdomain": 2, "bloqueadas": 1, "tipos": {"A": 6, "AAAA": 1}})
+        ahora = dict(base, **{"time.up": 160, "total.num.queries": 1014, "total.num.cachehits": 913,
+                              "num.rpz.action.nxdomain": 52, "num.answer.rcode.NXDOMAIN": 84,
+                              "num.query.type.A": 812, "num.query.type.AAAA": 202})
+        self.mod.dns_actualizar(reg, ahora, 160, r["consultas_sonda"])
+        m = dict(zip(self.mod.DNS_CAMPOS, reg["muestras"][-1]))
+        self.assertEqual((m["consultas"], m["bloqueadas"], m["nxdomain"], m["hits"]), (0, 0, 0, 0))
+        self.assertEqual(reg["tipos"][max(reg["tipos"])], {"A": 0, "AAAA": 0})
+        # con clientes: se resta solo lo de las sondas y nunca baja de 0
+        self.mod.dns_sonda_sumar(r, {"consultas": 7, "nxdomain": 2, "bloqueadas": 1, "tipos": {"A": 6, "AAAA": 1}})
+        despues = dict(ahora, **{"time.up": 220, "total.num.queries": 1121, "total.num.cachehits": 1013,
+                                 "num.rpz.action.nxdomain": 63, "num.answer.rcode.NXDOMAIN": 90})
+        self.mod.dns_actualizar(reg, despues, 220, r["consultas_sonda"])
+        m = dict(zip(self.mod.DNS_CAMPOS, reg["muestras"][-1]))
+        self.assertEqual((m["consultas"], m["bloqueadas"], m["nxdomain"], m["hits"]), (100, 10, 4, 100))
+
+    def test_orquestador_reiniciado_no_resta_de_mas(self):
+        """El acumulado de las sondas vuelve a 0 al reiniciar el orquestador: se resta lo contado desde entonces."""
+        d = self.mod.dns_sonda_delta({"consultas": 700, "nxdomain": 200, "bloqueadas": 100, "tipos": {"A": 600}},
+                                     {"consultas": 14, "nxdomain": 4, "bloqueadas": 2, "tipos": {"A": 12}})
+        self.assertEqual((d["consultas"], d["nxdomain"], d["bloqueadas"], d["tipos"]), (14, 4, 2, {"A": 12}))
+        self.assertEqual(self.mod.dns_sonda_delta(None, {"consultas": 14}), {})
 
     def test_tcp_cortado_lo_dice_y_no_cae(self):
         p = self.sondear(self.servidor(tcp=False))
