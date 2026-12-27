@@ -169,4 +169,52 @@ describe('Dns', () => {
       expect(screen.getByText('Sin permiso')).toBeInTheDocument()
     })
   })
+
+  it('sondas: estado del resolutor, p95 y cada prueba con su motivo cuando falla', async () => {
+    const conSondas = {
+      ...estadoDns,
+      puntos: [
+        {
+          ...estadoDns.puntos[0],
+          ataque: { activo: false, desde: null, motivo: '' },
+          sondas: {
+            estado: 'ok', desde: 1798041000, ultimo_acierto: 1798042190, p50_ms: 1.2, p95_ms: 4.8, lenta: '',
+            fallidas: ['A por TCP'], ts: 1798042190, p95_aviso_ms: 100, p95_critico_ms: 300,
+            pruebas: [
+              { clave: 'udp', nombre: 'A por UDP', r: 'ok', detalle: '', ms: 1.1 },
+              { clave: 'tcp', nombre: 'A por TCP', r: 'fallo', detalle: 'sin conexión (Connection refused)', ms: null },
+              { clave: 'rpz', nombre: 'Bloqueo RPZ', r: 'inconcluso', detalle: 'la zona de bloqueo está vacía', ms: null },
+            ],
+          },
+        },
+        { ...estadoDns.puntos[0], pid: 'p003', nombre: 'Punto Este', ataque: { activo: false, desde: null, motivo: '' },
+          sondas: { estado: 'caido', desde: 1798042000, ultimo_acierto: null, p50_ms: null, p95_ms: null, lenta: '',
+                    fallidas: [], ts: 1798042190, p95_aviso_ms: 100, p95_critico_ms: 300, pruebas: [] } },
+      ],
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionBase))
+      if (url.startsWith('/api/v1/dns/estado')) return Promise.resolve(crearRespuesta(conSondas))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/dns']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText('Punto Este')).toBeInTheDocument()
+    expect(screen.getAllByTestId('sondas-dns')).toHaveLength(2)
+    expect(screen.getByText('Con fallos')).toBeInTheDocument()
+    expect(screen.getByText('No responde')).toBeInTheDocument()
+    expect(screen.getByText('4,8 ms')).toBeInTheDocument()
+    expect(screen.getByText(/A por TCP: falla \(sin conexión/)).toBeInTheDocument()
+    expect(screen.getByText(/Bloqueo RPZ: inconcluso/)).toBeInTheDocument()
+    expect(screen.getByText('A por UDP: bien')).toBeInTheDocument()
+  })
 })

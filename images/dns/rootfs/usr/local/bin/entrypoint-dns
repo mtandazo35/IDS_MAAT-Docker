@@ -81,6 +81,7 @@ rpz:
     zonefile: /dns/ids.zone
     rpz-action-override: nxdomain
     rpz-log: no
+    rpz-signal-nxdomain-ra: yes
 remote-control:
     control-enable: yes
     control-interface: /run/unbound.ctl

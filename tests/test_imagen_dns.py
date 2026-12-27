@@ -73,6 +73,8 @@ class ImagenDns(unittest.TestCase):
             # llenaría journald
             self.assertIn("rpz-log: no", config)
             self.assertNotIn("rpz-log: yes", config)
+            # las sondas (issue #15) distinguen un bloqueo de la RPZ de un NXDOMAIN normal por el RA
+            self.assertIn("rpz-signal-nxdomain-ra: yes", config)
             for linea in ("extended-statistics: yes", "statistics-cumulative: yes",
                           "statistics-interval: 0", "control-interface: " + str(raiz / "run/unbound.ctl")):
                 self.assertIn(linea, config)

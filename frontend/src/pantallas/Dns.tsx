@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, Server } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
-import { obtenerEstadoDns, type MuestraSerieDns, type PuntoDnsEstado } from '../api/dns'
+import { obtenerEstadoDns, type MuestraSerieDns, type PuntoDnsEstado, type SondasDns } from '../api/dns'
 import { Chip, type VarianteChip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
@@ -258,6 +258,60 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
   )
 }
 
+function estadoSondasChip(s: SondasDns): { variante: VarianteChip; texto: string; tono: 'ok' | 'warn' | 'bad' | 'muted' } {
+  if (s.estado === 'caido') return { variante: 'bad', texto: 'No responde', tono: 'bad' }
+  if (s.estado === 'sin-datos') return { variante: 'muted', texto: 'Sin ronda reciente', tono: 'muted' }
+  if (s.estado !== 'ok') return { variante: 'muted', texto: 'Comprobando…', tono: 'muted' }
+  if (s.lenta === 'critico') return { variante: 'bad', texto: 'Muy lento', tono: 'bad' }
+  if (s.lenta === 'aviso' || s.fallidas.length > 0) return { variante: 'warn', texto: 'Con fallos', tono: 'warn' }
+  return { variante: 'ok', texto: 'Responde bien', tono: 'ok' }
+}
+
+function formatearMs(v: number | null): string {
+  return v === null || v === undefined ? '—' : `${v.toLocaleString('es-EC', { maximumFractionDigits: 1 })} ms`
+}
+
+const VARIANTE_PRUEBA: Record<string, VarianteChip> = { ok: 'ok', fallo: 'bad', inconcluso: 'muted' }
+const TEXTO_PRUEBA: Record<string, string> = { ok: 'bien', fallo: 'falla', inconcluso: 'inconcluso' }
+
+/** Sondas activas: el orquestador pregunta al Unbound del punto cada 30 s (issue #15). */
+function SondasPuntoDns({ s }: { s: SondasDns }) {
+  const est = estadoSondasChip(s)
+  return (
+    <div className="space-y-2 border-t border-line-2 pt-3 text-xs" data-testid="sondas-dns">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-ink-2">Sondas (cada 30 s):</span>
+        <Chip variante={est.variante}>
+          <Punto tono={est.tono} />
+          {est.texto}
+        </Chip>
+        <span className="text-ink-2">
+          p50 <b className="font-mono text-ink">{formatearMs(s.p50_ms)}</b> · p95{' '}
+          <b className={`font-mono ${s.lenta ? 'text-bad' : 'text-ink'}`}>{formatearMs(s.p95_ms)}</b>
+        </span>
+        <span className="text-ink-3">
+          Último acierto: {s.ultimo_acierto ? formatearHora(s.ultimo_acierto, { segundos: true }) : '—'}
+          {s.estado === 'caido' && s.desde ? ` · sin responder desde ${formatearFechaHoraCorta(s.desde)}` : ''}
+        </span>
+      </div>
+      {s.pruebas.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {s.pruebas.map((x) => (
+            <Chip
+              key={x.clave}
+              variante={VARIANTE_PRUEBA[x.r] ?? 'muted'}
+              title={x.detalle || undefined}
+            >
+              {x.nombre}: {TEXTO_PRUEBA[x.r] ?? x.r}
+              {x.r !== 'ok' && x.detalle ? ` (${x.detalle})` : ''}
+            </Chip>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function TarjetaPuntoDns({ p }: { p: PuntoDnsEstado }) {
   const est = estadoPuntoChip(p.estado)
   return (
@@ -344,6 +398,8 @@ function TarjetaPuntoDns({ p }: { p: PuntoDnsEstado }) {
         </div>
 
         <GraficaDns serie={p.serie} nombre={p.nombre} />
+
+        {p.sondas && <SondasPuntoDns s={p.sondas} />}
 
         {p.tipos.length > 0 && (
           <div className="flex flex-wrap items-center gap-2 border-t border-line-2 pt-3 text-xs">

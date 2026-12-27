@@ -9,6 +9,32 @@ export interface AtaqueDns {
 /** [epoch, qps, bloqueadas_ps, nxdomain_ps, cache_pct] */
 export type MuestraSerieDns = [number, number, number, number, number]
 
+export interface PruebaSondaDns {
+  clave: string
+  nombre: string
+  /** ok | fallo | inconcluso */
+  r: string
+  detalle: string
+  ms: number | null
+}
+
+/** Sondas activas al Unbound del punto (cada 30 s, desde el orquestador). */
+export interface SondasDns {
+  /** ok | caido | desconocido | sin-datos */
+  estado: string
+  desde: number | null
+  ultimo_acierto: number | null
+  p50_ms: number | null
+  p95_ms: number | null
+  /** '' | aviso | critico: p95 por encima del umbral durante 5 min */
+  lenta: string
+  fallidas: string[]
+  ts: number | null
+  pruebas: PruebaSondaDns[]
+  p95_aviso_ms: number | null
+  p95_critico_ms: number | null
+}
+
 export interface PuntoDnsEstado {
   pid: string
   nombre: string
@@ -27,6 +53,8 @@ export interface PuntoDnsEstado {
   ataque: AtaqueDns
   tipos: [string, number][]
   serie: MuestraSerieDns[]
+  /** null con el DNS apagado o sin ronda de sondas todavía; ausente en un panel anterior. */
+  sondas?: SondasDns | null
 }
 
 export interface DnsEstadoRespuesta {

@@ -33,6 +33,7 @@ import shutil
 import sqlite3
 import stat
 import string
+import struct
 import subprocess
 import sys
 import threading
@@ -2916,6 +2917,368 @@ def dns_actualizar(registro, contadores, t):
     registro["estado"] = "encendido"
 
 
+# --------------------------------------------------------------------------------------------
+# Sondas activas al DNS de cada punto (issue #15)
+# --------------------------------------------------------------------------------------------
+# Cada DNS_SONDA_CADA_S el orquestador pregunta al Unbound de cada punto con el DNS encendido, DENTRO de
+# la red del contenedor (127.0.0.1:53 en su netns: el Unbound no escucha fuera del túnel). Cliente DNS
+# propio sobre socket (sin dependencias): plazo por consulta, ID de transacción y pregunta comprobados.
+# Nunca se llama a dig ni a un shell, y solo se pregunta a los Unbound propios.
+DNS_SONDA_CADA_S = 30
+DNS_SONDA_TIMEOUT_S = 2.0
+DNS_SONDA_SEGUIDAS = 3               # caído tras 3 fallos seguidos, recuperado tras 3 aciertos
+DNS_SONDA_VENTANA_S = 300            # p50/p95 de los últimos 5 min
+DNS_SONDA_MIN_MUESTRAS = 5           # con menos muestras en la ventana, sin p95 (y sin aviso)
+# lo que se pregunta y los umbrales; /srv/ids/estado/dns-sondas.json puede cambiar cualquiera
+DNS_SONDA_CONF = {
+    "referencia": "example.com",           # A por UDP y TCP, y AAAA
+    "inexistente": "example.com",          # se pregunta <aleatorio>.<esto>: NXDOMAIN
+    "dnssec_valido": "example.com",        # firmado: respuesta correcta (sin AD no es fallo por sí solo)
+    "dnssec_roto": "dnssec-failed.org",    # firma rota a propósito: SERVFAIL si el resolutor valida
+    "p95_aviso_ms": 100,
+    "p95_critico_ms": 300,
+}
+DNS_TIPO = {"A": 1, "AAAA": 28, "CNAME": 5}
+DNS_RCODE = {0: "NOERROR", 1: "FORMERR", 2: "SERVFAIL", 3: "NXDOMAIN", 4: "NOTIMP", 5: "REFUSED"}
+
+
+class ErrorDns(Exception):
+    pass
+
+
+def dns_sonda_conf():
+    """DNS_SONDA_CONF con lo que traiga dns-sondas.json (solo claves conocidas y del tipo correcto)."""
+    conf = dict(DNS_SONDA_CONF)
+    try:
+        extra = json.loads(ruta("/srv/ids/estado/dns-sondas.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return conf
+    if not isinstance(extra, dict):
+        return conf
+    for k, v in extra.items():
+        if k not in conf or isinstance(v, bool):
+            continue
+        if isinstance(conf[k], int) and isinstance(v, (int, float)) and 1 <= v <= 60000:
+            conf[k] = int(v)
+        elif isinstance(conf[k], str) and isinstance(v, str):
+            try:
+                _dns_nombre_wire(v)
+            except ErrorDns:
+                continue
+            conf[k] = v.strip().rstrip(".").lower()
+    return conf
+
+
+def _dns_nombre_wire(nombre):
+    nombre = (nombre or "").strip().rstrip(".")
+    if not nombre or len(nombre) > 253:
+        raise ErrorDns("nombre inválido")
+    out = b""
+    for etiqueta in nombre.split("."):
+        e = etiqueta.encode("ascii", "strict") if etiqueta.isascii() else b""
+        if not 1 <= len(e) <= 63 or not re.fullmatch(rb"[A-Za-z0-9_-]+", e):
+            raise ErrorDns("nombre inválido")
+        out += bytes([len(e)]) + e
+    return out + b"\0"
+
+
+def dns_pregunta(nombre, tipo, txid, do=False):
+    """Mensaje de consulta (RD). Con `do`, EDNS0 con el bit DO (pide las firmas DNSSEC)."""
+    cab = struct.pack("!HHHHHH", txid, 0x0100, 1, 0, 0, 1 if do else 0)
+    msg = cab + _dns_nombre_wire(nombre) + struct.pack("!HH", tipo, 1)
+    if do:
+        msg += b"\0" + struct.pack("!HHIH", 41, 1232, 0x8000, 0)
+    return msg
+
+
+def _dns_saltar_nombre(datos, pos):
+    """Posición tras un nombre (con punteros de compresión). Lanza ErrorDns si está mal formado."""
+    saltos = 0
+    while True:
+        if pos >= len(datos):
+            raise ErrorDns("respuesta cortada")
+        n = datos[pos]
+        if n == 0:
+            return pos + 1
+        if n & 0xC0 == 0xC0:
+            if pos + 1 >= len(datos):
+                raise ErrorDns("respuesta cortada")
+            return pos + 2
+        if n & 0xC0:
+            raise ErrorDns("etiqueta inválida")
+        pos += 1 + n
+        saltos += 1
+        if saltos > 128:
+            raise ErrorDns("nombre demasiado largo")
+
+
+def dns_respuesta(datos, txid, pregunta):
+    """Lee una respuesta: comprueba ID, bit QR y que la pregunta sea la misma que se hizo.
+    Devuelve {rcode, ad, ra, tc, tipos (de las respuestas)}."""
+    if len(datos) < 12:
+        raise ErrorDns("respuesta cortada")
+    rid, flags, qd, an, _ns, _ar = struct.unpack("!HHHHHH", datos[:12])
+    if rid != txid:
+        raise ErrorDns("ID de transacción distinto")
+    if not flags & 0x8000:
+        raise ErrorDns("no es una respuesta")
+    if qd != 1:
+        raise ErrorDns("pregunta ausente")
+    fin = _dns_saltar_nombre(datos, 12) + 4
+    if datos[12:fin].lower() != pregunta.lower():
+        raise ErrorDns("la respuesta es de otra pregunta")
+    pos, tipos = fin, []
+    for _ in range(an):
+        pos = _dns_saltar_nombre(datos, pos)
+        if pos + 10 > len(datos):
+            raise ErrorDns("respuesta cortada")
+        tipo, _clase, _ttl, largo = struct.unpack("!HHIH", datos[pos:pos + 10])
+        pos += 10 + largo
+        if pos > len(datos):
+            raise ErrorDns("respuesta cortada")
+        tipos.append(tipo)
+    return {"rcode": DNS_RCODE.get(flags & 0xF, str(flags & 0xF)), "ad": bool(flags & 0x0020),
+            "ra": bool(flags & 0x0080), "tc": bool(flags & 0x0200), "tipos": tipos}
+
+
+def _dns_leer_exacto(s, n):
+    datos = b""
+    while len(datos) < n:
+        trozo = s.recv(n - len(datos))
+        if not trozo:
+            raise ErrorDns("conexión cerrada")
+        datos += trozo
+    return datos
+
+
+def dns_consultar(destino, nombre, tipo, transporte="udp", do=False, timeout=DNS_SONDA_TIMEOUT_S):
+    """Una consulta a `destino` (host, puerto). Devuelve dns_respuesta + «ms»; lanza ErrorDns si no hay
+    respuesta válida dentro del plazo (las de otro ID o de otra pregunta se descartan)."""
+    import socket
+    txid = secrets.randbelow(65536)
+    msg = dns_pregunta(nombre, tipo, txid, do)
+    pregunta = msg[12:12 + len(_dns_nombre_wire(nombre)) + 4]
+    inicio = time.monotonic()
+    limite = inicio + timeout
+    try:
+        if transporte == "tcp":
+            with socket.create_connection(destino, timeout=timeout) as s:
+                s.settimeout(max(0.05, limite - time.monotonic()))
+                s.sendall(struct.pack("!H", len(msg)) + msg)
+                largo = struct.unpack("!H", _dns_leer_exacto(s, 2))[0]
+                r = dns_respuesta(_dns_leer_exacto(s, largo), txid, pregunta)
+        else:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(destino)
+                s.send(msg)
+                while True:
+                    resto = limite - time.monotonic()
+                    if resto <= 0:
+                        raise ErrorDns("sin respuesta en %.1f s" % timeout)
+                    s.settimeout(resto)
+                    try:
+                        r = dns_respuesta(s.recv(4096), txid, pregunta)
+                        break
+                    except ErrorDns as e:
+                        if "ID" not in str(e) and "otra pregunta" not in str(e):
+                            raise
+    except socket.timeout:
+        raise ErrorDns("sin respuesta en %.1f s" % timeout) from None
+    except OSError as e:
+        raise ErrorDns("sin conexión (%s)" % (e.strerror or type(e).__name__)) from None
+    r["ms"] = round((time.monotonic() - inicio) * 1000, 1)
+    return r
+
+
+def _sonda(r, detalle="", ms=None):
+    return {"r": r, "detalle": detalle[:120], "ms": ms}
+
+
+def dns_sondear(destino, conf, rpz=None, consultar=dns_consultar, timeout=DNS_SONDA_TIMEOUT_S):
+    """Una ronda de pruebas contra un Unbound. Cada prueba: {r: ok|fallo|inconcluso, detalle, ms}.
+    `rpz`: un dominio que está en la zona RPZ del punto (None: zona vacía, la prueba queda inconclusa)."""
+    def preguntar(nombre, tipo, transporte="udp", do=False):
+        try:
+            return consultar(destino, nombre, DNS_TIPO[tipo], transporte=transporte, do=do, timeout=timeout), ""
+        except ErrorDns as e:
+            return None, str(e)
+
+    p = {}
+    ref = conf["referencia"]
+    for clave, transporte in (("udp", "udp"), ("tcp", "tcp")):
+        r, err = preguntar(ref, "A", transporte)
+        if r is None:
+            p[clave] = _sonda("fallo", err)
+        elif r["rcode"] == "NOERROR" and DNS_TIPO["A"] in r["tipos"]:
+            p[clave] = _sonda("ok", "", r["ms"])
+        else:
+            p[clave] = _sonda("fallo", "%s sin registro A" % r["rcode"], r["ms"])
+    r, err = preguntar(ref, "AAAA")
+    if r is None:
+        p["aaaa"] = _sonda("fallo", err)
+    elif r["rcode"] == "NOERROR" and all(t in (DNS_TIPO["AAAA"], DNS_TIPO["CNAME"]) for t in r["tipos"]):
+        p["aaaa"] = _sonda("ok", "" if r["tipos"] else "sin AAAA (respuesta vacía válida)", r["ms"])
+    else:
+        p["aaaa"] = _sonda("fallo", r["rcode"], r["ms"])
+    r, err = preguntar("ids-sonda-%s.%s" % (secrets.token_hex(6), conf["inexistente"]), "A")
+    if r is None:
+        p["nxdomain"] = _sonda("fallo", err)
+    else:
+        p["nxdomain"] = _sonda("ok" if r["rcode"] == "NXDOMAIN" else "fallo",
+                               "" if r["rcode"] == "NXDOMAIN" else "%s en vez de NXDOMAIN" % r["rcode"], r["ms"])
+    r, err = preguntar(conf["dnssec_valido"], "A", do=True)
+    if r is None:
+        p["dnssec"] = _sonda("fallo", err)
+    elif r["rcode"] == "NOERROR" and r["tipos"]:
+        p["dnssec"] = _sonda("ok", "validada (AD)" if r["ad"] else "sin AD", r["ms"])
+    else:
+        p["dnssec"] = _sonda("fallo", r["rcode"], r["ms"])
+    r, err = preguntar(conf["dnssec_roto"], "A", do=True)
+    if r is None:
+        p["dnssec_roto"] = _sonda("fallo", err)
+    elif r["rcode"] == "SERVFAIL":
+        p["dnssec_roto"] = _sonda("ok", "", r["ms"])
+    elif r["rcode"] == "NOERROR":
+        p["dnssec_roto"] = _sonda("fallo", "respondió una firma rota: el resolutor no valida", r["ms"])
+    else:
+        p["dnssec_roto"] = _sonda("inconcluso", "%s: el dominio de prueba no sirve" % r["rcode"], r["ms"])
+    if not rpz:
+        p["rpz"] = _sonda("inconcluso", "la zona de bloqueo está vacía")
+    else:
+        r, err = preguntar(rpz, "A")
+        if r is None:
+            p["rpz"] = _sonda("fallo", err)
+        elif r["rcode"] == "NXDOMAIN" and not r["ra"]:
+            # rpz-signal-nxdomain-ra: el bloqueo de la RPZ va sin RA; un NXDOMAIN normal lleva RA
+            p["rpz"] = _sonda("ok", "", r["ms"])
+        elif r["rcode"] == "NXDOMAIN":
+            p["rpz"] = _sonda("inconcluso", "NXDOMAIN sin la marca de la RPZ", r["ms"])
+        else:
+            p["rpz"] = _sonda("fallo", "%s: no se bloqueó" % r["rcode"], r["ms"])
+    # sin referencia (el Unbound contesta pero no llega a internet) lo que depende de ella no prueba nada
+    if p["udp"]["r"] != "ok" and p["tcp"]["r"] != "ok":
+        for k in ("aaaa", "nxdomain", "dnssec", "dnssec_roto"):
+            if p[k]["r"] == "fallo":
+                p[k] = _sonda("inconcluso", "sin referencia: " + p[k]["detalle"], p[k]["ms"])
+    return p
+
+
+def _percentil(valores, q):
+    v = sorted(valores)
+    if not v:
+        return None
+    k = (len(v) - 1) * q
+    i = int(k)
+    return round(v[i] + (v[min(i + 1, len(v) - 1)] - v[i]) * (k - i), 1)
+
+
+def dns_sonda_actualizar(registro, pruebas, t, conf=None):
+    """Aplica una ronda al registro de un punto. Estado: desconocido -> ok | caido, con histéresis de
+    DNS_SONDA_SEGUIDAS rondas. Devuelve "caido" o "recuperado" cuando cambia (si no, None)."""
+    conf = conf or DNS_SONDA_CONF
+    acierto = pruebas["udp"]["r"] == "ok" or pruebas["tcp"]["r"] == "ok"
+    estado = registro.get("estado") or "desconocido"
+    cambio = None
+    if acierto:
+        registro["aciertos_seguidos"] = registro.get("aciertos_seguidos", 0) + 1
+        registro["fallos_seguidos"] = 0
+        registro["ultimo_acierto"] = int(t)
+        if estado == "desconocido" or (estado == "caido" and registro["aciertos_seguidos"] >= DNS_SONDA_SEGUIDAS):
+            if estado == "caido":
+                cambio = "recuperado"
+            estado = "ok"
+            registro["desde"] = int(t)
+    else:
+        registro["fallos_seguidos"] = registro.get("fallos_seguidos", 0) + 1
+        registro["aciertos_seguidos"] = 0
+        if estado != "caido" and registro["fallos_seguidos"] >= DNS_SONDA_SEGUIDAS:
+            cambio = "caido" if estado == "ok" else None
+            estado = "caido"
+            registro["desde"] = int(t)
+    registro["estado"] = estado
+    ms = pruebas["udp"]["ms"] if pruebas["udp"]["r"] == "ok" else None
+    lat = [x for x in registro.get("latencias") or [] if isinstance(x, list) and len(x) == 2
+           and x[0] > t - DNS_SONDA_VENTANA_S]
+    if ms is not None:
+        lat.append([int(t), ms])
+    registro["latencias"] = lat
+    valores = [x[1] for x in lat]
+    lleno = len(valores) >= DNS_SONDA_MIN_MUESTRAS and lat[0][0] <= t - DNS_SONDA_VENTANA_S + 2 * DNS_SONDA_CADA_S
+    registro["p50_ms"] = _percentil(valores, 0.5) if valores else None
+    registro["p95_ms"] = _percentil(valores, 0.95) if len(valores) >= DNS_SONDA_MIN_MUESTRAS else None
+    lenta = ""
+    if lleno and registro["p95_ms"] is not None:
+        if registro["p95_ms"] > conf["p95_critico_ms"]:
+            lenta = "critico"
+        elif registro["p95_ms"] > conf["p95_aviso_ms"]:
+            lenta = "aviso"
+    registro["lenta"] = lenta
+    registro["pruebas"] = pruebas
+    registro["fallidas"] = sorted(k for k, v in pruebas.items() if v["r"] == "fallo")
+    registro["ts"] = int(t)
+    return cambio
+
+
+def dns_rpz_muestra(zona, tope=65536):
+    """El primer dominio de la zona RPZ (sin leerla entera: puede tener 420.000), o None si está vacía."""
+    try:
+        with open(zona, "rb") as f:
+            cabeza = f.read(tope).decode("utf-8", "replace")
+    except OSError:
+        return None
+    partes = cabeza.split("@ NS localhost.\n", 1)
+    for linea in (partes[1] if len(partes) == 2 else "").splitlines():
+        nombre, _, resto = linea.partition(" ")
+        if resto.strip() == "CNAME ." and not nombre.startswith("*."):
+            return nombre
+    return None
+
+
+def _entrar_netns(pid_proceso):
+    """Mete el HILO actual en la red del proceso (setns de CLONE_NEWNET solo afecta a este hilo)."""
+    fd = os.open(kruta("/proc/%d/ns/net" % pid_proceso), os.O_RDONLY)
+    try:
+        if hasattr(os, "setns"):
+            os.setns(fd, getattr(os, "CLONE_NEWNET", 0x40000000))
+        else:  # python < 3.12
+            import ctypes
+            libc = ctypes.CDLL(None, use_errno=True)
+            if libc.setns(fd, 0x40000000) != 0:
+                e = ctypes.get_errno()
+                raise OSError(e, os.strerror(e))
+    finally:
+        os.close(fd)
+
+
+def estado_dns_alguno():
+    """¿Hay algún DNS encendido? Sin lanzar: un dns.json ilegible no para el tick."""
+    try:
+        return bool(estado_dns())
+    except (ErrorOrden, OSError, ValueError):
+        return False
+
+
+def dns_sondear_en_netns(pid_proceso, conf, rpz):
+    """dns_sondear contra 127.0.0.1:53 dentro de la red del contenedor, en un hilo propio que muere al
+    terminar (así el resto del orquestador nunca cambia de red)."""
+    salida = {}
+
+    def trabajo():
+        try:
+            _entrar_netns(pid_proceso)
+            salida["pruebas"] = dns_sondear(("127.0.0.1", 53), conf, rpz)
+        except Exception as e:  # noqa: BLE001 - un punto que falla no para la ronda
+            salida["error"] = "%s: %s" % (type(e).__name__, e)
+
+    h = threading.Thread(target=trabajo, name="dns-sonda", daemon=True)
+    h.start()
+    h.join(timeout=DNS_SONDA_TIMEOUT_S * 8 + 5)
+    if "pruebas" in salida:
+        return salida["pruebas"]
+    err = salida.get("error") or "la ronda no terminó a tiempo"
+    return {k: _sonda("fallo", err) for k in ("udp", "tcp", "aaaa", "nxdomain", "dnssec", "dnssec_roto", "rpz")}
+
+
 class Orquestador:
     def __init__(self):
         self.db = abrir_db()
@@ -2944,6 +3307,9 @@ class Orquestador:
         self._dns_ultimo = 0.0
         self._dns_hilo = None
         self._dns_stats = None
+        self._dns_sondas = {}           # pid -> registro de las sondas activas (dns_sonda_actualizar)
+        self._dns_sonda_ultimo = 0.0
+        self._dns_sonda_hilo = None
         self._dns_lock = threading.RLock()   # o_dns, reconciliar_dns y recargar_dns: un compose dns a la vez
 
     # ---- base de datos -----------------------------------------------------------------------
@@ -4051,6 +4417,12 @@ class Orquestador:
             self._dns_ultimo = t
             self._dns_hilo = threading.Thread(target=self._recoger_dns, args=(int(t),), daemon=True)
             self._dns_hilo.start()
+        hilo = getattr(self, "_dns_sonda_hilo", None)
+        if (t - getattr(self, "_dns_sonda_ultimo", 0) >= DNS_SONDA_CADA_S
+                and (hilo is None or not hilo.is_alive()) and estado_dns_alguno()):
+            self._dns_sonda_ultimo = t
+            self._dns_sonda_hilo = threading.Thread(target=self._sondear_dns, args=(int(t),), daemon=True)
+            self._dns_sonda_hilo.start()
         for (pid, parte), cuando in list(self._programados.items()):
             if cuando <= t:
                 del self._programados[(pid, parte)]
@@ -4139,6 +4511,53 @@ class Orquestador:
                 vieja.unlink()
         except Exception as e:  # noqa: BLE001
             log("estadísticas DNS: no se pudo escribir dns-stats.json: %r" % e)
+
+    def _sondear_dns(self, t):
+        """Hilo de las sondas activas al DNS (cada DNS_SONDA_CADA_S). Publica /srv/ids/run/dns-sondas.json
+        para el panel. Un punto que falla queda con sus pruebas en fallo; nunca muere con traceback."""
+        try:
+            puntos = [p for p in self.puntos()
+                      if not es_directo(p) and p["deseado"] == "activo" and estado_dns(p["pid"])]
+            conf = dns_sonda_conf()
+        except Exception as e:  # noqa: BLE001
+            log("sondas DNS: %r" % e)
+            return
+        registros = self._dns_sondas
+        rpz = dns_rpz_muestra(ruta("/srv/ids/dns/ids.zone")) if puntos else None
+        nombres = ["ids-%s-dns" % p["pid"] for p in puntos]
+        pids_proc = {}
+        if nombres:
+            r = ejecutar(["docker", "inspect", "--type", "container", "-f", "{{.Name}} {{.State.Pid}}"] + nombres,
+                         timeout=30)
+            for linea in r.out.splitlines():
+                nombre, _, num = linea.strip().lstrip("/").partition(" ")
+                if num.isdigit() and int(num) > 0:
+                    pids_proc[nombre] = int(num)
+        for p in puntos:
+            pid = p["pid"]
+            registro = registros.setdefault(pid, {})
+            try:
+                proc = pids_proc.get("ids-%s-dns" % pid)
+                if proc is None:
+                    pruebas = {k: _sonda("fallo", "el contenedor del DNS no está en marcha")
+                               for k in ("udp", "tcp", "aaaa", "nxdomain", "dnssec", "dnssec_roto", "rpz")}
+                else:
+                    pruebas = dns_sondear_en_netns(proc, conf, rpz)
+                cambio = dns_sonda_actualizar(registro, pruebas, t, conf)
+                if cambio:
+                    log("sondas DNS de %s: %s" % (pid, "caído (3 fallos seguidos)" if cambio == "caido"
+                                                   else "recuperado (3 aciertos seguidos)"))
+            except Exception as e:  # noqa: BLE001
+                log("sondas DNS de %s: %r" % (pid, e))
+        self._dns_sondas = registros = {p["pid"]: registros[p["pid"]] for p in puntos if p["pid"] in registros}
+        try:
+            contenido = json.dumps({"generado": int(t), "cada_s": DNS_SONDA_CADA_S,
+                                    "p95_aviso_ms": conf["p95_aviso_ms"], "p95_critico_ms": conf["p95_critico_ms"],
+                                    "puntos": registros}, ensure_ascii=False, separators=(",", ":")) + "\n"
+            destino = asegurar_dir(ruta("/srv/ids/run"), 0o750, 0, GID_PANEL)
+            escribir_atomico(destino / "dns-sondas.json", contenido, modo=0o640, uid=0, gid=GID_PANEL)
+        except Exception as e:  # noqa: BLE001
+            log("sondas DNS: no se pudo escribir dns-sondas.json: %r" % e)
 
     def _reabrir_logs_perdidos(self, est, t):
         """Un Suricata sano sin su eve.json o su dns.json sigue escribiendo en el rotado: el

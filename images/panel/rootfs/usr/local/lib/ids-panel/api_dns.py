@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 
+import dns_sondas
 from api_v1 import Ruta
 
 
@@ -70,6 +71,7 @@ def estado(pet):
     registros = datos.get("puntos") or {}
     filas = []
     puntos = [p for p in pet.d._dns_ids_puntos() if pet.d.nodos.puede_ver(p["pid"])]
+    sondas = dns_sondas.leer()
     for punto in puntos:
         pid = punto["pid"]
         if not pet.d.nodos.puede_ver(pid) or (not pet.d.nodos.es_todos(pet.nodo) and pet.nodo != pid):
@@ -101,7 +103,9 @@ def estado(pet):
                       "tipos": _tipos(registro, [m for m in crudas if isinstance(m, dict)], desde),
                       "serie": [[x[TS], x[QPS], round(x[BLOQ] / x[SEG], 3) if x[SEG] else 0,
                                  round(x[NXD] / x[SEG], 3) if x[SEG] else 0,
-                                 round(100 * x[HITS] / x[CONS], 1) if x[CONS] else 0] for x in muestras]})
+                                 round(100 * x[HITS] / x[CONS], 1) if x[CONS] else 0] for x in muestras],
+                      # sondas activas (issue #15): null con el DNS apagado o sin ronda todavía
+                      "sondas": dns_sondas.fila(pid, sondas, ahora) if estado_dns != "apagado" else None})
     # null si el estado del DNS de algún punto no se sabe (orquestador sin respuesta)
     activo = None if any(p.get("dns") is None for p in puntos) else any(p["dns"] is True for p in puntos)
     return 200, {"ok": True, "activo": activo,

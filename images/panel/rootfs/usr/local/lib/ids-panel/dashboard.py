@@ -11945,6 +11945,12 @@ def _barrido_con_politica(pid):
     with cerrojo_operacion(pid, "politica", espera=GEN_TIMEOUT):
         barrido_alto_rapido(pid)
 
+def avisar_sondas_dns():
+    """Telegram al caer y al recuperarse el DNS de un punto (sondas del orquestador, issue #15): al
+    canal global y al chat propio del punto, como los avisos de salud del sensor."""
+    return dns_sondas.avisar(nodos.ruta("estado", "dns-sondas-avisos.json"), enviar_telegram,
+                             enviar_telegram_punto, nodos.nombre, _hostname())
+
 def _rapido_hilo():
     """Hilo propio de lo que tiene que ir rapido (QA D-02, 2026-11-14): el envio inmediato de
     las infecciones confirmadas (barrido_alto_rapido) y la salud del sensor (medir_sensor, que
@@ -11960,6 +11966,10 @@ def _rapido_hilo():
             _por_nodo(medir_sensor, pids, cerrojo="rapido")
         except Exception:
             sys.stderr.write("rapido: vuelta fallida\n%s" % traceback.format_exc())
+        try:
+            avisar_sondas_dns()
+        except Exception:
+            sys.stderr.write("sondas DNS: aviso fallido\n%s" % traceback.format_exc())
         if _PARAR.wait(RAPIDO_CADA):
             return
 
@@ -12365,6 +12375,7 @@ import ia_dominios  # noqa: E402
 import ia_proveedores  # noqa: E402
 import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402
+import dns_sondas    # noqa: E402  (sondas activas al DNS de cada punto, issue #15)
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
 from idspanel import orq as orq_textos   # noqa: E402  (textos claros de las respuestas del orquestador)
