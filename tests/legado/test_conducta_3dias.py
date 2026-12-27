@@ -36,7 +36,10 @@ RAIZ = extraer.RAIZ
 DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
-PIEZAS = ("CONDUCTA_FILE", "CONDUCTA_DIAS", "CONDUCTA_TOPE", "CONDUCTA_MAX",
+# la sección DNS del informe (2026-12-26): _dns_marcar y _hist_conducta_dns; el clasificador va falso
+# en entorno()
+PIEZAS = ("_dns_marcar",
+          "CONDUCTA_FILE", "CONDUCTA_DIAS", "CONDUCTA_TOPE", "CONDUCTA_MAX",
           "CONDUCTA_CADA", "_CD_TS", "_cd_abrir", "_cd_ts", "_cd_top", "_cd_podar",
           "conducta_recolectar", "conducta_csv", "guardar_conducta", "cargar_conducta",
           "dominio_de",   # el dominio de un evento, en el formato de Suricata que sea
@@ -73,6 +76,8 @@ def entorno(tmp):
           # la tabla de víctimas de phishing sale del estado de cuarentena; aquí no hay
           "victimas_phishing_visibles": lambda: []}
     ns["nodos"], ns["secretos"] = _comun.panel(tmp, nodo="p001")
+    import conducta_dns  # pura; el clasificador real necesita dns_ids y los feeds: aquí, ninguno
+    ns["conducta_dns"], ns["_dns_clasificador"] = conducta_dns, (lambda: None)
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (
             getattr(n.targets[0], "id", "") if isinstance(n, ast.Assign) and n.targets else "")

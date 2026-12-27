@@ -349,12 +349,51 @@ export interface VictimaPhishing {
   ia?: Record<string, VeredictoIa>
 }
 
+/** Consultas DNS de los abonados a dominios que bloquea el DNS del IDS (salen de lo que ve Suricata). */
+export interface ConductaDnsFuente {
+  fuente: string
+  nombre: string
+  consultas: number
+}
+
+export interface ConductaDnsDominio {
+  dominio: string
+  fuente: string
+  nombre: string
+  consultas: number
+  abonados: number
+  /** Día (AAAA-MM-DD) de la primera y la última consulta en el periodo. */
+  primera: string
+  ultima: string
+}
+
+export interface ConductaDnsAbonado {
+  ip: string
+  nodo?: string
+  consultas: number
+  fuentes: string[]
+  dominio: string
+  primera: string | null
+  ultima: string | null
+}
+
+export type ConductaDns =
+  | { hay_datos: false }
+  | {
+      hay_datos: true
+      total: number
+      abonados_n: number
+      por_fuente: ConductaDnsFuente[]
+      top: ConductaDnsDominio[]
+      abonados: ConductaDnsAbonado[]
+    }
+
 export type ConductaRespuesta =
   | { ok: true; pendiente: true }
   | {
       ok: true
       pendiente: false
-      reporte: { dias?: number; generado?: number; lineas?: number }
+      reporte: { dias?: number; generado?: number; lineas?: number; dns?: ConductaDns }
       q: string
       filas: ConductaFila[]
       categorias: string[]

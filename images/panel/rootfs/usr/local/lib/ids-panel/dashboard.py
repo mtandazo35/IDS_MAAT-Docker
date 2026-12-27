@@ -12668,6 +12668,7 @@ import ia_proveedores  # noqa: E402
 import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402
 import ia_cupo  # noqa: E402  (cerrojo de archivo del cupo diario y ids de cuenta fuera de los errores, issue #18)
+import conducta_dns  # noqa: E402  (DNS en el informe de conducta: consultas a dominios que bloquea la zona)
 import dns_sondas    # noqa: E402  (sondas activas al DNS de cada punto, issue #15)
 import shadowserver  # noqa: E402  (hallazgos de Shadowserver sobre nuestras IPs, issue #22)
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
@@ -19690,6 +19691,28 @@ def _hist_offsets(c, nuevos=None):
               (json.dumps(nuevos),))
     return nuevos
 
+def _dns_clasificador():
+    """Lo que hoy bloquea la zona del DNS del IDS, para marcar las consultas DNS de cada abonado
+    (conducta_dns). None si no se puede: la sección DNS del informe nunca tumba la ingesta."""
+    try:
+        return conducta_dns.cargar(dns_ids, nodos.FEEDS)
+    except Exception as e:  # noqa: BLE001  (cualquier fallo deja el informe sin la sección DNS)
+        sys.stderr.write("conducta DNS: sin clasificador (%s)\n" % type(e).__name__)
+        return None
+
+def _dns_marcar(det, clasif, dia, ip, dom):
+    """Si `dom` está en lo que bloquea la zona, cuenta la consulta en el detalle: «dnsb» (fuente y
+    dominio) y «dnsf» (total por fuente, que no se pierde al podar el top de dominios)."""
+    if clasif is None or not dom:
+        return
+    fuente = clasif.fuente(dom)
+    if not fuente:
+        return
+    k = (dia, ip, "dnsb", conducta_dns.clave(fuente, dom.lower().rstrip(".")[:80]))
+    det[k] = det.get(k, 0) + 1
+    k = (dia, ip, "dnsf", fuente)
+    det[k] = det.get(k, 0) + 1
+
 def hist_ingerir(pid=None, limite_lineas=4000000):
     """Mete en la base del punto lo ocurrido desde la ultima marca (sus eve.json*/dns.json*).
 
@@ -19716,6 +19739,7 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
         _ERR = (OSError, EOFError, ValueError, _zl.error)   # .gz truncado o corrupto
         cortado = False
         sin_leer = []       # marca de tiempo de lo primero que quedo pendiente en cada archivo
+        clasif = _dns_clasificador()
 
         def _ts_de(linea):
             try:
@@ -19825,9 +19849,11 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
                         if mal and not cd_es_ruido(fir):   # el de una ET INFO no es sospechoso
                             det[(dia, ip, "malo", mal)] = det.get((dia, ip, "malo", mal), 0) + 1
                     elif tipo == "dns":
-                        dom = dominio_de(ev)[:80]
+                        dom_entero = dominio_de(ev)
+                        dom = dom_entero[:80]
                         if dom:
                             det[(dia, ip, "dominio", dom)] = det.get((dia, ip, "dominio", dom), 0) + 1
+                            _dns_marcar(det, clasif, dia, ip, dom_entero)
                     r[2] += int((ev.get("flow") or {}).get("bytes_toserver") or 0)
                     dst = ev.get("dest_ip")
                     if dst:
@@ -19924,6 +19950,26 @@ def hist_podar(c=None, pid=None):
         if propia:
             c.close()
 
+def _hist_conducta_dns(c, corte_d, pid):
+    """Sección DNS del informe de UN punto: consultas de cada abonado a dominios que bloquea la zona
+    (detalle «dnsb»/«dnsf» que deja hist_ingerir). Primera/última vez, por día: es lo que guarda."""
+    por_cpe = {}
+    try:
+        filas = c.execute(
+            "SELECT cpe, tipo, clave, SUM(n), MIN(dia), MAX(dia) FROM detalle "
+            "WHERE dia >= ? AND tipo IN ('dnsb', 'dnsf') GROUP BY cpe, tipo, clave", (corte_d,)).fetchall()
+    except Exception:  # noqa: BLE001  (base vieja o bloqueada: el informe sale sin la sección DNS)
+        return {"hay_datos": False}
+    for cpe, tipo, clave, n, d0, d1 in filas:
+        d = por_cpe.setdefault(cpe, {"fuentes": {}, "dominios": {}})
+        if tipo == "dnsf":
+            d["fuentes"][clave] = int(n or 0)
+        else:
+            fuente, dom = conducta_dns.separar(clave)
+            d["dominios"][(dom, fuente)] = [int(n or 0), d0, d1]
+    cl = _dns_clasificador()
+    return conducta_dns.armar(por_cpe, cl.nombre if cl else None, nodo=pid)
+
 def hist_conducta(dias=None, pid=None):
     """El informe, leido de la base en vez de releer gigabytes de log. De UN punto; en
     «Todos» (pid TODOS o el contexto) se unen las filas de cada punto con su `nodo`: la
@@ -19936,7 +19982,8 @@ def hist_conducta(dias=None, pid=None):
                        key=lambda f: (-f["alertas"], -f["eventos"]))
         return {"generado": int(time.time()), "dias": dias,
                 "lineas": sum(r.get("lineas", 0) for r in partes),
-                "cpes": len(filas), "filas": filas, "fuente": "base", "todos": True}
+                "cpes": len(filas), "filas": filas, "fuente": "base", "todos": True,
+                "dns": conducta_dns.unir([r.get("dns") for r in partes])}
     pid = nodos.exigir_pid(nodo)
     c = _hist_con(pid)
     try:
@@ -19997,7 +20044,8 @@ def hist_conducta(dias=None, pid=None):
         lineas = c.execute("SELECT COUNT(*) FROM resumen WHERE hora >= ?",
                            (corte,)).fetchone()[0]
         return {"generado": int(time.time()), "dias": dias, "lineas": lineas,
-                "cpes": len(out), "filas": out, "fuente": "base"}
+                "cpes": len(out), "filas": out, "fuente": "base",
+                "dns": _hist_conducta_dns(c, corte_d, pid)}
     finally:
         c.close()
 
@@ -20011,6 +20059,8 @@ def conducta_recolectar(dias=CONDUCTA_DIAS, pid=None):
     corte = time.time() - dias * 86400
     cpes = {}
     leidos = 0
+    clasif = _dns_clasificador()
+    dns_det = {}       # (dia, ip, tipo, clave) -> n, igual que el detalle del histórico
     archivos = sorted({f for _p, f in nodos.ficheros_eventos(pid) if not os.path.islink(f)})
     for ruta in archivos:
         try:
@@ -20074,9 +20124,12 @@ def conducta_recolectar(dias=CONDUCTA_DIAS, pid=None):
                     if mal and not cd_es_ruido(fir):
                         d["malos"][mal] = d["malos"].get(mal, 0) + 1
                 elif tipo == "dns":
-                    dom = dominio_de(ev)[:80]
+                    dom_entero = dominio_de(ev)
+                    dom = dom_entero[:80]
                     if dom:
                         d["dominios"][dom] = d["dominios"].get(dom, 0) + 1
+                        _dns_marcar(dns_det, clasif, time.strftime("%Y-%m-%d", time.localtime(ts)),
+                                    ip, dom_entero)
                 fl = ev.get("flow") or {}
                 d["bytes"] += int(fl.get("bytes_toserver") or 0)
     filas = []
@@ -20095,8 +20148,18 @@ def conducta_recolectar(dias=CONDUCTA_DIAS, pid=None):
                       "firmas_ts": {k: v for k, v in d["fts"].items() if k in d["firmas"]},
                       "firmas_dia": {}})
     filas.sort(key=lambda f: (-f["alertas"], -f["eventos"]))
+    por_cpe = {}
+    for (dia, ip, tipo, clave), n in dns_det.items():
+        d = por_cpe.setdefault(ip, {"fuentes": {}, "dominios": {}})
+        if tipo == "dnsf":
+            d["fuentes"][clave] = d["fuentes"].get(clave, 0) + n
+        else:
+            k = conducta_dns.separar(clave)[::-1]
+            x = d["dominios"].setdefault(k, [0, dia, dia])
+            x[0] += n; x[1] = min(x[1], dia); x[2] = max(x[2], dia)
     return {"generado": int(time.time()), "dias": dias, "lineas": leidos,
-            "cpes": len(filas), "filas": filas}
+            "cpes": len(filas), "filas": filas,
+            "dns": conducta_dns.armar(por_cpe, clasif.nombre if clasif else None, nodo=pid)}
 
 def guardar_conducta(rep_, pid=None):
     """El informe de conducta de UN punto, en nodos/<pid>/conducta.json."""
@@ -20131,7 +20194,8 @@ def cargar_conducta(nodo=None):
     return {"generado": min(r.get("generado", 0) for r in partes),
             "dias": max(r.get("dias", 0) for r in partes),
             "lineas": sum(r.get("lineas", 0) for r in partes),
-            "cpes": len(filas), "filas": filas, "todos": True}
+            "cpes": len(filas), "filas": filas, "todos": True,
+            "dns": conducta_dns.unir([r.get("dns") for r in partes])}
 
 def conducta_csv(rep_):
     """CSV con punto y coma: es lo que abre Excel en es-EC sin pedir nada. El BOM es

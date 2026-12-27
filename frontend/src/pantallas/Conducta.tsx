@@ -22,6 +22,7 @@ import {
   type VeredictoIa,
   type VictimaPhishing,
 } from '../api/lectura'
+import { TarjetaDnsConducta } from '../componentes/conducta/TarjetaDnsConducta'
 import { AccionesFila } from '../componentes/ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
@@ -853,6 +854,13 @@ export function Conducta() {
               </Tabla>
             )}
           </Tarjeta>
+
+          <TarjetaDnsConducta
+            dns={data.reporte.dns}
+            dias={data.reporte.dias}
+            esTodos={esTodos}
+            nombresPuntos={nombresPuntos}
+          />
         </>
       )}
 

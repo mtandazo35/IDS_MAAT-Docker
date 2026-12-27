@@ -1,7 +1,34 @@
 {
   "ok": true,
   "pendiente": false,
-  "reporte": { "dias": 7, "generado": 1766518000, "lineas": 12450 },
+  "reporte": {
+    "dias": 7,
+    "generado": 1766518000,
+    "lineas": 12450,
+    "dns": {
+      "hay_datos": true,
+      "total": 37,
+      "abonados_n": 3,
+      "por_fuente": [
+        { "fuente": "phishing", "nombre": "Phishing", "consultas": 21 },
+        { "fuente": "malware", "nombre": "Malware y C2 (feeds)", "consultas": 11 },
+        { "fuente": "ia", "nombre": "Bloqueado por la IA", "consultas": 3 },
+        { "fuente": "lista:hagezi-tif-medium", "nombre": "HaGeZi Threat Intelligence (medium)", "consultas": 2 }
+      ],
+      "top": [
+        { "dominio": "login.banco-falso.example.net", "fuente": "phishing", "nombre": "Phishing", "consultas": 17, "abonados": 2, "primera": "2026-12-21", "ultima": "2026-12-23" },
+        { "dominio": "c2-panel.example.com", "fuente": "malware", "nombre": "Malware y C2 (feeds)", "consultas": 11, "abonados": 1, "primera": "2026-12-22", "ultima": "2026-12-23" },
+        { "dominio": "premio-falso.example.net", "fuente": "phishing", "nombre": "Phishing", "consultas": 4, "abonados": 1, "primera": "2026-12-23", "ultima": "2026-12-23" },
+        { "dominio": "descarga-rara.example.org", "fuente": "ia", "nombre": "Bloqueado por la IA", "consultas": 3, "abonados": 1, "primera": "2026-12-22", "ultima": "2026-12-22" },
+        { "dominio": "tracker.example.org", "fuente": "lista:hagezi-tif-medium", "nombre": "HaGeZi Threat Intelligence (medium)", "consultas": 2, "abonados": 1, "primera": "2026-12-23", "ultima": "2026-12-23" }
+      ],
+      "abonados": [
+        { "ip": "192.0.2.40", "nodo": "p001", "consultas": 22, "fuentes": ["malware", "phishing", "ia"], "dominio": "c2-panel.example.com", "primera": "2026-12-21", "ultima": "2026-12-23" },
+        { "ip": "192.0.2.77", "nodo": "p001", "consultas": 13, "fuentes": ["phishing"], "dominio": "login.banco-falso.example.net", "primera": "2026-12-22", "ultima": "2026-12-23" },
+        { "ip": "192.0.2.81", "nodo": "p001", "consultas": 2, "fuentes": ["lista:hagezi-tif-medium"], "dominio": "tracker.example.org", "primera": "2026-12-23", "ultima": "2026-12-23" }
+      ]
+    }
+  },
   "q": "",
   "filas": [
     {

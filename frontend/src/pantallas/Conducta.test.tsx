@@ -262,4 +262,93 @@ describe('Conducta', () => {
     })
     expect(await screen.findByText('Dominio agregado a nunca bloquear')).toBeInTheDocument()
   })
+
+  it('muestra la sección DNS con las consultas a dominios bloqueados por fuente, dominio y abonado', async () => {
+    const conDns = {
+      ...conductaEjemplo,
+      reporte: {
+        ...conductaEjemplo.reporte,
+        dns: {
+          hay_datos: true,
+          total: 12,
+          abonados_n: 2,
+          por_fuente: [
+            { fuente: 'phishing', nombre: 'Phishing', consultas: 10 },
+            { fuente: 'malware', nombre: 'Malware y C2 (feeds)', consultas: 2 },
+          ],
+          top: [
+            {
+              dominio: 'banco-falso.example.net',
+              fuente: 'phishing',
+              nombre: 'Phishing',
+              consultas: 9,
+              abonados: 2,
+              primera: '2026-12-23',
+              ultima: '2026-12-26',
+            },
+          ],
+          abonados: [
+            {
+              ip: '192.0.2.41',
+              nodo: 'p001',
+              consultas: 9,
+              fuentes: ['phishing', 'malware'],
+              dominio: 'banco-falso.example.net',
+              primera: '2026-12-24',
+              ultima: '2026-12-26',
+            },
+          ],
+        },
+      },
+    }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/conducta')) return Promise.resolve(crearRespuesta(conDns))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/conducta']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const tarjeta = await screen.findByText('DNS: consultas a dominios bloqueados')
+    const seccion = tarjeta.closest('#conducta-dns') as HTMLElement
+    expect(seccion).not.toBeNull()
+    expect(within(seccion).getByText('Phishing: 10')).toBeInTheDocument()
+    expect(within(seccion).getByText('Malware y C2 (feeds): 2')).toBeInTheDocument()
+    expect(within(seccion).getAllByText('banco-falso.example.net').length).toBe(2)
+    expect(within(seccion).getByText('192.0.2.41')).toBeInTheDocument()
+    expect(within(seccion).getByText('23/12/2026')).toBeInTheDocument()
+    expect(within(seccion).queryByText('Sin datos de DNS para este periodo')).not.toBeInTheDocument()
+  })
+
+  it('sin datos de DNS lo dice, sin inventar ceros en una tabla', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/conducta'))
+        return Promise.resolve(
+          crearRespuesta({ ...conductaEjemplo, reporte: { ...conductaEjemplo.reporte, dns: { hay_datos: false } } }),
+        )
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/conducta']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    const tarjeta = await screen.findByText('DNS: consultas a dominios bloqueados')
+    const seccion = tarjeta.closest('#conducta-dns') as HTMLElement
+    expect(within(seccion).getByText('Sin datos de DNS para este periodo')).toBeInTheDocument()
+    expect(within(seccion).queryByRole('table')).not.toBeInTheDocument()
+  })
 })

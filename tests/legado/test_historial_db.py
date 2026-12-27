@@ -42,7 +42,10 @@ RAIZ = extraer.RAIZ
 DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
-PIEZAS = ("HIST_DB", "HIST_DIAS", "HIST_TOP", "HIST_CADA", "CONDUCTA_DIAS",
+# la sección DNS del informe (2026-12-26): _dns_marcar y _hist_conducta_dns; el clasificador va falso
+# en entorno()
+PIEZAS = ("_dns_marcar", "_hist_conducta_dns",
+          "HIST_DB", "HIST_DIAS", "HIST_TOP", "HIST_CADA", "CONDUCTA_DIAS",
           "CONDUCTA_TOPE", "_cd_abrir", "_CD_TS", "_cd_ts", "_cd_top",
           "_hist_con", "hist_marca", "_hist_huella", "_hist_offsets", "hist_ingerir",
           "hist_podar", "hist_conducta",
@@ -69,6 +72,8 @@ def entorno(tmp):
     ns = {"json": json, "os": os, "time": time, "glob": _glob, "sys": sys,
           "es_mi_cpe": lambda ip: ip.startswith("192.168.")}
     ns["nodos"], ns["secretos"] = _comun.panel(tmp, nodo="p001")
+    import conducta_dns  # pura; el clasificador real necesita dns_ids y los feeds: aquí, ninguno
+    ns["conducta_dns"], ns["_dns_clasificador"] = conducta_dns, (lambda: None)
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (
             getattr(n.targets[0], "id", "") if isinstance(n, ast.Assign) and n.targets else "")

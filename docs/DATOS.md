@@ -38,7 +38,7 @@ este anexo **no existen**: son el diseño de la sección 1.2.
 
 | Almacén | Contenido |
 |---|---|
-| `historial.db` (SQLite, WAL) | `resumen` por hora y abonado, `detalle` por día (podado al top), `firma_ts`, `destinos_dist` (bosquejo de destinos distintos) y la marca y los offsets de ingesta (`estado`). Se rellena de forma incremental desde los `eve.json*`/`dns.json*` del punto |
+| `historial.db` (SQLite, WAL) | `resumen` por hora y abonado, `detalle` por día (podado al top; los tipos `dnsb`/`dnsf` son las consultas DNS del abonado a dominios que bloquea la zona, por dominio y por fuente, para la sección DNS del reporte de conducta), `firma_ts`, `destinos_dist` (bosquejo de destinos distintos) y la marca y los offsets de ingesta (`estado`). Se rellena de forma incremental desde los `eve.json*`/`dns.json*` del punto |
 | `report-*.html`, `cuarentena.json` | el último resumen que generó `html_report.py` y sus candidatos |
 | `sensor.json` | la salud del sensor y el estado de los avisos de Telegram |
 | `conducta.json`, `destinos-malos.json`, `entrantes.json`, `metricas.json` | lo que pintan Conducta, Destinos maliciosos, Atacantes y las métricas |

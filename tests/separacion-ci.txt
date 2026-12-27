@@ -43,3 +43,4 @@ test_ia_proveedores
 test_ia_reparto
 test_ia_redirecciones
 test_ia_modelos_compatibles
+test_conducta_dns
