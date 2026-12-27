@@ -32,7 +32,7 @@ este anexo **no existen**: son el diseño de la sección 1.2.
 | `estado/` (resto) | avisos ya enviados, reputación y DNSBL de las públicas, diagnóstico, caché de la IA, informe diario, mapa de routers para el generador… |
 | `log/bitacora.log` | auditoría: qué se hizo y quién (sección 7) |
 | `log/login.log`, `log/cuarentena.log` | intentos de entrar al panel y acciones sobre el router |
-| `feeds/` | listas de reputación que baja el panel |
+| `feeds/` | listas de reputación que baja el panel; `feeds/shadowserver.json`: hallazgos de Shadowserver en nuestras IPs (30 días, nunca entran en listas) |
 
 ### Panel: por punto (`/srv/ids/panel/nodos/<pid>/`, `nodos.salida(...)`)
 
@@ -232,7 +232,7 @@ retención posterior (§8).
   | Secreto | Dónde se guarda | AAD |
   |---|---|---|
   | clave API del MikroTik de un punto | `conf/routers.json`, campo `PASS` del punto | `router:<pid>:PASS` |
-  | claves de feeds (`ABUSE_CH_AUTH_KEY`, `ABUSEIPDB_KEY`, `GROQ_API_KEY`) | `conf/feeds.conf` | `feeds:<CLAVE>` |
+  | claves de feeds (`ABUSE_CH_AUTH_KEY`, `ABUSEIPDB_KEY`, `GROQ_API_KEY`, `SHADOWSERVER_API_KEY`, `SHADOWSERVER_SECRET`) | `conf/feeds.conf` | `feeds:<CLAVE>` |
   | token de Telegram | `conf/report.conf`, `TELEGRAM_TOKEN` | `report:TELEGRAM_TOKEN` |
 
   Copiar el valor cifrado a otro campo o a otro punto no lo descifra (la AAD no casa).

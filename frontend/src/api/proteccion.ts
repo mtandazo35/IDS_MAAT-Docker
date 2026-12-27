@@ -614,3 +614,36 @@ export function useGuardarNuncaBloquear() {
     },
   })
 }
+
+// --- Hallazgos en mi red (Shadowserver, issue #22) ---
+
+export interface HallazgoRed {
+  ip: string
+  pid: string
+  punto: string
+  informe: string
+  nombre: string
+  puerto: string
+  protocolo: string
+  detalle: string
+  primera: string | null
+  ultima: string | null
+  veces: number
+}
+
+export interface RespuestaHallazgosRed {
+  ok: boolean
+  configurada: boolean
+  estado: string
+  reintento: string | null
+  actualizado: string | null
+  alta: string
+  hallazgos: HallazgoRed[]
+}
+
+export function useHallazgosRed(nodo?: string) {
+  return useQuery({
+    queryKey: ['hallazgos-red', nodo || ''],
+    queryFn: () => consultarApi<RespuestaHallazgosRed>(conNodo('/api/v1/hallazgos-red', nodo)),
+  })
+}

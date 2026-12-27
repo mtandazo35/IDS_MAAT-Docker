@@ -25,6 +25,7 @@ import { Modal } from '../ui/Modal'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
+import { TarjetaShadowserver } from './TarjetaShadowserver'
 
 interface FilaFeedTabla {
   fuente: string
@@ -65,7 +66,9 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
           ? 'feed-abusech'
           : fuente.startsWith('abuseipdb')
             ? 'feed-aidb'
-            : null
+            : fuente === 'shadowserver'
+              ? 'feed-shadowserver'
+              : null
         : null
       const vigente = (tds[2].textContent || '').trim()
       const indicadoresTexto = (tds[3].textContent || '0').trim()
@@ -800,6 +803,11 @@ export function AjusteFeeds() {
               </TarjetaCuerpo>
             </Tarjeta>
 
+            <TarjetaShadowserver
+              info={datos?.shadowserver}
+              onCambio={recargar}
+              onAviso={(titulo, mensaje, tono) => setAviso({ titulo, mensaje, tono })}
+            />
           </div>
 
           <Tarjeta>

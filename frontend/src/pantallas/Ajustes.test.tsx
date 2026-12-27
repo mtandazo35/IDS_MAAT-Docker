@@ -1012,3 +1012,38 @@ describe('Ajustes: reglas de Suricata', () => {
     await waitFor(() => expect(enviados).toContainEqual({ activo: true, hora: '04:30' }))
   })
 })
+
+describe('Ajustes: Shadowserver (issue #22)', () => {
+  it('guarda la clave y el secreto juntos y nunca los enseña', async () => {
+    const enviados: unknown[] = []
+    montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url, init) => {
+      if (url === '/api/v1/ajustes/feeds') {
+        return crearRespuesta({
+          ok: true, tabla: '', generado: null, generado_texto: 'nunca', corriendo: false,
+          abusech: { tiene_clave: true, estado: 'valida', comprobada: null },
+          aidb: { tiene_clave: true, reportar: false, estado: 'valida', comprobada: null },
+          groq: { tiene_clave: false, modelo: '', estado: null, comprobada: null },
+          shadowserver: { tiene_clave: false, estado: null, comprobada: null },
+        })
+      }
+      if (url === '/api/v1/ajustes/feeds/shadowserver' && init?.method === 'PUT') {
+        enviados.push(JSON.parse(String(init.body)))
+        return crearRespuesta({ ok: true, mensaje: 'Clave guardada y válida' })
+      }
+      return undefined
+    })
+    const tarjeta = await waitFor(() => {
+      const t = document.getElementById('feed-shadowserver')
+      expect(t).not.toBeNull()
+      return t as HTMLElement
+    })
+    expect(within(tarjeta).getByText(/solo uso interno/)).toBeInTheDocument()
+    fireEvent.click(within(tarjeta).getByRole('button', { name: /Agregar clave/ }))
+    const dialogo = await screen.findByRole('dialog')
+    fireEvent.change(within(dialogo).getByLabelText('Clave de la API de Shadowserver'), { target: { value: 'k-prueba' } })
+    fireEvent.change(within(dialogo).getByLabelText('Secreto de Shadowserver'), { target: { value: 's-prueba' } })
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(enviados).toContainEqual({ clave: 'k-prueba', secreto: 's-prueba' }))
+    expect(await screen.findByText('Clave guardada y válida')).toBeInTheDocument()
+  })
+})

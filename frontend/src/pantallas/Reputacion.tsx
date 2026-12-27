@@ -14,6 +14,7 @@ import {
   formatearFechaEc,
   varianteScore,
 } from '../componentes/reputacion/FichaIpModal'
+import { TarjetaHallazgos } from '../componentes/reputacion/TarjetaHallazgos'
 import { TarjetaPublicas } from '../componentes/reputacion/TarjetaPublicas'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
@@ -266,6 +267,7 @@ export function Reputacion() {
               onAviso={(titulo, mensaje, tono) => setAviso({ titulo, mensaje, tono })}
             />
           )}
+          {inicio.data && <TarjetaHallazgos nodo={nodoActivo} />}
         </>
       )}
 

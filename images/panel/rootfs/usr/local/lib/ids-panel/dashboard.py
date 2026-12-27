@@ -7597,7 +7597,8 @@ FEEDS_META = os.path.join(nodos.FEEDS, "reputation.meta")
 
 # claves de feeds.conf que son SECRETOS: van cifradas con la clave maestra (asociado
 # "feeds:<CLAVE>"). feeds_update.py las descifra igual (CONTRATO-F2 §10.3).
-FEEDS_SECRETOS = ("ABUSE_CH_AUTH_KEY", "ABUSEIPDB_KEY", "GROQ_API_KEY", "IA_RESPALDO_KEY")
+FEEDS_SECRETOS = ("ABUSE_CH_AUTH_KEY", "ABUSEIPDB_KEY", "GROQ_API_KEY", "IA_RESPALDO_KEY",
+                  "SHADOWSERVER_API_KEY", "SHADOWSERVER_SECRET")   # Shadowserver: issue #22
 
 def _feeds_conf_crudo(clave):
     try:
@@ -7997,7 +7998,8 @@ def feeds_tabla():
         vig = "si" if s.get("vigente") else "no"
         # tambien las variantes (threatfox-c2...): todas usan la Auth-Key de abuse.ch
         _ir = ("feed-abusech" if name.startswith(("urlhaus", "threatfox")) else
-               "feed-aidb" if name.startswith("abuseipdb") else None)
+               "feed-aidb" if name.startswith("abuseipdb") else
+               "feed-shadowserver" if name == "shadowserver" else None)
         _cfg = (f" <a href='#' class=fcfg onclick=\"var e=document.getElementById('{_ir}');"
                 f"if(e)e.scrollIntoView({{behavior:'smooth',block:'center'}});return false\">Configurar</a>"
                 if _ir and s.get("estado") in ("sin-clave", "error", "caducado") else "")
@@ -8025,6 +8027,66 @@ def feeds_tabla():
     gen = meta.get("generated", 0)
     genT = time.strftime("%d/%m %H:%M", time.localtime(gen)) if gen else "nunca"
     return filas, gen, genT
+
+# --- Shadowserver: «Hallazgos en mi red» (issue #22) -----------------------------------------
+# Informes diarios de lo que Shadowserver ve en NUESTRAS IPs (infectados en sinkhole, servicios
+# expuestos, ataques a sus honeypots). Lo baja feeds_update.py en el ciclo de feeds (una vez al día);
+# aquí solo se guarda la clave, se comprueba y se enseña por punto. Nunca va a listas ni a la RPZ.
+SHADOWSERVER_DATOS = os.path.join(nodos.FEEDS, "shadowserver.json")
+
+def shadowserver_configurada():
+    return bool(_feeds_conf_get("SHADOWSERVER_API_KEY") and _feeds_conf_get("SHADOWSERVER_SECRET"))
+
+def shadowserver_probar(key="", secreto=""):
+    """(valida|invalida|sin_comprobar|sin_clave, mensaje, de_la_guardada). Sin datos: la GUARDADA,
+    y entonces su resultado queda como estado de la clave; lo pegado sin guardar no lo cambia."""
+    key, secreto = (key or "").strip(), (secreto or "").strip()
+    guardada = not key and not secreto
+    if guardada:
+        key, secreto = _feeds_conf_get("SHADOWSERVER_API_KEY"), _feeds_conf_get("SHADOWSERVER_SECRET")
+        if not key or not secreto:
+            return "sin_clave", "no hay ninguna guardada", True
+    e, msg = shadowserver.probar(key, secreto)
+    est = _estado_de(e)
+    if guardada:
+        claves_estado_set("shadowserver", est, msg)
+        if e is True:
+            feeds_forzar("shadowserver")
+    return est, msg, guardada
+
+def shadowserver_guardar(key, secreto):
+    """Comprueba y guarda (cifradas) la clave y el secreto. Una clave que Shadowserver rechaza no se
+    guarda; si no se pudo comprobar (sin red), se guarda y queda «sin comprobar». (ok, mensaje)."""
+    key, secreto = (key or "").strip(), (secreto or "").strip()
+    if not key or not secreto:
+        return False, "Hacen falta la clave y el secreto."
+    e, msg = shadowserver.probar(key, secreto)
+    if e is False:
+        return False, "Shadowserver no acepta esa clave: " + msg
+    if not (_feeds_conf_set("SHADOWSERVER_API_KEY", key) and _feeds_conf_set("SHADOWSERVER_SECRET", secreto)):
+        return False, "No se pudo guardar la clave (¿falta la clave maestra?)."
+    claves_estado_set("shadowserver", _estado_de(e), msg)
+    feeds_forzar("shadowserver")
+    return True, ("Clave guardada y válida: los informes se bajan en la próxima vuelta de feeds."
+                  if e is True else "Clave guardada sin comprobar (%s)." % msg)
+
+def shadowserver_quitar():
+    _feeds_conf_set("SHADOWSERVER_API_KEY", "")
+    _feeds_conf_set("SHADOWSERVER_SECRET", "")
+    claves_estado_set("shadowserver", None)
+    return True
+
+def hallazgos_red():
+    """Hallazgos de Shadowserver en las IPs públicas de los puntos que ve el usuario."""
+    pub = cargar_publicas()
+    lista, actualizado = shadowserver.lista(SHADOWSERVER_DATOS, pub, nodos.puede_ver)
+    nombres = {}
+    for h in lista:
+        h["punto"] = nombres.setdefault(h["pid"], nodos.nombre(h["pid"]))
+    src = (cargar_feeds_meta().get("sources") or {}).get("shadowserver") or {}
+    return {"configurada": shadowserver_configurada(), "estado": src.get("estado", ""),
+            "reintento": int(src.get("reintento") or 0), "actualizado": actualizado,
+            "hallazgos": lista, "alta": shadowserver.ALTA}
 
 def feeds_forzar(auth):
     """Marca para la próxima descarga de feeds: las fuentes de esa clave («abusech», «aidb») se
@@ -11977,6 +12039,14 @@ def avisar_sondas_dns():
     return dns_sondas.avisar(nodos.ruta("estado", "dns-sondas-avisos.json"), enviar_telegram,
                              enviar_telegram_punto, nodos.nombre, _hostname())
 
+def avisar_shadowserver():
+    """Resumen diario por Telegram de los hallazgos NUEVOS de Shadowserver en nuestras IPs (issue
+    #22). El enfriamiento (uno al día, reintento a los 5 min si no llegó) vive en shadowserver.avisar."""
+    if not shadowserver_configurada():
+        return None
+    return shadowserver.avisar(nodos.ruta("estado", "shadowserver-avisos.json"), SHADOWSERVER_DATOS,
+                               cargar_publicas(), enviar_telegram, nodos.nombre, _hostname())
+
 def _rapido_hilo():
     """Hilo propio de lo que tiene que ir rapido (QA D-02, 2026-11-14): el envio inmediato de
     las infecciones confirmadas (barrido_alto_rapido) y la salud del sensor (medir_sensor, que
@@ -11996,6 +12066,10 @@ def _rapido_hilo():
             avisar_sondas_dns()
         except Exception:
             sys.stderr.write("sondas DNS: aviso fallido\n%s" % traceback.format_exc())
+        try:
+            avisar_shadowserver()
+        except Exception:
+            sys.stderr.write("shadowserver: aviso fallido\n%s" % traceback.format_exc())
         if _PARAR.wait(RAPIDO_CADA):
             return
 
@@ -12403,6 +12477,7 @@ import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402
 import ia_cupo  # noqa: E402  (cerrojo de archivo del cupo diario y ids de cuenta fuera de los errores, issue #18)
 import dns_sondas    # noqa: E402  (sondas activas al DNS de cada punto, issue #15)
+import shadowserver  # noqa: E402  (hallazgos de Shadowserver sobre nuestras IPs, issue #22)
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)
 from idspanel import orq as orq_textos   # noqa: E402  (textos claros de las respuestas del orquestador)

@@ -438,6 +438,8 @@ export interface FeedsRespuesta {
   abusech: EstadoClaveFeed
   aidb: EstadoClaveFeed & { reportar: boolean }
   groq: EstadoClaveFeed & { modelo: string; modelo_estado?: ModeloEstadoGroq | null }
+  /** Shadowserver: «Hallazgos en mi red» (issue #22). Ausente en paneles viejos. */
+  shadowserver?: EstadoClaveFeed
   /** Proveedor de IA configurable (principal + respaldo). Ausente en paneles viejos: tarjeta Groq. */
   ia?: IaAjustes
 }
@@ -573,6 +575,21 @@ export function probarClaveFeed(
   const cuerpo: Record<string, string> = { servicio, clave }
   if (chat !== undefined) cuerpo.chat = chat
   return enviarApi<ProbarClaveRespuesta>('POST', '/api/v1/ajustes/feeds/probar', cuerpo)
+}
+
+/** Shadowserver (issue #22): clave + secreto, solo escritura. */
+export function guardarClaveShadowserver(clave: string, secreto: string) {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/shadowserver', { clave, secreto })
+}
+
+export function quitarClaveShadowserver() {
+  return enviarApi<RespuestaMensaje>('PUT', '/api/v1/ajustes/feeds/shadowserver', { eliminar: true })
+}
+
+/** Sin datos comprueba la guardada; con clave y secreto, los pegados (sin guardarlos). */
+export function comprobarShadowserver(clave = '', secreto = '') {
+  const cuerpo = clave || secreto ? { clave, secreto } : {}
+  return enviarApi<ProbarClaveRespuesta>('POST', '/api/v1/ajustes/feeds/shadowserver/comprobar', cuerpo)
 }
 
 export function actualizarFeedsAhora() {

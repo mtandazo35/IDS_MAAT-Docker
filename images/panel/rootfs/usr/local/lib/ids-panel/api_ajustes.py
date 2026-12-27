@@ -177,6 +177,7 @@ def feeds(pet):
                                             "msg": modelo_estado.get("msg", ""),
                                             "comprobado": _fecha(modelo_estado.get("ts"), pet.d.TZ_EC)},
                           **estado("groq")},
+                 "shadowserver": {"tiene_clave": pet.d.shadowserver_configurada(), **estado("shadowserver")},
                  "ia": _ia_ajustes(pet, estados)}
 
 
@@ -272,6 +273,36 @@ def accion_feeds(pet):
     if tipo == "actualizar":
         form["ajax"] = ["1"]
     return _accion_ajustes(pet, rutas[tipo], form)
+
+
+def _clave_ss(pet, campo):
+    """Clave o secreto de Shadowserver: texto imprimible y corto. Nunca se devuelve ni se anota."""
+    valor = _texto(pet, campo).strip()
+    if not valor or len(valor) > 200 or not valor.isprintable() or " " in valor:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "La clave o el secreto no son válidos.", {campo: "No válido."})
+    return valor
+
+
+def shadowserver(pet):
+    """Guardar (o quitar) la clave y el secreto de Shadowserver (issue #22). Solo escritura."""
+    if pet.cuerpo.get("eliminar") is True:
+        pet.d.shadowserver_quitar()
+        pet.d.bitacora("CONFIG-FEEDS", "Shadowserver: clave quitada")
+        return 200, {"ok": True, "mensaje": "Clave de Shadowserver quitada."}
+    ok, mensaje = pet.d.shadowserver_guardar(_clave_ss(pet, "clave"), _clave_ss(pet, "secreto"))
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, {"clave": mensaje})
+    pet.d.bitacora("CONFIG-FEEDS", "Shadowserver: clave guardada")
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def comprobar_shadowserver(pet):
+    """Comprueba la clave guardada o, si llegan, la clave y el secreto pegados (sin guardarlos)."""
+    pegada = bool(pet.cuerpo.get("clave") or pet.cuerpo.get("secreto"))
+    clave = _clave_ss(pet, "clave") if pegada else ""
+    secreto = _clave_ss(pet, "secreto") if pegada else ""
+    estado, mensaje, guardada = pet.d.shadowserver_probar(clave, secreto)
+    return 200, {"ok": estado == "valida", "estado": estado, "msg": mensaje, "guardada": guardada}
 
 
 def modelos_groq(pet):
@@ -624,6 +655,8 @@ RUTAS = [
     Ruta("PUT", "/api/v1/ajustes/feeds/authkey", "ajustes.feeds", accion_feeds),
     Ruta("PUT", "/api/v1/ajustes/feeds/aidb", "ajustes.feeds", accion_feeds),
     Ruta("PUT", "/api/v1/ajustes/feeds/groq", "ajustes.feeds", accion_feeds),
+    Ruta("PUT", "/api/v1/ajustes/feeds/shadowserver", "ajustes.feeds", shadowserver),
+    Ruta("POST", "/api/v1/ajustes/feeds/shadowserver/comprobar", "ajustes.feeds", comprobar_shadowserver),
     Ruta("POST", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
     Ruta("GET", "/api/v1/ajustes/feeds/groq/modelos", "ajustes.feeds", modelos_groq),
     Ruta("POST", "/api/v1/ajustes/feeds/groq/comprobar-modelo", "ajustes.feeds", comprobar_modelo_groq),

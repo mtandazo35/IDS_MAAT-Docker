@@ -6,6 +6,7 @@ const cuarentenaFichaData = cargarJson('proteccion-cuarentena-ficha.json')
 const reputacionData = cargarJson('proteccion-reputacion.json')
 const reputacionBusquedaData = cargarJson('proteccion-reputacion-busqueda.json')
 const reputacionFichaData = cargarJson('proteccion-reputacion-ficha.json')
+const hallazgosRedData = cargarJson('proteccion-hallazgos-red.json')
 const exclusionesData = cargarJson('proteccion-exclusiones.json')
 const nuncaData = cargarJson('proteccion-nunca.json')
 
@@ -15,6 +16,7 @@ const rutasProteccion: RutaSimulada[] = [
   { patron: '/api/v1/reputacion?ips=', cuerpo: reputacionBusquedaData },
   { patron: '/api/v1/reputacion/198.51.100.25', cuerpo: reputacionFichaData },
   { patron: '/api/v1/reputacion', cuerpo: reputacionData },
+  { patron: '/api/v1/hallazgos-red', cuerpo: hallazgosRedData },
   { patron: '/api/v1/redes-publicas/estado', cuerpo: { ok: true, revisando: [] } },
   { patron: '/api/v1/redes-publicas', cuerpo: { ok: true, redes: {}, origen: {} } },
   {
@@ -71,6 +73,10 @@ test('capturas de Reputación en escritorio, móvil y búsqueda de IP', async ({
   await page.goto('/reputacion')
   await expect(page.getByText('Tus IPs públicas')).toBeVisible()
   await capturar(page, 'proteccion-reputacion-escritorio-claro')
+  // «Hallazgos en mi red» (Shadowserver, issue #22)
+  await page.getByText('Hallazgos en mi red').scrollIntoViewIfNeeded()
+  await expect(page.getByText('Servicio expuesto: SSH')).toBeVisible()
+  await capturar(page, 'proteccion-reputacion-hallazgos-red', false)
 
   await page.getByRole('button', { name: 'Ver qué hace' }).first().click()
   await expect(page.getByRole('dialog')).toBeVisible()

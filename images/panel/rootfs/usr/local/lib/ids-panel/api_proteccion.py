@@ -1,8 +1,18 @@
 """Consultas de protección para la API del panel."""
 
 import json
+from datetime import datetime
 
 from api_v1 import Binario, ErrorApi, Ruta
+
+
+def _fecha(valor, zona):
+    if not valor:
+        return None
+    try:
+        return datetime.fromtimestamp(float(valor), zona).isoformat()
+    except (ValueError, TypeError, OverflowError, OSError):
+        return None
 
 
 def reputacion(pet):
@@ -141,6 +151,21 @@ def cuarentena_destinos(pet):
     return 200, {"ok": True, "mensaje": mensaje}
 
 
+def hallazgos_red(pet):
+    """«Hallazgos en mi red»: lo que Shadowserver ve en las IPs de los puntos (issue #22). Solo los
+    puntos que ve el usuario; nunca la clave."""
+    d = pet.d.hallazgos_red()
+    salida = [{"ip": h["ip"], "pid": h["pid"], "punto": h["punto"], "informe": h.get("informe", ""),
+               "nombre": h.get("nombre", ""), "puerto": h.get("puerto", ""),
+               "protocolo": h.get("protocolo", ""), "detalle": h.get("detalle", ""),
+               "primera": _fecha(h.get("primera"), pet.d.TZ_EC), "ultima": _fecha(h.get("ultima"), pet.d.TZ_EC),
+               "veces": int(h.get("veces") or 1)} for h in d["hallazgos"]]
+    return 200, {"ok": True, "configurada": d["configurada"], "estado": d["estado"],
+                 "reintento": _fecha(d["reintento"], pet.d.TZ_EC),
+                 "actualizado": _fecha(d["actualizado"], pet.d.TZ_EC), "alta": d["alta"],
+                 "hallazgos": salida}
+
+
 def publicas(pet):
     return 200, {"ok": True, "redes": pet.d.cargar_publicas(), "origen": pet.d.origen_publicas()}
 
@@ -273,6 +298,7 @@ RUTAS = [
     Ruta("GET", "/api/v1/reputacion", "reputacion.ver", reputacion),
     Ruta("POST", "/api/v1/reputacion/denuncias", "reputacion.denunciar", reputacion_denunciar),
     Ruta("GET", "/api/v1/reputacion/{ip}", "reputacion.consultar", reputacion_ficha),
+    Ruta("GET", "/api/v1/hallazgos-red", "reputacion.ver", hallazgos_red),
     Ruta("GET", "/api/v1/redes-publicas", "ajustes.publicas", publicas),
     Ruta("GET", "/api/v1/redes-publicas/estado", "ajustes.publicas", publicas_estado),
     Ruta("POST", "/api/v1/redes-publicas/revisar", "ajustes.publicas", publicas_revisar),

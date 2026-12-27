@@ -204,3 +204,61 @@ describe('Reputacion: Tus IPs públicas como en la página anterior', () => {
     expect(JSON.parse(String(envio?.[1]?.body))).toMatchObject({ ip: 'p001|10.0.0.5', score: 7, lista: 'normal' })
   })
 })
+
+describe('Reputacion: Hallazgos en mi red (Shadowserver, issue #22)', () => {
+  function montar(hallazgos: unknown) {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/redes-publicas/estado')) {
+        return Promise.resolve(crearRespuesta({ ok: true, revisando: [] }))
+      }
+      if (url.startsWith('/api/v1/redes-publicas')) {
+        return Promise.resolve(crearRespuesta({ ok: true, redes: {}, origen: {} }))
+      }
+      if (url.startsWith('/api/v1/hallazgos-red')) return Promise.resolve(crearRespuesta(hallazgos))
+      if (url.startsWith('/api/v1/reputacion')) return Promise.resolve(crearRespuesta(inicioEjemplo))
+      return Promise.resolve(crearRespuesta({ ok: false }, 404))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reputacion']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('sin clave explica cómo pedir el alta con el enlace oficial', async () => {
+    montar({ ok: true, configurada: false, estado: 'sin-clave', reintento: null, actualizado: null,
+             alta: 'https://www.shadowserver.org/what-we-do/network-reporting/get-reports/', hallazgos: [] })
+    const enlace = await screen.findByRole('link', { name: /Cómo pedir el alta en Shadowserver/ })
+    expect(enlace).toHaveAttribute('href', 'https://www.shadowserver.org/what-we-do/network-reporting/get-reports/')
+    expect(screen.getByText(/solo tus propios rangos/)).toBeInTheDocument()
+  })
+
+  it('tabla por punto y tipo, con filtros', async () => {
+    const base = { informe: 'scan_ssh', nombre: 'Servicio expuesto: SSH', puerto: '22', protocolo: 'tcp',
+                   detalle: 'ssh', primera: '2026-12-25T10:00:00-05:00', ultima: '2026-12-25T10:00:00-05:00', veces: 1 }
+    montar({ ok: true, configurada: true, estado: 'valido', reintento: null, actualizado: '2026-12-26T01:00:00-05:00',
+             alta: 'https://www.shadowserver.org/', hallazgos: [
+               { ...base, ip: '192.0.2.10', pid: 'p001', punto: 'Punto Norte' },
+               { ...base, ip: '192.0.2.20', pid: 'p002', punto: 'Punto Sur', informe: 'sinkhole-events',
+                 nombre: 'Equipo infectado (sinkhole)', puerto: '51234', detalle: 'andromeda' },
+             ] })
+    expect(await screen.findByText('192.0.2.10')).toBeInTheDocument()
+    expect(screen.getByText('192.0.2.20')).toBeInTheDocument()
+    expect(screen.getByText('al día')).toBeInTheDocument()
+    expect(screen.getByText(/uso interno/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Filtrar por punto'), { target: { value: 'p002' } })
+    await waitFor(() => expect(screen.queryByText('192.0.2.10')).not.toBeInTheDocument())
+    expect(screen.getByText('192.0.2.20')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Filtrar por punto'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Filtrar por tipo'), { target: { value: 'Servicio expuesto: SSH' } })
+    await waitFor(() => expect(screen.queryByText('192.0.2.20')).not.toBeInTheDocument())
+    expect(screen.getByText('192.0.2.10')).toBeInTheDocument()
+  })
+})

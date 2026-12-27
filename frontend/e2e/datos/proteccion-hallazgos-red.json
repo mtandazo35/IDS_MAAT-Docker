@@ -1,0 +1,13 @@
+{
+  "ok": true,
+  "configurada": true,
+  "estado": "valido",
+  "reintento": null,
+  "actualizado": "2026-12-26T01:00:00-05:00",
+  "alta": "https://www.shadowserver.org/what-we-do/network-reporting/get-reports/",
+  "hallazgos": [
+    {"ip": "192.0.2.20", "pid": "p001", "punto": "Punto Norte", "informe": "sinkhole-events", "nombre": "Equipo infectado (sinkhole)", "puerto": "51234", "protocolo": "tcp", "detalle": "andromeda", "primera": "2026-12-24T06:30:00-05:00", "ultima": "2026-12-25T06:30:00-05:00", "veces": 2},
+    {"ip": "192.0.2.10", "pid": "p001", "punto": "Punto Norte", "informe": "scan_ssh", "nombre": "Servicio expuesto: SSH", "puerto": "22", "protocolo": "tcp", "detalle": "ssh", "primera": "2026-12-25T05:00:00-05:00", "ultima": "2026-12-25T05:00:00-05:00", "veces": 1},
+    {"ip": "198.51.100.7", "pid": "p002", "punto": "Punto Sur", "informe": "scan_rdp", "nombre": "Servicio expuesto: RDP", "puerto": "3389", "protocolo": "tcp", "detalle": "", "primera": "2026-12-25T05:00:00-05:00", "ultima": "2026-12-25T05:00:00-05:00", "veces": 1}
+  ]
+}

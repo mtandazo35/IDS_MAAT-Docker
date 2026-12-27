@@ -692,6 +692,20 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
 for f in IPF + DOMF + MISPF:
     procesar(*f)
 
+# Shadowserver (issue #22): hallazgos sobre NUESTRA red, no reputación de terceros. Su fila sale en
+# la tabla de Feeds (estado, próximo intento), pero no entra en ninguna lista de bloqueo ni en la RPZ.
+try:
+    import shadowserver  # noqa: E402
+    _marca_ss = os.path.join(SRCDIR, "forzar-shadowserver")
+    _forzar_ss = os.path.exists(_marca_ss)
+    if _forzar_ss:
+        os.remove(_marca_ss)
+    sources["shadowserver"] = shadowserver.actualizar(
+        os.path.join(DIR, "shadowserver.json"), _secreto("SHADOWSERVER_API_KEY"),
+        _secreto("SHADOWSERVER_SECRET"), now, src_prev.get("shadowserver", {}), forzar=_forzar_ss)
+except Exception as e:  # nunca tumba la descarga de las listas
+    sys.stderr.write("shadowserver: %s\n" % type(e).__name__)
+
 def _leer_src(name):
     try:
         return [l.strip() for l in open(os.path.join(SRCDIR, name + ".lst"), encoding="utf-8") if l.strip()]
@@ -702,7 +716,7 @@ def _leer_src(name):
 # con la fuente en cada linea: "indicador<TAB>fuente".
 rep_lines = []; dom_lines = []; phishing_lines = []; port_lines = []; asn_lines = []; ctx_dom_lines = []; n_ip = 0; n_dom = 0
 for name, s in sources.items():
-    if not s["vigente"]:
+    if not s["vigente"] or s.get("tipo") == "hallazgos":   # hallazgos: nunca a una lista
         continue
     vistas = set()
     for ind in _leer_src(name):
