@@ -28,14 +28,12 @@ import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './Cabece
 
 interface FilaFeedTabla {
   fuente: string
-  /** Atribución que pide la licencia de la fuente (p. ej. «CIRCL (CC-BY 4.0)»); vacío si no pide. */
+  /** Atribución que pide la licencia de la fuente (p. ej. «The Spamhaus Project», «CIRCL (CC-BY 4.0)»); vacío si no pide. */
   atribucion: string
   estado: string
   /** «reintenta 24/12 19:00»: cuota agotada o intento fallido reciente (vacío si no hay espera). */
   reintento: string
   configurarId: string | null
-  /** Atribución que pide la licencia de la fuente (p. ej. «The Spamhaus Project»); vacío si no pide. */
-  atribucion: string
   vigente: string
   indicadoresTexto: string
   indicadoresNumero: number
@@ -69,7 +67,6 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
             ? 'feed-aidb'
             : null
         : null
-      const atribucion = (tds[0].getAttribute('data-atribucion') || '').trim()
       const vigente = (tds[2].textContent || '').trim()
       const indicadoresTexto = (tds[3].textContent || '0').trim()
       const indicadoresNumero = Number(indicadoresTexto.replace(/[^0-9]/g, '')) || 0
@@ -81,7 +78,6 @@ function parsearTablaFeeds(htmlFilas: string): FilaFeedTabla[] {
         estado,
         reintento,
         configurarId,
-        atribucion,
         vigente,
         indicadoresTexto,
         indicadoresNumero,
