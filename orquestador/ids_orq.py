@@ -4654,7 +4654,7 @@ class Orquestador:
                 if resultado.rc or "total.num.queries" not in datos:
                     registro["estado"] = "error"
                     continue
-                sondas = (self._dns_sondas or {}).get(pid) or {}
+                sondas = (getattr(self, "_dns_sondas", None) or {}).get(pid) or {}
                 dns_actualizar(registro, datos, t, sondas.get("consultas_sonda"))
             except Exception as e:  # noqa: BLE001
                 log("estadísticas DNS de %s: %r" % (pid, e))
