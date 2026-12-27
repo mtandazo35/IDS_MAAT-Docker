@@ -75,7 +75,7 @@ test('capturas de Reputación en escritorio, móvil y búsqueda de IP', async ({
   await capturar(page, 'proteccion-reputacion-escritorio-claro')
   // «Hallazgos en mi red» (Shadowserver, issue #22)
   await page.getByText('Hallazgos en mi red').scrollIntoViewIfNeeded()
-  await expect(page.getByText('Servicio expuesto: SSH')).toBeVisible()
+  await expect(page.getByRole('cell', { name: 'Servicio expuesto: SSH' })).toBeVisible()
   await capturar(page, 'proteccion-reputacion-hallazgos-red', false)
 
   await page.getByRole('button', { name: 'Ver qué hace' }).first().click()
