@@ -526,7 +526,7 @@ export function preferidaIa(id: IdIa, preferida: boolean) {
 }
 
 /** Modelos de esa IA que la cuenta puede usar con el panel (con lo guardado, o con la URL/clave que se está escribiendo). */
-export function listarModelosIa(id: IdIa, datos: { url?: string; clave?: string; probar?: boolean } = {}) {
+export function listarModelosIa(id: IdIa, datos: { url?: string; clave?: string; probar?: boolean; forzar?: boolean } = {}) {
   return enviarApi<ModelosGroqRespuesta>('POST', `/api/v1/ajustes/ia/${id}/modelos`, datos)
 }
 

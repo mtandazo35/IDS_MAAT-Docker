@@ -113,7 +113,8 @@ def entorno(tmp, contenido=None, clave="k", modelo="m-1", fallo=None):
     # nodos real sobre el arbol temporal de main() (y abajo se apuntan a `tmp`, como antes)
     ns = {"json": json, "os": os, "re": re, "time": time, "sys": sys,
           "threading": threading, "urllib": urllib_falso, "nodos": NODOS[0],
-          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "http": __import__("http.client"), "ia_dominios": _ia_dominios(), "ia_proveedores": _ia_dominios.proveedores(), "ia_privacidad": __import__("ia_privacidad"), "ia_esquema": __import__("ia_esquema"), "ia_cupo": __import__("ia_cupo"), "_feeds_conf_get": lambda clave: "",
+          "_hashlib": __import__("hashlib"), "TimeoutError": TimeoutError, "http": __import__("http.client"), "ia_dominios": _ia_dominios(), "ia_proveedores": _ia_dominios.proveedores(), "ia_privacidad": __import__("ia_privacidad"), "ia_esquema": __import__("ia_esquema"), "ia_cupo": __import__("ia_cupo"), "_feeds_conf_get": lambda clave: "", "_ia_registrar_ficha": lambda *a: None,   # el registro de modelos se prueba en test_ia_modelos_probados
+         
           "groq_key": lambda: clave, "groq_modelo": lambda: modelo,
           "groq_configurada": lambda: bool(clave)}
     for n in ARBOL.body:

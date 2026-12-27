@@ -334,17 +334,27 @@ function SelectorModeloGroq({
   servicio?: string
   idCampo?: string
   claveConsulta?: readonly unknown[]
-  listar?: () => Promise<ModelosGroqRespuesta>
+  /** `forzar`: se pidió actualizar, el panel vuelve a probar todos los modelos. */
+  listar?: (forzar?: boolean) => Promise<ModelosGroqRespuesta>
   /** El panel prueba cada modelo antes de ofrecerlo (tarda). */
   prueba?: boolean
 }) {
+  const forzar = React.useRef(false)
   const consulta = useQuery({
     queryKey: claveConsulta,
-    queryFn: listar,
+    queryFn: () => {
+      const pedido = forzar.current
+      forzar.current = false
+      return listar(pedido)
+    },
     enabled: abierto,
     staleTime: 5 * 60_000,
     retry: false,
   })
+  const actualizar = () => {
+    forzar.current = true
+    void consulta.refetch()
+  }
   const datos = consulta.data
   const modelos = datos?.ok ? datos.modelos : []
   const actual = datos?.actual ?? ''
@@ -393,7 +403,7 @@ function SelectorModeloGroq({
             placeholder="nombre del modelo"
             className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
           />
-          <Boton type="button" variante="contorno" onClick={() => void consulta.refetch()}>
+          <Boton type="button" variante="contorno" onClick={actualizar}>
             <RefreshCw className="size-4" aria-hidden="true" />
             Reintentar
           </Boton>
@@ -422,7 +432,7 @@ function SelectorModeloGroq({
               {m.id}
               {m.dueno ? ` — ${m.dueno}` : ''}
               {m.contexto ? ` · ${formatoTokens.format(m.contexto)} tokens` : ''}
-              {m.sin_comprobar ? ' · sin comprobar' : ''}
+              {m.sin_comprobar ? ' · hoy sin respuesta' : ''}
             </option>
           ))}
         </select>
@@ -432,7 +442,7 @@ function SelectorModeloGroq({
           aria-label={`Volver a pedir la lista a ${servicio}`}
           title={`Volver a pedir la lista a ${servicio}`}
           disabled={consulta.isFetching}
-          onClick={() => void consulta.refetch()}
+          onClick={actualizar}
         >
           <RefreshCw className={`size-4 ${consulta.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
         </Boton>
@@ -443,8 +453,9 @@ function SelectorModeloGroq({
         </p>
       ) : (
         <p className="text-xs text-ink-3">
-          Sale de tu cuenta de {servicio} ahora mismo; solo aparecen los modelos que esta cuenta puede usar
-          con el panel, y al guardar se prueba con una consulta.
+          {prueba
+            ? `Solo aparecen los modelos de tu cuenta de ${servicio} que han respondido; el botón de actualizar los vuelve a probar.`
+            : `Sale de tu cuenta de ${servicio} ahora mismo; solo aparecen los modelos que esta cuenta puede usar con el panel, y al guardar se prueba con una consulta.`}
         </p>
       )}
       {lineaOcultos}
@@ -471,7 +482,7 @@ export function ModeloGroq({
   onProbar: () => void
   servicio?: string
   /** Props del selector para otro proveedor (por defecto, la lista de Groq). */
-  selector?: { idCampo: string; claveConsulta: readonly unknown[]; listar: () => Promise<ModelosGroqRespuesta>; prueba?: boolean }
+  selector?: { idCampo: string; claveConsulta: readonly unknown[]; listar: (forzar?: boolean) => Promise<ModelosGroqRespuesta>; prueba?: boolean }
 }) {
   const [abierto, setAbierto] = React.useState(false)
   const [valor, setValor] = React.useState(actual)

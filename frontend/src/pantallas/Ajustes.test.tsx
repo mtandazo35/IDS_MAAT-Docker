@@ -919,12 +919,13 @@ describe('Ajustes: lo que traía la página anterior', () => {
     await screen.findByRole('heading', { name: 'IAs soportadas' })
     fireEvent.click(within(fichaEn('opencode')).getByRole('button', { name: /Elegir modelo/ }))
     const dialogo = await screen.findByRole('dialog', { name: 'Modelo de OpenCode' })
-    expect(await within(dialogo).findByRole('option', { name: 'kimi-k3 · sin comprobar' })).toBeInTheDocument()
+    expect(await within(dialogo).findByRole('option', { name: 'kimi-k3 · hoy sin respuesta' })).toBeInTheDocument()
     expect(within(dialogo).getByText('0 modelos responden; 1 oculto: 1 sin saldo; 1 sin comprobar.')).toBeInTheDocument()
     expect(JSON.parse(cuerpo)).toEqual({ probar: true })
     vacia = true
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Volver a pedir la lista a OpenCode' }))
     expect(await within(dialogo).findByText(/Ningún modelo de OpenCode responde con esta cuenta: 2 sin saldo\./)).toBeInTheDocument()
+    expect(JSON.parse(cuerpo)).toEqual({ probar: true, forzar: true })      // el botón vuelve a probar todo
   })
 
   it('IA: en una ficha sin configurar se agrega la clave directamente y se enciende con otras dos ya activas', async () => {

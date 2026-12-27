@@ -10630,15 +10630,27 @@ def ia_modelos_detalle(nombre, url="", clave=""):
         texto += " (tu cuenta de OpenRouter solo puede usar los gratis)"
     return res(True, texto + ".", out, ocultos)
 
-# Abrir la lista de modelos prueba cada uno de verdad (el user, 2026-12-27: la lista ofrecía modelos
-# que la cuenta no puede usar: bloqueados en el proyecto, sin saldo…)
-IA_PRUEBA_MAX = 30          # con más (OpenRouter) no se prueba: gastaría el cupo del día
+# La lista de modelos solo ofrece los que han contestado de verdad (el user, 2026-12-27: «que solo
+# esos modelos se escojan y no se esté dando modelos que no valen»). El panel lo recuerda por ficha y
+# clave: lo que prueba al abrir la lista y lo que ve en las consultas reales.
+IA_PRUEBA_MAX = 30          # con más (OpenRouter de pago) no se prueban en masa: gastaría el cupo
 IA_PRUEBA_HILOS = 4
 IA_PRUEBA_PLAZO = 35        # s; el proxy corta /api/ a los 60 y el listado ya pudo gastar 12
-IA_PRUEBA_TTL_OK = 24 * 3600
-IA_PRUEBA_TTL_FALLO = 600   # corto: si recargan saldo o desbloquean el modelo, reaparece pronto
-IA_PRUEBAS = nodos.ruta("estado", "ia-modelos-prueba.json")
+IA_PRUEBA_TTL_OK = 24 * 3600          # verificado hace menos: no se gasta cupo en volver a probarlo
+IA_PRUEBA_VIGENTE = 7 * 24 * 3600     # respondió estos días: se ofrece aunque hoy haya límite o caída
+IA_PRUEBA_REINTENTO_MODELO = 6 * 3600     # cuenta, modelo, sin JSON o demasiado lento
+IA_PRUEBA_REINTENTO_TEMPORAL = 600        # 429, 5xx o sin red
+IA_PRUEBAS = nodos.ruta("estado", "ia-modelos-registro.json")
 _IA_PRUEBAS_CERROJO = threading.Lock()
+# Tarea parecida a la del panel: un {"ok": true} lo pasaban modelos que fallan la consulta real
+IA_TAREA_DOMINIOS = ("www.wikipedia.org", "cdn.jsdelivr.net", "paypa1-login.example.net")
+IA_TAREA = ('Clasifica cada dominio como "legitimo", "malicioso" o "dudoso". Responde SOLO con JSON '
+            'con esta forma: {"dominios": {"<dominio>": "<veredicto>"}}. Dominios: %s' % ", ".join(IA_TAREA_DOMINIOS))
+
+def _ia_huella_modelos(nombre, key, chat):
+    """A qué cuenta pertenece lo recordado: la clave y, en Ollama/Otro, también el servidor."""
+    servidor = chat if nombre in ia_proveedores.URL_LIBRE else ""
+    return hashlib.sha256(("%s|%s" % (key, servidor)).encode("utf-8")).hexdigest()
 
 def _ia_pruebas_leer():
     try:
@@ -10648,22 +10660,68 @@ def _ia_pruebas_leer():
     except (OSError, ValueError):
         return {}
 
-def _ia_pruebas_guardar(ranura, huella, nuevos):
-    with _IA_PRUEBAS_CERROJO:
-        d = _ia_pruebas_leer()
-        e = d.get(ranura)
-        if not isinstance(e, dict) or e.get("huella") != huella:
-            e = {"huella": huella, "modelos": {}}
-        e["modelos"].update(nuevos)
-        d[ranura] = e
-        try:
-            os.makedirs(os.path.dirname(IA_PRUEBAS), exist_ok=True)
+def _ia_registro(nombre, huella):
+    e = _ia_pruebas_leer().get(nombre)
+    if not isinstance(e, dict) or e.get("huella") != huella or not isinstance(e.get("modelos"), dict):
+        return {}
+    return e["modelos"]
+
+def _ia_registrar(nombre, huella, modelo, ok, motivo="", clase="", ms=None):
+    """Apunta cómo le fue a un modelo. `clase` del fallo: «modelo» (no vale con esta cuenta),
+    «temporal» (límite, caída, red) o «respuesta» (contestó mal: a la segunda seguida es «modelo»)."""
+    ahora = time.time()
+    if ok:
+        e = _ia_registro(nombre, huella).get(modelo)
+        if e and not e.get("n") and ahora - e.get("ok", 0) < 3600:
+            return                # ya consta: no se escribe en cada consulta
+    try:
+        os.makedirs(os.path.dirname(IA_PRUEBAS), exist_ok=True)
+        with _IA_PRUEBAS_CERROJO, ia_cupo.cerrojo(IA_PRUEBAS):
+            d = _ia_pruebas_leer()
+            r = d.get(nombre)
+            if not isinstance(r, dict) or r.get("huella") != huella:
+                r = {"huella": huella, "modelos": {}}
+            e = dict(r["modelos"].get(modelo) or {})
+            if ok:
+                e.update(ok=ahora, n=0, motivo="", clase="")
+                if ms is not None:
+                    e["ms"] = ms
+            else:
+                n = int(e.get("n", 0)) + 1
+                if clase == "respuesta":
+                    clase = "modelo" if n >= 2 else "temporal"
+                e.update(fallo=ahora, n=n, motivo=motivo, clase=clase)
+            r["modelos"][modelo] = e
+            d[nombre] = r
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(IA_PRUEBAS), prefix=".ia-modelos.")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(d, f, ensure_ascii=False)
             os.replace(tmp, IA_PRUEBAS)
-        except OSError:
-            pass                  # sin caché se vuelve a probar
+    except OSError:
+        pass                      # sin registro se vuelve a probar
+
+def _ia_registrar_ficha(r, ok, motivo="", clase=""):
+    """_ia_registrar con la ficha de una consulta real."""
+    if r and r.get("modelo") and r.get("key"):
+        _ia_registrar(r["ranura"], _ia_huella_modelos(r["ranura"], r["key"], r.get("chat", "")), r["modelo"],
+                      ok, motivo, clase)
+
+def _ia_toca_probar(e, ahora):
+    if not e:
+        return True
+    if not e.get("n"):
+        return ahora - e.get("ok", 0) >= IA_PRUEBA_TTL_OK
+    espera = IA_PRUEBA_REINTENTO_MODELO if e.get("clase") == "modelo" else IA_PRUEBA_REINTENTO_TEMPORAL
+    return ahora - e.get("fallo", 0) >= espera
+
+def _ia_vigencia(e, ahora):
+    """«ok» (se ofrece), «antes» (respondió estos días y ahora hay límite o caída: se ofrece con nota)
+    o «no» (nunca respondió, hace demasiado o ya no vale)."""
+    if not e or not e.get("ok") or ahora - e["ok"] >= IA_PRUEBA_VIGENTE:
+        return "no"
+    if not e.get("n"):
+        return "ok"
+    return "antes" if e.get("clase") == "temporal" else "no"
 
 def _ia_motivo_oculto(prov, mensaje, codigo):
     if prov == "opencode" and codigo == 429:
@@ -10681,21 +10739,35 @@ def _ia_motivo_oculto(prov, mensaje, codigo):
     return "no contesta en JSON" if mensaje == IA_NO_JSON else "petición no admitida"
 
 def _ia_probar_uno(prov, nom, chat, key, modelo):
-    """{ok, motivo} de un modelo; None si la prueba no dice nada de él (límite, 5xx, sin red).
-    No toca comprobaciones guardadas, averías, pausas ni contadores."""
-    ok, mensaje, codigo = _ia_probar_chat(nom, chat, key, modelo)
+    """(ok, motivo, clase, ms) de la prueba de un modelo. No toca comprobaciones guardadas, averías,
+    pausas ni contadores."""
+    inicio = time.monotonic()
+    ok, mensaje, codigo = _ia_probar_chat(nom, chat, key, modelo, tarea=True)
+    ms = int((time.monotonic() - inicio) * 1000)
     if ok:
-        return {"ok": True, "motivo": ""}
+        # el límite de urllib es por lectura, no total: un proveedor que va goteando puede tardar minutos
+        if ms > IA_TIMEOUT * 1000:
+            return False, "tardan más de %d s" % IA_TIMEOUT, "modelo", ms
+        return True, "", "", ms
     bajo = mensaje.lower()
     solo_app = (prov == "opencode" and codigo == 429 and "free usage limit reached" in bajo
                 and "free models work in opencode" in bajo)
     if solo_app or ia_modelo_rechazado(ok, mensaje, codigo, getattr(_IA_PRUEBA, "averia", None)):
-        return {"ok": False, "motivo": _ia_motivo_oculto(prov, mensaje, codigo)}
-    return None
+        return False, _ia_motivo_oculto(prov, mensaje, codigo), "modelo", ms
+    if codigo == 429:
+        motivo = "con límite del proveedor (429)"
+    elif codigo:
+        motivo = "con error del proveedor (HTTP %d)" % codigo
+    else:
+        motivo = "sin respuesta en %d s" % IA_TIMEOUT
+    return False, motivo, "temporal", ms
 
-def ia_modelos_probados(nombre, url="", clave=""):
-    """ia_modelos_detalle dejando solo los modelos que responden. Lo que no se pudo probar (límite,
-    red, sin tiempo) se queda marcado `sin_comprobar`. Añade `prueba`: el resumen para la pantalla."""
+def _ia_cuantos(n, uno, varios):
+    return "%d %s" % (n, uno if n == 1 else varios)
+
+def ia_modelos_probados(nombre, url="", clave="", forzar=False):
+    """ia_modelos_detalle dejando solo los modelos verificados (contestaron una consulta de prueba o
+    real en los últimos 7 días). `forzar` vuelve a probar todos. Añade `prueba`: el resumen."""
     det = ia_modelos_detalle(nombre, url, clave)
     det["prueba"] = ""
     r = ia_ranura(nombre)
@@ -10703,72 +10775,78 @@ def ia_modelos_probados(nombre, url="", clave=""):
     if det["estado"] is not True or not r or nombre == "ollama":
         return det
     modelos = det["modelos"]
-    # los de decisión no cuentan para el tope: cada prueba cuesta fracciones de céntimo
-    if sum(1 for m in modelos if m.get("catalogo") != "go") > IA_PRUEBA_MAX:
-        det["prueba"] = ("Son más de %d modelos: no se prueban al abrir la lista; el que elijas se "
-                         "comprueba al guardarlo." % IA_PRUEBA_MAX)
-        return det
     prov, nom = r["proveedor"], r["nombre"]
     key = (clave or r["key"] or "").strip()
     base = url.rstrip("/") if (url and nombre in ia_proveedores.URL_LIBRE) else r["chat"]
+    huella = _ia_huella_modelos(nombre, key, base)
+    registro, ahora = _ia_registro(nombre, huella), time.time()
+    # los de decisión no cuentan para el tope: cada prueba cuesta fracciones de céntimo
+    if sum(1 for m in modelos if m.get("catalogo") != "go") > IA_PRUEBA_MAX:
+        def falla(mid):
+            e = registro.get(mid)
+            return bool(e and e.get("n") and e.get("clase") == "modelo" and not _ia_toca_probar(e, ahora))
+
+        quedan = [m for m in modelos if not falla(m["id"])]
+        quedan.sort(key=lambda m: _ia_vigencia(registro.get(m["id"]), ahora) != "ok")
+        fuera = len(modelos) - len(quedan)
+        det["modelos"] = quedan
+        det["ocultos"] += fuera
+        det["prueba"] = ("Son más de %d modelos: no se prueban al abrir la lista; el que elijas se comprueba "
+                         "al guardarlo. Primero salen los que ya han respondido%s."
+                         % (IA_PRUEBA_MAX, "; %s porque fallaron" % _ia_cuantos(fuera, "oculto", "ocultos")
+                            if fuera else ""))
+        return det
     bases = {m["id"]: m.get("chat") or base for m in modelos}
-    huella = hashlib.sha256(("%s|%s" % (key, base)).encode("utf-8")).hexdigest()
-    ahora = time.time()
-    entrada = _ia_pruebas_leer().get(nombre)
-    guardado = entrada.get("modelos", {}) if isinstance(entrada, dict) and entrada.get("huella") == huella else {}
-    res = {}
-    for mid, v in guardado.items():
-        if ahora - v.get("t", 0) < (IA_PRUEBA_TTL_OK if v.get("ok") else IA_PRUEBA_TTL_FALLO):
-            res[mid] = v
-    faltan = [m["id"] for m in modelos if m["id"] not in res and bases[m["id"]]]
+    faltan = [m["id"] for m in modelos
+              if bases[m["id"]] and (forzar or _ia_toca_probar(registro.get(m["id"]), ahora))]
     if faltan:
         hilos = ThreadPoolExecutor(max_workers=IA_PRUEBA_HILOS)
         limite = time.monotonic() + IA_PRUEBA_PLAZO
 
         def probar(mid):
             if time.monotonic() >= limite:
-                return None
-            v = _ia_probar_uno(prov, nom, bases[mid], key, mid)
-            if v is not None:           # también lo que acabe tarde queda para la próxima vez
-                v["t"] = time.time()
-                _ia_pruebas_guardar(nombre, huella, {mid: v})
-            return v
+                return
+            ok, motivo, clase, ms = _ia_probar_uno(prov, nom, bases[mid], key, mid)
+            # también lo que acabe fuera de plazo queda apuntado para la próxima vez
+            _ia_registrar(nombre, huella, mid, ok, motivo, clase, ms)
 
-        futuros = {mid: hilos.submit(probar, mid) for mid in faltan}
-        for mid, f in futuros.items():
+        futuros = [hilos.submit(probar, mid) for mid in faltan]
+        for f in futuros:
             try:
-                v = f.result(timeout=max(0, limite - time.monotonic()))
-            except Exception:           # sin tiempo o fallo inesperado: sin comprobar
-                v = None
-            if v is not None:
-                res[mid] = v
-        for f in futuros.values():
+                f.result(timeout=max(0, limite - time.monotonic()))
+            except Exception:           # sin tiempo o fallo inesperado: se queda como estaba
+                pass
+        for f in futuros:
             f.cancel()
         hilos.shutdown(wait=False)
-    quedan, motivos, responden, sin = [], {}, 0, 0
+        registro, ahora = _ia_registro(nombre, huella), time.time()
+    quedan, motivos, responden, antes = [], {}, 0, 0
     for m in modelos:
-        v = res.get(m["id"])
-        if v is None:
-            sin += 1
-            quedan.append(dict(m, sin_comprobar=True))
-        elif v["ok"]:
+        e = registro.get(m["id"])
+        estado = _ia_vigencia(e, ahora)
+        if estado == "ok":
             responden += 1
             quedan.append(m)
+        elif estado == "antes":
+            antes += 1
+            quedan.append(dict(m, sin_comprobar=True))
         else:
-            motivos[v["motivo"]] = motivos.get(v["motivo"], 0) + 1
+            motivo = e.get("motivo") if e and e.get("n") else "sin probar a tiempo"
+            motivos[motivo] = motivos.get(motivo, 0) + 1
     fuera = sum(motivos.values())
     causas = "; ".join("%d %s" % (n, t) for t, n in sorted(motivos.items(), key=lambda x: -x[1]))
-    partes = ["%d %s" % (responden, "modelo responde" if responden == 1 else "modelos responden")]
+    partes = [_ia_cuantos(responden, "modelo responde", "modelos responden")]
     if fuera:
-        partes.append("%d %s: %s" % (fuera, "oculto" if fuera == 1 else "ocultos", causas))
-    if sin:
-        partes.append("%d sin comprobar (límite o sin respuesta ahora)" % sin)
+        partes.append("%s: %s" % (_ia_cuantos(fuera, "oculto", "ocultos"), causas))
+    if antes:
+        partes.append(_ia_cuantos(antes, "respondió estos días y hoy no", "respondieron estos días y hoy no"))
     det["modelos"] = quedan
     det["ocultos"] += fuera
     det["prueba"] = "; ".join(partes) + "."
     if not quedan:
         det["estado"] = None
-        det["msg"] = "Ningún modelo de %s responde con esta cuenta: %s." % (nom, causas)
+        det["msg"] = ("Ningún modelo de %s ha respondido con esta cuenta: %s. Corrige la causa y vuelve a "
+                      "actualizar la lista." % (nom, causas))
     return det
 
 def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
@@ -10783,8 +10861,9 @@ IA_SIN_CONTACTO = "No se pudo contactar con "
 # 429, los segundos que pidió esperar. Va aparte para no cambiar la tupla (ok, mensaje, código).
 _IA_PRUEBA = threading.local()
 
-def _ia_probar_chat(nom, chat, key, modelo):
+def _ia_probar_chat(nom, chat, key, modelo, tarea=False):
     """Llamada mínima de chat pidiendo JSON (lo que hace el panel). (ok, mensaje, código HTTP o None).
+    Con `tarea` (la lista de modelos) pide una clasificación de dominios y exige su forma.
     Si el proveedor responde el 400 de su modo JSON (Groq json_validate_failed), se repite una vez
     sin `response_format`: es un fallo de esa respuesta, no del modelo ni de la cuenta.
     Deja en _IA_PRUEBA.averia si el fallo saca a la IA del reparto (ia_proveedores.es_averia, con el
@@ -10797,6 +10876,8 @@ def _ia_probar_chat(nom, chat, key, modelo):
         # groq_probar_modelo); gpt-oss en Groq, además, razonamiento «low» y más margen
         pet = {"max_tokens": 300, "temperature": 0, "response_format": {"type": "json_object"},
                "messages": [{"role": "user", "content": 'Responde solo con JSON: {"ok": true}'}]}
+        if tarea:
+            pet.update(max_tokens=1000, messages=[{"role": "user", "content": IA_TAREA}])
         if not formato:
             pet = ia_proveedores.sin_formato(pet)
         pet = ia_proveedores.ajustar_peticion(pet, chat, modelo)
@@ -10817,6 +10898,12 @@ def _ia_probar_chat(nom, chat, key, modelo):
                 contenido = json.load(respuesta)["choices"][0]["message"]["content"]
             if not ia_esquema.es_objeto_json(contenido):
                 raise ValueError("La respuesta no es un objeto")
+            if tarea:
+                dados = ia_esquema._objeto(contenido).get("dominios")
+                if not isinstance(dados, dict) or any(
+                        str(dados.get(x)).lower() not in ("legitimo", "legítimo", "malicioso", "dudoso")
+                        for x in IA_TAREA_DOMINIOS):
+                    raise ValueError("No sigue la forma pedida")
             return True, "", None
         except urllib.error.HTTPError as error:
             try:
@@ -10902,6 +10989,9 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
             ia_dominios.reparar(r["ranura"])
         elif r["key"] and _codigo is not None and getattr(_IA_PRUEBA, "averia", False):
             ia_dominios.averiar(r["ranura"], mensaje, _codigo)
+    if not ok and r and r.get("key") and _codigo is not None and getattr(_IA_PRUEBA, "averia", False):
+        _ia_registrar(r["ranura"], _ia_huella_modelos(r["ranura"], r["key"], r["chat"]), modelo, False,
+                      _ia_motivo_oculto(r["proveedor"], mensaje, _codigo), "modelo")
     return {"ok": ok, "msg": mensaje, "ms": ms}
 
 def ia_modelo_rechazado(ok, mensaje, codigo, averia=None):
@@ -11146,6 +11236,7 @@ def _ia_atendida(r):
         campo = "atendidas_" + r["ranura"]
         estado[campo] = int(estado.get(campo, 0) or 0) + 1
         _ia_guardar_estado(estado)
+    _ia_registrar_ficha(r, True)
 
 def _ia_http_fallo(error, r=None):
     """Un HTTP de error del proveedor. El 429 (límite de la cuenta) pausa SOLO esa IA el tiempo
@@ -11209,6 +11300,7 @@ def _ia_chat_ficha(r, peticion):
                      "Content-Type": "application/json",
                      # sin él, el cortafuegos de Groq (Cloudflare) da 403 «error code: 1010»
                      "User-Agent": "suricata-panel/1.0"})
+        inicio = time.monotonic()
         try:
             with ia_proveedores.abrir(req, timeout=IA_TIMEOUT, urlopen=urllib.request.urlopen) as resp_http:
                 resp = json.load(resp_http)
@@ -11218,9 +11310,12 @@ def _ia_chat_ficha(r, peticion):
             txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             if not ia_esquema.es_objeto_json(txt):
                 _ia_apuntar(False, ("%s devolvió una respuesta vacía" if not txt else "%s no devolvió JSON") % r["nombre"])
+                _ia_registrar_ficha(r, False, "no contesta en JSON", "respuesta")
                 return None
             _ia_atendida(r)
             ia_dominios.reparar(r["ranura"])
+            if time.monotonic() - inicio > IA_TIMEOUT:
+                _ia_registrar_ficha(r, False, "tardan más de %d s" % IA_TIMEOUT, "respuesta")
             return txt
         except urllib.error.HTTPError as _e:
             if getattr(_e, "code", None) == 429:
@@ -11239,6 +11334,7 @@ def _ia_chat_ficha(r, peticion):
                           else "%s respondió HTTP %s%s" % (r["nombre"], _e.code, (": " + detalle) if detalle else ""))
                 motivo = ia_proveedores.texto_opencode(_e.code, detalle, r["chat"]) or motivo
                 ia_dominios.averiar(r["ranura"], motivo, _e.code)
+                _ia_registrar_ficha(r, False, _ia_motivo_oculto(r["proveedor"], motivo, _e.code), "modelo")
                 _ia_devolver(r)
                 _ia_apuntar(False, "%s; fuera del reparto hasta que se arregle" % motivo)
                 return None
@@ -11250,6 +11346,7 @@ def _ia_chat_ficha(r, peticion):
         except (urllib.error.URLError, http.client.HTTPException, TimeoutError, OSError):
             # http.client.HTTPException: p. ej. IncompleteRead, la respuesta se cortó a medias
             _ia_apuntar(False, "no se pudo llegar a %s (red o timeout)" % r["nombre"])
+            _ia_registrar_ficha(r, False, "sin respuesta en %d s" % IA_TIMEOUT, "temporal")
             return None
         except (ValueError, IndexError, AttributeError, TypeError):
             _ia_apuntar(False, "respuesta de %s ilegible" % r["nombre"])

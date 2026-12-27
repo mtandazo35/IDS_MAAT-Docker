@@ -247,7 +247,7 @@ def _cuerpo_ia(pet, campos):
         valor = pet.cuerpo[campo]
         if campo == "cuota" and isinstance(valor, int) and not isinstance(valor, bool):
             datos[campo] = valor
-        elif campo in ("activa", "preferida", "probar"):
+        elif campo in ("activa", "preferida", "probar", "forzar"):
             if not isinstance(valor, bool):
                 raise ErrorApi(422, "DATOS_INVALIDOS", "El campo debe ser sí o no.", {campo: "Debe ser true o false."})
             datos[campo] = valor
@@ -296,10 +296,13 @@ def preferida_ia(pet):
 
 def modelos_ia(pet):
     ranura = _ranura(pet)
-    datos = _cuerpo_ia(pet, ("url", "clave", "probar"))
+    datos = _cuerpo_ia(pet, ("url", "clave", "probar", "forzar"))
     # «probar»: lo pide el selector (ofrece solo lo que responde); «Comprobar» la clave, no
-    listar = pet.d.ia_modelos_probados if datos.get("probar") else pet.d.ia_modelos_detalle
-    det = listar(ranura, str(datos.get("url", "")).strip(), str(datos.get("clave", "")).strip())
+    url, clave = str(datos.get("url", "")).strip(), str(datos.get("clave", "")).strip()
+    if datos.get("probar"):        # «forzar»: el botón de actualizar vuelve a probar todos
+        det = pet.d.ia_modelos_probados(ranura, url, clave, forzar=bool(datos.get("forzar")))
+    else:
+        det = pet.d.ia_modelos_detalle(ranura, url, clave)
     r = pet.d.ia_ranura(ranura)
     # solo los modelos que esta cuenta puede usar; «ocultos» = cuántos se quitaron (sin listarlos)
     modelos = [{k: m[k] for k in ("id", "dueno", "contexto", "sin_comprobar") if k in m} for m in det["modelos"]]

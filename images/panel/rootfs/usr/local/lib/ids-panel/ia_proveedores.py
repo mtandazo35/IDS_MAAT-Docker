@@ -257,7 +257,8 @@ CUOTA_DEFECTO = {"principal": 90, "respaldo": 45}
 CUOTA_MAX = 5000
 
 # Modelos que no sirven para el análisis (no son de chat): voz, guardas, embeddings.
-NO_CHAT = ("guard", "whisper", "tts", "playai", "orpheus", "embed", "distil-whisper")
+NO_CHAT = ("guard", "whisper", "tts", "playai", "orpheus", "embed", "distil-whisper",
+           "lyria", "musicgen", "dall-e", "stable-diffusion", "veo-", "sora-")     # música, imagen y vídeo
 
 
 def es_proveedor(pid):
