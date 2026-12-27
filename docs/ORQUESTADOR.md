@@ -354,16 +354,11 @@ Todos los pasos son idempotentes: borrar lo ya borrado devuelve `OK`.
     supervisión (quien empieza por `orq:`) no lo pasa a `error` por sí solo: eso lo decide la regla
     de 3 reinicios en 1 h de §8. Lo mismo vale para `punto.arrancar` y `punto.ajustar`.
 
-### 11.4 Respaldo diario (diseño, **sin implementar**)
+### 11.4 Respaldo diario
 
-> **Estado real (auditoría B-05):** no existe. `sistema.respaldar` es una orden reservada y no hay
-> timer; lo que se respalda hoy y el procedimiento manual están en [OPERACION.md](OPERACION.md) §3.
-> Lo de abajo es el diseño pendiente.
+No lo hace el orquestador (`sistema.respaldar` sigue reservada): lo hace `ids-respaldo.timer`, que
+ejecuta `ids-respaldo.sh` cada día. Contenido, retención, ajustes y recuperación:
+[OPERACION.md](OPERACION.md) §3.
 
-Un timer del orquestador hará cada día un respaldo en `/root/backups/ids-maat-diario-<fecha>.tar.gz`:
-
-- **Qué incluye:** `estado.db`, `bitacora.db` y `orq.db` (con `setpriv`, [DATOS.md](DATOS.md) §1.1),
-  más la PKI, `/srv/ids/puntos` y `/srv/ids/panel`; **nunca** `master.key` (se respalda aparte).
-- **Permisos y retención:** 0600, con una retención configurable (14 días por defecto).
-- **Verificación:** `tar -tzf` y sha256. Si falla, se avisa por el canal propio (§9).
-- **Copia fuera del VPS y recuperación:** [OPERACION.md](OPERACION.md) §3.
+Pendiente: avisar por el canal propio (§9) si falla (hoy solo queda en `orq.jsonl`), la copia
+automática fuera del VPS y probar una recuperación completa desde un diario.

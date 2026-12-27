@@ -218,7 +218,7 @@ Reglas para todas las fases:
   - el changelog en las etiquetas de las imágenes.
 - **Pruebas:** cada comando de OPERACION se ejecuta en una VM limpia siguiendo el texto al pie de
   la letra, incluida una **recuperación completa en otro VPS desde el respaldo manual** de
-  [OPERACION.md](OPERACION.md) §3.1 (no hay respaldo diario: `sistema.respaldar` está reservada).
+  [OPERACION.md](OPERACION.md) §3.1.
   CI comprueba los enlaces internos.
 - **Hecho cuando:** otra persona instala, da de alta un punto y recupera el VPS **solo con la
   documentación**.
@@ -297,7 +297,7 @@ El canario es un VPS de pruebas con 2 puntos que **repiten la misma LAN** (dos C
 | 26 | Datos de puntos mezclados | cuarentena al abonado equivocado | `CpeRef`, `AlcanceRequerido`, `EVE-MEZCLA`, `ROUTER-NO-COINCIDE`, borrado total en la baja, ids nunca reutilizados, pruebas F2 y F3 |
 | 27 | Feed envenenado | cuarentenas masivas | tope de cuarentenas automáticas por hora y punto, y aviso |
 | 28 | Panel caído sin avisos | ceguera sin que nadie se entere | avisos directos del orquestador |
-| 29 | VPS perdido | reconfigurar todos los MikroTik | `connect-to` por nombre DNS; **no hay respaldo diario** (`sistema.respaldar` reservada): instantánea del proveedor y respaldo manual con copia fuera ([OPERACION.md](OPERACION.md) §3), `master.key` aparte; recuperación probada en F5 |
+| 29 | VPS perdido | reconfigurar todos los MikroTik | `connect-to` por nombre DNS; el respaldo diario queda en el propio VPS: instantánea del proveedor y copia fuera ([OPERACION.md](OPERACION.md) §3), `master.key` aparte; recuperación probada en F5 |
 | 30 | Cabeceras `X-Forwarded-*` falsificadas | IP falsa en la bitácora, freno de login esquivado, cookie `Secure` mal decidida | solo se creen si el par TCP es una IP del proxy; el firewall solo deja llegar al proxy; pruebas F4 |
 | 31 | Proxy inverso caído | panel inaccesible | túnel SSH de emergencia desde las redes de gestión |
-| 32 | Baja por error | pérdida irreversible de todo el histórico del punto | confirmación escribiendo el nombre y aviso explícito. No hay respaldo diario que lo conserve: solo un respaldo manual o de `install.sh` hecho antes de la baja (sin los eventos de `/srv/ids/datos`, [OPERACION.md](OPERACION.md) §3.1) o la instantánea del proveedor |
+| 32 | Baja por error | pérdida irreversible de todo el histórico del punto | confirmación escribiendo el nombre y aviso explícito. Lo conserva un respaldo hecho antes de la baja (los diarios se guardan 7 días) (sin los eventos de `/srv/ids/datos`, [OPERACION.md](OPERACION.md) §3.1) o la instantánea del proveedor |

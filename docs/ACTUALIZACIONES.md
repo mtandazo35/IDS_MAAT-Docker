@@ -108,7 +108,7 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
 - **Ajustes → Versión** muestra:
   - lo instalado;
   - si hay algo nuevo;
-  - los botones **Actualizar** (siempre; «de todos modos» si se está al día), **Buscar
+  - los botones **Actualizar ahora** (desactivado si se está al día), **Buscar
     actualizaciones** e **Historial de cambios**;
   - la última actualización: de qué versión a cuál, quién la hizo y cuándo, o por qué falló.
 - La confirmación es el modal común del panel (`_ASK`).
@@ -163,12 +163,13 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
       | solo `docs/` o `tests/` | nada que construir ni reiniciar |
 
       Se construye también si la instalada es de una release o ya no está en Docker. Pedir el commit ya
-      instalado («Actualizar de todos modos») lo rehace todo. Por eso `imagenes.json` puede tener
+      instalado (desde la consola: `ids-orq actualizar <commit>`) lo rehace todo. Por eso `imagenes.json` puede tener
       etiquetas distintas por imagen: la versión instalada es su `commit`;
    4. **respaldo** en `/root/backups/ids-maat-actualizar-<ts>.tar.gz`:
       - lleva `/etc/ids-maat` sin `master.key`, el orquestador, `conf/` y `estado/` del panel,
         `estado`, `pki`, `puntos`, `fw` y las unidades;
-      - quedan los 5 últimos;
+      - quedan los 3 últimos de este tipo (el diario de `ids-respaldo.timer` va aparte,
+        [OPERACION.md](OPERACION.md) §3.1);
       - además, una copia de lo instalado en `/root/ids-maat/actualizar/anterior`;
    5. **instalar el orquestador** del commit: `ids_orq.py`, el propio script, las plantillas, las
       unidades y `logrotate.conf`. Después `imagenes.json` queda con `dev: true`,

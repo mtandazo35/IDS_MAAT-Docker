@@ -387,21 +387,34 @@ aislamiento de `ids-vpn`, §1.5) y, si no hay nada, no hacen nada.
 
 ### 3.1 Qué se respalda hoy y cuándo
 
-**No hay respaldo diario automático.** La orden `sistema.respaldar` del orquestador está
-**reservada y sin implementar** (contesta «no disponible») y no hay ningún timer de respaldo en
-`host/systemd/`. Lo que existe de verdad:
+**Hay un respaldo diario automático.** `ids-respaldo.timer` (lo activa `install.sh`, y el botón
+Actualizar en los servidores ya instalados) lanza `ids-respaldo.sh` cada día a las 03:40, hora del
+servidor, con hasta 20 min de retraso aleatorio. La orden `sistema.respaldar` del orquestador sigue
+reservada y sin implementar: el diario no pasa por él.
 
 | Respaldo | Cuándo | Contenido | Dónde |
 |---|---|---|---|
+| Diario | `ids-respaldo.timer` | `/etc/ids-maat` **sin `master.key`**, `conf/` y `estado/` del panel, `/srv/ids/estado`, `pki`, `puntos`, `fw`, `core`, el orquestador, las unidades y, en la carpeta `bd/` del tar, copias coherentes de las bases SQLite (`orq.db` y las de cada punto) | `/root/backups/ids-maat-diario-<ts>.tar.gz`, 0600 (7 últimos) |
+| Actualización | cada «Actualizar», antes de instalar | `/etc/ids-maat` **sin `master.key`**, el orquestador y sus unidades, `conf/` y `estado/` del panel, `estado`, `pki`, `puntos`, `fw`, `core` | `/root/backups/ids-maat-actualizar-<ts>.tar.gz`, 0600 (3 últimos) |
 | Instalación | cada `install.sh` (también al reinstalar), antes de tocar nada | `etc/ssh`, `etc/docker`, `etc/fail2ban`, `etc/systemd/journald.conf.d` (el `90-ids.conf` de journald), `/srv/ids/fw`, `/etc/ids-maat` **sin `master.key`**, `/srv/ids/panel`, `/srv/ids/estado` (`orq.db`), `/srv/ids/pki`, `/srv/ids/puntos` | `/root/backups/ids-maat-install-<ts>.tar.gz`, 0600 |
 | Laboratorio | cada `scripts/lab-actualizar.sh` (solo el VPS de laboratorio) | `/etc/ids-maat` **sin `master.key`**, el orquestador instalado y sus unidades, `/srv/ids/panel`, `estado`, `pki`, `puntos`, `fw` | `/root/backups/ids-maat-lab-<ts>.tar.gz`, 0600 |
 | Firewall del host | cada vez que el orquestador regenera `ids_host.nft` | el `ids_host.nft` anterior | `/root/backups/ids-maat-fw-<ts>.nft` (los 20 últimos) |
 | Firewall del router | antes de aplicar, pausar o retirar el espejo | `/export` en el router (fichero `ids-maat-<pid>-<ts>.rsc` del propio MikroTik) y copia JSON de las tablas | `/srv/ids/panel/respaldos/espejo/<pid>/` |
 | Eventos (`/srv/ids/datos`) | no se respaldan | `eve.json`/`dns.json` de cada punto | son grandes y caducan a los 30 días; si se quieren, aparte |
 
-Mientras no exista el respaldo diario, **el respaldo del VPS es el del proveedor** (instantánea del
-disco) más, si se quiere una copia propia, el procedimiento manual de abajo. Ninguno de los dos se
-lleva la clave maestra.
+El diario **no se hace** si después de él no quedarían al menos 2048 MB libres. Los ajustes van en
+`/etc/ids-maat/respaldo.env` (opcional): `IDS_RESPALDO_DIAS` (7), `IDS_RESPALDO_LIBRE_MB` (2048) e
+`IDS_RESPALDO_DIR` (`/root/backups`). El resultado queda en `/srv/ids/estado/orq.jsonl` como
+`sistema.respaldo`. Para comprobarlo o lanzar uno ahora:
+
+```sh
+systemctl list-timers ids-respaldo.timer
+systemctl start ids-respaldo.service && ls -lh /root/backups/ids-maat-diario-*
+```
+
+Todos quedan **en el mismo VPS**: si se pierde el disco, se pierden con él. Hace falta copiarlos
+fuera (3.2) y, si el proveedor lo ofrece, tener además instantáneas del disco. Ninguno lleva la
+clave maestra.
 
 **Respaldo manual completo (como root).** Para una copia coherente se para el panel (sus bases
 SQLite se escriben en vivo) y se copia `orq.db` con la API de copia de SQLite:
@@ -438,7 +451,8 @@ La copia la **descarga** una máquina de las redes de gestión, por SSH con una 
 sistema.
 
 ```sh
-# en la máquina de respaldo (cron), los tar que existen de verdad (manuales y de instalación)
+# en la máquina de respaldo (cron): diarios, manuales y de instalación
+rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-diario-*' /respaldos/empresa/
 rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-manual-*' /respaldos/empresa/
 rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*' /respaldos/empresa/
 ```
@@ -453,6 +467,20 @@ rsync -a --chmod=F600 'root@ids.empresa.example:/root/backups/ids-maat-install-*
 3. Comprobar el sha256 del tar y restaurarlo: `systemctl stop ids-orq; docker stop ids-core-panel`,
    `tar -xzf ids-maat-manual-<ts>.tar.gz -C /` (no trae `master.key`), y
    `mv /srv/ids/estado/orq.db.copia /srv/ids/estado/orq.db` si el tar es del procedimiento manual.
+   Si el tar es un **diario**, las bases van aparte en `bd/` y hay que colocarlas (mismos
+   `systemctl stop` y `docker stop` antes; este procedimiento con el diario **no se ha probado**):
+
+   ```sh
+   f=/root/backups/ids-maat-diario-<ts>.tar.gz
+   tar -xzf "$f" -C / --exclude=bd
+   install -d -m 0700 /root/restaurar && tar -xzpf "$f" -C /root/restaurar bd
+   (cd /root/restaurar/bd && find . -name '*.db' | while read -r b; do
+       d="/${b#./}"
+       [ -d "${d%/*}" ] || install -d -o "$(stat -c %u "$b")" -g "$(stat -c %g "$b")" -m 0750 "${d%/*}"
+       rm -f "$d-wal" "$d-shm"; cp -p "$b" "$d"
+   done)
+   rm -rf /root/restaurar
+   ```
 4. `systemctl start ids-orq`, `ids-orq reconciliar` (levanta los puntos de `orq.db` con su
    `compose.yml`, sus puertos y sus credenciales VPN, que van en `/srv/ids/puntos` y la PKI) e
    `ids-orq panel aplicar`.
