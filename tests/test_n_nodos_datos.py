@@ -84,7 +84,11 @@ class Aislamiento(Base):
         las filas con su campo nodo, sin fusionar la IP repetida."""
         for pid in ("p001", "p002"):
             with self.n.contexto(pid):
-                self.assertEqual(self.d.hist_ingerir(), 1)
+                # hist_ingerir devuelve cuántas (hora, CPE) metió: las alertas del árbol son de
+                # hace 30, 20 y 10 s, así que en los primeros 30 s de una hora caen en DOS horas
+                # (falló así en el .149 a las HH:00). Lo que importa es que ingiera algo; el
+                # número de alertas por punto se comprueba abajo.
+                self.assertIn(self.d.hist_ingerir(), (1, 2))
             self.assertTrue(os.path.exists(os.path.join(self.a.panel, "nodos", pid, "historial.db")))
         with self.n.contexto("p001"):
             r1 = self.d.hist_conducta()
