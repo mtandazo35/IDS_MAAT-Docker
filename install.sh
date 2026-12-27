@@ -474,7 +474,15 @@ respaldo() {
     { [ -e "${R}/$p" ] || [ -L "${R}/$p" ]; } && rel+=("$p")
   done
   if [ ${#rel[@]} -gt 0 ]; then
-    (umask 077; tar -czf "$destino" --exclude=etc/ids-maat/master.key -C "${R:-/}" "${rel[@]}")
+    # tar sale con 1 si un fichero cambió mientras lo leía (normal con el panel vivo: nodos/, estado/;
+    # como en ids-respaldo.sh): el tar vale y se comprueba abajo. Solo 2 o más es un fallo de verdad.
+    local rc=0
+    (umask 077; tar -czf "$destino" --exclude=etc/ids-maat/master.key -C "${R:-/}" "${rel[@]}") || rc=$?
+    if [ "$rc" -gt 1 ]; then
+      rm -f -- "$destino"
+      fallar "falló el tar del respaldo $destino (código $rc): no se toca nada"
+    fi
+    [ "$rc" -eq 0 ] || log "respaldo: algún fichero cambió mientras se copiaba (panel en marcha); el respaldo vale"
   else
     tar -czf "$destino" -T /dev/null
   fi
