@@ -191,12 +191,8 @@ describe('Ajustes', () => {
     )
   })
 
-  it('DNS del IDS: listas RPZ, agregar lista, interruptor, quitar y encender cliente', async () => {
-    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-listas')
-    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-nunca')
-    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-ia')
-    const enviados: [string, unknown][] = []
-    montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
+  function simularDnsIds(enviados: [string, unknown][]): Manejador {
+    return (url, init) => {
       if (!url.startsWith('/api/v1/ajustes/dns-ids')) return undefined
       if (init?.method && init.method !== 'GET') {
         const body = init.body ? JSON.parse(String(init.body)) : {}
@@ -305,7 +301,15 @@ describe('Ajustes', () => {
           },
         ],
       })
-    })
+    }
+  }
+
+  it('DNS del IDS: listas RPZ, agregar lista, interruptor, quitar y encender cliente', async () => {
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-listas')
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-nunca')
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-ia')
+    const enviados: [string, unknown][] = []
+    montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), simularDnsIds(enviados))
 
     expect(await screen.findByText(/148\.320 dominios bloqueados/)).toBeInTheDocument()
     // Las dos listas vienen cerradas; el título las despliega y el navegador recuerda cómo quedaron
@@ -380,10 +384,19 @@ describe('Ajustes', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Desactivar Bloqueados por la IA' }))
     await waitFor(() => expect(enviados).toContainEqual(['PUT /listas/ia', { activa: false }]))
 
+    // la tarjeta «Bloqueados por la IA» ya no está aquí: vive en Ajustes → IA
+    expect(screen.queryByRole('button', { name: 'Bloqueados por la IA' })).not.toBeInTheDocument()
+  })
+
+  it('IA: los bloqueados por la IA se despliegan y «Quitar» pide confirmación', async () => {
+    localStorage.removeItem('ids-tarjeta-abierta:ajustes-dnsids-ia')
+    const enviados: [string, unknown][] = []
+    montar('/ajustes/ia', sesion('admin', ['ajustes.dnsids']), simularDnsIds(enviados))
+    expect(await screen.findByText('2 bloqueados')).toBeInTheDocument()
+
     // Tarjeta «Bloqueados por la IA»: cerrada, con el contador siempre visible
     const tituloIa = screen.getByRole('button', { name: 'Bloqueados por la IA' })
     expect(tituloIa).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByText('2 bloqueados')).toBeInTheDocument()
     expect(screen.queryByText('c2-falso.example.net')).not.toBeInTheDocument()
     fireEvent.click(tituloIa)
     expect(tituloIa).toHaveAttribute('aria-expanded', 'true')
@@ -729,9 +742,9 @@ describe('Ajustes: lo que traía la página anterior', () => {
     })
   })
 
-  it('DNS del IDS: revisar un dominio con IA muestra veredicto, listas y maneja IA_NO_DISPONIBLE', async () => {
+  it('IA: revisar un dominio con IA muestra veredicto, listas y maneja IA_NO_DISPONIBLE', async () => {
     let disponible = true
-    montar('/ajustes/dns-ids', sesion('admin', ['ajustes.dnsids']), (url, init) => {
+    montar('/ajustes/ia', sesion('admin', ['ajustes.dnsids']), (url, init) => {
       if (url === '/api/v1/ajustes/dns-ids') {
         return crearRespuesta({
           ok: true,

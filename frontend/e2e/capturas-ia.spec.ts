@@ -155,7 +155,7 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
     }
 
     // 4. DNS del IDS con tarjeta y modal de revisión IA
-    await page.goto('/ajustes/dns-ids')
+    await page.goto('/ajustes/ia')
     await expect(page.getByRole('heading', { name: 'Revisar un dominio con IA' })).toBeVisible()
     await page.getByRole('heading', { name: 'Revisar un dominio con IA' }).scrollIntoViewIfNeeded()
     await capturar(page, `ia-dns-ids-${sufijo}`)

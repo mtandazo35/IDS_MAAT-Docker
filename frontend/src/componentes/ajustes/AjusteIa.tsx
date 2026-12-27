@@ -25,6 +25,7 @@ import { Modal } from '../ui/Modal'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { ChipEstadoClave, EnlaceServicio, GestionClave, ModeloGroq, claseCampo } from './AjusteFeeds'
 import { CabeceraAjuste, SinPermisoAjuste } from './CabeceraAjuste'
+import { IaDns } from './IaDns'
 
 // Apartado propio de Ajustes para la IA (el user, 2026-12-26: «saquemos a ajustes un apartado solo»).
 // Antes era la tarjeta «IA» de Feeds y reputación; la API sigue siendo la misma (GET /api/v1/ajustes/feeds).
@@ -435,6 +436,7 @@ export function AjusteIa() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()
   const permitido = puede('ajustes.feeds')
+  const verDns = puede('ajustes.dnsids')
   const consulta = useFeeds(permitido, false)
   const [modeloGroq, setModeloGroq] = React.useState('')
   const [aviso, setAviso] = React.useState<AvisoIa | null>(null)
@@ -533,7 +535,7 @@ export function AjusteIa() {
     },
   })
 
-  if (!permitido) {
+  if (!permitido && !verDns) {
     return <SinPermisoAjuste permiso="ajustes.feeds" />
   }
 
@@ -547,7 +549,7 @@ export function AjusteIa() {
         descripcion="Explica la evidencia en lenguaje llano, señala falsos positivos y revisa dominios. Solo recomienda: nunca bloquea por su cuenta (salvo «Bloqueados por la IA» del DNS, si lo activas). Cada clave se comprueba antes de guardarse, queda cifrada en el servidor y no se vuelve a mostrar."
       />
 
-      {consulta.isLoading ? (
+      {!permitido ? null : consulta.isLoading ? (
         <Tarjeta>
           <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -636,6 +638,8 @@ export function AjusteIa() {
           )}
         </div>
       )}
+
+      {verDns && <IaDns onAviso={setAviso} />}
 
       <Aviso
         abierto={aviso !== null}

@@ -101,9 +101,9 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
     id: 'ia',
     ruta: '/ajustes/ia',
     titulo: 'IA',
-    descripcion: 'Proveedor principal y de respaldo, modelo, tope diario y uso de hoy',
+    descripcion: 'Proveedores, dominios bloqueados por la IA y revisar un dominio',
     icono: Sparkles,
-    visible: (puede) => puede('ajustes.feeds'),
+    visible: (puede) => puede('ajustes.feeds') || puede('ajustes.dnsids'),
   },
   {
     id: 'dns',
