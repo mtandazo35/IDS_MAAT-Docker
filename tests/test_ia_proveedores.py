@@ -65,6 +65,20 @@ class Proveedores(unittest.TestCase):
                      "https://", "https://" + "a" * 300):
             self.assertTrue(ia_proveedores.validar_url(mala), mala)
 
+    def test_http_solo_hacia_ip_privada(self):
+        """Issue #14: un Ollama de la red privada sirve por http; lo demás sigue exigiendo https."""
+        for buena in ("http://10.0.0.5:11434/v1", "http://172.20.0.3:11434/v1", "http://192.168.1.20/v1",
+                      "http://[fd00::5]:11434/v1", "https://ia.example.net/v1"):
+            self.assertEqual(ia_proveedores.validar_url(buena), "", buena)
+        for mala in ("http://192.0.2.10:11434/v1",      # documentación: Python la da por privada, aquí no
+                     "http://ia.example.net/v1",          # un nombre con http podría resolverse a otra cosa
+                     "http://127.0.0.1:11434/v1",         # dentro del panel es el propio contenedor
+                     "http://100.64.1.1:11434/v1",        # las VPN de los puntos
+                     "http://172.32.0.3/v1", "http://010.0.0.5/v1", "http://203.0.113.7:11434/v1",
+                     "http://10.0.0.5:abc/v1", "http://usuario:clave@10.0.0.5/v1", "http://10.0.0.5/v1?x=1",
+                     "ftp://10.0.0.5/v1"):
+            self.assertTrue(ia_proveedores.validar_url(mala), mala)
+
     def test_opencode_quita_los_gratis_y_no_chat(self):
         datos = {"data": [{"id": "deepseek-v4.1-flash-free"}, {"id": "modelo-de-pago"},
                           {"id": "whisper-x"}, {"id": "otro", "active": False}]}
@@ -211,6 +225,34 @@ class ApiIa(unittest.TestCase):
         self.assertEqual(self.pedir(ia + "principal", {"proveedor": ""})[0], 422)
         self.assertEqual(self.pedir(ia + "principal", {"proveedor": "groq", "clave": "no-es-de-groq"})[0], 422)
         self.assertEqual(self.pedir(ia + "principal", {"proveedor": "opencode", "cuota": 0})[0], 422)
+
+    def test_ollama_de_la_red_privada(self):
+        """Issue #14: «Otro» con http://IP-privada:11434/v1 y una clave cualquiera (Ollama no la mira)."""
+        urls = []
+
+        def abrir(req, timeout=None):
+            urls.append(req.full_url)
+            if req.full_url.endswith("/models"):
+                return respuesta({"object": "list", "data": [{"id": "qwen3:4b", "owned_by": "library"}]})
+            self.assertEqual(json.loads(req.data)["model"], "qwen3:4b")
+            return respuesta(CHAT_OK)
+
+        ia = "/api/v1/ajustes/ia/respaldo"
+        with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            estado, datos = self.pedir(ia, {"proveedor": "otro", "url": "http://10.0.0.5:11434/v1/",
+                                            "clave": "ollama", "modelo": "qwen3:4b"})
+            self.assertEqual(estado, 200, datos)
+            self.assertEqual(self.pedir(ia + "/comprobar", {}, "POST")[1]["ok"], True)
+        self.assertIn("http://10.0.0.5:11434/v1/models", urls)
+        self.assertIn("http://10.0.0.5:11434/v1/chat/completions", urls)
+        self.assertTrue(all(u.startswith("http://10.0.0.5:11434/v1/") for u in urls), urls)
+        r = self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]["ia"]["respaldo"]
+        self.assertEqual((r["proveedor"], r["url"], r["tiene_clave"], r["modelo"]),
+                         ("otro", "http://10.0.0.5:11434/v1", True, "qwen3:4b"))
+        # un destino público por http no se guarda
+        estado, datos = self.pedir(ia, {"proveedor": "otro", "url": "http://203.0.113.7:11434/v1"})
+        self.assertEqual(estado, 422)
+        self.assertIn("IP privada", json.dumps(datos, ensure_ascii=False))
 
     def test_cambiar_de_proveedor_borra_clave_y_modelo(self):
         ia = "/api/v1/ajustes/ia/respaldo"

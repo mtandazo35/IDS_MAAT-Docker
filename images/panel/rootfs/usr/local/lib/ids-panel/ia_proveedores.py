@@ -6,6 +6,8 @@ Todos los proveedores hablan la API de OpenAI (POST {chat}/chat/completions con 
 Las peticiones las hace dashboard.py; aquí solo está qué es cada proveedor y cómo se lee la
 configuración de cada ranura.
 """
+import ipaddress
+import urllib.parse
 
 # id -> datos del proveedor. `chat` es la base de /chat/completions; `modelos`, la lista de modelos.
 PROVEEDORES = {
@@ -40,7 +42,10 @@ PROVEEDORES = {
         "modelos": "",
         "consola": "",
         "claves": "",
-        "aviso": "Cualquier servicio con la API de OpenAI: escribe su URL base (https://…/v1).",
+        "aviso": ("Cualquier servicio con la API de OpenAI: escribe su URL base (https://…/v1). Un Ollama "
+                  "de tu red privada va por http con su IP (http://10.0.0.5:11434/v1) y cualquier palabra "
+                  "como clave; el modelo gasta la RAM y la CPU de esa máquina: si no da para más, usa uno "
+                  "pequeño cuantizado (Qwen o Gemma de 4 a 8 B)."),
     },
 }
 ORDEN = ("groq", "opencode", "openrouter", "otro")
@@ -67,6 +72,23 @@ def es_proveedor(pid):
     return pid in PROVEEDORES
 
 
+# Redes donde se acepta http (issue #14: un Ollama local sirve por http://IP:11434/v1). Solo IPs
+# privadas escritas tal cual: un nombre con http podría resolverse mañana a otra cosa (rebinding) y
+# sale en claro. Sin loopback (127.0.0.1 dentro del panel es el propio contenedor), sin 100.64/10
+# (las VPN de los puntos) y sin las redes de documentación (192.0.2.0/24…), que Python da por privadas.
+REDES_HTTP = tuple(ipaddress.ip_network(r) for r in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+MSG_HTTP = ("Con http:// solo vale la IP privada de una máquina de tu red (10.x, 172.16–31.x, 192.168.x "
+            "o IPv6 fc00::/7), por ejemplo http://10.0.0.5:11434/v1; cualquier otro destino va por https://.")
+
+
+def _ip_privada(host):
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    return any(ip in red for red in REDES_HTTP if red.version == ip.version)
+
+
 def validar_url(url):
     """Mensaje de error de la URL de «otro», o "" si vale."""
     url = (url or "").strip()
@@ -74,13 +96,23 @@ def validar_url(url):
         return "Escribe la URL base del servicio (https://…)."
     if len(url) > 200:
         return "La URL es demasiado larga."
-    if not url.lower().startswith("https://"):
-        return "La URL tiene que empezar por https://."
+    bajo = url.lower()
+    esquema = "https" if bajo.startswith("https://") else ("http" if bajo.startswith("http://") else "")
+    if not esquema:
+        return "La URL tiene que empezar por https:// (o http:// hacia una IP privada de tu red)."
     if any(c.isspace() for c in url) or not url.isprintable():
         return "La URL no puede llevar espacios ni caracteres de control."
-    resto = url[len("https://"):]
+    resto = url[len(esquema) + 3:]
     if not resto or resto.startswith("/") or "@" in resto.split("/", 1)[0]:
         return "La URL no es válida (sin usuario ni contraseña dentro)."
+    if esquema == "http":
+        try:
+            partes = urllib.parse.urlsplit(url)
+            partes.port                          # un puerto que no es número lanza ValueError
+        except ValueError:
+            return "La URL no es válida."
+        if partes.query or partes.fragment or not _ip_privada(partes.hostname or ""):
+            return MSG_HTTP
     return ""
 
 

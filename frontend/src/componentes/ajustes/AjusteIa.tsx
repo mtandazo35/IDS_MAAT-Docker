@@ -46,6 +46,20 @@ function horaCorta(iso: string | null): string {
 }
 
 /** Ventana para elegir (o cambiar) el proveedor de una ranura; con «Otro», su URL base. */
+/** Lo mismo que valida el servidor (ia_proveedores.validar_url): https a cualquier sitio, o http solo
+ * hacia la IP privada de una máquina de la red (un Ollama: issue #14), nunca un nombre ni 127.0.0.1. */
+function urlIaValida(texto: string): boolean {
+  const url = texto.trim()
+  if (/^https:\/\/[^\s/@]\S*$/i.test(url)) return true
+  const m = /^http:\/\/(\[[0-9a-f:]+\]|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:\/\S*)?$/i.exec(url)
+  if (!m || /[?#]/.test(url)) return false
+  const host = m[1].toLowerCase()
+  if (host.startsWith('[')) return /^\[f[cd][0-9a-f]{0,2}:/.test(host)
+  const o = host.split('.').map(Number)
+  if (o.some((x, k) => x > 255 || (host.split('.')[k].length > 1 && host.split('.')[k].startsWith('0')))) return false
+  return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)
+}
+
 function VentanaProveedorIa({
   abierto,
   ranura,
@@ -73,7 +87,7 @@ function VentanaProveedorIa({
   }, [abierto, info.proveedor, info.url, proveedores])
   const elegido = proveedores.find((p) => p.id === prov)
   const cambia = Boolean(info.proveedor) && (prov !== info.proveedor || (elegido?.url_libre && url.trim() !== info.url))
-  const valido = Boolean(elegido) && (!elegido?.url_libre || /^https:\/\/\S+$/.test(url.trim()))
+  const valido = Boolean(elegido) && (!elegido?.url_libre || urlIaValida(url))
   const idSel = `proveedor-ia-${ranura}`
   const idUrl = `url-ia-${ranura}`
   return (
@@ -115,7 +129,7 @@ function VentanaProveedorIa({
         {elegido?.url_libre && (
           <div>
             <label htmlFor={idUrl} className="mb-1 block text-xs font-semibold text-ink-2">
-              URL base (https://…/v1)
+              URL base (https://…/v1, o http://IP-privada:11434/v1 para un Ollama de tu red)
             </label>
             <input
               id={idUrl}

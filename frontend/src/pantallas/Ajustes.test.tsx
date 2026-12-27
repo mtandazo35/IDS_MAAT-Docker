@@ -716,6 +716,11 @@ describe('Ajustes: lo que traía la página anterior', () => {
     const campoUrl = within(dialogo).getByLabelText(/URL base/)
     fireEvent.change(campoUrl, { target: { value: 'http://ia.example.net/v1' } })
     expect(within(dialogo).getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    // issue #14: http solo hacia la IP privada de un Ollama de la red
+    fireEvent.change(campoUrl, { target: { value: 'http://192.0.2.10:11434/v1' } })
+    expect(within(dialogo).getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    fireEvent.change(campoUrl, { target: { value: 'http://10.0.0.5:11434/v1' } })
+    expect(within(dialogo).getByRole('button', { name: 'Guardar' })).toBeEnabled()
     fireEvent.change(campoUrl, { target: { value: 'https://ia.example.net/v1' } })
     fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar' }))
     await waitFor(() => {
