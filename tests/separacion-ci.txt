@@ -25,6 +25,7 @@ test_dns_ids
 test_ia_dominios
 test_ia_esquema
 test_ia_privacidad
+test_ia_cupo
 test_panel_dns_ids
 test_feeds_panel
 test_orq_dns

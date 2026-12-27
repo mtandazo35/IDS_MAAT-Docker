@@ -10263,7 +10263,7 @@ def groq_probar_modelo(modelo, key=""):
                 detalle = ""
             if not detalle and "error code: 1010" in crudo:
                 detalle = "el cortafuegos de Groq rechazó la petición (no es la clave)"
-            detalle = str(detalle).replace(key or groq_key(), "[oculto]")
+            detalle = ia_cupo.limpiar_ids(str(detalle).replace(key or groq_key(), "[oculto]"))   # issue #18
             mensaje = "Groq respondió HTTP %s%s" % (error.code, (": " + detalle[:160]) if detalle else "")
         except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
             mensaje = "El modelo respondió pero no en JSON"
@@ -10466,7 +10466,7 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
                 detalle = json.loads(crudo).get("error", {}).get("message", "")
             except (ValueError, AttributeError):
                 detalle = ""
-            detalle = str(detalle).replace(r["key"], "[oculto]")
+            detalle = ia_cupo.limpiar_ids(str(detalle).replace(r["key"], "[oculto]"))   # issue #18
             mensaje = "%s respondió HTTP %s%s" % (r["nombre"], error.code, (": " + detalle[:160]) if detalle else "")
         except (ValueError, KeyError, IndexError, TypeError, UnicodeError):
             mensaje = "El modelo respondió pero no en JSON"
@@ -10620,8 +10620,11 @@ def _ia_sin_cupo(est, r=None):
     return int(est.get(_ia_contador(ranura), 0)) >= cuota or ia_dominios.pausa_restante(ranura) > 0
 
 def _ia_reservar(r):
-    """Apunta una consulta de la ranura `r` ANTES de hacerla. False si no le queda cupo."""
-    with _IA_LOCK:
+    """Apunta una consulta de la ranura `r` ANTES de hacerla. False si no le queda cupo.
+
+    Issue #18: leer-sumar-escribir va bajo el cerrojo de hilo Y el de archivo, para que dos
+    procesos no se pisen la cuenta; con eso el contador nunca pasa del tope."""
+    with _IA_LOCK, ia_cupo.cerrojo(IA_ESTADO):
         estado = _ia_estado()
         if _ia_sin_cupo(estado, r):
             return False
@@ -10830,11 +10833,11 @@ def _ia_apuntar(ok, detalle=""):
     """Como fue el ultimo intento. Sin esto, 'la fila no sale' puede ser cuatro cosas
     distintas -no hay clave, no hay cuota, Groq esta caido, el modelo ya no existe- y
     desde la pantalla no se distinguen."""
-    with _IA_LOCK:
+    with _IA_LOCK, ia_cupo.cerrojo(IA_ESTADO):
         d = _ia_estado()
         d["ultimo_ts"] = int(time.time())
         d["ultimo_ok"] = bool(ok)
-        d["ultimo_detalle"] = str(detalle)[:160]
+        d["ultimo_detalle"] = ia_cupo.limpiar_ids(detalle)[:160]
         if ok:
             d["ok_total"] = int(d.get("ok_total", 0)) + 1
         _ia_guardar_estado(d)
@@ -10846,11 +10849,13 @@ def ia_estado_txt():
     if not groq_modelo():
         return "aviso", "falta elegir el modelo"
     d = _ia_estado()
-    gast, quedan = int(d.get("gastadas", 0)), ia_restantes()
-    base = "%d consultas hoy, quedan %d de %d" % (gast, quedan, IA_CUOTA)
+    cuota = (ia_ranura("principal") or {}).get("cuota") or IA_CUOTA
+    gast, quedan = ia_cupo.visible(d.get("gastadas", 0), cuota), ia_restantes()
+    base = "%d consultas hoy, quedan %d de %d" % (gast, quedan, cuota)
     resp = ia_ranura("respaldo")
     if ia_proveedores.util(resp):
-        base += " · respaldo %s: %d de %d" % (resp["nombre"], int(d.get(_ia_contador("respaldo"), 0)),
+        base += " · respaldo %s: %d de %d" % (resp["nombre"],
+                                             ia_cupo.visible(d.get(_ia_contador("respaldo"), 0), resp["cuota"]),
                                              resp["cuota"])
     pausa = ia_dominios.pausa_restante()
     if pausa:
@@ -12372,6 +12377,7 @@ import ia_dominios  # noqa: E402
 import ia_proveedores  # noqa: E402
 import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402
+import ia_cupo  # noqa: E402  (cerrojo de archivo del cupo diario y ids de cuenta fuera de los errores, issue #18)
 import dns_sondas    # noqa: E402  (sondas activas al DNS de cada punto, issue #15)
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
 from idspanel import actualizaciones   # noqa: E402  (boton «Actualizar»: que hay nuevo en main y el avance)

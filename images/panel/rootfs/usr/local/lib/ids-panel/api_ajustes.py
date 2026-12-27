@@ -195,7 +195,9 @@ def _ia_ranura_api(pet, nombre, estados):
                                "comprobado": _fecha(modelo.get("ts"), d.TZ_EC)} if modelo else None),
             "estado": clave.get("estado"), "comprobada": _fecha(clave.get("ts"), d.TZ_EC),
             "cuota": r["cuota"] if r else d.ia_proveedores.CUOTA_DEFECTO[nombre],
-            "gastadas": int(d._ia_estado().get(d._ia_contador(nombre), 0) or 0),
+            # issue #18: con el tope bajado a mitad del día, «N de M» no enseña N > M
+            "gastadas": d.ia_cupo.visible(d._ia_estado().get(d._ia_contador(nombre), 0),
+                                          r["cuota"] if r else d.ia_proveedores.CUOTA_DEFECTO[nombre]),
             "pausa_hasta": _fecha(time.time() + pausa, d.TZ_EC) if pausa else None}
 
 
