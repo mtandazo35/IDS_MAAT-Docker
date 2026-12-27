@@ -156,13 +156,18 @@ def _accion_ajustes(pet, ruta, form):
     raise ErrorApi(500, "INTERNO", "No se pudo completar la acción.")
 
 
+def _ok_modelo(entrada):
+    """True = responde, False = no responde, None = sin comprobar."""
+    return {"valida": True, "invalida": False}.get((entrada or {}).get("estado"))
+
+
 def feeds(pet):
     filas, generado, generado_texto = pet.d.feeds_tabla()
     estados = pet.d.claves_estado()
     def estado(nombre):
         dato = estados.get(nombre) or {}
         return {"estado": dato.get("estado"), "comprobada": _fecha(dato.get("ts"), pet.d.TZ_EC)}
-    modelo_estado = estados.get("groq_modelo") or {}
+    modelo_estado = pet.d.ia_estado_modelo(estados.get("groq_modelo"))
     modelo_guardado = pet.d.groq_modelo()
     if modelo_guardado and any(x in modelo_guardado.lower() for x in ("guard", "whisper", "tts", "playai", "orpheus", "embed")):
         modelo_estado = {"estado": "invalida", "msg": "Ese modelo no es de chat", "ts": modelo_estado.get("ts")}
@@ -173,7 +178,7 @@ def feeds(pet):
                  "aidb": {"tiene_clave": pet.d.aidb_configurada(), "reportar": pet.d.aidb_reportar_activo(),
                           **estado("aidb")},
                  "groq": {"tiene_clave": pet.d.groq_configurada(), "modelo": modelo_guardado,
-                          "modelo_estado": {"ok": (modelo_estado.get("estado") == "valida") if modelo_estado else None,
+                          "modelo_estado": {"ok": _ok_modelo(modelo_estado),
                                             "msg": modelo_estado.get("msg", ""),
                                             "comprobado": _fecha(modelo_estado.get("ts"), pet.d.TZ_EC)},
                           **estado("groq")},
@@ -192,14 +197,14 @@ def _ia_ficha_api(pet, r, estados, est):
     eid = r["ranura"]
     est_clave, est_modelo = d.ia_claves_estado(eid)
     clave = estados.get(est_clave) or {}
-    modelo = estados.get(est_modelo) or {}
+    modelo = d.ia_estado_modelo(estados.get(est_modelo))
     pausa = d.ia_dominios.pausa_restante(eid)
     averia = r.get("averia") if util_y_activa(d, r) else None
     limpiar = d.ia_cupo.limpiar_ids                  # mensajes viejos guardados con org_/user_/proj_
     util = d.ia_proveedores.util(r)
     return {"id": eid, "proveedor": r["proveedor"], "nombre": r["nombre"], "url": r["url"],
             "tiene_clave": bool(r["key"]), "modelo": r["modelo"],
-            "modelo_estado": ({"ok": modelo.get("estado") == "valida", "msg": limpiar(modelo.get("msg", "") or ""),
+            "modelo_estado": ({"ok": _ok_modelo(modelo), "msg": limpiar(modelo.get("msg", "") or ""),
                                "comprobado": _fecha(modelo.get("ts"), d.TZ_EC)} if modelo else None),
             "estado": clave.get("estado"), "comprobada": _fecha(clave.get("ts"), d.TZ_EC),
             "cuota": r["cuota"],

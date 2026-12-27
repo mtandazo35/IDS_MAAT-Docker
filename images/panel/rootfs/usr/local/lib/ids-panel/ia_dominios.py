@@ -155,18 +155,23 @@ def averiar(ranura, motivo, codigo=None, ahora=None, reintento=None):
     with _AVERIAS_LOCK, _cerrojo_averias():
         d = _averias_leer()
         previa = d.get(ranura) or {}
+        if previa.get("regla") != ia_proveedores.REGLA_AVERIAS:
+            previa = {}
         d[ranura] = {"motivo": " ".join(str(motivo or "").split())[:200],
                      "codigo": codigo if isinstance(codigo, int) and not isinstance(codigo, bool) else None,
-                     "desde": int(previa.get("desde") or ahora), "hasta": int(ahora + espera)}
+                     "desde": int(previa.get("desde") or ahora), "hasta": int(ahora + espera),
+                     "regla": ia_proveedores.REGLA_AVERIAS}
         _averias_guardar(d)
 
 
 def averia(ranura, ahora=None):
     """La avería vigente de esa IA ({motivo, codigo, desde, hasta}) o None (sin avería, o ya toca el
-    reintento solo: entonces vuelve al reparto y, si falla otra vez, se avería otra hora)."""
+    reintento solo: entonces vuelve al reparto y, si falla otra vez, se avería otra hora). Una guardada
+    con una regla anterior (ia_proveedores.REGLA_AVERIAS) no cuenta: si el fallo es real, la siguiente
+    consulta la vuelve a marcar."""
     ahora = time.time() if ahora is None else float(ahora)
     a = _averias_leer().get(ranura)
-    if not a:
+    if not a or a.get("regla") != ia_proveedores.REGLA_AVERIAS:
         return None
     try:
         return a if float(a.get("hasta") or 0) > ahora else None

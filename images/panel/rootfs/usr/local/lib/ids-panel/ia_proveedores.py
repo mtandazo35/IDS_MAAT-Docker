@@ -36,6 +36,11 @@ OPENCODE_SIN_SALDO = ("Ese modelo se cobra del saldo de OpenCode (pago por uso) 
 # pase AVERIA_REINTENTO y se vuelva a probar sola. El 429 (límite) tiene su propia pausa; los 5xx y
 # los cortes de red no son avería: la consulta pasa a la siguiente IA y esta sigue en el reparto.
 AVERIA_REINTENTO = 3600
+# versión de la regla de clasificación (es_averia). Se guarda con cada avería y con cada comprobación
+# de modelo: lo guardado con una regla anterior no se sigue enseñando tras actualizar (el user,
+# 2026-12-27: el 400 de Groq guardado antes de instalar el arreglo seguía en pantalla). Súbela al
+# cambiar es_averia.
+REGLA_AVERIAS = 2
 CODIGOS_AVERIA = (401, 402, 403, 404)
 # Un 400 o un 403 solo es avería si el texto del proveedor dice que la CUENTA o la CONFIGURACIÓN está
 # mal (el user, 2026-12-27: un 400 «Failed to validate JSON» de Groq la sacaba una hora del reparto).

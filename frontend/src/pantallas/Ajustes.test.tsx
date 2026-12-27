@@ -635,7 +635,7 @@ describe('Ajustes: lo que traía la página anterior', () => {
       return undefined
     })
 
-    expect(await screen.findByText('Modelo operativo · 640 ms')).toBeInTheDocument()
+    expect(await screen.findByText('Modelo operativo · 640 ms · comprobado 23/12 09:30')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Comprobar modelo' }))
 
     await waitFor(() => {
@@ -673,7 +673,33 @@ describe('Ajustes: lo que traía la página anterior', () => {
       })
     })
 
-    expect(await screen.findByText('No responde: Ese modelo no es de chat')).toBeInTheDocument()
+    const chip = await screen.findByText(/No responde \(comprobado 23\/12 09:30\)/)
+    expect(chip).toHaveTextContent('No responde (comprobado 23/12 09:30): Ese modelo no es de chat')
+  })
+
+  it('IA: el chip del modelo dice en hora de Ecuador cuándo se comprobó, también sin decidir', async () => {
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) => {
+      if (url !== '/api/v1/ajustes/feeds') return undefined
+      return crearRespuesta({
+        ok: true,
+        tabla: '',
+        generado: null,
+        generado_texto: 'nunca',
+        corriendo: false,
+        abusech: { tiene_clave: false, estado: null, comprobada: null },
+        aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+        groq: {
+          tiene_clave: true,
+          modelo: 'modelo-ejemplo',
+          estado: 'valida',
+          comprobada: null,
+          modelo_estado: { ok: null, msg: 'Groq respondió HTTP 429: límite', comprobado: '2026-12-26T22:43:00+00:00' },
+        },
+      })
+    })
+
+    expect(await screen.findByText('Sin comprobar · último intento 26/12 17:43')).toBeInTheDocument()
+    expect(screen.queryByText(/No responde/)).not.toBeInTheDocument()
   })
 
   // --- IA: reparto entre todas las IAs (el user, 2026-12-26) ---

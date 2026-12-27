@@ -276,6 +276,46 @@ class Comprobar(_Panel):
         self.assertIsNone(self.d.ia_dominios.averia("groq"))
 
 
+class ReglaAnterior(_Panel):
+    """Lo guardado con una regla anterior no se sigue enseñando tras actualizar."""
+
+    def test_averia_sin_version_no_cuenta_y_la_nueva_si(self):
+        dom = self.d.ia_dominios
+        vieja = {"motivo": "Groq respondió HTTP 400: Failed to validate JSON", "codigo": 400,
+                 "desde": 1, "hasta": int(time.time()) + 3000}
+        for regla in (None, ia_proveedores.REGLA_AVERIAS - 1):
+            with self.subTest(regla=regla):
+                dom._averias_guardar({"groq": dict(vieja, **({} if regla is None else {"regla": regla}))})
+                self.assertIsNone(dom.averia("groq"))
+        dom.averiar("groq", "clave mala", 401)
+        self.assertEqual(dom.averia("groq")["codigo"], 401)
+        self.assertGreater(dom.averia("groq")["desde"], 1)      # no hereda la fecha de la vieja
+
+    def test_modelo_invalido_guardado_antes_se_ensena_sin_comprobar(self):
+        def vieja(msg, **extra):
+            return dict({"estado": "invalida", "msg": msg, "ts": 1}, **extra)
+        for msg in ("Groq respondió HTTP 429: Rate limit reached", "OpenRouter respondió HTTP 503: busy",
+                    "No se pudo contactar con Groq o se agotó el tiempo de espera",
+                    "Groq respondió HTTP 400: Failed to validate JSON",
+                    "OpenRouter respondió HTTP 403: flagged by moderation"):
+            with self.subTest(msg=msg):
+                self.assertEqual(self.d.ia_estado_modelo(vieja(msg))["estado"], "sin_comprobar")
+        for msg in ("OpenRouter respondió HTTP 401: User not found.",
+                    "Groq respondió HTTP 400: The model has been decommissioned",
+                    "Ese modelo no es de chat"):
+            with self.subTest(msg=msg):
+                self.assertEqual(self.d.ia_estado_modelo(vieja(msg))["estado"], "invalida")
+        actual = vieja("Groq respondió HTTP 429: x", regla=ia_proveedores.REGLA_AVERIAS)
+        self.assertEqual(self.d.ia_estado_modelo(actual)["estado"], "invalida")
+
+    def test_la_version_solo_se_anota_en_las_comprobaciones_de_modelo(self):
+        self.d.claves_estado_set("ia_modelo_opencode", "valida", "ok")
+        self.d.claves_estado_set("ia_opencode", "valida", "ok")
+        est = self.d.claves_estado()
+        self.assertEqual(est["ia_modelo_opencode"]["regla"], ia_proveedores.REGLA_AVERIAS)
+        self.assertNotIn("regla", est["ia_opencode"])
+
+
 class Aviso(_Panel):
     """El texto de «ninguna IA disponible» de la API según el estado real."""
 

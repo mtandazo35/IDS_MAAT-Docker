@@ -7900,6 +7900,8 @@ def claves_estado_set(serv, estado, msg=""):
         d.pop(serv, None)
     else:
         d[serv] = {"estado": estado, "msg": str(msg)[:200], "ts": int(time.time())}
+        if serv == "groq_modelo" or serv.startswith("ia_modelo_"):
+            d[serv]["regla"] = ia_proveedores.REGLA_AVERIAS
     try:
         os.makedirs(os.path.dirname(CLAVES_ESTADO), mode=0o700, exist_ok=True)
         tmp = "%s.%d.%d.tmp" % (CLAVES_ESTADO, os.getpid(), threading.get_ident())
@@ -10698,6 +10700,21 @@ def ia_prueba_sin_decidir(ok, mensaje, codigo):
     if codigo is None:
         return str(mensaje or "").startswith(IA_SIN_CONTACTO)
     return codigo == 429 or codigo >= 500
+
+def ia_estado_modelo(entrada):
+    """La comprobación de modelo guardada, tal como se enseña. Una «invalida» anotada con una regla
+    anterior cuyo motivo hoy no invalida el modelo (429, 5xx, sin red, 400/403 que no es avería) se
+    presenta «sin_comprobar». No toca el archivo."""
+    e = dict(entrada or {})
+    if e.get("estado") != "invalida" or e.get("regla") == ia_proveedores.REGLA_AVERIAS:
+        return e
+    msg = str(e.get("msg") or "")
+    m = re.search(r"respondió HTTP (\d{3})", msg)
+    codigo = int(m.group(1)) if m else None
+    if ia_prueba_sin_decidir(False, msg, codigo) or (
+            codigo in (400, 403) and not ia_proveedores.es_averia(codigo, msg)):
+        e["estado"] = "sin_comprobar"
+    return e
 
 def ia_probar_modelo_ranura(nombre, modelo=""):
     """Llamada mínima de chat con el modelo de la ficha (o `modelo`): {ok, msg, ms}."""

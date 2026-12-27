@@ -24,6 +24,7 @@ import { Copiar } from '../ui/Copiar'
 import { Modal } from '../ui/Modal'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+import { formatearFechaHoraCorta } from '../../lib/fechas'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
 import { TarjetaShadowserver } from './TarjetaShadowserver'
 
@@ -123,22 +124,34 @@ export function ChipEstadoClave({ info }: { info?: EstadoClaveFeed }) {
 }
 
 function ChipEstadoModelo({ estado }: { estado?: ModeloEstadoGroq | null }) {
-  if (!estado || estado.ok === null || estado.ok === undefined) {
-    return <Chip variante="muted">Sin comprobar</Chip>
+  if (!estado) return <Chip variante="muted">Sin comprobar</Chip>
+  // la fecha va a la vista: es la última prueba guardada, no el estado de ahora
+  const cuando = estado.comprobado
+    ? formatearFechaHoraCorta(estado.comprobado, { vacio: estado.comprobado })
+    : ''
+  const titulo = cuando ? `${estado.msg} · comprobado ${cuando}` : estado.msg
+  if (estado.ok === null || estado.ok === undefined) {
+    return (
+      <Chip variante="muted" title={titulo}>
+        {cuando ? `Sin comprobar · último intento ${cuando}` : 'Sin comprobar'}
+      </Chip>
+    )
   }
-  const fecha = estado.comprobado ? ` · ${estado.comprobado}` : ''
   if (estado.ok) {
     const m = estado.msg.match(/(\d+)\s*ms/i)
     const texto = m ? `Modelo operativo · ${m[1]} ms` : 'Modelo operativo'
     return (
-      <Chip variante="ok" title={`${estado.msg}${fecha}`}>
-        {texto}
+      <Chip variante="ok" title={titulo}>
+        {cuando ? `${texto} · comprobado ${cuando}` : texto}
       </Chip>
     )
   }
   return (
-    <Chip variante="bad" className="max-w-full" title={`${estado.msg}${fecha}`}>
-      <span className="truncate">No responde: {estado.msg}</span>
+    <Chip variante="bad" className="max-w-full" title={titulo}>
+      <span className="truncate">
+        {cuando ? `No responde (comprobado ${cuando}): ` : 'No responde: '}
+        {estado.msg}
+      </span>
     </Chip>
   )
 }
