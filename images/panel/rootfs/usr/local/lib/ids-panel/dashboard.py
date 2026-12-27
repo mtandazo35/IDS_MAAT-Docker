@@ -25,6 +25,7 @@ import nodos, secretos   # noqa: E402  (rutas/nodo del hilo y secretos cifrados:
 from servicios import servicio_de   # noqa: E402  (nombre del servicio del puerto destino en el Top)
 import permisos          # noqa: E402  (permisos a la carta por secciones, 2026-10-22)
 import geo_base          # noqa: E402  (base GeoIP del mapa: la de la imagen y la que renueva el panel)
+import descarte_sensor   # noqa: E402  (% de descarte real con deltas de stats, issue #12)
 
 IDS_TZ = (os.environ.get("IDS_TZ") or "America/Guayaquil").strip() or "America/Guayaquil"
 
@@ -6257,7 +6258,8 @@ def suricata_stats(pid=None, tam=3 * 1024 * 1024):
             mejor = ultimo(nodos.eve_vivo(pid), tam)
         except OSError:
             return {}
-    return mejor[1] if mejor else {}
+    # «_ts»: la marca del evento, para comparar muestras del mismo Suricata (issue #12)
+    return dict(mejor[1], _ts=mejor[0]) if mejor and mejor[1] else {}
 
 def salud_memcaps(st):
     """Los contadores de memoria agotada que NO deberian ser nunca mayores que cero."""
@@ -6404,8 +6406,21 @@ def medir_sensor(pid=None):
     dt = now - prev.get("ts", 0) if prev.get("ts") else 0
     dpkts = pkts - prev.get("pkts", pkts)
     o["pps"] = round(dpkts / dt, 1) if dt > 0 and dpkts >= 0 else None
-    ddrop = drop - prev.get("drop", drop)
-    o["drop_ratio"] = round(ddrop / dpkts, 4) if dt > 0 and dpkts > 0 and ddrop >= 0 else 0.0
+    # issue #12: el descarte se calcula entre eventos «stats» del MISMO Suricata (no entre medidas del
+    # panel, que pueden leer dos veces el mismo stats); reinicio o contador raro = N/D (None), nunca 0 %
+    _t_st = descarte_sensor.epoch_suricata(_st.get("_ts"))
+    o["stats_edad"] = max(0, int(now - _t_st)) if _t_st else None
+    o["descarte_hist"] = descarte_sensor.agregar(prev.get("descarte_hist"), descarte_sensor.muestra(_st, _t_st), now)
+    o["descarte"] = descarte_sensor.evaluar(o["descarte_hist"], now)
+    o["drop_ratio"] = None if o["descarte"]["pct"] is None else round(o["descarte"]["pct"] / 100.0, 4)
+    # antigüedad de las reglas en uso (las publica el orquestador para todos los puntos)
+    try:
+        _rt = int(datetime.strptime(((est.get("reglas") or {}).get("current") or ""), "%Y%m%dT%H%M%SZ")
+                  .replace(tzinfo=timezone.utc).timestamp())
+    except (ValueError, TypeError):
+        _rt = None
+    o["reglas_ts"] = _rt
+    o["reglas_edad"] = max(0, int(now - _rt)) if _rt else None
     # crecimiento de eve.json (respaldo por si los contadores no dan paquetes)
     eve = nodos.eve_vivo(pid)
     try:
@@ -6467,9 +6482,18 @@ def medir_sensor(pid=None):
         o["nivel"] = "warn"
         o["titulo"] = ("Memoria de Suricata agotada: %s (%s). Se están perdiendo "
                        "detecciones" % (_k[0], "{:,}".format(_k[1]).replace(",", ".")))
-    elif o["drops_pct"] > SALUD_DROPS * 100:
+    elif o["descarte"]["nivel"] in ("aviso", "critico"):
+        # sostenido toda la ventana (de serie >1 % aviso, >5 % crítico durante 5 min); el acumulado
+        # desde el arranque (drops_pct) ya no decide: un pico viejo no avisa y uno nuevo no se diluye
+        _d = o["descarte"]
+        o["nivel"] = "down" if _d["nivel"] == "critico" else "warn"
+        o["titulo"] = ("Captura con pérdidas%s: %.2f%% de los paquetes en los últimos %d min"
+                       % (" críticas" if _d["nivel"] == "critico" else "", _d["pct_ventana"] or _d["pct"] or 0,
+                          max(1, _d["ventana"] // 60)))
+    elif o["suricata"] and o["stats_edad"] is not None and o["stats_edad"] > SALUD_EVE_MUDO:
         o["nivel"] = "warn"
-        o["titulo"] = "Captura con pérdidas: %.2f%% de los paquetes" % o["drops_pct"]
+        o["titulo"] = ("Suricata viva pero sin estadísticas desde hace %d min: su registro de eventos está callado"
+                       % (o["stats_edad"] // 60))
     elif o["eve_edad"] is not None and o["eve_edad"] > SALUD_EVE_MUDO:
         o["nivel"] = "warn"
         o["titulo"] = ("Sin eventos nuevos desde hace %d min: Suricata está viva pero "
@@ -6478,8 +6502,6 @@ def medir_sensor(pid=None):
         o["nivel"] = "warn"
         o["titulo"] = ("Disco al %.0f%%: al llenarse se pierden capturas y logs "
                        "sin avisar" % o["disco_pct"])
-    elif o["drop_ratio"] and o["drop_ratio"] > 0.02:
-        o["nivel"], o["titulo"] = "warn", "Captura con pérdidas"
     elif o["reporte_edad"] is not None and o["reporte_edad"] > 2 * REFRESH_SECS:
         o["nivel"], o["titulo"] = "warn", "Reporte desactualizado"
     else:
@@ -6738,7 +6760,12 @@ def salud_punto(pid):
     st_edad = su.get("stats_edad_s")
     su_ok = (_vivo(cont, "suricata") and isinstance(kp, int) and kp > 0
              and st_edad is not None and st_edad < SALUD_EVE_MUDO)
-    et["suricata"] = _etapa(su_ok and (drops_pct is None or drops_pct <= SALUD_DROPS * 100),
+    _desc = (estado_sensor(pid) or {}).get("descarte") or {}
+    if _desc.get("nivel") in ("ok", "aviso", "critico"):
+        drops_ok = _desc["nivel"] == "ok"           # issue #12: diferencias entre stats, sostenidas
+    else:
+        drops_ok = drops_pct is None or drops_pct <= SALUD_DROPS * 100
+    et["suricata"] = _etapa(su_ok and drops_ok,
                             ("contenedor %s, sin estadísticas recientes del Suricata" % (
                                 (cont.get("suricata") or {}).get("estado", "?"))) if kp is None else
                             "contenedor %s, %s paquetes capturados, %s descartados%s" % (
@@ -6747,6 +6774,7 @@ def salud_punto(pid):
                                 (" (%.2f%%)" % drops_pct) if drops_pct is not None else ""),
                             kernel_packets=kp, kernel_drops=kd, drops_pct=drops_pct,
                             alcance="acumulado desde el último arranque del Suricata del punto",
+                            descarte_pct=_desc.get("pct"), descarte_nivel=_desc.get("nivel") or "nd",
                             reglas=su.get("reglas_cargadas"))
     # un Suricata caido o enfermo es un fallo aunque falte el MikroTik; vivo y sin paquetes, pendiente
     if pend and (p.get("estado") == "creando" or _vivo(cont, "suricata")):
@@ -21277,8 +21305,11 @@ def _salud_html():
     pps = s.get("pps")
     if pps is not None:
         chips.append((f"Tráfico: {pps:,.0f} pkts/s", "" if pps >= 1 else "warn"))
-    dr = s.get("drop_ratio") or 0
-    chips.append((f"Pérdidas: {dr*100:.2f}%", "warn" if dr > 0.02 else ""))
+    dr = s.get("drop_ratio")
+    if dr is None:
+        chips.append(("Pérdidas: N/D", ""))
+    else:
+        chips.append((f"Pérdidas: {dr*100:.2f}%", "warn" if (s.get("descarte") or {}).get("nivel") in ("aviso", "critico") else ""))
     ed = s.get("reporte_edad")
     if ed is not None:
         chips.append((f"Reporte: hace {ed//60} min", "warn" if ed > 2 * REFRESH_SECS else ""))

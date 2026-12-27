@@ -104,12 +104,20 @@ def ficha(pet):
     su = p.get("suricata") or {}
     cliente = p.get("vpn_cliente") or {}
     cont = p.get("contenedores") or {}
+    # issue #12: descarte real (diferencias entre stats), edad del último stats y fecha de las reglas
+    sensor = (getattr(pet.d, "estado_sensor", None) or (lambda _pid: {}))(pid) or {}
+    desc = sensor.get("descarte") or {}
     datos = {"id": pid, "nombre": p.get("nombre") or pid,
              "resumen": {"estado": p.get("estado"), "avisos": p.get("avisos") or [],
                          "salud": base["salud"], "espejo_pps": base["espejo"][0],
                          "espejo_ultimo": _fecha(base["espejo"][1]),
                          "suricata": {"estado": puntos_web._contenedor(cont.get("suricata")),
-                                      "paquetes": su.get("kernel_packets"), "descartados": su.get("kernel_drops")},
+                                      "paquetes": su.get("kernel_packets"), "descartados": su.get("kernel_drops"),
+                                      "descarte_pct": desc.get("pct"),
+                                      "descarte_ventana_pct": desc.get("pct_ventana"),
+                                      "descarte_nivel": desc.get("nivel") or "nd",
+                                      "stats_edad_s": sensor.get("stats_edad"),
+                                      "reglas_fecha": _fecha(sensor.get("reglas_ts"))},
                          "alertas_24h": puntos_web.alertas_24h_html(pid, punto=p)[1],
                          "retencion": _retencion(pid, p),
                          "perfil": p.get("perfil"), "ros_version": p.get("ros_version")},

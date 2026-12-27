@@ -55,7 +55,16 @@ const fichaEjemplo = {
       },
       espejo_pps: 210,
       espejo_ultimo: new Date().toISOString(),
-      suricata: { estado: 'sano', paquetes: 150000, descartados: 12 },
+      suricata: {
+        estado: 'sano',
+        paquetes: 150000,
+        descartados: 12,
+        descarte_pct: 2.4,
+        descarte_ventana_pct: 2.1,
+        descarte_nivel: 'aviso',
+        stats_edad_s: 25,
+        reglas_fecha: '2026-12-26T03:00:00-05:00',
+      },
       alertas_24h: 18,
       retencion: { desde: '2026-12-01T00:00:00-05:00', anticipado: false, fuente: 'orquestador' },
       perfil: 'reducido',
@@ -180,6 +189,11 @@ describe('PuntoFicha', () => {
     })
 
     expect(screen.getByText('API del MikroTik')).toBeInTheDocument()
+    // issue #12: descarte real de la ventana, edad del último stats y fecha de las reglas
+    const descarte = document.querySelector('[data-prueba="ficha-descarte"]')
+    expect(descarte).toHaveTextContent('Descarte 2,10 %')
+    expect(descarte).toHaveTextContent('stats hace 25 s')
+    expect(descarte).toHaveTextContent('reglas del 26/12/2026')
     expect(screen.getByText('Cortar atacantes de internet')).toBeInTheDocument()
     expect(screen.getByText('Avisos por Telegram')).toBeInTheDocument()
     expect(screen.getByText('Logs del punto')).toBeInTheDocument()

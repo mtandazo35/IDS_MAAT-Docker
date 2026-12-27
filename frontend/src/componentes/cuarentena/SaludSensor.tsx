@@ -1,4 +1,6 @@
 import type { SaludSensor as DatosSalud } from '../../api/proteccion'
+import { statsCallado, textoEdad, textoPct, varianteDescarte } from '../../lib/descarte'
+import { formatearFecha } from '../../lib/fechas'
 import { Chip, type VarianteChip } from '../ui/Chip'
 import { Punto, type TonoPunto } from '../ui/Punto'
 import { Tarjeta } from '../ui/Tarjeta'
@@ -47,11 +49,26 @@ export function SaludSensor({ sensor, refrescoS = 300 }: PropsSaludSensor) {
       variante: sensor.pps >= 1 ? 'muted' : 'warn',
     })
   }
-  const perdidas = sensor.drop_ratio ?? 0
+  // issue #12: el descarte real (diferencias entre stats); sin dato fiable, «N/D», nunca 0 %
+  const pct =
+    sensor.descarte?.pct ?? (typeof sensor.drop_ratio === 'number' ? sensor.drop_ratio * 100 : null)
   chips.push({
-    texto: `Pérdidas: ${(perdidas * 100).toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} %`,
-    variante: perdidas > 0.02 ? 'warn' : 'muted',
+    texto: `Pérdidas: ${textoPct(pct)}`,
+    variante: varianteDescarte(sensor.descarte?.nivel),
   })
+  if (sensor.stats_edad !== undefined) {
+    chips.push({
+      texto: `Estadísticas: ${textoEdad(sensor.stats_edad)}`,
+      variante: statsCallado(sensor.stats_edad) ? 'warn' : 'muted',
+    })
+  }
+  if (typeof sensor.reglas_ts === 'number' && sensor.reglas_ts > 0) {
+    chips.push({
+      texto: `Reglas del ${formatearFecha(sensor.reglas_ts)}`,
+      // se actualizan solas cada día: más de 3 días sin hacerlo es que algo falla
+      variante: (sensor.reglas_edad ?? 0) > 3 * 86400 ? 'warn' : 'muted',
+    })
+  }
   if (typeof sensor.reporte_edad === 'number') {
     chips.push({
       texto: `Reporte: hace ${Math.floor(sensor.reporte_edad / 60)} min`,

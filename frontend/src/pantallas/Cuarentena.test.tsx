@@ -232,6 +232,37 @@ describe('Cuarentena: lo que traía la página anterior', () => {
     expect(screen.getByText('Falta configurar')).toBeInTheDocument()
   })
 
+  it('el descarte real sostenido sale en rojo, con la edad del stats y la fecha de las reglas (issue #12)', async () => {
+    const ahora = Math.floor(Date.now() / 1000)
+    montar({
+      ...cuarentenaEjemplo,
+      estado_envio: 'activo',
+      sensor: {
+        nivel: 'down',
+        titulo: 'Captura con pérdidas críticas: 6,00% de los paquetes en los últimos 5 min',
+        suricata: true,
+        drop_ratio: 0.061,
+        descarte: { pct: 6.1, pct_ventana: 6, nivel: 'critico', aviso: 1, critico: 5, ventana: 300 },
+        stats_edad: 420,
+        reglas_ts: Date.UTC(2026, 11, 26, 8, 0, 0) / 1000,
+        reglas_edad: 4 * 86400,
+        ts: ahora - 10,
+      },
+    })
+    expect(await screen.findByText('Pérdidas: 6,10 %')).toBeInTheDocument()
+    expect(screen.getByText('Estadísticas: hace 7 min')).toBeInTheDocument()
+    expect(screen.getByText('Reglas del 26/12/2026')).toBeInTheDocument()
+  })
+
+  it('sin dato fiable del descarte dice N/D, no 0 %', async () => {
+    montar({
+      ...cuarentenaEjemplo,
+      estado_envio: 'activo',
+      sensor: { nivel: 'ok', titulo: 'Viendo tráfico', suricata: true, drop_ratio: null, ts: Math.floor(Date.now() / 1000) },
+    })
+    expect(await screen.findByText('Pérdidas: N/D')).toBeInTheDocument()
+  })
+
   it('sin medición del sensor lo dice', async () => {
     montar({ ...cuarentenaEjemplo, sensor: null, estado_envio: 'activo' })
     expect(await screen.findByText(/aún sin medición/)).toBeInTheDocument()

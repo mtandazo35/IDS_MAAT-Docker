@@ -105,6 +105,15 @@ export interface FichaPunto {
       estado: string
       paquetes: number | null
       descartados: number | null
+      /** % descartado en el último intervalo de stats (null = N/D: reinicio, sin datos). */
+      descarte_pct?: number | null
+      /** % agregado de la ventana (de serie 5 min), si la cubre entera. */
+      descarte_ventana_pct?: number | null
+      descarte_nivel?: 'nd' | 'ok' | 'aviso' | 'critico' | string
+      /** Segundos desde el último evento «stats» del Suricata. */
+      stats_edad_s?: number | null
+      /** Cuándo se publicaron las reglas en uso (ISO, hora de Ecuador). */
+      reglas_fecha?: string | null
     }
     alertas_24h: number
     retencion: RetencionPunto

@@ -107,7 +107,22 @@ export interface SaludSensor {
   tzsp?: boolean
   ifaces?: string[]
   pps?: number | null
+  /** Fracción descartada en el último intervalo de stats; null = N/D (reinicio, sin datos). */
   drop_ratio?: number | null
+  /** Descarte real (issue #12): último intervalo, agregado de la ventana y nivel sostenido. */
+  descarte?: {
+    pct?: number | null
+    pct_ventana?: number | null
+    nivel?: 'nd' | 'ok' | 'aviso' | 'critico' | string
+    aviso?: number
+    critico?: number
+    ventana?: number
+  } | null
+  /** Segundos desde el último evento «stats» del Suricata. */
+  stats_edad?: number | null
+  /** Cuándo se publicaron las reglas en uso (epoch) y hace cuánto (s). */
+  reglas_ts?: number | null
+  reglas_edad?: number | null
   reporte_edad?: number | null
   ts?: number
 }

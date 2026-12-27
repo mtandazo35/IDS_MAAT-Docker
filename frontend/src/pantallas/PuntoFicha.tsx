@@ -49,6 +49,8 @@ import { Modal } from '../componentes/ui/Modal'
 import { Punto } from '../componentes/ui/Punto'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { statsCallado, textoEdad, textoPct } from '../lib/descarte'
+import { formatearFecha } from '../lib/fechas'
 
 type AccionServicioConfirm = 'arrancar' | 'parar' | 'reiniciar' | 'regenerar'
 
@@ -453,6 +455,27 @@ export function PuntoFicha() {
                 {punto.resumen.suricata.paquetes != null
                   ? `${punto.resumen.suricata.paquetes.toLocaleString('es-EC')} vistos / ${(punto.resumen.suricata.descartados ?? 0).toLocaleString('es-EC')} descartados`
                   : 'Sin contadores de paquetes'}
+              </div>
+              {/* issue #12: descarte real de los últimos minutos, edad del último stats y reglas */}
+              <div className="text-xs text-ink-2" data-prueba="ficha-descarte">
+                <span
+                  className={
+                    punto.resumen.suricata.descarte_nivel === 'critico'
+                      ? 'font-semibold text-bad'
+                      : punto.resumen.suricata.descarte_nivel === 'aviso'
+                        ? 'font-semibold text-warn'
+                        : undefined
+                  }
+                >
+                  Descarte {textoPct(punto.resumen.suricata.descarte_ventana_pct ?? punto.resumen.suricata.descarte_pct)}
+                </span>
+                {' · '}
+                <span className={statsCallado(punto.resumen.suricata.stats_edad_s) ? 'text-warn' : undefined}>
+                  stats {textoEdad(punto.resumen.suricata.stats_edad_s)}
+                </span>
+                {punto.resumen.suricata.reglas_fecha && (
+                  <> · reglas del {formatearFecha(punto.resumen.suricata.reglas_fecha)}</>
+                )}
               </div>
             </div>
 
