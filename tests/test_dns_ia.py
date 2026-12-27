@@ -321,7 +321,8 @@ class PanelIa(unittest.TestCase):
         antes = d._ia_estado().get("gastadas", 0)
         self.assertFalse(d._ia_reservar_dominio())
         self.assertEqual(d._ia_estado().get("gastadas", 0), antes)
-        with mock.patch.object(d, "groq_configurada", return_value=True), \
+        # reparto entre IAs: Groq (con clave y modelo) es la única del reparto y está en pausa
+        with mock.patch.object(d, "groq_key", return_value="gsk_prueba"), \
                 mock.patch.object(d, "groq_modelo", return_value="modelo"):
             nivel, frase = d.ia_estado_txt()
         self.assertEqual(nivel, "aviso")

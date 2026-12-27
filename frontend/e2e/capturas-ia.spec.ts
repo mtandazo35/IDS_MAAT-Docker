@@ -171,31 +171,44 @@ test('capturas IA en escritorio (1440x900) y móvil (390x844)', async ({ page })
   }
 })
 
-// Proveedor de IA configurable (el user, 2026-12-26): principal + respaldo, en su apartado Ajustes → IA.
+// Reparto entre todas las IAs (el user, 2026-12-26): cada IA con su ficha en Ajustes → IA.
+const proveedoresIa = [
+  { id: 'groq', proveedor: 'groq', nombre: 'Groq', consola: 'https://console.groq.com/', claves: 'https://console.groq.com/keys', aviso: 'La cuenta gratuita da 100 peticiones al día con algunos modelos.', url_libre: false, preferible: false, cuota_defecto: 90 },
+  { id: 'opencode', proveedor: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el panel dan HTTP 403): hace falta crédito o la suscripción Go.', url_libre: false, preferible: false, cuota_defecto: 45 },
+  { id: 'openrouter', proveedor: 'openrouter', nombre: 'OpenRouter', consola: 'https://openrouter.ai/', claves: 'https://openrouter.ai/keys', aviso: 'Los modelos «:free» dan 50 peticiones al día (1.000 con 10 créditos comprados).', url_libre: false, preferible: false, cuota_defecto: 45 },
+  { id: 'ollama', proveedor: 'otro', nombre: 'Ollama (tu red)', consola: '', claves: '', aviso: 'Un Ollama de tu red: su URL va por http con la IP privada de la máquina (http://10.0.0.5:11434/v1) y cualquier palabra como clave.', url_libre: true, preferible: true, cuota_defecto: 1000 },
+  { id: 'otro', proveedor: 'otro', nombre: 'Otro (compatible con OpenAI)', consola: '', claves: '', aviso: 'Cualquier servicio con la API de OpenAI: escribe su URL base (https://…/v1).', url_libre: true, preferible: true, cuota_defecto: 90 },
+]
+const fichaBase = {
+  url: '', tiene_clave: false, modelo: '', modelo_estado: null, estado: null, comprobada: null, gastadas: 0,
+  atendidas: 0, activa: true, preferida: false, util: false, en_reparto: false, pausa_hasta: null,
+}
 const feedsConIa = {
   ...feedsOperativo,
   ia: {
-    proveedores: [
-      { id: 'groq', nombre: 'Groq', consola: 'https://console.groq.com/', claves: 'https://console.groq.com/keys', aviso: 'La cuenta gratuita da 100 peticiones al día con algunos modelos.', url_libre: false },
-      { id: 'opencode', nombre: 'OpenCode', consola: 'https://opencode.ai/console', claves: 'https://opencode.ai/console', aviso: 'Los modelos gratis de OpenCode solo funcionan dentro de su aplicación (desde el panel dan HTTP 403): hace falta crédito o la suscripción Go.', url_libre: false },
-      { id: 'openrouter', nombre: 'OpenRouter', consola: 'https://openrouter.ai/', claves: 'https://openrouter.ai/keys', aviso: 'Los modelos «:free» dan 50 peticiones al día (1.000 con 10 créditos comprados).', url_libre: false },
-      { id: 'otro', nombre: 'Otro (compatible con OpenAI)', consola: '', claves: '', aviso: 'Cualquier servicio con la API de OpenAI: escribe su URL base (https://…/v1).', url_libre: true },
+    proveedores: proveedoresIa,
+    orden: ['opencode', 'groq'],
+    ias: [
+      {
+        ...fichaBase, id: 'groq', proveedor: 'groq', nombre: 'Groq', tiene_clave: true, modelo: 'openai/gpt-oss-20b',
+        modelo_estado: { ok: true, msg: 'El modelo responde en 640 ms', comprobado: null }, estado: 'valida',
+        comprobada: '2026-12-26T17:30:00-05:00', cuota: 90, gastadas: 90, atendidas: 84, util: true, en_reparto: true,
+        pausa_hasta: '2026-12-26T18:05:00-05:00',
+      },
+      {
+        ...fichaBase, id: 'opencode', proveedor: 'opencode', nombre: 'OpenCode', tiene_clave: true,
+        modelo: 'modelo-de-pago', modelo_estado: { ok: true, msg: 'El modelo responde en 910 ms', comprobado: null },
+        estado: 'valida', comprobada: '2026-12-26T17:31:00-05:00', cuota: 45, gastadas: 7, atendidas: 7,
+        util: true, en_reparto: true,
+      },
+      { ...fichaBase, id: 'openrouter', proveedor: 'openrouter', nombre: 'OpenRouter', cuota: 45, activa: false },
+      { ...fichaBase, id: 'ollama', proveedor: 'otro', nombre: 'Ollama (tu red)', cuota: 1000 },
+      { ...fichaBase, id: 'otro', proveedor: 'otro', nombre: 'Otro (compatible con OpenAI)', cuota: 90 },
     ],
-    principal: {
-      proveedor: 'groq', nombre: 'Groq', url: '', tiene_clave: true, modelo: 'openai/gpt-oss-20b',
-      modelo_estado: { ok: true, msg: 'El modelo responde en 640 ms', comprobado: null },
-      estado: 'valida', comprobada: '2026-12-26T17:30:00-05:00', cuota: 90, gastadas: 90,
-      pausa_hasta: '2026-12-26T18:05:00-05:00',
-    },
-    respaldo: {
-      proveedor: 'opencode', nombre: 'OpenCode', url: '', tiene_clave: true, modelo: 'modelo-de-pago',
-      modelo_estado: { ok: true, msg: 'El modelo responde en 910 ms', comprobado: null },
-      estado: 'valida', comprobada: '2026-12-26T17:31:00-05:00', cuota: 45, gastadas: 7, pausa_hasta: null,
-    },
   },
 }
 
-test('capturas del apartado IA con principal y respaldo', async ({ page }) => {
+test('capturas del apartado IA con el reparto entre todas las IAs', async ({ page }) => {
   test.setTimeout(120_000)
   for (const [ancho, tema] of [[1440, 'light'], [1440, 'dark'], [390, 'light']] as const) {
     const sufijo = `${ancho > 820 ? 'escritorio' : 'movil'}-${tema === 'dark' ? 'oscuro' : 'claro'}`
@@ -203,16 +216,16 @@ test('capturas del apartado IA con principal y respaldo', async ({ page }) => {
     await preparar(page, feedsConIa)
     await ponerTema(page, tema)
     await page.goto('/ajustes/ia')
-    await expect(page.getByRole('heading', { name: 'Respaldo (opcional)' })).toBeVisible()
-    await capturar(page, `ia-proveedores-${sufijo}`)
-    // «IAs soportadas» (el user, 2026-12-26): las cuatro de serie más Ollama, con lo que da cada una
-    await page.getByRole('heading', { name: 'IAs soportadas' }).scrollIntoViewIfNeeded()
-    await expect(page.locator('[data-prueba="ia-soportada-ollama"]')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'IAs soportadas' })).toBeVisible()
+    await expect(page.getByText('Orden ahora: OpenCode → Groq')).toBeVisible()
+    await capturar(page, `ia-reparto-${sufijo}`)
+    await page.locator('[data-prueba="ia-soportada-ollama"]').scrollIntoViewIfNeeded()
+    await expect(page.locator('[data-prueba="ia-soportada-ollama"]').getByText('Falta la URL')).toBeVisible()
     await capturar(page, `ia-soportadas-${sufijo}`)
     if (ancho > 820 && tema === 'light') {
-      await page.locator('#ia-respaldo').getByRole('button', { name: 'Cambiar proveedor' }).click()
+      await page.locator('[data-prueba="ia-soportada-openrouter"]').getByRole('button', { name: /Agregar clave/ }).click()
       await expect(page.getByRole('dialog')).toBeVisible()
-      await capturar(page, 'ia-proveedores-modal', false)
+      await capturar(page, 'ia-reparto-modal-clave', false)
       await page.keyboard.press('Escape')
       await expect(page.getByRole('dialog')).toBeHidden()
     }

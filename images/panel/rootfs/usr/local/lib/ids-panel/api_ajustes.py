@@ -181,37 +181,45 @@ def feeds(pet):
                  "ia": _ia_ajustes(pet, estados)}
 
 
-def _ia_ranura_api(pet, nombre, estados):
-    """Una ranura de IA para la pantalla (la clave nunca sale de aquí)."""
+def _ia_ficha_api(pet, r, estados, est):
+    """Una ficha de IA para la pantalla (la clave nunca sale de aquí)."""
     d = pet.d
-    r = d.ia_ranura(nombre)
-    est_clave, est_modelo = d.ia_claves_estado(nombre)
+    eid = r["ranura"]
+    est_clave, est_modelo = d.ia_claves_estado(eid)
     clave = estados.get(est_clave) or {}
     modelo = estados.get(est_modelo) or {}
-    pausa = d.ia_dominios.pausa_restante(nombre)
-    return {"proveedor": r["proveedor"] if r else "", "nombre": r["nombre"] if r else "",
-            "url": r["url"] if r else "", "tiene_clave": bool(r and r["key"]),
-            "modelo": r["modelo"] if r else "",
-            "modelo_estado": ({"ok": modelo.get("estado") == "valida", "msg": modelo.get("msg", ""),
+    pausa = d.ia_dominios.pausa_restante(eid)
+    limpiar = d.ia_cupo.limpiar_ids                  # mensajes viejos guardados con org_/user_/proj_
+    util = d.ia_proveedores.util(r)
+    return {"id": eid, "proveedor": r["proveedor"], "nombre": r["nombre"], "url": r["url"],
+            "tiene_clave": bool(r["key"]), "modelo": r["modelo"],
+            "modelo_estado": ({"ok": modelo.get("estado") == "valida", "msg": limpiar(modelo.get("msg", "") or ""),
                                "comprobado": _fecha(modelo.get("ts"), d.TZ_EC)} if modelo else None),
             "estado": clave.get("estado"), "comprobada": _fecha(clave.get("ts"), d.TZ_EC),
-            "cuota": r["cuota"] if r else d.ia_proveedores.CUOTA_DEFECTO[nombre],
+            "cuota": r["cuota"],
             # issue #18: con el tope bajado a mitad del día, «N de M» no enseña N > M
-            "gastadas": d.ia_cupo.visible(d._ia_estado().get(d._ia_contador(nombre), 0),
-                                          r["cuota"] if r else d.ia_proveedores.CUOTA_DEFECTO[nombre]),
+            "gastadas": d.ia_cupo.visible(est.get(d._ia_contador(eid), 0), r["cuota"]),
+            "atendidas": int(est.get("atendidas_" + eid, 0) or 0),
+            "activa": bool(r.get("activa", True)), "preferida": bool(r.get("preferida")),
+            "util": util, "en_reparto": util and bool(r.get("activa", True)),
             "pausa_hasta": _fecha(time.time() + pausa, d.TZ_EC) if pausa else None}
 
 
 def _ia_ajustes(pet, estados):
-    return {"proveedores": pet.d.ia_proveedores.lista_publica(),
-            "principal": _ia_ranura_api(pet, "principal", estados),
-            "respaldo": _ia_ranura_api(pet, "respaldo", estados)}
+    """Las fichas de «IAs soportadas» con su estado, y el orden actual del reparto."""
+    d = pet.d
+    d.ia_migrar_reparto()                            # una vez; sin clave maestra se reintenta
+    est = d._ia_estado()
+    fichas = [r for r in d.ia_fichas() if r]
+    return {"proveedores": d.ia_proveedores.lista_entradas(),
+            "ias": [_ia_ficha_api(pet, r, estados, est) for r in fichas],
+            "orden": [r["ranura"] for r in d.ia_ranuras_utiles()]}
 
 
 def _ranura(pet):
     ranura = pet.params.get("ranura", "")
-    if ranura not in pet.d.ia_proveedores.RANURAS:
-        raise ErrorApi(404, "NO_EXISTE", "La IA tiene una ranura principal y una de respaldo.")
+    if not pet.d.ia_proveedores.es_entrada(ranura):
+        raise ErrorApi(404, "NO_EXISTE", "Esa IA no está en la lista de IAs soportadas.")
     return ranura
 
 
@@ -223,6 +231,10 @@ def _cuerpo_ia(pet, campos):
         valor = pet.cuerpo[campo]
         if campo == "cuota" and isinstance(valor, int) and not isinstance(valor, bool):
             datos[campo] = valor
+        elif campo in ("activa", "preferida"):
+            if not isinstance(valor, bool):
+                raise ErrorApi(422, "DATOS_INVALIDOS", "El campo debe ser sí o no.", {campo: "Debe ser true o false."})
+            datos[campo] = valor
         elif isinstance(valor, str):
             datos[campo] = valor
         else:
@@ -231,27 +243,49 @@ def _cuerpo_ia(pet, campos):
 
 
 def guardar_ia(pet):
-    """Proveedor, URL, clave, modelo y tope de la IA principal o de respaldo (el user, 2026-12-26)."""
+    """Clave, modelo, URL, tope, «En el reparto» y «preferida» de una IA (reparto, 2026-12-26)."""
     ranura = _ranura(pet)
-    datos = _cuerpo_ia(pet, ("proveedor", "url", "clave", "modelo", "cuota"))
-    if "proveedor" not in datos:
-        raise ErrorApi(422, "DATOS_INVALIDOS", "Falta el proveedor.", {"proveedor": "Obligatorio."})
-    if ranura == "principal" and not datos["proveedor"].strip():
-        raise ErrorApi(422, "DATOS_INVALIDOS", "La IA principal necesita un proveedor.",
-                       {"proveedor": "Obligatorio."})
+    datos = _cuerpo_ia(pet, ("url", "clave", "modelo", "cuota", "activa", "preferida"))
+    if not datos:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "No hay nada que guardar.", {"clave": "Sin cambios."})
     ok, mensaje, campos = pet.d.ia_guardar_ranura(ranura, datos)
     if not ok:
-        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, campos or {"proveedor": mensaje})
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, campos or {"clave": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def reparto_ia(pet):
+    """Enciende o apaga una IA en el reparto (sin límite de cuántas a la vez)."""
+    ranura = _ranura(pet)
+    datos = _cuerpo_ia(pet, ("activa",))
+    if "activa" not in datos:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Falta «activa».", {"activa": "Obligatorio."})
+    ok, mensaje, campos = pet.d.ia_guardar_ranura(ranura, datos)
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, campos or {"activa": mensaje})
+    return 200, {"ok": True, "mensaje": mensaje}
+
+
+def preferida_ia(pet):
+    """Marca (o desmarca) Ollama u Otro como preferida: recibe las consultas antes que las demás."""
+    ranura = _ranura(pet)
+    datos = _cuerpo_ia(pet, ("preferida",))
+    if "preferida" not in datos:
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Falta «preferida».", {"preferida": "Obligatorio."})
+    ok, mensaje, campos = pet.d.ia_guardar_ranura(ranura, datos)
+    if not ok:
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje, campos or {"preferida": mensaje})
     return 200, {"ok": True, "mensaje": mensaje}
 
 
 def modelos_ia(pet):
     ranura = _ranura(pet)
-    datos = _cuerpo_ia(pet, ("proveedor", "url", "clave"))
-    estado, mensaje, modelos = pet.d.ia_modelos_ranura(ranura, datos.get("proveedor", "").strip(),
-                                                         datos.get("url", "").strip(), datos.get("clave", "").strip())
+    datos = _cuerpo_ia(pet, ("url", "clave"))
+    estado, mensaje, modelos = pet.d.ia_modelos_ranura(ranura, "", datos.get("url", "").strip(),
+                                                         datos.get("clave", "").strip())
     r = pet.d.ia_ranura(ranura)
-    return 200, {"ok": estado is True, "msg": mensaje, "modelos": modelos, "actual": r["modelo"] if r else ""}
+    return 200, {"ok": estado is True, "msg": pet.d.ia_cupo.limpiar_ids(mensaje), "modelos": modelos,
+                 "actual": r["modelo"] if r else ""}
 
 
 def comprobar_ia(pet):
@@ -663,6 +697,8 @@ RUTAS = [
     Ruta("PUT", "/api/v1/ajustes/ia/{ranura}", "ajustes.feeds", guardar_ia),
     Ruta("POST", "/api/v1/ajustes/ia/{ranura}/modelos", "ajustes.feeds", modelos_ia),
     Ruta("POST", "/api/v1/ajustes/ia/{ranura}/comprobar", "ajustes.feeds", comprobar_ia),
+    Ruta("PUT", "/api/v1/ajustes/ia/{ranura}/reparto", "ajustes.feeds", reparto_ia),
+    Ruta("PUT", "/api/v1/ajustes/ia/{ranura}/preferida", "ajustes.feeds", preferida_ia),
     Ruta("PUT", "/api/v1/ajustes/feeds/reportar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/probar", "ajustes.feeds", accion_feeds),
     Ruta("POST", "/api/v1/ajustes/feeds/actualizar", "ajustes.feeds", accion_feeds),

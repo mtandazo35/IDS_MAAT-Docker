@@ -155,7 +155,7 @@ class Dominios(unittest.TestCase):
 
 def ranura(nombre):
     url = "https://%s.example.net/v1" % nombre
-    return {"ranura": nombre, "proveedor": "groq", "nombre": ia_proveedores.PROVEEDORES["groq"]["nombre"],
+    return {"ranura": "groq" if nombre == "principal" else nombre, "proveedor": "groq", "nombre": ia_proveedores.PROVEEDORES["groq"]["nombre"],
             "url": "", "chat": url, "modelos_url": url + "/models", "key": "clave-" + nombre,
             "modelo": "modelo-" + nombre, "cuota": 90}
 
@@ -181,7 +181,7 @@ class Panel(unittest.TestCase):
         def abrir(req, timeout=None):
             self.llamadas += 1
             return chat(next(seq))
-        return (mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: self.principal if n == "principal" else None),
+        return (mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: self.principal if n in ("groq", "principal") else None),
                 mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir))
 
     def test_ficha_fuera_del_esquema_se_pide_otra_vez(self):

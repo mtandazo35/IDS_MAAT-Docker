@@ -70,7 +70,7 @@ class Limpiar(unittest.TestCase):
 
 def ranura(nombre):
     chat = "https://%s.example.net/v1" % nombre
-    return {"ranura": nombre, "proveedor": "groq", "nombre": ia_proveedores.PROVEEDORES["groq"]["nombre"],
+    return {"ranura": "groq" if nombre == "principal" else nombre, "proveedor": "groq", "nombre": ia_proveedores.PROVEEDORES["groq"]["nombre"],
             "url": "", "chat": chat, "modelos_url": chat + "/models", "key": "clave-" + nombre,
             "modelo": "modelo-" + nombre, "cuota": 90}
 
@@ -95,7 +95,7 @@ class LoQueSale(unittest.TestCase):
 
     def _red(self, contenido):
         abrir = self._abrir(contenido)
-        return (mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: self.principal if n == "principal" else None),
+        return (mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: self.principal if n in ("groq", "principal") else None),
                 mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir),
                 mock.patch.object(self.d.ia_dominios.urllib.request, "urlopen", side_effect=abrir),
                 mock.patch.object(self.d.ia_dominios.sys, "stderr", io.StringIO()))
@@ -148,7 +148,7 @@ class LoQueSale(unittest.TestCase):
             datos = json.dumps({"dominios": veredictos(cuerpo)})
             return io.BytesIO(json.dumps({"choices": [{"message": {"content": datos}}]}).encode())
 
-        with mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: self.principal if n == "principal" else None), \
+        with mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: self.principal if n in ("groq", "principal") else None), \
                 mock.patch.object(self.d.ia_dominios.urllib.request, "urlopen", side_effect=abrir), \
                 mock.patch.object(self.d.ia_dominios.sys, "stderr", io.StringIO()):
             res = self.d.ia_revisar_dominios(["c2-falso.example.net", "router.lan",

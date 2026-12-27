@@ -38,11 +38,11 @@ SISTEMA = ("Eres experto en seguridad de un ISP. Los dominios son consultas DNS 
            '"motivo": "explicación en español"}}}.')
 _CACHE_LOCK = threading.RLock()
 
-# Pausa de la IA por ranura (el user, 2026-12-26): el proveedor devuelve HTTP 429 cuando se agota el
+# Pausa de la IA por ficha (el user, 2026-12-26): el proveedor devuelve HTTP 429 cuando se agota el
 # límite de la cuenta (la gratuita de Groq da 100 peticiones al día con algunos modelos, en ventana
-# móvil). Entonces a esa ranura (principal o respaldo) no se le pregunta nada más (ni dominios, ni
-# fichas, ni planes) hasta la hora que diga, y los dominios del lote NO se marcan como intento
-# fallido: los responde el respaldo o se revisan en cuanto vuelve el cupo.
+# móvil). Entonces a esa IA (groq, opencode, openrouter, ollama u otro) no se le pregunta nada más
+# (ni dominios, ni fichas, ni planes) hasta la hora que diga, y los dominios del lote NO se marcan
+# como intento fallido: los responde la siguiente IA del reparto o se revisan al volver el cupo.
 _PAUSA = {}                # ranura -> marca hasta la que no se le pregunta
 PAUSA_DEFECTO = 15 * 60
 PAUSA_MAX = 6 * 3600
@@ -73,12 +73,12 @@ def espera_429(error):
     return min(float(segundos), PAUSA_MAX)
 
 
-def pausar(segundos, ranura="principal"):
-    """Pausa por 429 de una ranura de IA (principal o respaldo): cada proveedor tiene su límite."""
+def pausar(segundos, ranura="groq"):
+    """Pausa por 429 de una IA del reparto (por su id de ficha): cada proveedor tiene su límite."""
     _PAUSA[ranura] = max(_PAUSA.get(ranura, 0.0), time.time() + max(0.0, float(segundos)))
 
 
-def pausa_restante(ranura="principal"):
+def pausa_restante(ranura="groq"):
     """Segundos que faltan para volver a preguntar a esa ranura de IA (0 = sin pausa)."""
     return max(0, int(_PAUSA.get(ranura, 0.0) - time.time() + 0.999))
 
@@ -174,7 +174,7 @@ def _pedir_lote(p, lote, contexto, timeout):
     datos, ajenos = ia_esquema.dominios_pedidos(limpio, lote)
     if ajenos:
         sys.stderr.write("ia_dominios: %s devolvió %d dominios que no se pidieron (descartados): %s\n"
-                         % (p.get("nombre") or p.get("ranura", "principal"), len(ajenos), ", ".join(ajenos[:5])))
+                         % (p.get("nombre") or p.get("ranura", "groq"), len(ajenos), ", ".join(ajenos[:5])))
     if descartes:
         sys.stderr.write("ia_dominios: %d entradas fuera del esquema descartadas (%s)\n"
                          % (len(descartes), "; ".join(descartes[:3])[:300]))
@@ -189,11 +189,11 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
     guardado con otro criterio se vuelve a preguntar.
 
     `proveedores` (el user, 2026-12-26): [{ranura, nombre, url, key, modelo, reservar, etiqueta}] en
-    orden (principal y respaldo). Cada lote va al primero que no esté en pausa y tenga cupo; si ese
-    responde 429, se pausa SOLO esa ranura y el mismo lote pasa al siguiente. Sin `proveedores`
-    vale key/modelo/url/reservar sueltos como una única ranura «principal» (como antes)."""
+    el orden del reparto. Cada lote va al primero que no esté en pausa y tenga cupo; si ese responde
+    429, se pausa SOLO esa IA y el mismo lote pasa a la siguiente. Sin `proveedores` vale
+    key/modelo/url/reservar sueltos como una única IA «groq» (como antes)."""
     if proveedores is None:
-        proveedores = [{"ranura": "principal", "nombre": "Groq", "url": url, "key": key, "modelo": modelo,
+        proveedores = [{"ranura": "groq", "nombre": "Groq", "url": url, "key": key, "modelo": modelo,
                         "reservar": reservar or (lambda: True)}]
     pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d)))
     resultado = consultar_cache(pedidos, ruta, criterio)
@@ -206,7 +206,7 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
         lote = pendientes[pos:pos + 20]
         nuevos = None
         for p in proveedores:
-            ranura = p.get("ranura", "principal")
+            ranura = p.get("ranura", "groq")
             if pausa_restante(ranura) or not p.get("key") or not p.get("modelo") or not p.get("url"):
                 continue
             if not p["reservar"]():
@@ -238,6 +238,8 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
                     nuevos[dominio] = {"veredicto": dato["veredicto"], "motivo": " ".join(dato["motivo"].split())[:200],
                                        "revisado": int(time.time()), "modelo": p.get("etiqueta") or p["modelo"],
                                        "criterio": CRITERIO}
+                if p.get("atendida"):
+                    p["atendida"]()        # reparto: cuenta las consultas que contestó cada IA hoy
             except urllib.error.HTTPError as error:
                 if error.code == 429:
                     espera = espera_429(error)
@@ -253,7 +255,7 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
             break
         if nuevos is None:
             # nadie disponible (pausa por 429 o sin cupo): sin marcar nada, se revisan al volver el cupo
-            if any(pausa_restante(p.get("ranura", "principal")) for p in proveedores):
+            if any(pausa_restante(p.get("ranura", "groq")) for p in proveedores):
                 sys.stderr.write("ia_dominios: ninguna IA disponible ahora; %d dominios quedan para después\n"
                                  % (len(pendientes) - pos))
             break

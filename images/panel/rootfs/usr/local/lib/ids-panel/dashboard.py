@@ -7597,8 +7597,10 @@ FEEDS_META = os.path.join(nodos.FEEDS, "reputation.meta")
 
 # claves de feeds.conf que son SECRETOS: van cifradas con la clave maestra (asociado
 # "feeds:<CLAVE>"). feeds_update.py las descifra igual (CONTRATO-F2 §10.3).
+# Las claves de las fichas de IA (reparto, 2026-12-26) también: IA_<ID>_KEY (ia_proveedores.SECRETOS).
 FEEDS_SECRETOS = ("ABUSE_CH_AUTH_KEY", "ABUSEIPDB_KEY", "GROQ_API_KEY", "IA_RESPALDO_KEY",
-                  "SHADOWSERVER_API_KEY", "SHADOWSERVER_SECRET")   # Shadowserver: issue #22
+                  "SHADOWSERVER_API_KEY", "SHADOWSERVER_SECRET",   # Shadowserver: issue #22
+                  "IA_OPENCODE_KEY", "IA_OPENROUTER_KEY", "IA_OLLAMA_KEY", "IA_OTRO_KEY")
 
 def _feeds_conf_crudo(clave):
     try:
@@ -10447,30 +10449,53 @@ def groq_probar(key):
         return None, "Groq contestó pero no listó ningún modelo", []
     return True, "válida (%d modelos disponibles)" % len(ms), ms
 
-# --------------------------------------------------------------- IA: proveedor principal y respaldo
-# El user (2026-12-26): el panel no queda atado a Groq. La principal conserva GROQ_API_KEY/GROQ_MODEL
-# (lo guardado sigue valiendo) y puede ser otro proveedor; la de respaldo, opcional, entra sola
-# cuando la principal responde 429 o se queda sin cupo. Datos de cada proveedor: ia_proveedores.py.
+# --------------------------------------------------------------------- IA: reparto entre todas las IAs
+# El user (2026-12-26): ya no hay «principal» y «respaldo». Cada IA de la lista «IAs soportadas»
+# (Groq, OpenCode, OpenRouter, Ollama y Otro) tiene su ficha con clave, modelo, URL, tope diario e
+# interruptor «En el reparto»; cada consulta va a la IA útil con MÁS cupo restante en porcentaje (las
+# «preferidas» primero) y un 429 deja fuera solo a esa IA. Datos de cada ficha: ia_proveedores.py.
+# Groq conserva GROQ_API_KEY/GROQ_MODEL; la configuración vieja se pasa a las fichas sin perder nada.
+
+def _ia_conf(campo):
+    """feeds.conf descifrado; la clave y el modelo de Groq por sus funciones de siempre."""
+    if campo == "GROQ_API_KEY":
+        return groq_key()
+    if campo == "GROQ_MODEL":
+        return groq_modelo()
+    return _feeds_conf_get(campo)
 
 def ia_ranura(nombre):
-    """Configuración de la ranura «principal» o «respaldo» (None = respaldo sin configurar)."""
-    if nombre == "principal":
-        def leer(campo):
-            if campo == "GROQ_API_KEY":
-                return groq_key()
-            if campo == "GROQ_MODEL":
-                return groq_modelo()
-            return _feeds_conf_get(campo)
-        return ia_proveedores.ranura(nombre, leer)
-    return ia_proveedores.ranura(nombre, _feeds_conf_get)
+    """La ficha `nombre` (groq, opencode, openrouter, ollama, otro). «principal» y «respaldo» (llamadas
+    viejas) dan la ficha a la que fue a parar esa ranura. None si no existe."""
+    eid = ia_proveedores.alias(nombre, _ia_conf)
+    return ia_proveedores.entrada(eid, _ia_conf) if eid else None
+
+def ia_fichas():
+    """Todas las fichas, útiles o no, en el orden de la lista."""
+    return [ia_ranura(e) for e in ia_proveedores.ENTRADAS]
 
 def ia_ranuras_utiles():
-    """Las ranuras a las que se puede preguntar, en orden: principal y respaldo."""
-    return [r for r in (ia_ranura(n) for n in ia_proveedores.RANURAS) if ia_proveedores.util(r)]
+    """Las IAs del reparto (clave + modelo + interruptor encendido) en el orden en que se les pregunta:
+    las que pueden responder primero, las preferidas delante y luego la de más cupo restante en %."""
+    est = _ia_estado()
+    lista = [r for r in ia_fichas() if ia_proveedores.en_reparto(r)]
+    return ia_proveedores.ordenar_reparto(
+        lista, lambda r: est.get(_ia_contador(r["ranura"]), 0),
+        lambda r: ia_dominios.pausa_restante(r["ranura"]) > 0)
+
+def ia_migrar_reparto():
+    """Pasa la configuración vieja (principal/respaldo) a las fichas, una vez. False si no se pudo
+    (sin clave maestra): se reintenta y mientras tanto se sigue leyendo lo viejo."""
+    if ia_proveedores.migrado(_ia_conf):
+        return True
+    ok = ia_proveedores.migrar(_ia_conf, _feeds_conf_set)
+    if ok:
+        bitacora("CONFIG-IA", "la IA principal y la de respaldo pasan al reparto entre IAs")
+    return ok
 
 def ia_claves_estado(nombre):
-    """Nombres en claves_estado de (la clave, el modelo) de la ranura; la principal conserva los de Groq."""
-    return ("groq", "groq_modelo") if nombre == "principal" else ("ia_" + nombre, "ia_modelo_" + nombre)
+    """Nombres en claves_estado de (la clave, el modelo) de la ficha; Groq conserva los de siempre."""
+    return ("groq", "groq_modelo") if nombre == "groq" else ("ia_" + nombre, "ia_modelo_" + nombre)
 
 def _ia_url_modelos(prov, url):
     """(url de GET /models, error) del proveedor; con «otro», a partir de su URL base."""
@@ -10480,18 +10505,17 @@ def _ia_url_modelos(prov, url):
     return ia_proveedores.PROVEEDORES[prov]["modelos"], ""
 
 def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
-    """(True|False|None, mensaje, modelos) para ELEGIR el modelo de una ranura. Sin proveedor/url/clave
-    se pregunta con lo guardado; con ellos, por lo que se está escribiendo (antes de guardar)."""
-    r = ia_ranura(nombre) or {}
-    prov = (proveedor or r.get("proveedor") or "").strip()
-    if not ia_proveedores.es_proveedor(prov):
-        return False, "Elige el proveedor.", []
-    nom = ia_proveedores.PROVEEDORES[prov]["nombre"]
-    mismo = r.get("proveedor") == prov
-    murl, error = _ia_url_modelos(prov, url or (r.get("url") if mismo else ""))
+    """(True|False|None, mensaje, modelos) para ELEGIR el modelo de una ficha. Sin url/clave se
+    pregunta con lo guardado; con ellas, por lo que se está escribiendo (antes de guardar).
+    `proveedor` queda por compatibilidad: lo fija la ficha."""
+    r = ia_ranura(nombre)
+    if not r:
+        return False, "Esa IA no está en la lista.", []
+    prov, nom = r["proveedor"], r["nombre"]
+    murl, error = _ia_url_modelos(prov, url or r["url"])
     if error:
         return False, error, []
-    k = (clave or (r.get("key") if mismo else "") or "").strip()
+    k = (clave or r["key"] or "").strip()
     if not k:
         return False, "No hay clave de %s guardada." % nom, []
     req = urllib.request.Request(murl, headers={"Authorization": "Bearer " + k,
@@ -10515,13 +10539,13 @@ def ia_modelos_ranura(nombre, proveedor="", url="", clave=""):
     return True, "%d modelos disponibles." % len(out), out
 
 def ia_probar_modelo_ranura(nombre, modelo=""):
-    """Llamada mínima de chat con el modelo de la ranura (o `modelo`): {ok, msg, ms}."""
+    """Llamada mínima de chat con el modelo de la ficha (o `modelo`): {ok, msg, ms}."""
     inicio = time.monotonic()
     r = ia_ranura(nombre)
     ok, mensaje = False, ""
     modelo = (modelo or (r["modelo"] if r else "")).strip()
     if not r:
-        mensaje = "No hay IA de respaldo configurada"
+        mensaje = "Esa IA no está en la lista"
     elif not modelo or ia_proveedores.es_no_chat(modelo):
         mensaje = "Ese modelo no es de chat"
     elif not r["key"]:
@@ -10562,41 +10586,46 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
     if ok:
         mensaje = "El modelo responde en %d ms" % ms
     if r and modelo == r["modelo"]:
-        claves_estado_set(ia_claves_estado(nombre)[1], "valida" if ok else "invalida", mensaje)
+        claves_estado_set(ia_claves_estado(r["ranura"])[1], "valida" if ok else "invalida", mensaje)
     return {"ok": ok, "msg": mensaje, "ms": ms}
 
 def ia_guardar_ranura(nombre, datos):
-    """Guarda proveedor/url/clave/modelo/tope de una ranura. (ok, mensaje, campos con error).
+    """Guarda clave/modelo/url/tope/reparto/preferida de una ficha. (ok, mensaje, campos con error).
 
-    `clave` vacía = no tocarla; "BORRAR" = borrarla. `modelo` ausente = no tocarlo. El respaldo con
-    proveedor "" se quita entero. Cambiar de proveedor borra la clave y el modelo (no valen en otro).
+    `clave` vacía = no tocarla; "BORRAR" = borrarla. `modelo`, `url`, `cuota`, `activa` y `preferida`
+    ausentes = no tocarlos. Cambiar la URL borra el modelo (es otro servidor) salvo que venga uno.
     La clave se valida contra el proveedor ANTES de guardarla y nunca va a la bitácora."""
-    campos = ia_proveedores.CAMPOS[nombre]
-    titulo = ia_proveedores.NOMBRE_RANURA[nombre]
-    est_clave, est_modelo = ia_claves_estado(nombre)
-    prov = str(datos.get("proveedor") or "").strip()
-    if nombre == "respaldo" and not prov:
-        for campo in campos.values():
-            _feeds_conf_set(campo, "")
-        claves_estado_set(est_clave, None)
-        claves_estado_set(est_modelo, None)
-        bitacora("CONFIG-IA", "respaldo quitado")
-        return True, "IA de respaldo quitada.", {}
-    if not ia_proveedores.es_proveedor(prov):
-        return False, "Elige un proveedor de la lista.", {"proveedor": "Proveedor desconocido."}
+    if not ia_proveedores.es_entrada(nombre):
+        return False, "Esa IA no está en la lista.", {}
+    if not ia_migrar_reparto():
+        return False, ("No se guardó: falta la clave maestra del panel (/run/secrets/master_key) para pasar "
+                       "las claves guardadas a las fichas; una clave nunca se guarda en claro."), {}
     actual = ia_ranura(nombre)
-    url = ""
-    if prov == "otro":
-        url = ia_proveedores.normalizar_url(datos.get("url") or (actual["url"] if actual and actual["proveedor"] == "otro" else ""))
+    campos = ia_proveedores.CAMPOS_ENTRADA[nombre]
+    titulo = actual["nombre"]
+    prov = actual["proveedor"]
+    libre = nombre in ia_proveedores.URL_LIBRE
+    est_clave, est_modelo = ia_claves_estado(nombre)
+    url, cambia_url = actual["url"], False
+    if libre and str(datos.get("url") or "").strip():
+        url = ia_proveedores.normalizar_url(datos.get("url"))
         error = ia_proveedores.validar_url(url)
         if error:
             return False, error, {"url": error}
+        cambia_url = url != actual["url"]
     cuota = None
     if datos.get("cuota") not in (None, ""):
         cuota = ia_proveedores.cuota_valida(datos.get("cuota"))
         if cuota is None:
             msg = "El tope diario tiene que ser un número de 1 a %d." % ia_proveedores.CUOTA_MAX
             return False, msg, {"cuota": msg}
+    for campo in ("activa", "preferida"):
+        if datos.get(campo) is not None and not isinstance(datos.get(campo), bool):
+            return False, "«%s» tiene que ser sí o no." % campo, {campo: "Valor no válido."}
+    activa, preferida = datos.get("activa"), datos.get("preferida")
+    if preferida is not None and not libre:
+        msg = "Solo Ollama y Otro se pueden marcar como preferidas."
+        return False, msg, {"preferida": msg}
     clave = str(datos.get("clave") or "").strip()
     if clave and (not clave.isprintable() or len(clave) > 400):
         return False, "La clave tiene que ir en una sola línea.", {"clave": "Clave no válida."}
@@ -10611,30 +10640,32 @@ def ia_guardar_ranura(nombre, datos):
             return False, "El nombre del modelo tiene que ir en una sola línea.", {"modelo": "Modelo no válido."}
         if modelo and ia_proveedores.es_no_chat(modelo):
             return False, "Ese modelo no es de chat.", {"modelo": "Ese modelo no es de chat."}
-    cambia = actual is None or actual["proveedor"] != prov or (prov == "otro" and actual["url"] != url)
-    nom = ia_proveedores.PROVEEDORES[prov]["nombre"]
-    # validar ANTES de guardar: la clave nueva (o la guardada, si el proveedor no cambia) y el modelo
+    if libre and not url and ((clave and clave != "BORRAR") or modelo):
+        msg = ia_proveedores.validar_url("")
+        return False, msg, {"url": msg}
+    # validar ANTES de guardar: la clave nueva (o la guardada) contra el servidor y el modelo
     estado_clave = det = None
-    vigente = clave if clave and clave != "BORRAR" else ("" if cambia or clave == "BORRAR" else (actual or {}).get("key", ""))
-    if vigente and (clave or modelo):
+    vigente = clave if clave and clave != "BORRAR" else ("" if clave == "BORRAR" else actual["key"])
+    if vigente and (clave or modelo or cambia_url):
         estado_clave, det, modelos = ia_modelos_ranura(nombre, prov, url, vigente)
         if estado_clave is False:
-            bitacora("CONFIG-IA", "%s: clave de %s rechazada (%s)" % (titulo, nom, det))
+            bitacora("CONFIG-IA", "%s: clave rechazada (%s)" % (titulo, det))
             return False, "No se guardó: la clave no es válida — %s" % det, {"clave": det}
         if estado_clave and modelo and modelo not in [m["id"] for m in modelos]:
-            msg = "Tu cuenta de %s no tiene el modelo «%s»." % (nom, modelo)
+            msg = "Tu cuenta de %s no tiene el modelo «%s»." % (titulo, modelo)
             return False, "No se guardó: " + msg, {"modelo": msg}
     if clave and clave != "BORRAR" and _feeds_conf_set(campos["key"], clave) is False:
         bitacora("CONFIG-IA", "%s: clave no guardada (sin clave maestra)" % titulo)
         return False, ("No se guardó: falta la clave maestra del panel (/run/secrets/master_key), y una "
                        "clave nunca se guarda en claro."), {"clave": "Falta la clave maestra."}
-    _feeds_conf_set(campos["proveedor"], prov)
-    _feeds_conf_set(campos["url"], url)
-    if cambia or clave == "BORRAR":
-        if not (clave and clave != "BORRAR"):
+    if cambia_url:
+        _feeds_conf_set(campos["url"], url)
+    if clave == "BORRAR" or cambia_url:
+        if clave == "BORRAR":
             _feeds_conf_set(campos["key"], "")
-        _feeds_conf_set(campos["modelo"], "")
-        claves_estado_set(est_clave, None)
+            claves_estado_set(est_clave, None)
+        if modelo is None or clave == "BORRAR":
+            _feeds_conf_set(campos["modelo"], "")
         claves_estado_set(est_modelo, None)
     if clave and clave != "BORRAR":
         claves_estado_set(est_clave, _estado_de(estado_clave), det or "")
@@ -10642,11 +10673,15 @@ def ia_guardar_ranura(nombre, datos):
         _feeds_conf_set(campos["modelo"], modelo)
     if cuota is not None:
         _feeds_conf_set(campos["cuota"], str(cuota))
+    if activa is not None:
+        _feeds_conf_set(campos["activa"], "1" if activa else "0")
+    if preferida is not None:
+        _feeds_conf_set(campos["preferida"], "1" if preferida else "")
     r = ia_ranura(nombre)
-    if ia_proveedores.util(r) and (clave or modelo or cambia):
+    if ia_proveedores.util(r) and (clave or modelo or cambia_url):
         ia_probar_modelo_ranura(nombre)
-    partes = [nom]
-    if url:
+    partes = []
+    if cambia_url:
         partes.append(url)
     if clave == "BORRAR":
         partes.append("clave borrada")
@@ -10656,7 +10691,13 @@ def ia_guardar_ranura(nombre, datos):
         partes.append("modelo " + modelo)
     if cuota is not None:
         partes.append("tope %d/día" % cuota)
-    bitacora("CONFIG-IA", "%s: %s" % (titulo, ", ".join(partes)))
+    if activa is not None:
+        partes.append("en el reparto" if activa else "fuera del reparto")
+    if preferida is not None:
+        partes.append("preferida" if preferida else "sin preferencia")
+    bitacora("CONFIG-IA", "%s: %s" % (titulo, ", ".join(partes) or "sin cambios"))
+    if activa is not None and not any((clave, modelo, cuota, cambia_url, preferida is not None)):
+        return True, ("%s entra en el reparto." if activa else "%s queda fuera del reparto.") % titulo, {}
     return True, "%s guardada." % titulo, {}
 
 IA_CACHE = nodos.ruta("estado", "ia-cache.json")
@@ -10669,8 +10710,8 @@ _IA_LOCK = threading.RLock()
 _RE_IP = re.compile(r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b")
 
 def ia_activa():
-    """Hay con que preguntar? Sin ninguna IA con clave y modelo (ni principal ni respaldo), el
-    panel se comporta como siempre."""
+    """Hay con que preguntar? Sin ninguna IA en el reparto (clave, modelo e interruptor), el panel
+    se comporta como siempre."""
     return bool(ia_ranuras_utiles())
 
 def _ia_estado():
@@ -10680,7 +10721,22 @@ def _ia_estado():
         d = {}
     hoy = time.strftime("%Y-%m-%d")
     if d.get("dia") != hoy:
-        d = {"dia": hoy, "gastadas": 0}
+        return {"dia": hoy, "gastadas": 0, "reparto": 1}
+    if not d.get("reparto"):
+        # reparto entre IAs (2026-12-26): las consultas de hoy de la principal («gastadas») y del
+        # respaldo («gastadas_respaldo») pasan al contador de su ficha; Groq sigue en «gastadas»
+        viejos = {"principal": "gastadas", "respaldo": "gastadas_respaldo"}
+        valores = {k: int(d.get(v, 0) or 0) for k, v in viejos.items()}
+        mapa = ia_proveedores.mapa_legado(_feeds_conf_get)
+        for v in viejos.values():
+            d.pop(v, None)
+        d["gastadas"] = 0
+        for eid, datos in mapa.items():
+            campo = _ia_contador(eid)
+            d[campo] = int(d.get(campo, 0) or 0) + valores.get(datos["origen"], 0)
+        if not any(datos["origen"] == "principal" for datos in mapa.values()):
+            d["gastadas"] += valores["principal"]
+        d["reparto"] = 1
     return d
 
 def _ia_guardar_estado(d):
@@ -10693,15 +10749,16 @@ def _ia_guardar_estado(d):
         pass
 
 def _ia_contador(ranura):
-    """Campo de ia-estado.json con las consultas de hoy de esa ranura («gastadas» = principal)."""
-    return "gastadas" if ranura == "principal" else "gastadas_" + ranura
+    """Campo de ia-estado.json con las consultas de hoy de esa IA: «gastadas» = Groq (el de siempre),
+    «gastadas_<id>» las demás."""
+    return "gastadas" if ranura in ("groq", "principal") else "gastadas_" + ranura
 
 def _ia_sin_cupo(est, r=None):
-    """No se pregunta a esa ranura (por defecto la principal): su tope diario está gastado, o su
-    proveedor pidió esperar (HTTP 429)."""
+    """No se pregunta a esa IA (por defecto Groq): su tope diario está gastado, o su proveedor pidió
+    esperar (HTTP 429)."""
     if r is None:
-        r = ia_ranura("principal")
-    ranura = r["ranura"] if r else "principal"
+        r = ia_ranura("groq")
+    ranura = r["ranura"] if r else "groq"
     cuota = r["cuota"] if r else IA_CUOTA
     return int(est.get(_ia_contador(ranura), 0)) >= cuota or ia_dominios.pausa_restante(ranura) > 0
 
@@ -10719,12 +10776,22 @@ def _ia_reservar(r):
         _ia_guardar_estado(estado)
         return True
 
+def _ia_atendida(r):
+    """Apunta que esa IA contestó una consulta (las «atendidas hoy» de su ficha)."""
+    if not r:
+        return
+    with _IA_LOCK, ia_cupo.cerrojo(IA_ESTADO):
+        estado = _ia_estado()
+        campo = "atendidas_" + r["ranura"]
+        estado[campo] = int(estado.get(campo, 0) or 0) + 1
+        _ia_guardar_estado(estado)
+
 def _ia_http_fallo(error, r=None):
-    """Un HTTP de error del proveedor. El 429 (límite de la cuenta) pausa ESA ranura el tiempo
-    que diga; si hay respaldo, la consulta sigue por él."""
+    """Un HTTP de error del proveedor. El 429 (límite de la cuenta) pausa SOLO esa IA el tiempo
+    que diga; la consulta sigue por la siguiente del reparto."""
     code = getattr(error, "code", "?")
     nombre = r["nombre"] if r else "Groq"
-    ranura = r["ranura"] if r else "principal"
+    ranura = r["ranura"] if r else "groq"
     if code == 429:
         espera = ia_dominios.espera_429(error)
         ia_dominios.pausar(espera, ranura)
@@ -10734,9 +10801,10 @@ def _ia_http_fallo(error, r=None):
         _ia_apuntar(False, "%s respondió HTTP %s" % (nombre, code))
 
 def _ia_chat(peticion):
-    """POST /chat/completions (`peticion` sin «model») a la primera IA con cupo: la principal y,
-    si está sin cupo, en pausa o responde 429, la de respaldo (el user, 2026-12-26).
-    Devuelve (texto, ranura) o (None, None); los fallos quedan apuntados con _ia_apuntar."""
+    """POST /chat/completions (`peticion` sin «model») repartido entre todas las IAs (el user,
+    2026-12-26): va a la del reparto con más cupo restante en % (las preferidas primero); si está sin
+    cupo, en pausa o responde 429, la MISMA consulta pasa a la siguiente.
+    Devuelve (texto, ficha) o (None, None); los fallos quedan apuntados con _ia_apuntar."""
     for r in ia_ranuras_utiles():
         if not _ia_reservar(r):
             continue
@@ -10753,11 +10821,12 @@ def _ia_chat(peticion):
             with urllib.request.urlopen(req, timeout=IA_TIMEOUT) as resp_http:
                 resp = json.load(resp_http)
             txt = (((resp.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            _ia_atendida(r)
             return txt, r
         except urllib.error.HTTPError as _e:
             _ia_http_fallo(_e, r)
             if getattr(_e, "code", None) == 429:
-                continue                   # esa ranura queda en pausa: prueba la siguiente
+                continue                   # esa IA queda en pausa: prueba la siguiente
             return None, None
         except (urllib.error.URLError, TimeoutError, OSError):
             _ia_apuntar(False, "no se pudo llegar a %s (red o timeout)" % r["nombre"])
@@ -10767,22 +10836,23 @@ def _ia_chat(peticion):
             return None, None
     return None, None
 
-def ia_restantes(ranura="principal"):
+def ia_restantes(ranura=None, disponibles=False):
+    """Consultas que le quedan hoy a esa IA; sin `ranura`, la suma de todo el reparto (con
+    `disponibles`, sin contar las que están en pausa por 429)."""
+    if ranura is None:
+        return sum(ia_restantes(r["ranura"]) for r in ia_ranuras_utiles()
+                   if not (disponibles and ia_dominios.pausa_restante(r["ranura"])))
     r = ia_ranura(ranura)
     cuota = r["cuota"] if r else IA_CUOTA
-    return max(0, cuota - int(_ia_estado().get(_ia_contador(ranura), 0)))
+    return max(0, cuota - int(_ia_estado().get(_ia_contador(r["ranura"] if r else ranura), 0)))
 
 def ia_con_cupo():
-    """¿Alguna IA (principal o respaldo) puede responder ahora? (cupo del día y sin pausa por 429)."""
-    if ia_restantes("principal") > 0 and not ia_dominios.pausa_restante("principal"):
-        return True
-    return ia_proveedores.util(ia_ranura("respaldo")) and ia_restantes("respaldo") > 0 \
-        and not ia_dominios.pausa_restante("respaldo")
+    """¿Alguna IA del reparto puede responder ahora? (cupo del día y sin pausa por 429)."""
+    return ia_restantes(disponibles=True) > 0
 
 def _ia_reservar_dominio():
-    """Compatibilidad: reserva una consulta de la principal."""
-    r = ia_ranura("principal")
-    return bool(r) and _ia_reservar(r)
+    """Compatibilidad: reserva una consulta de la primera IA del reparto que tenga cupo."""
+    return any(_ia_reservar(r) for r in ia_ranuras_utiles())
 
 def ia_revisar_dominios(dominios, contexto, cuota_agotada=None, criterio=None):
     def reservador(r):
@@ -10794,7 +10864,8 @@ def ia_revisar_dominios(dominios, contexto, cuota_agotada=None, criterio=None):
         return reservar
     proveedores = [{"ranura": r["ranura"], "nombre": r["nombre"], "url": r["chat"], "key": r["key"],
                     "modelo": r["modelo"], "etiqueta": ia_proveedores.etiqueta_modelo(r),
-                    "reservar": reservador(r)} for r in ia_ranuras_utiles()]
+                    "reservar": reservador(r), "atendida": (lambda r=r: _ia_atendida(r))}
+                   for r in ia_ranuras_utiles()]
     return ia_dominios.revisar(dominios, contexto, ruta=nodos.ruta("estado", "ia-dominios.json"),
                                 timeout=IA_TIMEOUT, criterio=criterio, proveedores=proveedores)
 
@@ -10930,26 +11001,26 @@ def _ia_apuntar(ok, detalle=""):
 
 def ia_estado_txt():
     """(nivel, frase) para ensenar en Ajustes. nivel: ok | aviso | malo | off."""
-    if not groq_configurada():
+    fichas = [r for r in ia_fichas() if r]
+    if not any(r["key"] for r in fichas):
         return "off", "sin clave: el panel funciona igual, solo que sin la lectura"
-    if not groq_modelo():
-        return "aviso", "falta elegir el modelo"
+    reparto = ia_ranuras_utiles()
+    if not reparto:
+        return "aviso", "ninguna IA en el reparto: falta elegir el modelo o encender el interruptor"
     d = _ia_estado()
-    cuota = (ia_ranura("principal") or {}).get("cuota") or IA_CUOTA
-    gast, quedan = ia_cupo.visible(d.get("gastadas", 0), cuota), ia_restantes()
-    base = "%d consultas hoy, quedan %d de %d" % (gast, quedan, cuota)
-    resp = ia_ranura("respaldo")
-    if ia_proveedores.util(resp):
-        base += " · respaldo %s: %d de %d" % (resp["nombre"],
-                                             ia_cupo.visible(d.get(_ia_contador("respaldo"), 0), resp["cuota"]),
-                                             resp["cuota"])
-    pausa = ia_dominios.pausa_restante()
-    if pausa:
-        nombre = (ia_ranura("principal") or {}).get("nombre") or "Groq"
-        return "aviso", "%s pidió esperar (límite de la cuenta): se reanuda a las %s%s · %s" % (
-            nombre, time.strftime("%H:%M", time.localtime(time.time() + pausa)),
-            " (mientras, responde el respaldo)" if ia_proveedores.util(resp)
-            and not ia_dominios.pausa_restante("respaldo") else "", base)
+    base = "reparto: " + ", ".join(
+        "%s %d consultas hoy, quedan %d de %d" % (
+            r["nombre"], ia_cupo.visible(d.get(_ia_contador(r["ranura"]), 0), r["cuota"]),
+            max(0, r["cuota"] - int(d.get(_ia_contador(r["ranura"]), 0) or 0)), r["cuota"]) for r in reparto)
+    pausadas = [r for r in reparto if ia_dominios.pausa_restante(r["ranura"])]
+    quedan = sum(ia_restantes(r["ranura"]) for r in reparto if r not in pausadas)
+    if pausadas and not quedan:
+        pausa = min(ia_dominios.pausa_restante(r["ranura"]) for r in pausadas)
+        return "aviso", "%s pidió esperar (límite de la cuenta): se reanuda a las %s · %s" % (
+            ", ".join(r["nombre"] for r in pausadas),
+            time.strftime("%H:%M", time.localtime(time.time() + pausa)), base)
+    if pausadas:
+        base += " · en pausa por 429: %s (responden las demás)" % ", ".join(r["nombre"] for r in pausadas)
     if not quedan:
         return "aviso", base + " — hasta mañana no se consulta más"
     ts = int(d.get("ultimo_ts", 0) or 0)
@@ -11058,7 +11129,14 @@ def ia_preguntar(c):
     # _ia_chat apunta la consulta ANTES de hacerla: si falla, ya se gasto el intento.
     # issue #13: esquema cerrado (veredicto del enum, explicacion obligatoria, largos acotados);
     # fuera de él se pide una vez más y, si sigue mal, la ficha queda sin lectura
-    d, error = ia_esquema.pedir(_ia_chat, {
+    quien = {}                           # la IA del reparto que contestó: su modelo va en la ficha
+
+    def _chat(peticion):
+        txt, r = _ia_chat(peticion)
+        if r:
+            quien["r"] = r
+        return txt, r
+    d, error = ia_esquema.pedir(_chat, {
         "temperature": 0.2,
         "max_tokens": 1500,
         "response_format": {"type": "json_object"},
@@ -11073,7 +11151,7 @@ def ia_preguntar(c):
            "explicacion": str(d.get("explicacion", ""))[:800],
            "accion": str(d.get("accion", ""))[:300],
            "fp": str(d.get("motivo_falso_positivo", ""))[:400],
-           "modelo": modelo, "ts": int(time.time())}
+           "modelo": ia_proveedores.etiqueta_modelo(quien.get("r")) or modelo, "ts": int(time.time())}
     if not out["explicacion"]:
         _ia_apuntar(False, "el modelo contestó sin explicación")
         return None

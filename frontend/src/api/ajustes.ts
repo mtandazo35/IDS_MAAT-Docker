@@ -440,68 +440,93 @@ export interface FeedsRespuesta {
   groq: EstadoClaveFeed & { modelo: string; modelo_estado?: ModeloEstadoGroq | null }
   /** Shadowserver: «Hallazgos en mi red» (issue #22). Ausente en paneles viejos. */
   shadowserver?: EstadoClaveFeed
-  /** Proveedor de IA configurable (principal + respaldo). Ausente en paneles viejos: tarjeta Groq. */
+  /** Reparto entre todas las IAs. Ausente (o sin «ias») en paneles viejos: tarjeta Groq. */
   ia?: IaAjustes
 }
 
-// --- IA: proveedor principal y de respaldo (el user, 2026-12-26) ---
-export type RanuraIa = 'principal' | 'respaldo'
+// --- IA: reparto entre todas las IAs (el user, 2026-12-26) ---
+/** Id de la ficha: groq, opencode, openrouter, ollama u otro. */
+export type IdIa = string
 
 export interface IaProveedor {
-  id: string
+  id: IdIa
+  /** Proveedor que hay debajo: Ollama es un «otro» con su propia ficha. */
+  proveedor: string
   nombre: string
   consola: string
   claves: string
   aviso: string
-  /** «Otro»: el admin escribe la URL base. */
+  /** Ollama y Otro: el admin escribe la URL base. */
   url_libre: boolean
+  /** Ollama y Otro se pueden marcar como preferidas. */
+  preferible: boolean
+  cuota_defecto: number
 }
 
-export interface IaRanuraEstado extends EstadoClaveFeed {
-  /** "" en el respaldo = sin respaldo. */
+export interface IaFicha extends EstadoClaveFeed {
+  id: IdIa
   proveedor: string
   nombre: string
   url: string
   modelo: string
   modelo_estado: ModeloEstadoGroq | null
   cuota: number
+  /** Consultas de hoy (recortadas al tope: nunca «N > M»). */
   gastadas: number
+  /** Consultas que contestó hoy. */
+  atendidas: number
+  /** Interruptor «En el reparto». */
+  activa: boolean
+  preferida: boolean
+  /** Tiene clave y modelo. */
+  util: boolean
+  /** Útil y con el interruptor encendido. */
+  en_reparto: boolean
   /** ISO de hasta cuándo el proveedor pidió esperar (HTTP 429), o null. */
   pausa_hasta: string | null
 }
 
 export interface IaAjustes {
   proveedores: IaProveedor[]
-  principal: IaRanuraEstado
-  respaldo: IaRanuraEstado
+  ias: IaFicha[]
+  /** Ids del reparto en el orden en que se les pregunta ahora. */
+  orden: IdIa[]
 }
 
 export interface GuardarIaDatos {
-  proveedor: string
   url?: string
   /** "" o ausente = no tocarla; "BORRAR" = borrarla. */
   clave?: string
   modelo?: string
   cuota?: number
+  activa?: boolean
+  preferida?: boolean
 }
 
-export function guardarIa(ranura: RanuraIa, datos: GuardarIaDatos) {
-  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${ranura}`, datos)
+export function guardarIa(id: IdIa, datos: GuardarIaDatos) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${id}`, datos)
 }
 
-/** Modelos de chat del proveedor de esa ranura (con lo guardado, o con lo que se está escribiendo). */
-export function listarModelosIa(
-  ranura: RanuraIa,
-  datos: { proveedor?: string; url?: string; clave?: string } = {},
-) {
-  return enviarApi<ModelosGroqRespuesta>('POST', `/api/v1/ajustes/ia/${ranura}/modelos`, datos)
+/** Enciende o apaga una IA en el reparto (pueden estar todas a la vez). */
+export function repartoIa(id: IdIa, activa: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${id}/reparto`, { activa })
 }
 
-/** Prueba el modelo de esa ranura con una llamada mínima de chat. */
-export function comprobarModeloIa(ranura: RanuraIa, modelo?: string) {
+/** Ollama u Otro como preferida: recibe las consultas antes que las demás mientras tenga cupo. */
+export function preferidaIa(id: IdIa, preferida: boolean) {
+  return enviarApi<RespuestaMensaje>('PUT', `/api/v1/ajustes/ia/${id}/preferida`, { preferida })
+}
+
+/** Modelos de chat de esa IA (con lo guardado, o con la URL/clave que se está escribiendo). */
+export function listarModelosIa(id: IdIa, datos: { url?: string; clave?: string } = {}) {
+  return enviarApi<ModelosGroqRespuesta>('POST', `/api/v1/ajustes/ia/${id}/modelos`, datos)
+}
+
+/** Prueba el modelo de esa IA con una llamada mínima de chat. */
+export function comprobarModeloIa(id: IdIa, modelo?: string) {
   return enviarApi<ComprobarModeloGroqRespuesta>(
     'POST',
-    `/api/v1/ajustes/ia/${ranura}/comprobar`,
+    `/api/v1/ajustes/ia/${id}/comprobar`,
     modelo ? { modelo } : {},
   )
 }

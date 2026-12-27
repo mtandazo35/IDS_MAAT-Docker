@@ -34,7 +34,7 @@ CHAT_OK = {"choices": [{"message": {"content": json.dumps(
 
 def ranura(nombre, cuota):
     chat = "https://%s.example.net/v1" % nombre
-    return {"ranura": nombre, "proveedor": "groq", "nombre": ia_proveedores.PROVEEDORES["groq"]["nombre"],
+    return {"ranura": "groq" if nombre == "principal" else nombre, "proveedor": "groq", "nombre": ia_proveedores.PROVEEDORES["groq"]["nombre"],
             "url": "", "chat": chat, "modelos_url": chat + "/models", "key": "clave-" + nombre,
             "modelo": "modelo-" + nombre, "cuota": cuota}
 
@@ -72,7 +72,7 @@ class Panel(unittest.TestCase):
 
     def _ranuras(self, respaldo=None):
         return mock.patch.object(self.d, "ia_ranura",
-                                 side_effect=lambda n: self.principal if n == "principal" else respaldo)
+                                 side_effect=lambda n: self.principal if n in ("groq", "principal") else respaldo)
 
     def test_mas_consultas_que_el_tope_por_todas_las_rutas(self):
         llamadas = []

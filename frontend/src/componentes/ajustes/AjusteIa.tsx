@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
+import { Loader2, Pencil, Sparkles, Star } from 'lucide-react'
 import {
   FEEDS_ENLACES,
   comprobarModeloGroq,
@@ -8,19 +8,21 @@ import {
   guardarClaveGroq,
   guardarIa,
   listarModelosIa,
+  preferidaIa,
   probarClaveFeed,
+  repartoIa,
   useFeeds,
   type GuardarIaDatos,
+  type IaAjustes,
+  type IaFicha,
   type IaProveedor,
-  type IaRanuraEstado,
-  type RanuraIa,
+  type IdIa,
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
 import { Chip } from '../ui/Chip'
-import { Confirmar } from '../ui/Confirmar'
 import { Modal } from '../ui/Modal'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { ChipEstadoClave, EnlaceServicio, GestionClave, ModeloGroq, claseCampo } from './AjusteFeeds'
@@ -32,11 +34,6 @@ import { IaDns } from './IaDns'
 
 type AvisoIa = { titulo: string; mensaje: string; tono: TonoAviso }
 
-const TITULO_RANURA: Record<RanuraIa, string> = {
-  principal: 'IA principal',
-  respaldo: 'IA de respaldo',
-}
-
 function horaCorta(iso: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
@@ -45,7 +42,6 @@ function horaCorta(iso: string | null): string {
     : d.toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', hour12: false })
 }
 
-/** Ventana para elegir (o cambiar) el proveedor de una ranura; con «Otro», su URL base. */
 /** Lo mismo que valida el servidor (ia_proveedores.validar_url): https a cualquier sitio, o http solo
  * hacia la IP privada de una máquina de la red (un Ollama: issue #14), nunca un nombre ni 127.0.0.1. */
 function urlIaValida(texto: string): boolean {
@@ -60,115 +56,19 @@ function urlIaValida(texto: string): boolean {
   return o[0] === 10 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168)
 }
 
-function VentanaProveedorIa({
-  abierto,
-  ranura,
-  info,
-  proveedores,
-  guardando,
-  inicial,
-  onCerrar,
-  onGuardar,
-}: {
-  abierto: boolean
-  ranura: RanuraIa
-  info: IaRanuraEstado
-  proveedores: IaProveedor[]
-  guardando: boolean
-  /** Desde «IAs soportadas»: el proveedor ya elegido (y la URL de partida con «Otro»). */
-  inicial?: { proveedor: string; url: string; marcador?: string }
-  onCerrar: () => void
-  onGuardar: (proveedor: string, url: string) => void
-}) {
-  const provInicial = inicial?.proveedor || info.proveedor || proveedores[0]?.id || ''
-  const urlInicial = inicial ? inicial.url : info.url
-  const [prov, setProv] = React.useState(provInicial)
-  const [url, setUrl] = React.useState(urlInicial)
-  React.useEffect(() => {
-    if (abierto) {
-      setProv(provInicial)
-      setUrl(urlInicial)
-    }
-  }, [abierto, provInicial, urlInicial])
-  const elegido = proveedores.find((p) => p.id === prov)
-  const cambia = Boolean(info.proveedor) && (prov !== info.proveedor || (elegido?.url_libre && url.trim() !== info.url))
-  const valido = Boolean(elegido) && (!elegido?.url_libre || urlIaValida(url))
-  const idSel = `proveedor-ia-${ranura}`
-  const idUrl = `url-ia-${ranura}`
-  return (
-    <Modal
-      abierto={abierto}
-      onCerrar={onCerrar}
-      titulo={`Proveedor de la ${TITULO_RANURA[ranura]}`}
-      descripcion="Cualquier servicio con la API de OpenAI. La clave y el modelo se eligen después."
-      pie={
-        <>
-          <Boton variante="contorno" onClick={onCerrar} disabled={guardando}>
-            Cancelar
-          </Boton>
-          <Boton disabled={!valido || guardando} onClick={() => onGuardar(prov, url.trim())}>
-            {guardando ? 'Guardando…' : 'Guardar'}
-          </Boton>
-        </>
-      }
-    >
-      <form
-        className="space-y-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (valido) onGuardar(prov, url.trim())
-        }}
-      >
-        <div>
-          <label htmlFor={idSel} className="mb-1 block text-xs font-semibold text-ink-2">
-            Proveedor
-          </label>
-          <select id={idSel} value={prov} onChange={(e) => setProv(e.target.value)} className={claseCampo}>
-            {proveedores.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.nombre}
-              </option>
-            ))}
-          </select>
-        </div>
-        {elegido?.url_libre && (
-          <div>
-            <label htmlFor={idUrl} className="mb-1 block text-xs font-semibold text-ink-2">
-              URL base (https://…/v1, o http://IP-privada:11434/v1 para un Ollama de tu red)
-            </label>
-            <input
-              id={idUrl}
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder={inicial?.marcador || 'https://ia.example.net/v1'}
-              className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
-            />
-          </div>
-        )}
-        {elegido?.aviso && <p className="text-xs text-ink-2">{elegido.aviso}</p>}
-        {cambia && (
-          <p className="text-xs text-warn">
-            Al cambiar de proveedor se borran la clave y el modelo de esta IA: la clave de un proveedor
-            no vale en otro.
-          </p>
-        )}
-      </form>
-    </Modal>
-  )
-}
-
-/** Ventana del tope diario de consultas de una ranura. */
+/** Ventana del tope diario de consultas de una IA. */
 function VentanaTopeIa({
   abierto,
-  ranura,
+  id,
+  nombre,
   actual,
   guardando,
   onCerrar,
   onGuardar,
 }: {
   abierto: boolean
-  ranura: RanuraIa
+  id: IdIa
+  nombre: string
   actual: number
   guardando: boolean
   onCerrar: () => void
@@ -180,12 +80,12 @@ function VentanaTopeIa({
   }, [abierto, actual])
   const n = Number(valor)
   const valido = Number.isInteger(n) && n >= 1 && n <= 5000
-  const id = `tope-ia-${ranura}`
+  const idCampo = `tope-ia-${id}`
   return (
     <Modal
       abierto={abierto}
       onCerrar={onCerrar}
-      titulo={`Tope diario de la ${TITULO_RANURA[ranura]}`}
+      titulo={`Tope diario de ${nombre}`}
       descripcion="Consultas al día como mucho, para no vaciar la cuenta del proveedor. Se reinicia a medianoche."
       pie={
         <>
@@ -204,11 +104,11 @@ function VentanaTopeIa({
           if (valido && n !== actual) onGuardar(n)
         }}
       >
-        <label htmlFor={id} className="mb-1 block text-xs font-semibold text-ink-2">
+        <label htmlFor={idCampo} className="mb-1 block text-xs font-semibold text-ink-2">
           Consultas al día (1 a 5000)
         </label>
         <input
-          id={id}
+          id={idCampo}
           type="number"
           min={1}
           max={5000}
@@ -221,46 +121,80 @@ function VentanaTopeIa({
   )
 }
 
-/** Una ranura de la IA (principal o respaldo): proveedor, clave, modelo y tope diario. */
-function BloqueRanuraIa({
-  ranura,
+/** Por qué una IA no está recibiendo consultas (o «» si está en el reparto). «Falta la clave» ya lo
+ * dice la línea de la clave, junto al botón «Agregar clave». */
+function motivoFuera(info: IaFicha, urlLibre: boolean): string {
+  if (urlLibre && !info.url) return 'Falta la URL'
+  if (!info.tiene_clave) return ''
+  if (!info.modelo) return 'Falta elegir el modelo'
+  if (!info.activa) return 'Apagada'
+  return ''
+}
+
+/**
+ * Ficha de una IA (el user, 2026-12-26: «todas las IAs deben poderse usar»). Desde el primer momento,
+ * sin pasos previos: la URL (Ollama/Otro), «Agregar clave», luego «Elegir modelo», y el interruptor
+ * «En el reparto», que puede estar encendido en todas a la vez.
+ */
+function FichaIa({
   info,
-  proveedores,
+  prov,
+  posicion,
   onAviso,
   recargar,
 }: {
-  ranura: RanuraIa
-  info: IaRanuraEstado
-  proveedores: IaProveedor[]
+  info: IaFicha
+  prov?: IaProveedor
+  /** Puesto en el orden actual del reparto (1 = la siguiente consulta), o 0 si no entra. */
+  posicion: number
   onAviso: (a: AvisoIa) => void
   recargar: () => void
 }) {
   const queryClient = useQueryClient()
-  const [ventana, setVentana] = React.useState<'proveedor' | 'tope' | 'quitar' | null>(null)
-  const prov = proveedores.find((p) => p.id === info.proveedor)
-  const sinRespaldo = ranura === 'respaldo' && !info.proveedor
-  const nombre = info.nombre || prov?.nombre || 'la IA'
-  const claveModelos = ['ia-modelos', ranura, info.proveedor, info.url] as const
+  const [ventana, setVentana] = React.useState<'tope' | null>(null)
+  const [url, setUrl] = React.useState(info.url)
+  React.useEffect(() => setUrl(info.url), [info.url])
+  const id = info.id
+  const nombre = info.nombre || prov?.nombre || id
+  const urlLibre = Boolean(prov?.url_libre)
+  const urlNueva = urlLibre && url.trim() !== info.url && urlIaValida(url)
+  const claveModelos = ['ia-modelos', id, info.url] as const
+  const motivo = motivoFuera(info, urlLibre)
+
+  const avisoError = (titulo: string) => (err: unknown) =>
+    onAviso({ titulo, mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar la IA.', tono: 'bad' })
 
   const mutGuardar = useMutation({
-    mutationFn: (datos: GuardarIaDatos) => guardarIa(ranura, datos),
+    mutationFn: (datos: GuardarIaDatos) => guardarIa(id, datos),
     onSuccess: (res) => {
       recargar()
-      void queryClient.invalidateQueries({ queryKey: ['ia-modelos', ranura] })
-      onAviso({ titulo: `${TITULO_RANURA[ranura]} actualizada`, mensaje: res.mensaje || 'Guardado.', tono: 'ok' })
+      void queryClient.invalidateQueries({ queryKey: ['ia-modelos', id] })
+      onAviso({ titulo: `${nombre} actualizada`, mensaje: res.mensaje || 'Guardado.', tono: 'ok' })
     },
-    onError: (err) => {
-      onAviso({
-        titulo: `No se guardó la ${TITULO_RANURA[ranura]}`,
-        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar la IA.',
-        tono: 'bad',
-      })
+    onError: avisoError(`No se guardó ${nombre}`),
+  })
+
+  const mutReparto = useMutation({
+    mutationFn: (activa: boolean) => repartoIa(id, activa),
+    onSuccess: (res) => {
+      recargar()
+      onAviso({ titulo: 'Reparto actualizado', mensaje: res.mensaje || 'Guardado.', tono: 'ok' })
     },
+    onError: avisoError(`No se cambió ${nombre} en el reparto`),
+  })
+
+  const mutPreferida = useMutation({
+    mutationFn: (preferida: boolean) => preferidaIa(id, preferida),
+    onSuccess: (res) => {
+      recargar()
+      onAviso({ titulo: 'Reparto actualizado', mensaje: res.mensaje || 'Guardado.', tono: 'ok' })
+    },
+    onError: avisoError(`No se cambió la preferencia de ${nombre}`),
   })
 
   const mutProbarClave = useMutation({
     mutationFn: (clave: string) =>
-      listarModelosIa(ranura, clave ? { proveedor: info.proveedor, url: info.url, clave } : {}),
+      listarModelosIa(id, clave ? { ...(urlLibre && url.trim() ? { url: url.trim() } : {}), clave } : {}),
     onSuccess: (res, clave) => {
       const origen = clave ? 'la clave pegada (aún sin guardar)' : 'la clave guardada'
       onAviso({
@@ -269,17 +203,16 @@ function BloqueRanuraIa({
         tono: res.ok ? 'ok' : 'bad',
       })
     },
-    onError: (err) => {
+    onError: (err) =>
       onAviso({
         titulo: 'No se pudo comprobar la clave',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al comprobar la clave.',
         tono: 'bad',
-      })
-    },
+      }),
   })
 
   const mutProbarModelo = useMutation({
-    mutationFn: () => comprobarModeloIa(ranura),
+    mutationFn: () => comprobarModeloIa(id),
     onSuccess: (res) => {
       recargar()
       onAviso({
@@ -288,328 +221,206 @@ function BloqueRanuraIa({
         tono: res.ok ? 'ok' : 'bad',
       })
     },
-    onError: (err) => {
+    onError: (err) =>
       onAviso({
         titulo: 'No se pudo comprobar el modelo',
         mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al comprobar el modelo.',
         tono: 'bad',
-      })
-    },
+      }),
   })
 
-  const cerrar = () => setVentana(null)
   const pausa = horaCorta(info.pausa_hasta)
-  const idBloque = `ia-${ranura}`
+  const ocupado = mutGuardar.isPending || mutReparto.isPending || mutPreferida.isPending
+  const idUrl = `url-ia-${id}`
 
   return (
-    <Tarjeta id={idBloque} aria-labelledby={`${idBloque}-titulo`} className="flex flex-col">
-      <TarjetaCabecera>
-        <div>
-          <TarjetaTitulo id={`${idBloque}-titulo`}>
-            {ranura === 'principal' ? 'Principal' : 'Respaldo (opcional)'}
-          </TarjetaTitulo>
-          <p className="text-xs text-ink-2">
-            {ranura === 'principal' ? 'La que responde siempre' : 'Entra sola si la principal se agota'}
-          </p>
+    <li
+      data-prueba={`ia-soportada-${id}`}
+      aria-label={`Ficha de ${nombre}`}
+      className="flex flex-col gap-2.5 rounded-[10px] border border-line-2 bg-surface-2/40 p-3"
+    >
+      <div className="flex flex-wrap items-center gap-2">
+        <strong className="text-sm text-ink">{nombre}</strong>
+        {info.en_reparto ? (
+          <Chip variante="ok">En el reparto{posicion ? ` · ${posicion}.ª` : ''}</Chip>
+        ) : (
+          <Chip variante="muted">Fuera del reparto</Chip>
+        )}
+        {info.preferida && <Chip variante="ok">Preferida</Chip>}
+        {pausa && <Chip variante="warn">En pausa (429) hasta las {pausa}</Chip>}
+        <span className="ml-auto flex items-center gap-2 text-xs text-ink-2">
+          En el reparto
+          <button
+            type="button"
+            role="switch"
+            aria-checked={info.activa}
+            aria-label={`En el reparto: ${nombre}`}
+            disabled={ocupado}
+            onClick={() => mutReparto.mutate(!info.activa)}
+            className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:opacity-50 ${
+              info.activa ? 'border-brand bg-brand' : 'border-line bg-surface-2'
+            }`}
+          >
+            <span
+              aria-hidden="true"
+              className={`inline-block size-3.5 rounded-full bg-white shadow transition-transform ${
+                info.activa ? 'translate-x-4' : 'translate-x-0.5'
+              }`}
+            />
+          </button>
+        </span>
+      </div>
+      {motivo && <p className="text-xs font-semibold text-warn">{motivo}</p>}
+      {prov?.aviso && <p className="text-xs text-ink-2">{prov.aviso}</p>}
+      {(prov?.consola || prov?.claves) && (
+        <div className="flex flex-wrap gap-1.5">
+          {prov?.consola && <EnlaceServicio href={prov.consola}>Consola</EnlaceServicio>}
+          {prov?.claves && prov.claves !== prov.consola && <EnlaceServicio href={prov.claves}>Claves de API</EnlaceServicio>}
         </div>
-        {sinRespaldo ? (
-          <Chip variante="muted">sin respaldo</Chip>
-        ) : (
-          <Chip variante={info.tiene_clave && info.modelo ? 'ok' : 'warn'}>{nombre}</Chip>
-        )}
-      </TarjetaCabecera>
-      <TarjetaCuerpo className="space-y-2.5">
-        {sinRespaldo ? (
-          <div className="space-y-2 text-xs text-ink-2">
-            <p>
-              Entra sola cuando la principal responde que se agotó su límite (HTTP 429) o se queda sin
-              cupo del día, y deja de usarse cuando la principal vuelve.
-            </p>
-            <Boton tamano="sm" onClick={() => setVentana('proveedor')}>
-              <Plus className="size-3.5" aria-hidden="true" />
-              Añadir respaldo
-            </Boton>
+      )}
+
+      {urlLibre && (
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (urlNueva) mutGuardar.mutate({ url: url.trim() })
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <label htmlFor={idUrl} className="mb-1 block text-xs font-semibold text-ink-2">
+              URL de {nombre}
+            </label>
+            <input
+              id={idUrl}
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder={id === 'ollama' ? 'http://10.0.0.5:11434/v1' : 'https://ia.example.net/v1'}
+              className={`${claseCampo} font-mono text-xs placeholder:font-sans`}
+            />
           </div>
+          <Boton tamano="sm" variante="contorno" type="submit" disabled={!urlNueva || ocupado}>
+            Guardar URL
+          </Boton>
+          {url.trim() && !urlIaValida(url) && (
+            <p className="w-full text-xs text-warn">
+              https://… a cualquier sitio, o http:// solo hacia la IP privada de una máquina de tu red.
+            </p>
+          )}
+        </form>
+      )}
+
+      <GestionClave
+        id={`clave-ia-${id}`}
+        etiqueta={`Clave de ${nombre}`}
+        nombre="clave"
+        servicio={nombre}
+        marcador={id === 'groq' ? 'pega tu clave de Groq (gsk_…)' : id === 'ollama' ? 'cualquier palabra (Ollama no la mira)' : `pega tu clave de ${nombre}`}
+        info={info}
+        textoSinClave="Falta la clave"
+        guardando={mutGuardar.isPending}
+        probando={mutProbarClave.isPending}
+        aviso={`${nombre} sale del reparto y el modelo elegido se borra.`}
+        onGuardar={(clave, listo) =>
+          mutGuardar.mutate({ clave, ...(urlNueva ? { url: url.trim() } : {}) }, { onSuccess: listo })
+        }
+        onEliminar={(listo) => mutGuardar.mutate({ clave: 'BORRAR' }, { onSuccess: listo })}
+        onProbar={(clave) => mutProbarClave.mutate(clave)}
+      >
+        {info.tiene_clave ? (
+          <ModeloGroq
+            actual={info.modelo}
+            estado={info.modelo_estado}
+            guardando={mutGuardar.isPending}
+            probando={mutProbarModelo.isPending}
+            servicio={nombre}
+            selector={{ idCampo: `modelo-ia-${id}`, claveConsulta: claveModelos, listar: () => listarModelosIa(id) }}
+            onGuardar={(modelo, listo) => mutGuardar.mutate({ modelo }, { onSuccess: listo })}
+            onProbar={() => mutProbarModelo.mutate()}
+          />
         ) : (
-          <>
-            <div className="space-y-1.5 text-xs text-ink-2">
-              {info.url && (
-                <p>
-                  URL: <code className="break-all font-mono text-ink">{info.url}</code>
-                </p>
-              )}
-              {prov?.aviso && <p>{prov.aviso}</p>}
-              {(prov?.consola || prov?.claves) && (
-                <p className="flex flex-wrap items-center gap-1.5">
-                  {prov?.consola && <EnlaceServicio href={prov.consola}>Consola de {nombre}</EnlaceServicio>}
-                  {prov?.claves && prov.claves !== prov.consola && (
-                    <EnlaceServicio href={prov.claves}>Claves de API</EnlaceServicio>
-                  )}
-                </p>
-              )}
-              <div className="flex flex-wrap gap-2 pt-1">
-                <Boton tamano="sm" variante="contorno" onClick={() => setVentana('proveedor')}>
-                  <Pencil className="size-3.5" aria-hidden="true" />
-                  Cambiar proveedor
-                </Boton>
-                {ranura === 'respaldo' && (
-                  <Boton tamano="sm" variante="contorno" onClick={() => setVentana('quitar')}>
-                    <Trash2 className="size-3.5 text-bad" aria-hidden="true" />
-                    Quitar respaldo
-                  </Boton>
-                )}
-              </div>
-            </div>
-
-            <GestionClave
-              id={`clave-ia-${ranura}`}
-              etiqueta={`Clave de ${nombre}`}
-              nombre="clave"
-              servicio={nombre}
-              marcador={info.proveedor === 'groq' ? 'pega tu clave de Groq (gsk_…)' : `pega tu clave de ${nombre}`}
-              info={info}
-              guardando={mutGuardar.isPending}
-              probando={mutProbarClave.isPending}
-              aviso={
-                ranura === 'principal'
-                  ? 'La IA principal deja de responder y el modelo elegido se borra.'
-                  : 'El respaldo deja de responder y el modelo elegido se borra.'
-              }
-              onGuardar={(clave, listo) =>
-                mutGuardar.mutate({ proveedor: info.proveedor, clave }, { onSuccess: listo })
-              }
-              onEliminar={(listo) =>
-                mutGuardar.mutate({ proveedor: info.proveedor, clave: 'BORRAR' }, { onSuccess: listo })
-              }
-              onProbar={(clave) => mutProbarClave.mutate(clave)}
-            >
-              {info.tiene_clave && (
-                <ModeloGroq
-                  actual={info.modelo}
-                  estado={info.modelo_estado}
-                  guardando={mutGuardar.isPending}
-                  probando={mutProbarModelo.isPending}
-                  servicio={nombre}
-                  selector={{
-                    idCampo: `modelo-ia-${ranura}`,
-                    claveConsulta: claveModelos,
-                    listar: () => listarModelosIa(ranura),
-                  }}
-                  onGuardar={(modelo, listo) =>
-                    mutGuardar.mutate({ proveedor: info.proveedor, modelo }, { onSuccess: listo })
-                  }
-                  onProbar={() => mutProbarModelo.mutate()}
-                />
-              )}
-            </GestionClave>
-
-            <div className="flex flex-wrap items-center gap-2 border-t border-line-2 pt-2.5 text-xs text-ink-2">
-              <span>
-                <strong className="font-semibold text-ink">{info.gastadas}</strong> de {info.cuota} consultas hoy
-              </span>
-              {pausa && <Chip variante="warn">En pausa hasta las {pausa}</Chip>}
-              <Boton tamano="sm" variante="fantasma" onClick={() => setVentana('tope')}>
-                <Pencil className="size-3.5" aria-hidden="true" />
-                Tope diario
-              </Boton>
-            </div>
-          </>
+          <p className="text-xs text-ink-3">Elegir modelo: se elige en cuanto la clave esté guardada.</p>
         )}
+      </GestionClave>
 
-        <VentanaProveedorIa
-          abierto={ventana === 'proveedor'}
-          ranura={ranura}
-          info={info}
-          proveedores={proveedores}
-          guardando={mutGuardar.isPending}
-          onCerrar={cerrar}
-          onGuardar={(proveedor, url) =>
-            mutGuardar.mutate({ proveedor, ...(url ? { url } : {}) }, { onSuccess: cerrar })
-          }
-        />
-        <VentanaTopeIa
-          abierto={ventana === 'tope'}
-          ranura={ranura}
-          actual={info.cuota}
-          guardando={mutGuardar.isPending}
-          onCerrar={cerrar}
-          onGuardar={(cuota) => mutGuardar.mutate({ proveedor: info.proveedor, cuota }, { onSuccess: cerrar })}
-        />
-        <Confirmar
-          abierto={ventana === 'quitar'}
-          onCerrar={cerrar}
-          onConfirmar={() => mutGuardar.mutate({ proveedor: '' }, { onSuccess: cerrar })}
-          titulo="Quitar la IA de respaldo"
-          mensaje="Se borran su proveedor, su clave y su modelo. Cuando la principal se quede sin cupo, la IA no responderá hasta que vuelva."
-          textoConfirmar="Quitar"
-          peligro
-          ocupado={mutGuardar.isPending}
-        />
-      </TarjetaCuerpo>
-    </Tarjeta>
+      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line-2 pt-2.5 text-xs text-ink-2">
+        <span>
+          <strong className="font-semibold text-ink">{info.gastadas}</strong> de {info.cuota} consultas hoy
+        </span>
+        <span>· {info.atendidas} atendidas hoy</span>
+        <Boton tamano="sm" variante="fantasma" onClick={() => setVentana('tope')}>
+          <Pencil className="size-3.5" aria-hidden="true" />
+          Tope diario
+        </Boton>
+        {prov?.preferible && (
+          <Boton tamano="sm" variante="fantasma" disabled={ocupado} onClick={() => mutPreferida.mutate(!info.preferida)}>
+            <Star className="size-3.5" aria-hidden="true" />
+            {info.preferida ? 'Quitar preferida' : 'Marcar como preferida'}
+          </Boton>
+        )}
+      </div>
+
+      <VentanaTopeIa
+        abierto={ventana === 'tope'}
+        id={id}
+        nombre={nombre}
+        actual={info.cuota}
+        guardando={mutGuardar.isPending}
+        onCerrar={() => setVentana(null)}
+        onGuardar={(cuota) => mutGuardar.mutate({ cuota }, { onSuccess: () => setVentana(null) })}
+      />
+    </li>
   )
 }
 
-/** Fila de «IAs soportadas»: un proveedor (u Ollama, que va por «Otro» con http a una IP privada). */
-type FilaCatalogo = {
-  clave: string
-  proveedor: string
-  nombre: string
-  aviso: string
-  consola: string
-  claves: string
-  marcador?: string
-  /** ¿Esta fila es lo que usa la ranura? «Otro» con http:// es Ollama; con https://, un servicio externo. */
-  enUso: (r: IaRanuraEstado) => boolean
-}
-
-const OLLAMA_AVISO =
-  'Gratis y sin salir de tu red: un Ollama en otra máquina de tu red privada, por http con su IP ' +
-  '(http://IP-privada:11434/v1) y cualquier palabra como clave. Gasta la RAM y la CPU de esa máquina; ' +
-  'con poca, un modelo pequeño cuantizado (Qwen o Gemma de 4 a 8 B). No publiques el puerto 11434 a internet.'
-
-function filasCatalogo(proveedores: IaProveedor[]): FilaCatalogo[] {
-  const filas: FilaCatalogo[] = []
-  for (const p of proveedores) {
-    if (p.url_libre) {
-      filas.push({
-        clave: 'ollama', proveedor: p.id, nombre: 'Ollama (red privada)', aviso: OLLAMA_AVISO,
-        consola: 'https://ollama.com/', claves: '', marcador: 'http://10.0.0.5:11434/v1',
-        enUso: (r) => r.proveedor === p.id && /^http:\/\//i.test(r.url),
-      })
-      filas.push({
-        clave: p.id, proveedor: p.id, nombre: p.nombre, aviso: p.aviso, consola: p.consola, claves: p.claves,
-        enUso: (r) => r.proveedor === p.id && !/^http:\/\//i.test(r.url),
-      })
-    } else {
-      filas.push({
-        clave: p.id, proveedor: p.id, nombre: p.nombre, aviso: p.aviso, consola: p.consola, claves: p.claves,
-        enUso: (r) => r.proveedor === p.id,
-      })
-    }
-  }
-  return filas
-}
-
-/** Tarjeta «IAs soportadas» (el user, 2026-12-26: «aquí deben salir todas las IAs soportadas»): cada
- * proveedor con lo que da, sus enlaces, si está en uso y botones para ponerlo de principal o de respaldo. */
-function CatalogoIa({
-  proveedores,
-  principal,
-  respaldo,
+/** Tarjeta «IAs soportadas»: el sitio donde se configura cada IA y se decide quién entra en el reparto. */
+function ReparteIa({
+  ia,
   onAviso,
   recargar,
 }: {
-  proveedores: IaProveedor[]
-  principal: IaRanuraEstado
-  respaldo: IaRanuraEstado
+  ia: IaAjustes
   onAviso: (a: AvisoIa) => void
   recargar: () => void
 }) {
-  const queryClient = useQueryClient()
-  const [eleccion, setEleccion] = React.useState<{ ranura: RanuraIa; fila: FilaCatalogo } | null>(null)
-  const info = (r: RanuraIa) => (r === 'principal' ? principal : respaldo)
-  const mutGuardar = useMutation({
-    mutationFn: ({ ranura, datos }: { ranura: RanuraIa; datos: GuardarIaDatos }) => guardarIa(ranura, datos),
-    onSuccess: (res, { ranura }) => {
-      setEleccion(null)
-      recargar()
-      void queryClient.invalidateQueries({ queryKey: ['ia-modelos', ranura] })
-      onAviso({
-        titulo: `${TITULO_RANURA[ranura]} actualizada`,
-        mensaje: `${res.mensaje || 'Guardado.'} Falta pegar su clave y elegir el modelo en la tarjeta de arriba.`,
-        tono: 'ok',
-      })
-    },
-    onError: (err, { ranura }) => {
-      onAviso({
-        titulo: `No se guardó la ${TITULO_RANURA[ranura]}`,
-        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar la IA.',
-        tono: 'bad',
-      })
-    },
-  })
-  const filas = filasCatalogo(proveedores)
+  const nombres = ia.orden.map((x) => ia.ias.find((f) => f.id === x)?.nombre || x)
   return (
     <Tarjeta id="ia-soportadas" aria-labelledby="ia-soportadas-titulo">
       <TarjetaCabecera>
         <div>
           <TarjetaTitulo id="ia-soportadas-titulo">IAs soportadas</TarjetaTitulo>
           <p className="text-xs text-ink-2">
-            Todas hablan la API de OpenAI. Elige una como principal o como respaldo; la clave y el modelo se
-            ponen después en su tarjeta.
+            El trabajo se reparte entre todas las que estén en el reparto: cada consulta va a la que tenga más cupo
+            del día en porcentaje (las preferidas primero); si una responde que se agotó su límite (HTTP 429) o
+            gasta su tope, la misma consulta pasa a la siguiente. Puedes encenderlas todas a la vez.
           </p>
         </div>
       </TarjetaCabecera>
-      <TarjetaCuerpo>
+      <TarjetaCuerpo className="space-y-3">
+        <p className="text-xs text-ink-2" data-prueba="ia-orden">
+          {nombres.length
+            ? `Orden ahora: ${nombres.join(' → ')}`
+            : 'Ninguna IA en el reparto todavía: agrega la clave de una, elige su modelo y enciéndela.'}
+        </p>
         <ul className="grid gap-3 md:grid-cols-2">
-          {filas.map((f) => {
-            const usoP = f.enUso(principal)
-            const usoR = Boolean(respaldo.proveedor) && f.enUso(respaldo)
-            return (
-              <li
-                key={f.clave}
-                data-prueba={`ia-soportada-${f.clave}`}
-                className="flex flex-col gap-2 rounded-[10px] border border-line-2 bg-surface-2/40 p-3"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  <strong className="text-sm text-ink">{f.nombre}</strong>
-                  {usoP && <Chip variante="ok">En uso: principal</Chip>}
-                  {usoR && <Chip variante="ok">En uso: respaldo</Chip>}
-                </div>
-                <p className="text-xs text-ink-2">{f.aviso}</p>
-                {(f.consola || f.claves) && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {f.consola && <EnlaceServicio href={f.consola}>{f.clave === 'ollama' ? 'ollama.com' : 'Consola'}</EnlaceServicio>}
-                    {f.claves && f.claves !== f.consola && <EnlaceServicio href={f.claves}>Claves de API</EnlaceServicio>}
-                  </div>
-                )}
-                <div className="mt-auto flex flex-wrap gap-2 pt-1">
-                  <Boton
-                    tamano="sm"
-                    variante="contorno"
-                    disabled={usoP}
-                    onClick={() => setEleccion({ ranura: 'principal', fila: f })}
-                  >
-                    Usar como principal
-                  </Boton>
-                  <Boton
-                    tamano="sm"
-                    variante="contorno"
-                    disabled={usoR}
-                    onClick={() => setEleccion({ ranura: 'respaldo', fila: f })}
-                  >
-                    Usar como respaldo
-                  </Boton>
-                </div>
-              </li>
-            )
-          })}
+          {ia.ias.map((f) => (
+            <FichaIa
+              key={f.id}
+              info={f}
+              prov={ia.proveedores.find((p) => p.id === f.id)}
+              posicion={ia.orden.indexOf(f.id) + 1}
+              onAviso={onAviso}
+              recargar={recargar}
+            />
+          ))}
         </ul>
-        {eleccion && (
-          <VentanaProveedorIa
-            abierto
-            ranura={eleccion.ranura}
-            info={info(eleccion.ranura)}
-            proveedores={proveedores}
-            guardando={mutGuardar.isPending}
-            inicial={{
-              proveedor: eleccion.fila.proveedor,
-              url: eleccion.fila.enUso(info(eleccion.ranura)) ? info(eleccion.ranura).url : '',
-              marcador: eleccion.fila.marcador,
-            }}
-            onCerrar={() => setEleccion(null)}
-            onGuardar={(proveedor, url) =>
-              mutGuardar.mutate({ ranura: eleccion.ranura, datos: { proveedor, ...(url ? { url } : {}) } })
-            }
-          />
-        )}
       </TarjetaCuerpo>
     </Tarjeta>
   )
 }
 
-/** Sub-ruta `/ajustes/ia`: proveedor principal y de respaldo, cada uno con clave, modelo y tope diario. */
+/** Sub-ruta `/ajustes/ia`: reparto entre todas las IAs, cada una con su ficha (clave, modelo, URL, tope). */
 export function AjusteIa() {
   const { puede } = useSesion()
   const queryClient = useQueryClient()
@@ -735,24 +546,9 @@ export function AjusteIa() {
           </TarjetaCuerpo>
         </Tarjeta>
       ) : (
-        <div id="ia-ranuras" className="grid items-start gap-4 lg:grid-cols-2">
-          {datos?.ia ? (
-            <>
-              <BloqueRanuraIa
-                ranura="principal"
-                info={datos.ia.principal}
-                proveedores={datos.ia.proveedores}
-                onAviso={setAviso}
-                recargar={recargar}
-              />
-              <BloqueRanuraIa
-                ranura="respaldo"
-                info={datos.ia.respaldo}
-                proveedores={datos.ia.proveedores}
-                onAviso={setAviso}
-                recargar={recargar}
-              />
-            </>
+        <div id="ia-ranuras" className="grid items-start gap-4">
+          {datos?.ia?.ias ? (
+            <ReparteIa ia={datos.ia} onAviso={setAviso} recargar={recargar} />
           ) : (
             <Tarjeta id="feed-groq" className="flex flex-col">
               <TarjetaCabecera>
@@ -815,16 +611,6 @@ export function AjusteIa() {
             </Tarjeta>
           )}
         </div>
-      )}
-
-      {permitido && datos?.ia && (
-        <CatalogoIa
-          proveedores={datos.ia.proveedores}
-          principal={datos.ia.principal}
-          respaldo={datos.ia.respaldo}
-          onAviso={setAviso}
-          recargar={recargar}
-        />
       )}
 
       {verDns && <IaDns onAviso={setAviso} />}

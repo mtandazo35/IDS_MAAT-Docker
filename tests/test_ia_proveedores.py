@@ -1,8 +1,9 @@
-"""Proveedor de IA configurable con respaldo (el user, 2026-12-26).
+"""Proveedores de IA y reparto entre todas las IAs (el user, 2026-12-26).
 
-Tipo: mejora. El panel deja de estar atado a Groq: hay una IA principal (por defecto Groq, con lo
-ya guardado) y una de respaldo opcional (OpenCode, OpenRouter, Groq u otra compatible con OpenAI)
-que entra sola cuando la principal responde HTTP 429 o se queda sin cupo.
+Tipo: mejora. El panel deja de estar atado a Groq: cada IA de la lista (Groq, OpenCode, OpenRouter,
+Ollama y Otro) tiene su ficha, y una que responde HTTP 429 o se queda sin cupo deja paso a la
+siguiente del reparto. Los datos y validaciones de cada proveedor siguen aquí; el orden del reparto,
+la migración y la API de reparto/preferida, en test_ia_reparto.py.
 Datos de ejemplo: example.net, claves falsas.
 """
 import http.client
@@ -92,8 +93,8 @@ class Proveedores(unittest.TestCase):
         self.assertEqual([ia_proveedores.cuota_valida(v) for v in ("5", "0", "5001", "x")], [5, None, None, None])
 
 
-class PasoAlRespaldo(unittest.TestCase):
-    """_ia_chat y ia_dominios.revisar: la principal con 429 o sin cupo deja paso al respaldo."""
+class PasoALaSiguiente(unittest.TestCase):
+    """_ia_chat y ia_dominios.revisar: la IA con 429 o sin cupo deja paso a la siguiente del reparto."""
 
     def setUp(self):
         self.panel = PanelP()
@@ -101,55 +102,56 @@ class PasoAlRespaldo(unittest.TestCase):
         self.d = self.panel.d
         self.d.ia_dominios._PAUSA.clear()
         self.addCleanup(self.d.ia_dominios._PAUSA.clear)
-        self.p = ranura("principal", "groq", "https://principal.example.net/v1")
-        self.r = ranura("respaldo", "opencode", "https://respaldo.example.net/v1")
+        self.p = ranura("groq", "groq", "https://groq.example.net/v1")
+        self.r = ranura("opencode", "opencode", "https://opencode.example.net/v1")
 
     def _con(self, *ranuras):
         tabla = {x["ranura"]: x for x in ranuras}
         return mock.patch.object(self.d, "ia_ranura", side_effect=lambda n: tabla.get(n))
 
-    def test_429_de_la_principal_pasa_al_respaldo(self):
+    def test_429_de_una_pasa_a_la_siguiente(self):
         urls = []
 
         def abrir(req, timeout=None):
             urls.append(req.full_url)
-            if req.full_url.startswith("https://principal."):
+            if req.full_url.startswith("https://groq."):
                 raise error_429(req.full_url)
-            self.assertEqual(json.loads(req.data)["model"], "modelo-respaldo")
-            self.assertEqual(req.get_header("Authorization"), "Bearer clave-respaldo")
+            self.assertEqual(json.loads(req.data)["model"], "modelo-opencode")
+            self.assertEqual(req.get_header("Authorization"), "Bearer clave-opencode")
             return respuesta(CHAT_OK)
 
         with self._con(self.p, self.r), mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
             txt, usada = self.d._ia_chat({"messages": []})
-            self.assertEqual((txt, usada["ranura"]), ('{"ok": true}', "respaldo"))
-            self.assertEqual(urls, ["https://principal.example.net/v1/chat/completions",
-                                    "https://respaldo.example.net/v1/chat/completions"])
-            self.assertGreater(self.d.ia_dominios.pausa_restante("principal"), 0)
-            self.assertEqual(self.d.ia_dominios.pausa_restante("respaldo"), 0)
-            # la principal sigue en pausa: la siguiente va directa al respaldo
+            self.assertEqual((txt, usada["ranura"]), ('{"ok": true}', "opencode"))
+            self.assertEqual(urls, ["https://groq.example.net/v1/chat/completions",
+                                    "https://opencode.example.net/v1/chat/completions"])
+            self.assertGreater(self.d.ia_dominios.pausa_restante("groq"), 0)
+            self.assertEqual(self.d.ia_dominios.pausa_restante("opencode"), 0)
+            # Groq sigue en pausa: la siguiente va directa a OpenCode
             urls.clear()
             self.d._ia_chat({"messages": []})
-            self.assertEqual(urls, ["https://respaldo.example.net/v1/chat/completions"])
+            self.assertEqual(urls, ["https://opencode.example.net/v1/chat/completions"])
             est = self.d._ia_estado()
-            self.assertEqual((est.get("gastadas"), est.get("gastadas_respaldo")), (1, 2))
+            self.assertEqual((est.get("gastadas"), est.get("gastadas_opencode")), (1, 2))
+            self.assertEqual(est.get("atendidas_opencode"), 2)
 
-    def test_principal_sin_cupo_va_al_respaldo(self):
-        self.d._ia_guardar_estado({"dia": time.strftime("%Y-%m-%d"), "gastadas": 90})
+    def test_sin_cupo_va_a_la_siguiente(self):
+        self.d._ia_guardar_estado({"dia": time.strftime("%Y-%m-%d"), "gastadas": 90, "reparto": 1})
         with self._con(self.p, self.r), \
                 mock.patch.object(self.d.urllib.request, "urlopen", return_value=respuesta(CHAT_OK)) as abrir:
-            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "respaldo")
+            self.assertEqual(self.d._ia_chat({"messages": []})[1]["ranura"], "opencode")
             self.assertEqual(abrir.call_count, 1)
             self.assertTrue(self.d.ia_con_cupo())
 
-    def test_sin_respaldo_un_429_no_devuelve_nada(self):
+    def test_una_sola_ia_con_429_no_devuelve_nada(self):
         with self._con(self.p), mock.patch.object(self.d.urllib.request, "urlopen", side_effect=error_429()):
             self.assertEqual(self.d._ia_chat({"messages": []}), (None, None))
             self.assertFalse(self.d.ia_con_cupo())
-            self.assertGreater(self.d.ia_dominios.pausa_restante("principal"), 0)
+            self.assertGreater(self.d.ia_dominios.pausa_restante("groq"), 0)
 
-    def test_dominios_con_429_los_responde_el_respaldo(self):
+    def test_dominios_con_429_los_responde_la_siguiente(self):
         def abrir(req, timeout=None):
-            if req.full_url.startswith("https://principal."):
+            if req.full_url.startswith("https://groq."):
                 raise error_429(req.full_url)
             lote = json.loads(json.loads(req.data)["messages"][1]["content"])["dominios"]
             datos = {x: {"veredicto": "dudoso", "motivo": "Sin indicio"} for x in lote}
@@ -160,11 +162,12 @@ class PasoAlRespaldo(unittest.TestCase):
                 mock.patch.object(self.d.ia_dominios.sys, "stderr", io.StringIO()):
             res = self.d.ia_revisar_dominios(["a.example.net", "b.example.net"], "prueba")
         self.assertEqual(set(res), {"a.example.net", "b.example.net"})
-        self.assertEqual(res["a.example.net"]["modelo"], "opencode/modelo-respaldo")
+        self.assertEqual(res["a.example.net"]["modelo"], "opencode/modelo-opencode")
+        self.assertEqual(self.d._ia_estado().get("atendidas_opencode"), 1)
 
 
 class ApiIa(unittest.TestCase):
-    """PUT/POST /api/v1/ajustes/ia/{ranura} y el objeto «ia» del GET de feeds."""
+    """PUT/POST /api/v1/ajustes/ia/{id} y la lista «ias» del GET de feeds (reparto entre IAs)."""
 
     def setUp(self):
         self.panel = PanelP()
@@ -183,6 +186,10 @@ class ApiIa(unittest.TestCase):
         conexion.close()
         return estado, datos
 
+    def ficha(self, eid):
+        ias = self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]["ia"]["ias"]
+        return next(x for x in ias if x["id"] == eid)
+
     @staticmethod
     def abrir(req, timeout=None):
         if req.full_url.endswith("/models"):
@@ -190,44 +197,38 @@ class ApiIa(unittest.TestCase):
                                        {"id": "otro-modelo"}]})
         return respuesta(CHAT_OK)
 
-    def test_guardar_quitar_y_validar(self):
+    def test_guardar_y_validar(self):
         ia = "/api/v1/ajustes/ia/"
         with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=self.abrir):
-            estado, datos = self.pedir(ia + "principal", {"proveedor": "opencode", "clave": "clave-secreta-1",
-                                                           "modelo": "modelo-de-pago", "cuota": 30})
+            estado, datos = self.pedir(ia + "opencode", {"clave": "clave-secreta-1", "modelo": "modelo-de-pago",
+                                                          "cuota": 30})
             self.assertEqual(estado, 200, datos)
-            estado, datos = self.pedir(ia + "respaldo", {"proveedor": "openrouter", "clave": "clave-secreta-2",
-                                                          "modelo": "otro-modelo"})
+            estado, datos = self.pedir(ia + "openrouter", {"clave": "clave-secreta-2", "modelo": "otro-modelo"})
             self.assertEqual(estado, 200, datos)
-            estado, datos = self.pedir(ia + "respaldo/modelos", {}, "POST")
-            self.assertEqual((estado, datos["ok"], datos["actual"]), (200, True, "otro-modelo"))
-            estado, datos = self.pedir(ia + "principal/modelos", {}, "POST")
-            self.assertNotIn("deepseek-v4.1-flash-free", [m["id"] for m in datos["modelos"]])
-            self.assertTrue(self.pedir(ia + "respaldo/comprobar", {}, "POST")[1]["ok"])
-            estado, feeds = self.pedir("/api/v1/ajustes/feeds", {}, "GET")
-        self.assertEqual(estado, 200)
+            estado, datos = self.pedir(ia + "openrouter/modelos", {}, "POST")
+            self.assertEqual([m["id"] for m in datos["modelos"]], ["deepseek-v4.1-flash-free", "modelo-de-pago", "otro-modelo"])
+            estado, datos = self.pedir(ia + "opencode/modelos", {}, "POST")
+            self.assertEqual([m["id"] for m in datos["modelos"]], ["modelo-de-pago", "otro-modelo"])
+            self.assertTrue(self.pedir(ia + "openrouter/comprobar", {}, "POST")[1]["ok"])
+        feeds = self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]
         self.assertNotIn("clave-secreta", json.dumps(feeds))
-        p, r = feeds["ia"]["principal"], feeds["ia"]["respaldo"]
-        self.assertEqual((p["proveedor"], p["tiene_clave"], p["modelo"], p["cuota"]),
-                         ("opencode", True, "modelo-de-pago", 30))
-        self.assertEqual((r["proveedor"], r["tiene_clave"], r["modelo"], r["cuota"]),
-                         ("openrouter", True, "otro-modelo", 45))
-        self.assertTrue(r["modelo_estado"]["ok"])
-        self.assertEqual([x["id"] for x in feeds["ia"]["proveedores"]], ["groq", "opencode", "openrouter", "otro"])
-        # quitar el respaldo
-        self.assertEqual(self.pedir(ia + "respaldo", {"proveedor": ""})[0], 200)
-        self.assertEqual(self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]["ia"]["respaldo"]["proveedor"], "")
-        # errores
-        estado, datos = self.pedir(ia + "respaldo", {"proveedor": "otro", "url": "http://ia.example.net"})
-        self.assertEqual(estado, 422)
-        self.assertIn("url", json.dumps(datos))
-        self.assertEqual(self.pedir(ia + "tercera", {"proveedor": "groq"})[0], 404)
-        self.assertEqual(self.pedir(ia + "principal", {"proveedor": ""})[0], 422)
-        self.assertEqual(self.pedir(ia + "principal", {"proveedor": "groq", "clave": "no-es-de-groq"})[0], 422)
-        self.assertEqual(self.pedir(ia + "principal", {"proveedor": "opencode", "cuota": 0})[0], 422)
+        ias = {x["id"]: x for x in feeds["ia"]["ias"]}
+        self.assertEqual(list(ias), ["groq", "opencode", "openrouter", "ollama", "otro"])
+        p, r = ias["opencode"], ias["openrouter"]
+        self.assertEqual((p["proveedor"], p["tiene_clave"], p["modelo"], p["cuota"], p["en_reparto"]),
+                         ("opencode", True, "modelo-de-pago", 30, True))
+        self.assertEqual((r["tiene_clave"], r["modelo"], r["cuota"]), (True, "otro-modelo", 45))
+        self.assertFalse(ias["groq"]["en_reparto"])
+        self.assertEqual(feeds["ia"]["orden"], ["opencode", "openrouter"])
+        self.assertIn("ollama", [x["id"] for x in feeds["ia"]["proveedores"]])
+        self.assertEqual(self.pedir(ia + "principal", {"clave": "x"})[0], 404)
+        self.assertEqual(self.pedir(ia + "opencode", {})[0], 422)
+        self.assertEqual(self.pedir(ia + "groq", {"clave": "no-es-de-groq"})[0], 422)
+        self.assertEqual(self.pedir(ia + "opencode", {"cuota": 0})[0], 422)
+        self.assertEqual(self.pedir(ia + "groq/preferida", {"preferida": True})[0], 422)
 
-    def test_ollama_de_la_red_privada(self):
-        """Issue #14: «Otro» con http://IP-privada:11434/v1 y una clave cualquiera (Ollama no la mira)."""
+    def test_ollama_de_la_red_privada_y_otro_conviven(self):
+        """Issue #14: Ollama con http://IP-privada:11434/v1 y una clave cualquiera; Otro va aparte."""
         urls = []
 
         def abrir(req, timeout=None):
@@ -237,31 +238,41 @@ class ApiIa(unittest.TestCase):
             self.assertEqual(json.loads(req.data)["model"], "qwen3:4b")
             return respuesta(CHAT_OK)
 
-        ia = "/api/v1/ajustes/ia/respaldo"
+        ia = "/api/v1/ajustes/ia/ollama"
         with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
-            estado, datos = self.pedir(ia, {"proveedor": "otro", "url": "http://10.0.0.5:11434/v1/",
-                                            "clave": "ollama", "modelo": "qwen3:4b"})
+            estado, datos = self.pedir(ia, {"url": "http://10.0.0.5:11434/v1/", "clave": "ollama", "modelo": "qwen3:4b"})
             self.assertEqual(estado, 200, datos)
             self.assertEqual(self.pedir(ia + "/comprobar", {}, "POST")[1]["ok"], True)
         self.assertIn("http://10.0.0.5:11434/v1/models", urls)
         self.assertIn("http://10.0.0.5:11434/v1/chat/completions", urls)
         self.assertTrue(all(u.startswith("http://10.0.0.5:11434/v1/") for u in urls), urls)
-        r = self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]["ia"]["respaldo"]
-        self.assertEqual((r["proveedor"], r["url"], r["tiene_clave"], r["modelo"]),
+        with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=abrir):
+            estado, datos = self.pedir("/api/v1/ajustes/ia/otro", {"url": "https://ia.example.net/v1", "clave": "k",
+                                                                    "modelo": "qwen3:4b"})
+            self.assertEqual(estado, 200, datos)
+        o, x = self.ficha("ollama"), self.ficha("otro")
+        self.assertEqual((o["proveedor"], o["url"], o["tiene_clave"], o["modelo"]),
                          ("otro", "http://10.0.0.5:11434/v1", True, "qwen3:4b"))
+        self.assertEqual((x["url"], x["tiene_clave"], x["en_reparto"]), ("https://ia.example.net/v1", True, True))
+        # marcada como preferida, Ollama va primera aunque Otro tenga el mismo cupo
+        self.assertEqual(self.pedir(ia + "/preferida", {"preferida": True})[0], 200)
+        self.assertTrue(self.ficha("ollama")["preferida"])
+        self.assertEqual(self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]["ia"]["orden"][0], "ollama")
         # un destino público por http no se guarda
-        estado, datos = self.pedir(ia, {"proveedor": "otro", "url": "http://203.0.113.7:11434/v1"})
+        estado, datos = self.pedir(ia, {"url": "http://203.0.113.7:11434/v1"})
         self.assertEqual(estado, 422)
         self.assertIn("IP privada", json.dumps(datos, ensure_ascii=False))
 
-    def test_cambiar_de_proveedor_borra_clave_y_modelo(self):
-        ia = "/api/v1/ajustes/ia/respaldo"
+    def test_cambiar_la_url_borra_el_modelo_y_borrar_la_clave(self):
+        ia = "/api/v1/ajustes/ia/otro"
         with mock.patch.object(self.d.urllib.request, "urlopen", side_effect=self.abrir):
-            self.assertEqual(self.pedir(ia, {"proveedor": "openrouter", "clave": "clave-x", "modelo": "otro-modelo"})[0], 200)
-            self.assertEqual(self.pedir(ia, {"proveedor": "otro", "url": "https://ia.example.net/v1"})[0], 200)
-        r = self.pedir("/api/v1/ajustes/feeds", {}, "GET")[1]["ia"]["respaldo"]
-        self.assertEqual((r["proveedor"], r["url"], r["tiene_clave"], r["modelo"]),
-                         ("otro", "https://ia.example.net/v1", False, ""))
+            self.assertEqual(self.pedir(ia, {"url": "https://ia.example.net/v1", "clave": "clave-x",
+                                             "modelo": "otro-modelo"})[0], 200)
+            self.assertEqual(self.pedir(ia, {"url": "https://ia2.example.net/v1"})[0], 200)
+        r = self.ficha("otro")
+        self.assertEqual((r["url"], r["tiene_clave"], r["modelo"]), ("https://ia2.example.net/v1", True, ""))
+        self.assertEqual(self.pedir(ia, {"clave": "BORRAR"})[0], 200)
+        self.assertEqual(self.ficha("otro")["tiene_clave"], False)
 
 
 if __name__ == "__main__":

@@ -39,3 +39,5 @@ test_dns_sondas
 test_feeds_listas_nuevas
 test_feed_circl
 test_shadowserver
+test_ia_proveedores
+test_ia_reparto

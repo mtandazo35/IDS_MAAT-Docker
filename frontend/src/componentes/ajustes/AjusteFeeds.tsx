@@ -172,6 +172,8 @@ interface PropsGestionClave {
   onProbar: (clave: string) => void
   /** Campos de más dentro de la ventana de agregar/cambiar (Groq: el modelo). */
   extraModal?: React.ReactNode
+  /** Texto cuando no hay clave (por defecto «Sin configurar.»; las fichas de IA dicen «Falta la clave»). */
+  textoSinClave?: string
   children?: React.ReactNode
 }
 
@@ -198,7 +200,7 @@ export function GestionClave(p: PropsGestionClave) {
       <div>
         <p className="text-xs font-semibold text-ink-2">{p.etiqueta}</p>
         <p className="text-xs text-ink-3">
-          {tiene ? 'Guardada y cifrada en el servidor.' : 'Sin configurar.'}
+          {tiene ? 'Guardada y cifrada en el servidor.' : p.textoSinClave || 'Sin configurar.'}
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

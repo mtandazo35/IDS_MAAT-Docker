@@ -1,10 +1,13 @@
 """Proveedores de IA del panel: datos y validaciones, sin red.
 
-El panel ya no está atado a Groq (el user, 2026-12-26): hay una IA «principal» y una de
-«respaldo» opcional que entra sola cuando la principal responde HTTP 429 o se queda sin cupo.
+Reparto entre todas las IAs (el user, 2026-12-26): ya no hay «principal» y «respaldo». Cada IA de
+la lista (Groq, OpenCode, OpenRouter, Ollama y Otro) tiene su ficha con clave, modelo, URL (Ollama y
+Otro), tope diario, interruptor «En el reparto» y, en Ollama/Otro, la marca «preferida». Cada consulta
+va a la IA útil con MÁS cupo restante en porcentaje (las preferidas primero mientras tengan cupo); un
+429 o el tope gastado deja fuera solo a esa IA y la consulta pasa a la siguiente.
 Todos los proveedores hablan la API de OpenAI (POST {chat}/chat/completions con Bearer).
-Las peticiones las hace dashboard.py; aquí solo está qué es cada proveedor y cómo se lee la
-configuración de cada ranura.
+Las peticiones las hace dashboard.py; aquí solo está qué es cada proveedor, cómo se lee cada ficha y
+cómo se pasa la configuración vieja (principal/respaldo) a las fichas sin perder nada.
 """
 import ipaddress
 import urllib.parse
@@ -164,9 +167,10 @@ def es_no_chat(modelo):
 def etiqueta_modelo(r):
     """Cómo se apunta quién dio un veredicto: el modelo tal cual con Groq (como siempre) y
     «proveedor/modelo» con los demás."""
-    if not r:
+    if not isinstance(r, dict) or not r.get("modelo"):
         return ""
-    return r["modelo"] if r["proveedor"] == "groq" else "%s/%s" % (r["proveedor"], r["modelo"])
+    quien = r.get("id") or r.get("proveedor") or "groq"      # la ficha: «ollama/…» se distingue de «otro/…»
+    return r["modelo"] if quien == "groq" else "%s/%s" % (quien, r["modelo"])
 
 
 def filtrar_modelos(proveedor, datos):
@@ -194,3 +198,167 @@ def lista_publica():
     return [{"id": pid, "nombre": PROVEEDORES[pid]["nombre"], "consola": PROVEEDORES[pid]["consola"],
              "claves": PROVEEDORES[pid]["claves"], "aviso": PROVEEDORES[pid]["aviso"],
              "url_libre": pid == "otro"} for pid in ORDEN]
+
+
+# ------------------------------------------------------------------------------ reparto entre IAs
+# Fichas de la lista «IAs soportadas». Ollama es un «otro» (API de OpenAI) con su propia ficha, para
+# que conviva con un Otro de internet. El id de la ficha es también su «ranura»: nombre de la pausa
+# por 429 (ia_dominios._PAUSA) y del contador del día en ia-estado.json.
+ENTRADAS = ("groq", "opencode", "openrouter", "ollama", "otro")
+PROVEEDOR_ENTRADA = {"groq": "groq", "opencode": "opencode", "openrouter": "openrouter",
+                     "ollama": "otro", "otro": "otro"}
+NOMBRE_ENTRADA = {"groq": "Groq", "opencode": "OpenCode", "openrouter": "OpenRouter",
+                  "ollama": "Ollama (tu red)", "otro": "Otro (compatible con OpenAI)"}
+URL_LIBRE = ("ollama", "otro")              # llevan URL propia y pueden ser «preferidas»
+CUOTA_ENTRADA = {"groq": 90, "opencode": 45, "openrouter": 45, "ollama": 1000, "otro": 90}
+AVISO_OLLAMA = ("Un Ollama de tu red: su URL va por http con la IP privada de la máquina "
+                "(http://10.0.0.5:11434/v1) y cualquier palabra como clave. Gasta la RAM y la CPU de esa "
+                "máquina: si no da para más, usa un modelo pequeño cuantizado (Qwen o Gemma de 4 a 8 B). "
+                "Márcala como preferida para que reciba las consultas antes que las de internet.")
+MIGRADO = "IA_REPARTO_MIGRADO"              # 1 = la configuración vieja ya se pasó a las fichas
+
+
+def _campos_entrada(eid):
+    """Campos de feeds.conf de una ficha. Groq conserva GROQ_API_KEY y GROQ_MODEL (la página vieja
+    de Feeds y lo guardado antes siguen valiendo)."""
+    base = "IA_%s_" % eid.upper()
+    campos = {"key": base + "KEY", "modelo": base + "MODEL", "url": base + "URL", "cuota": base + "CUOTA",
+              "activa": base + "ACTIVA", "preferida": base + "PREFERIDA"}
+    if eid == "groq":
+        campos.update(key="GROQ_API_KEY", modelo="GROQ_MODEL", url="", preferida="")
+    elif eid not in URL_LIBRE:
+        campos.update(url="", preferida="")
+    return campos
+
+
+CAMPOS_ENTRADA = {eid: _campos_entrada(eid) for eid in ENTRADAS}
+# claves que van cifradas en feeds.conf (dashboard.FEEDS_SECRETOS las incluye todas)
+SECRETOS = ("IA_RESPALDO_KEY",) + tuple(CAMPOS_ENTRADA[e]["key"] for e in ENTRADAS if e != "groq")
+
+
+def es_entrada(eid):
+    return eid in ENTRADAS
+
+
+def _entrada_de_ranura(r):
+    """Ficha que corresponde a una ranura vieja: «otro» con http (IP privada) es el Ollama."""
+    if r["proveedor"] == "otro" and r["url"].lower().startswith("http://"):
+        return "ollama"
+    return r["proveedor"]
+
+
+def mapa_legado(conf_get):
+    """{ficha: {key, modelo, url, cuota, origen}} de la configuración vieja principal/respaldo.
+    Si las dos caen en la misma ficha, manda la principal."""
+    out = {}
+    for nombre in ("respaldo", "principal"):
+        r = ranura(nombre, conf_get)
+        if not r:
+            continue
+        cuota_guardada = cuota_valida(conf_get(CAMPOS[nombre]["cuota"]) or "")
+        out[_entrada_de_ranura(r)] = {"key": r["key"], "modelo": r["modelo"], "url": r["url"],
+                                      "cuota": str(cuota_guardada) if cuota_guardada else "",
+                                      "origen": nombre}
+    return out
+
+
+def migrado(conf_get):
+    return (conf_get(MIGRADO) or "").strip() == "1"
+
+
+def alias(nombre, conf_get):
+    """Id de ficha de `nombre`; «principal»/«respaldo» (rutas y llamadas viejas) dan la ficha a la
+    que fue a parar esa ranura. None si no hay ninguna."""
+    if nombre in ENTRADAS:
+        return nombre
+    if nombre in RANURAS:
+        for eid, v in mapa_legado(conf_get).items():
+            if v["origen"] == nombre:
+                return eid
+    return None
+
+
+def entrada(eid, conf_get):
+    """La ficha `eid` leída con `conf_get` (feeds.conf, descifrado). Mientras no se haya migrado, la
+    clave, el modelo y la URL salen de la configuración vieja (principal/respaldo)."""
+    if eid not in ENTRADAS:
+        return None
+    c = CAMPOS_ENTRADA[eid]
+    prov = PROVEEDOR_ENTRADA[eid]
+
+    def leer(k):
+        return (conf_get(c[k]) or "").strip() if c.get(k) else ""
+
+    if migrado(conf_get):
+        key, modelo, url, cuota = leer("key"), leer("modelo"), leer("url"), leer("cuota")
+    else:
+        viejo = mapa_legado(conf_get).get(eid, {})
+        key, modelo, url = viejo.get("key", ""), viejo.get("modelo", ""), viejo.get("url", "")
+        cuota = leer("cuota") or viejo.get("cuota", "")
+    url = normalizar_url(url) if eid in URL_LIBRE else ""
+    datos = PROVEEDORES[prov]
+    chat = url if eid in URL_LIBRE else datos["chat"]
+    modelos = (url + "/models") if (eid in URL_LIBRE and url) else ("" if eid in URL_LIBRE else datos["modelos"])
+    return {"ranura": eid, "id": eid, "proveedor": prov, "nombre": NOMBRE_ENTRADA[eid], "url": url,
+            "chat": chat, "modelos_url": modelos, "key": key, "modelo": modelo,
+            "cuota": cuota_valida(cuota) or CUOTA_ENTRADA[eid],
+            "activa": leer("activa") != "0",            # sin valor = en el reparto: todas se pueden usar
+            "preferida": eid in URL_LIBRE and leer("preferida") == "1"}
+
+
+def en_reparto(r):
+    """¿Entra en el reparto? Útil (clave + modelo) y con el interruptor encendido."""
+    return util(r) and r.get("activa", True) is not False
+
+
+def ordenar_reparto(lista, gastadas, pausada):
+    """Las fichas en el orden en que se les pregunta: primero las que pueden responder (cupo y sin
+    pausa), dentro de ellas las preferidas, luego la de MÁS cupo restante en porcentaje y, a igualdad,
+    el orden de la lista. `gastadas(r)` = consultas de hoy; `pausada(r)` = True si está en pausa."""
+    def clave(r):
+        cuota = max(1, int(r.get("cuota") or 1))
+        frac = max(0, cuota - int(gastadas(r) or 0)) / float(cuota)
+        fuera = frac <= 0 or bool(pausada(r))
+        orden = ENTRADAS.index(r["ranura"]) if r.get("ranura") in ENTRADAS else len(ENTRADAS)
+        return (fuera, not r.get("preferida"), -frac, orden)
+    return sorted(lista, key=clave)
+
+
+def migrar(conf_get, conf_set):
+    """Pasa la configuración vieja (principal/respaldo) a las fichas, una sola vez. No borra nada de
+    lo viejo salvo GROQ_API_KEY/GROQ_MODEL cuando la principal NO era Groq (ahí guardaba la clave de
+    otro proveedor, que antes se copia a su ficha). False si algo no se pudo guardar (p. ej. sin clave
+    maestra no se guarda una clave): entonces no se marca y se reintenta, y mientras tanto se sigue
+    leyendo lo viejo."""
+    if migrado(conf_get):
+        return True
+    mapa = mapa_legado(conf_get)
+    principal = next((e for e, v in mapa.items() if v["origen"] == "principal"), None)
+    # Groq al final: si la principal no era Groq, su clave está en GROQ_API_KEY y hay que copiarla antes
+    for eid in sorted(mapa, key=lambda e: e == "groq"):
+        v, c = mapa[eid], CAMPOS_ENTRADA[eid]
+        for k in ("key", "modelo", "url", "cuota"):
+            if not c.get(k) or not v.get(k):
+                continue
+            if eid == "groq" and v["origen"] == "principal" and k in ("key", "modelo"):
+                continue                       # ya está en GROQ_API_KEY / GROQ_MODEL
+            if conf_set(c[k], v[k]) is False:
+                return False
+    if principal and principal != "groq" and "groq" not in mapa:
+        for campo in ("GROQ_API_KEY", "GROQ_MODEL"):
+            if conf_set(campo, "") is False:
+                return False
+    return conf_set(MIGRADO, "1") is not False
+
+
+def lista_entradas():
+    """Las fichas para la pantalla (sin nada secreto)."""
+    out = []
+    for eid in ENTRADAS:
+        prov = PROVEEDORES[PROVEEDOR_ENTRADA[eid]]
+        out.append({"id": eid, "proveedor": PROVEEDOR_ENTRADA[eid], "nombre": NOMBRE_ENTRADA[eid],
+                    "consola": prov["consola"], "claves": prov["claves"],
+                    "aviso": AVISO_OLLAMA if eid == "ollama" else prov["aviso"],
+                    "url_libre": eid in URL_LIBRE, "preferible": eid in URL_LIBRE,
+                    "cuota_defecto": CUOTA_ENTRADA[eid]})
+    return out
