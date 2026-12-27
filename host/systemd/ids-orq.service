@@ -8,6 +8,9 @@ Wants=ids-host-fw.service
 
 [Service]
 Type=simple
+# la hora de la actualización automática de reglas (Ajustes > Reglas) va en un drop-in del timer:
+# «+» lo crea fuera del encierro y ReadWritePaths deja escribir SOLO en ese directorio
+ExecStartPre=+/usr/bin/install -d -m 0755 /etc/systemd/system/ids-reglas.timer.d
 ExecStart=/usr/local/bin/ids-orq servicio
 Restart=always
 RestartSec=5
@@ -21,7 +24,7 @@ TimeoutStopSec=30
 # el CLI de docker escribe su configuración aquí, no en /root (ProtectHome=read-only)
 Environment=DOCKER_CONFIG=/srv/ids/estado/docker PYTHONUNBUFFERED=1
 ProtectSystem=strict
-ReadWritePaths=/srv/ids /root/backups /run/ids-orq
+ReadWritePaths=/srv/ids /root/backups /run/ids-orq -/etc/systemd/system/ids-reglas.timer.d
 PrivateTmp=yes
 ProtectHome=read-only
 NoNewPrivileges=yes

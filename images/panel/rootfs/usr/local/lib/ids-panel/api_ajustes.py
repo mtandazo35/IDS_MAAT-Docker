@@ -1,6 +1,7 @@
 """API de ajustes."""
 
 import json
+import re
 import time
 from datetime import datetime
 
@@ -537,6 +538,43 @@ def reglas_suricata(pet):
     return 200, {"ok": True}
 
 
+_RE_HORA = re.compile(r"\A([01][0-9]|2[0-3]):([0-5][0-9])\Z")
+
+
+def _datos_reglas(datos, zona):
+    prog = datos.get("programa") or {}
+    ultima = datos.get("ultima")
+    return {"programa": {"activo": bool(prog.get("activo")), "hora": prog.get("hora") or "",
+                         "zona": prog.get("zona") or "", "margenMin": prog.get("margen_min"),
+                         "proxima": _fecha(prog.get("proxima"), zona)},
+            "actual": datos.get("current"), "firmas": datos.get("firmas") or {},
+            "releases": [x for x in (datos.get("releases") or []) if isinstance(x, str)][:5],
+            "ultima": ({"codigo": ultima.get("codigo") or "", "mensaje": ultima.get("mensaje") or "",
+                        "fin": _fecha(ultima.get("fin"), zona)} if isinstance(ultima, dict) else None)}
+
+
+def reglas_estado(pet):
+    codigo, datos, mensaje = pet.d.reglas_programa_estado()
+    if codigo != "OK":
+        raise ErrorApi(503, "NO_DISPONIBLE", "No se pudo leer el estado de las reglas del orquestador.")
+    return 200, dict({"ok": True}, **_datos_reglas(datos, pet.d.TZ_EC))
+
+
+def reglas_automatica(pet):
+    activo = pet.cuerpo.get("activo")
+    hora = pet.cuerpo.get("hora")
+    if not isinstance(activo, bool):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "Indica si se activa.", {"activo": "Debe ser verdadero o falso."})
+    if not isinstance(hora, str) or not _RE_HORA.match(hora):
+        raise ErrorApi(422, "DATOS_INVALIDOS", "La hora no es válida.", {"hora": "Usa HH:MM, de 00:00 a 23:59."})
+    codigo, datos, mensaje = pet.d.reglas_programar(activo, hora)
+    if codigo == "INVALIDO":
+        raise ErrorApi(422, "DATOS_INVALIDOS", mensaje or "Datos no válidos.")
+    if codigo != "OK":
+        raise ErrorApi(503, "NO_DISPONIBLE", "El orquestador no pudo cambiar la programación: %s" % (mensaje or codigo))
+    return 200, dict({"ok": True}, **_datos_reglas(datos, pet.d.TZ_EC))
+
+
 def descarga_mikrotik(pet):
     nombre = pet.ruta.rsplit("/", 1)[-1]
     datos = pet.d.destinos_rsc() if nombre == "destinos.rsc" else pet.d.blocklist_rsc()
@@ -622,6 +660,8 @@ RUTAS = [
     Ruta("GET", "/api/v1/ajustes/dns", "ajustes.dns", resolutores),
     Ruta("PUT", "/api/v1/ajustes/dns", "ajustes.dns", resolutores),
     Ruta("POST", "/api/v1/ajustes/reglas/actualizar", "ajustes.reglas", reglas_suricata),
+    Ruta("GET", "/api/v1/ajustes/reglas", "ajustes.reglas", reglas_estado),
+    Ruta("PUT", "/api/v1/ajustes/reglas/automatica", "ajustes.reglas", reglas_automatica),
     Ruta("GET", "/api/v1/mikrotik/destinos.rsc", "ajustes.mikrotik", descarga_mikrotik),
     Ruta("GET", "/api/v1/mikrotik/blocklist.rsc", "ajustes.mikrotik", descarga_mikrotik),
     Ruta("GET", "/api/v1/actualizacion", "ajustes.actualizar", actualizacion),

@@ -980,6 +980,34 @@ export function actualizarReglasSuricata() {
   return enviarApi<{ ok: boolean }>('POST', '/api/v1/ajustes/reglas/actualizar', {})
 }
 
+export interface ProgramaReglas {
+  activo: boolean
+  /** HH:MM en la zona del panel */
+  hora: string
+  zona: string
+  margenMin: number | null
+  /** ISO de la próxima ejecución (null si está desactivada) */
+  proxima: string | null
+}
+
+export interface EstadoReglasAjuste {
+  ok: boolean
+  programa: ProgramaReglas
+  /** release en uso, p. ej. 20261226T081500Z */
+  actual: string | null
+  firmas: Record<string, number>
+  releases: string[]
+  ultima: { codigo: string; mensaje: string; fin: string | null } | null
+}
+
+export function obtenerEstadoReglas() {
+  return consultarApi<EstadoReglasAjuste>('/api/v1/ajustes/reglas')
+}
+
+export function guardarProgramaReglas(activo: boolean, hora: string) {
+  return enviarApi<EstadoReglasAjuste>('PUT', '/api/v1/ajustes/reglas/automatica', { activo, hora })
+}
+
 // --- Actualizar el panel ---
 export interface HistorialCommit {
   sha: string

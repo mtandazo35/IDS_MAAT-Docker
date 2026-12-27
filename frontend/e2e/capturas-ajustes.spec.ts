@@ -16,6 +16,7 @@ const rutasAjustes: RutaSimulada[] = [
   { patron: '/api/v1/ajustes/dns-ids', cuerpo: cargarJson('ajustes-dns-ids.json') },
   { patron: '/api/v1/ajustes/dns', cuerpo: cargarJson('ajustes-dns.json') },
   { patron: '/api/v1/ajustes/empresa', cuerpo: cargarJson('ajustes-empresa.json') },
+  { patron: '/api/v1/ajustes/reglas', cuerpo: cargarJson('ajustes-reglas.json') },
   { patron: '/api/v1/ajustes/mikrotik/reglas/estado', cuerpo: cargarJson('ajustes-mikrotik-estado.json') },
   { patron: '/api/v1/ajustes/mikrotik/reglas/ver', cuerpo: cargarJson('ajustes-mikrotik-ver.json') },
   { patron: '/api/v1/ajustes/mikrotik', cuerpo: cargarJson('ajustes-mikrotik.json') },

@@ -178,10 +178,10 @@ ORDENES_COLA = {"punto.crear", "punto.borrar", "punto.arrancar", "punto.parar",
                 "sistema.actualizar", "sistema.dns", "redes.migrar"}
 ORDENES_LECTURA = {"punto.estado", "punto.logs", "punto.comandos", "punto.api.huella",
                    "punto.medir", "logs.reabrir", "sistema.estado", "sistema.capacidad",
-                   "op.estado"}
+                   "op.estado", "reglas.estado"}
 # Cambian algo pero no esperan a la cola (un alta de minutos no debe retrasar un desbaneo): se
 # ejecutan al recibirlas y quedan en orq.jsonl con quién las pidió. En el panel, solo para admin.
-ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar", "dns.reconciliar"}
+ORDENES_INMEDIATAS = {"vpn.desbanear", "dns.recargar", "dns.reconciliar", "reglas.programar"}
 JAULA_VPN = "ids-vpn"
 ORDENES_RESERVADAS = {"acceso.aplicar", "acceso.confirmar",
                       "sistema.buscar_actualizacion", "sistema.revertir",
@@ -196,6 +196,19 @@ ACTUALIZAR_PEDIDO = "/srv/ids/estado/actualizar-pedido.json"
 ACTUALIZAR_ARRANQUE_S = 30          # lo que puede tardar la unidad en pasar a «activating»
 ACTUALIZAR_MAX_S = 3600             # una actualización colgada no para la cola más que esto
 RE_COMMIT = re.compile(r"\A[0-9a-f]{7,40}\Z")
+
+# Actualización automática de las reglas (Ajustes → Reglas → «Actualizaciones automáticas»). El
+# timer del instalador (host/systemd/ids-reglas.timer) corre a las 08:15 UTC; la hora que elige el
+# panel va en un drop-in aparte, que ni ids-actualizar.sh ni install.sh tocan, y el estado
+# (activo/hora) en estado/, para que install.sh no vuelva a encender un timer que se apagó.
+# Una vez al día es lo que recomienda ET Open (se publica a diario los días laborables): no se
+# ofrece nada más frecuente.
+REGLAS_TIMER = "ids-reglas.timer"
+REGLAS_DROPIN = "/etc/systemd/system/ids-reglas.timer.d/panel.conf"
+REGLAS_PROGRAMA = "/srv/ids/estado/reglas-programa.json"
+REGLAS_HORA_UTC = (8, 15)           # la del timer del instalador
+REGLAS_MARGEN_MIN = 10              # RandomizedDelaySec del timer
+RE_HORA = re.compile(r"\A([01][0-9]|2[0-3]):([0-5][0-9])\Z")
 
 CODIGOS_SALIDA = {"OK": 0, "ACEPTADA": 0, "FALLO": 1, "REVERTIDA": 1, "INVALIDO": 2,
                   "CONFLICTO": 3, "CONFLICTO_PUERTO": 3, "NO_EXISTE": 4, "CANCELADA": 1}
@@ -1685,6 +1698,77 @@ def leer_reglas():
     return {"current": actual, "releases": releases}
 
 
+def _zona_reglas():
+    """Zona de la hora de las reglas: la del panel (ids.conf), o la de Ecuador si no se puede leer."""
+    try:
+        return config().zona
+    except (ErrorOrden, OSError, ValueError, KeyError):
+        return "America/Guayaquil"
+
+
+def _tz(zona):
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(zona)
+    except Exception:  # noqa: BLE001 - sin tzdata: Ecuador es UTC-5 todo el año
+        return dt.timezone(dt.timedelta(hours=-5))
+
+
+def hora_reglas_defecto(zona):
+    """La hora del timer del instalador (08:15 UTC) en la zona del panel: 03:15 en Ecuador."""
+    hoy = dt.datetime.now(dt.timezone.utc).replace(
+        hour=REGLAS_HORA_UTC[0], minute=REGLAS_HORA_UTC[1], second=0, microsecond=0)
+    return hoy.astimezone(_tz(zona)).strftime("%H:%M")
+
+
+def dropin_reglas(hora, zona):
+    """Drop-in del timer: `OnCalendar=` vacío borra el del instalador; el nuevo lleva la zona
+    (systemd >= 235 admite la zona al final de la expresión), así no depende de la del host."""
+    return ("# ids-maat: hora de la actualización automática de reglas, elegida en el panel\n"
+            "# (Ajustes > Reglas). La escribe ids-orq (reglas.programar): no editar a mano.\n"
+            "[Timer]\nOnCalendar=\nOnCalendar=*-*-* %s:00 %s\n" % (hora, zona))
+
+
+def leer_programa_reglas(zona=None):
+    """{activo, hora, zona}: lo guardado por el panel o, sin nada guardado, lo del instalador."""
+    zona = zona or _zona_reglas()
+    prog = {"activo": True, "hora": hora_reglas_defecto(zona), "zona": zona, "guardado": False}
+    try:
+        d = json.loads(ruta(REGLAS_PROGRAMA).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return prog
+    if isinstance(d, dict):
+        if isinstance(d.get("activo"), bool):
+            prog["activo"] = d["activo"]
+        if isinstance(d.get("hora"), str) and RE_HORA.match(d["hora"]):
+            prog["hora"] = d["hora"]
+        prog["guardado"] = True
+    return prog
+
+
+def proxima_reglas(hora, zona, ahora_ts=None):
+    """Epoch de la próxima ejecución (sin el margen aleatorio de hasta REGLAS_MARGEN_MIN)."""
+    tz = _tz(zona)
+    t = dt.datetime.fromtimestamp(ahora_ts if ahora_ts is not None else time.time(), tz)
+    h, m = (int(x) for x in hora.split(":"))
+    cand = t.replace(hour=h, minute=m, second=0, microsecond=0)
+    if cand <= t:
+        cand = (cand + dt.timedelta(days=1)).replace(hour=h, minute=m)
+    return int(cand.timestamp())
+
+
+def firmas_release(ts):
+    """Conteos de reglas del MANIFEST.json de una release ({} si no se puede leer)."""
+    if not ts:
+        return {}
+    try:
+        d = json.loads(ruta("/srv/ids/reglas/releases/%s/MANIFEST.json" % ts).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    r = d.get("reglas") if isinstance(d, dict) else None
+    return r if isinstance(r, dict) else {}
+
+
 def disco_libre_pct():
     p = ruta("/srv/ids")
     try:
@@ -2664,6 +2748,16 @@ def validar_params(orden, params, cfg_fn):
         if not isinstance(v, bool):
             raise _inv("sin_descarga debe ser booleano")
         return {"sin_descarga": v}
+    if orden == "reglas.programar":
+        _solo(params, {"activo", "hora"}, ("activo", "hora"))
+        if not isinstance(params["activo"], bool):
+            raise _inv("activo debe ser booleano")
+        if not isinstance(params["hora"], str) or not RE_HORA.match(params["hora"]):
+            raise _inv("hora debe ser HH:MM (00:00 a 23:59)")
+        return {"activo": params["activo"], "hora": params["hora"]}
+    if orden == "reglas.estado":
+        _solo(params, set())
+        return {}
     if orden == "logs.reabrir":
         _solo(params, {"pid"})
         return {"pid": _pid(params["pid"])} if params.get("pid") else {}
@@ -3431,6 +3525,10 @@ class Orquestador:
                 datos = {"ip": params["ip"], "desbaneada": hecho, "jaula": JAULA_VPN}
             elif orden == "dns.recargar":
                 datos = self.recargar_dns()
+            elif orden == "reglas.programar":
+                datos = self.programar_reglas(params["activo"], params["hora"])
+                mensaje = ("actualización automática de reglas a las %s" % params["hora"] if params["activo"]
+                           else "actualización automática de reglas desactivada")
             elif orden == "dns.reconciliar":
                 datos = self.reconciliar_dns()
                 if datos["fallos"]:
@@ -3868,6 +3966,8 @@ class Orquestador:
             return est
         if orden == "sistema.capacidad":
             return self.capacidad()
+        if orden == "reglas.estado":
+            return self.estado_reglas()
         p = None
         if params.get("pid"):
             p = self.punto(params["pid"])
@@ -6017,6 +6117,44 @@ class Orquestador:
         ctx.mensaje = "reglas %s" % ts
         return {"ts": ts, "reglas": conteos}
 
+    def estado_reglas(self):
+        """Lo que enseña la tarjeta «Actualizaciones automáticas»: programación, próxima, última
+        actualización (la última reglas.actualizar terminada, sea del timer o del panel), la
+        release en uso con sus firmas y las releases guardadas."""
+        prog = leer_programa_reglas()
+        r = ejecutar(["systemctl", "is-enabled", REGLAS_TIMER], timeout=15)
+        habilitado = (r.out or "").strip()
+        if habilitado in ("enabled", "disabled"):
+            prog["activo"] = habilitado == "enabled"
+        rel = leer_reglas()
+        ultima = None
+        fila = self.q1("SELECT codigo, mensaje, fin, quien FROM op WHERE orden='reglas.actualizar' "
+                       "AND estado='terminada' ORDER BY seq DESC LIMIT 1")
+        if fila is not None:
+            ultima = {"codigo": fila[0], "mensaje": fila[1] or "", "fin": fila[2], "quien": fila[3] or ""}
+        return {"programa": dict(prog, margen_min=REGLAS_MARGEN_MIN,
+                                 proxima=proxima_reglas(prog["hora"], prog["zona"]) if prog["activo"] else None),
+                "current": rel["current"], "firmas": firmas_release(rel["current"]),
+                "releases": list(reversed(rel["releases"]))[:5], "ultima": ultima}
+
+    def programar_reglas(self, activo, hora):
+        """reglas.programar: escribe el drop-in con la hora y enciende o apaga el timer. `enable
+        --now` no reinicia un timer que ya corre: tras cambiar la hora va restart."""
+        zona = _zona_reglas()
+        asegurar_dir(ruta(REGLAS_DROPIN).parent, 0o755)
+        escribir_atomico(ruta(REGLAS_DROPIN), dropin_reglas(hora, zona), 0o644)
+        asegurar_dir(ruta(REGLAS_PROGRAMA).parent, 0o700)
+        escribir_atomico(ruta(REGLAS_PROGRAMA), json.dumps({"v": 1, "activo": activo, "hora": hora,
+                                                            "zona": zona, "ts": ahora()}) + "\n", 0o644)
+        pasos = [["systemctl", "daemon-reload"]]
+        pasos += ([["systemctl", "enable", REGLAS_TIMER], ["systemctl", "restart", REGLAS_TIMER]] if activo
+                  else [["systemctl", "disable", "--now", REGLAS_TIMER]])
+        for args in pasos:
+            r = ejecutar(args, timeout=60)
+            if r.rc != 0:
+                raise ErrorOrden("FALLO", "%s: %s" % (" ".join(args[1:]), (r.err or r.out).strip()[:200]))
+        return self.estado_reglas()
+
     def o_actualizar(self, ctx, prm):
         """sistema.actualizar (botón «Actualizar» del panel, ACTUALIZACIONES.md §4): deja el pedido
         en ACTUALIZAR_PEDIDO y arranca ids-actualizar.service, que trae ese commit de main,
@@ -6411,6 +6549,11 @@ def construir_parser():
     rs = rg.add_subparsers(dest="sub", required=True)
     ra = rs.add_parser("actualizar", parents=[comun])
     ra.add_argument("--sin-descarga", action="store_true")
+    rp = rs.add_parser("programar", parents=[comun], help="hora diaria de la actualización automática")
+    rpg = rp.add_mutually_exclusive_group(required=True)
+    rpg.add_argument("--hora", help="HH:MM en la zona del panel (ZONA_HORARIA de ids.conf)")
+    rpg.add_argument("--desactivar", action="store_true")
+    rs.add_parser("estado", parents=[comun])
     rl = sub.add_parser("reabrir-logs", parents=[comun])
     rl.add_argument("pid", nargs="?")
     vp = sub.add_parser("vpn", help="la VPN de los puntos en el host (fail2ban)")
@@ -6515,6 +6658,12 @@ def orden_desde_args(a):
         if s == "logs":
             return "punto.logs", {"pid": a.pid, "parte": a.parte, "lineas": a.lineas}
     if a.cmd == "reglas":
+        if a.sub == "programar":
+            if a.desactivar:
+                return "reglas.programar", {"activo": False, "hora": leer_programa_reglas()["hora"]}
+            return "reglas.programar", {"activo": True, "hora": a.hora}
+        if a.sub == "estado":
+            return "reglas.estado", {}
         return "reglas.actualizar", ({"sin_descarga": True} if a.sin_descarga else {})
     if a.cmd == "reabrir-logs":
         return "logs.reabrir", ({"pid": a.pid} if a.pid else {})

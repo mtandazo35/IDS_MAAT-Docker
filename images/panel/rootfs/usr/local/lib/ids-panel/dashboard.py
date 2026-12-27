@@ -23075,6 +23075,24 @@ def accion_actualizar_reglas():
     return lanzar
 
 
+def reglas_programa_estado():
+    """(codigo, datos) de reglas.estado: la programación, la próxima, la última actualización y las
+    releases (tarjeta «Actualizaciones automáticas» de Ajustes > Reglas)."""
+    r = puntos_web.cliente().pedir("reglas.estado", {})
+    return r.get("codigo"), (r.get("datos") or {}), r.get("mensaje") or ""
+
+
+def reglas_programar(activo, hora):
+    """Pide reglas.programar (inmediata) y lo apunta en la bitácora. (codigo, datos, mensaje)."""
+    quien = getattr(CTX, "user", "?") or "?"
+    ip = getattr(CTX, "ip", "") or ""
+    r = puntos_web.cliente().pedir("reglas.programar", {"activo": bool(activo), "hora": hora},
+                                   quien="panel:%s" % quien, ip=ip)
+    bitacora("REGLAS-PROGRAMA", ("activa a las %s" % hora if activo else "desactivada")
+             + " resultado=%s" % r.get("codigo"), quien=quien, ip=ip)
+    return r.get("codigo"), (r.get("datos") or {}), r.get("mensaje") or ""
+
+
 def accion_pedir_actualizacion(commit):
     if not actualizaciones.RE_SHA.match(commit):
         return "invalido", None, None

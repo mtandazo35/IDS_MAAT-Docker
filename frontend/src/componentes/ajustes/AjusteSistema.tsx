@@ -16,6 +16,8 @@ import { useNavigate } from 'react-router-dom'
 import {
   actualizarReglasSuricata,
   buscarActualizacionAhora,
+  guardarProgramaReglas,
+  obtenerEstadoReglas,
   pedirActualizacionPanel,
   useActualizacion,
 } from '../../api/ajustes'
@@ -32,7 +34,196 @@ import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Ta
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
 import { formatearFechaHora } from '../../lib/fechas'
 
-/** Sub-ruta `/ajustes/reglas`: actualización inmediata de reglas de Suricata. */
+const claseHora =
+  'h-9 w-28 rounded-[8px] border border-line bg-surface px-3 font-mono text-sm text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:opacity-50'
+
+/** 20261226T081500Z (UTC) → texto en la hora del panel. */
+function fechaRelease(ts: string | null | undefined): string {
+  const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(ts ?? '')
+  if (!m) return '—'
+  return formatearFechaHora(`${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}Z`, { vacio: '—' })
+}
+
+function totalFirmas(firmas: Record<string, number>): string {
+  const valores = Object.entries(firmas).filter(([, n]) => typeof n === 'number')
+  if (!valores.length) return '—'
+  return valores.map(([perfil, n]) => `${n.toLocaleString('es-EC')} (${perfil})`).join(' · ')
+}
+
+/** Tarjeta «Actualizaciones automáticas»: una vez al día (lo que recomienda ET Open), a la hora elegida. */
+function ActualizacionesAutomaticas({ onAviso }: {
+  onAviso: (a: { titulo: string; mensaje: string; tono: TonoAviso }) => void
+}) {
+  const queryClient = useQueryClient()
+  const consulta = useQuery({ queryKey: ['ajustes-reglas'], queryFn: obtenerEstadoReglas })
+  const datos = consulta.data
+  const [activo, setActivo] = React.useState(true)
+  const [hora, setHora] = React.useState('03:15')
+  const [confirmar, setConfirmar] = React.useState(false)
+
+  React.useEffect(() => {
+    if (datos) {
+      setActivo(datos.programa.activo)
+      setHora(datos.programa.hora || '03:15')
+    }
+  }, [datos])
+
+  const mutGuardar = useMutation({
+    mutationFn: () => guardarProgramaReglas(activo, hora),
+    onSuccess: (r) => {
+      setConfirmar(false)
+      queryClient.setQueryData(['ajustes-reglas'], r)
+      onAviso({
+        titulo: 'Programación guardada',
+        mensaje: activo
+          ? `Las reglas se actualizarán solas cada día a las ${hora} (hora del panel).`
+          : 'La actualización automática queda desactivada. Puedes seguir actualizando a mano con el botón de arriba.',
+        tono: 'ok',
+      })
+    },
+    onError: (err) => {
+      setConfirmar(false)
+      onAviso({
+        titulo: 'No se pudo guardar la programación',
+        mensaje: err instanceof ErrorApi ? err.mensaje : 'Error al guardar la programación.',
+        tono: 'bad',
+      })
+    },
+  })
+
+  const horaValida = /^([01]\d|2[0-3]):[0-5]\d$/.test(hora)
+  const cambiado = !!datos && (activo !== datos.programa.activo || hora !== datos.programa.hora)
+  const ultima = datos?.ultima
+
+  return (
+    <Tarjeta className="max-w-3xl" id="reglas-automaticas">
+      <TarjetaCabecera>
+        <TarjetaTitulo>Actualizaciones automáticas</TarjetaTitulo>
+      </TarjetaCabecera>
+      <TarjetaCuerpo className="space-y-4 text-xs leading-relaxed text-ink-2">
+        {consulta.isLoading ? (
+          <p className="flex items-center gap-2"><Loader2 className="size-4 animate-spin" aria-hidden="true" /> Cargando…</p>
+        ) : consulta.isError || !datos ? (
+          <p className="text-bad">No se pudo leer la programación del orquestador.</p>
+        ) : (
+          <>
+            <p>
+              <Chip variante="default">Recomendado: una vez al día</Chip>{' '}
+              Emerging Threats publica ET Open una vez al día los días laborables y recomienda
+              descargarlo una vez al día; no aconseja hacerlo más de una vez por hora. Por eso
+              aquí solo se elige la hora.
+            </p>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <label className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={activo}
+                  aria-label="Actualizar las reglas automáticamente"
+                  disabled={mutGuardar.isPending}
+                  onClick={() => setActivo(!activo)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:opacity-50 ${
+                    activo ? 'border-brand bg-brand' : 'border-line bg-surface-2'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block size-3.5 rounded-full bg-white shadow transition-transform ${
+                      activo ? 'translate-x-4' : 'translate-x-0.5'
+                    }`}
+                  />
+                </button>
+                {activo ? 'Activadas' : 'Desactivadas'}
+              </label>
+              <label className="flex items-center gap-2 text-sm text-ink">
+                Cada día a las
+                <input
+                  type="time"
+                  aria-label="Hora de la actualización diaria"
+                  className={claseHora}
+                  value={hora}
+                  disabled={!activo || mutGuardar.isPending}
+                  onChange={(e) => setHora(e.target.value)}
+                />
+                <span className="text-xs text-ink-3">hora del panel</span>
+              </label>
+              <Boton
+                type="button"
+                disabled={!cambiado || !horaValida || mutGuardar.isPending}
+                onClick={() => setConfirmar(true)}
+              >
+                {mutGuardar.isPending ? 'Guardando…' : 'Guardar'}
+              </Boton>
+            </div>
+            <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2" data-prueba="reglas-estado">
+              <div>
+                <dt className="font-semibold text-ink">Próxima</dt>
+                <dd>
+                  {datos.programa.activo && datos.programa.proxima
+                    ? `${formatearFechaAjuste(datos.programa.proxima)} (con hasta ${datos.programa.margenMin ?? 10} min de margen)`
+                    : 'Desactivada'}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-ink">Última actualización</dt>
+                <dd className="flex flex-wrap items-center gap-1.5">
+                  {ultima ? (
+                    <>
+                      <Chip variante={ultima.codigo === 'OK' ? 'ok' : 'bad'}>
+                        {ultima.codigo === 'OK' ? 'Correcta' : 'Falló'}
+                      </Chip>
+                      <span>{formatearFechaAjuste(ultima.fin)}</span>
+                      {ultima.codigo !== 'OK' && ultima.mensaje ? <span className="text-bad">{ultima.mensaje}</span> : null}
+                    </>
+                  ) : (
+                    'Sin registro todavía'
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-ink">Reglas en uso</dt>
+                <dd>{fechaRelease(datos.actual)}</dd>
+              </div>
+              <div>
+                <dt className="font-semibold text-ink">Firmas</dt>
+                <dd>{totalFirmas(datos.firmas)}</dd>
+              </div>
+            </dl>
+            {datos.releases.length ? (
+              <div>
+                <p className="font-semibold text-ink">Versiones guardadas</p>
+                <ul className="mt-1 flex flex-wrap gap-1.5">
+                  {datos.releases.map((r) => (
+                    <li key={r}>
+                      <Chip variante={r === datos.actual ? 'default' : 'muted'}>
+                        {fechaRelease(r)}{r === datos.actual ? ' · en uso' : ''}
+                      </Chip>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </>
+        )}
+      </TarjetaCuerpo>
+      <Confirmar
+        abierto={confirmar}
+        onCerrar={() => setConfirmar(false)}
+        onConfirmar={() => mutGuardar.mutate()}
+        titulo="Guardar la actualización automática"
+        mensaje={
+          activo
+            ? `Las reglas de Suricata se descargarán, validarán y activarán solas cada día a las ${hora}.`
+            : 'Las reglas dejarán de actualizarse solas. Los puntos seguirán con las reglas actuales hasta que pulses «Actualizar base de conocimiento».'
+        }
+        textoConfirmar="Guardar"
+        ocupado={mutGuardar.isPending}
+      />
+    </Tarjeta>
+  )
+}
+
+/** Sub-ruta `/ajustes/reglas`: actualización inmediata y automática de las reglas de Suricata. */
 export function AjusteReglas() {
   const { puede } = useSesion()
   const permitido = puede('ajustes.reglas')
@@ -77,7 +268,7 @@ export function AjusteReglas() {
       <CabeceraAjuste
         titulo="Reglas de Suricata"
         icono={Shield}
-        descripcion="El orquestador actualiza automáticamente las firmas de Suricata una vez al día para todos los puntos. Desde aquí puedes forzar una descarga y validación inmediata sin esperar al ciclo diario."
+        descripcion="El orquestador actualiza las firmas de Suricata de todos los puntos una vez al día, a la hora que elijas en «Actualizaciones automáticas». Desde aquí también puedes forzar una descarga y validación inmediata sin esperar."
       />
 
       <Tarjeta className="max-w-3xl">
@@ -114,6 +305,8 @@ export function AjusteReglas() {
           </div>
         </TarjetaCuerpo>
       </Tarjeta>
+
+      <ActualizacionesAutomaticas onAviso={setAviso} />
 
       <Confirmar
         abierto={confirmar}

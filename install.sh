@@ -1185,7 +1185,15 @@ arrancar() {
   ajustar_docker0
   log "reglas: primera descarga y validación (unos minutos)"
   "${R}/usr/local/bin/ids-orq" reglas actualizar || fallar "ids-orq reglas actualizar falló"
-  systemctl enable --now ids-reglas.timer ids-logrotate.timer ids-respaldo.timer >/dev/null
+  systemctl enable --now ids-logrotate.timer ids-respaldo.timer >/dev/null
+  # La actualización automática de reglas se puede apagar desde el panel (Ajustes > Reglas): una
+  # reinstalación respeta esa decisión. La hora elegida va en ids-reglas.timer.d/panel.conf, que
+  # este instalador no toca.
+  if grep -q '"activo": false' "${R}/srv/ids/estado/reglas-programa.json" 2>/dev/null; then
+    log "reglas: la actualización automática sigue desactivada (Ajustes > Reglas)"
+  else
+    systemctl enable --now ids-reglas.timer >/dev/null
+  fi
 }
 
 # Núcleo: ids-orq renderiza /srv/ids/core/compose.yml (proyecto ids-core, panel en 10.254.0.2),

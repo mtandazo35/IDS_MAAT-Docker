@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "programa": {
+    "activo": true,
+    "hora": "03:15",
+    "zona": "America/Guayaquil",
+    "margenMin": 10,
+    "proxima": "2026-12-27T03:15:00-05:00"
+  },
+  "actual": "20261226T081500Z",
+  "firmas": { "completo": 41250, "reducido": 18400 },
+  "releases": ["20261226T081500Z", "20261225T081500Z", "20261224T081500Z"],
+  "ultima": { "codigo": "OK", "mensaje": "reglas 20261226T081500Z", "fin": "2026-12-26T03:21:00-05:00" }
+}

@@ -19,8 +19,9 @@ Anexo de [ARQUITECTURA.md](ARQUITECTURA.md). Este anexo cubre:
 
 ```ini
 [Service]
+ExecStartPre=+/usr/bin/install -d -m 0755 /etc/systemd/system/ids-reglas.timer.d
 ProtectSystem=strict
-ReadWritePaths=/srv/ids /root/backups /run/ids-orq
+ReadWritePaths=/srv/ids /root/backups /run/ids-orq -/etc/systemd/system/ids-reglas.timer.d
 PrivateTmp=yes
 ProtectHome=read-only        # /root/backups queda escribible por ReadWritePaths
 NoNewPrivileges=yes
@@ -35,7 +36,10 @@ En el canario se comprueba que, con este encierro, siguen funcionando:
   el socket de fail2ban (`/run/fail2ban/fail2ban.sock`) queda en una ruta de solo lectura; hay que
   comprobar que conecta y que el desbaneo se ve en `fail2ban-client status ids-vpn`.
 
-Si algo más necesita escritura, se añade a `ReadWritePaths` con su motivo.
+Si algo más necesita escritura, se añade a `ReadWritePaths` con su motivo. El directorio del drop-in
+`ids-reglas.timer.d` lo necesita `reglas.programar` (la hora de la actualización automática de
+reglas); lo crea el `ExecStartPre` con «+», que corre fuera del encierro, y es lo único de `/etc` que
+el orquestador puede escribir.
 
 ### 1.2 Orden de arranque
 
@@ -92,7 +96,7 @@ Respuesta: {"op_id":"…", "ok":true|false,
   - las hace el orquestador nuevo;
   - si arranca con la unidad aún viva, sigue en pausa hasta que acabe;
   - una actualización colgada solo para la cola 1 h.
-- **Tampoco las órdenes inmediatas** (`vpn.desbanear`): cambian algo, pero un alta de minutos no debe
+- **Tampoco las órdenes inmediatas** (`vpn.desbanear`, `reglas.programar`): cambian algo, pero un alta de minutos no debe
   retrasar un desbaneo. Se ejecutan al recibirlas y dejan su línea en `orq.jsonl` (§10) como las de
   la cola.
 - Una orden larga, como `reglas.actualizar` o un `punto.crear`, retiene la cola hasta que termina.
@@ -125,6 +129,8 @@ disponible» y no hacen nada.
 | `sistema.estado` | — | lectura: el estado global de `estado.json` sin los puntos. CLI: `ids-orq estado` |
 | `punto.threshold` | `pid`, `contenido` | valida línea a línea (solo `suppress`, `threshold`, `event_filter` y comentarios; ≤ 256 KiB), escribe `/srv/ids/puntos/<pid>/suricata/threshold.config` de forma atómica (guarda el anterior en `threshold.anterior`) y recarga sin cortar el espejo (`reload-rules` por el socket de control); si la recarga falla, reinicia `suricata`; si tampoco queda sano, vuelve al anterior, reinicia y acaba `REVERTIDA` con el aviso `THRESHOLD-FALLIDO`. Varias seguidas del mismo punto: solo se aplica la última. Un punto parado no se levanta (se aplica al arrancar). Se rechaza al encolar si el punto no existe o se está dando de baja ([CONTRATO-F2](CONTRATO-F2-panel.md) §6) |
 | `reglas.actualizar` | — | descarga, validación y reinicio en serie ([INSTANCIA.md](INSTANCIA.md) §11.1) |
+| `reglas.programar` | `activo` (bool), `hora` (`HH:MM`, 00:00–23:59, en la zona `ZONA_HORARIA` de `ids.conf`) | **inmediata** (§4): escribe `/etc/systemd/system/ids-reglas.timer.d/panel.conf` (`OnCalendar=` vacío y `OnCalendar=*-*-* HH:MM:00 <zona>`) y `/srv/ids/estado/reglas-programa.json`, `daemon-reload` y, activa, `enable` + `restart` del timer (`enable --now` no reinicia uno que ya corre); apagada, `disable --now`. Una vez al día, lo que recomienda ET Open; no hay intervalos. `install.sh` no vuelve a encender el timer si el estado dice `"activo": false`, y `ids-actualizar.sh` no toca el drop-in. Devuelve lo mismo que `reglas.estado`. CLI: `ids-orq reglas programar --hora HH:MM` / `--desactivar`. En el panel: Ajustes → Reglas → «Actualizaciones automáticas» (`ajustes.reglas`) |
+| `reglas.estado` | — | lectura: `{programa: {activo, hora, zona, guardado, margen_min, proxima}, current, firmas, releases (las 5 últimas), ultima: {codigo, mensaje, fin, quien} \| null}`; `activo` sale de `systemctl is-enabled ids-reglas.timer` y `ultima` de la última `reglas.actualizar` terminada (del timer o del panel). CLI: `ids-orq reglas estado` |
 | `sistema.capacidad` | — | RAM, CPU, disco y cuántos puntos caben por perfil |
 | `op.estado` | `op_id` | progreso |
 | *reservada* `acceso.aplicar` / `acceso.confirmar` | (diseño: `redes_gestion[]` (SSH), `ips_proxy[]` (panel), `proxy_actual`, `puertos_vpn[{puerto, origen?}]`, `ventana_s` / `token`) | **sin implementar**: contesta «no disponible». El acceso se cambia volviendo a ejecutar `install.sh` (con su modo seguro) o, desde la consola, `ids.conf` + `ids-orq fw-render --aplicar` ([OPERACION.md](OPERACION.md) §4; diseño en [RED-Y-FIREWALL.md](RED-Y-FIREWALL.md) §10) |

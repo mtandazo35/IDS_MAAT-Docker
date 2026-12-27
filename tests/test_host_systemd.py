@@ -62,7 +62,11 @@ class Unidades(unittest.TestCase):
         # del contenedor se quedaría con el directorio viejo y sin socket
         self.assertEqual(s["RuntimeDirectoryPreserve"], "yes")
         self.assertEqual(s["ProtectSystem"], "strict")
-        self.assertEqual(s["ReadWritePaths"].split(), ["/srv/ids", "/root/backups", "/run/ids-orq"])
+        # más el directorio del drop-in del timer de reglas (Ajustes > Reglas > Actualizaciones
+        # automáticas), que crea un ExecStartPre con privilegios
+        self.assertEqual(s["ReadWritePaths"].split(), ["/srv/ids", "/root/backups", "/run/ids-orq",
+                                                       "-/etc/systemd/system/ids-reglas.timer.d"])
+        self.assertEqual(s["ExecStartPre"], "+/usr/bin/install -d -m 0755 /etc/systemd/system/ids-reglas.timer.d")
         self.assertEqual((s["PrivateTmp"], s["ProtectHome"], s["NoNewPrivileges"]), ("yes", "read-only", "yes"))
         # el CLI de docker necesita un directorio escribible para su configuración
         self.assertTrue(s["Environment"].startswith("DOCKER_CONFIG=/srv/ids/"))

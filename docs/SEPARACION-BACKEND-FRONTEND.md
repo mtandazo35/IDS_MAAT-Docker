@@ -310,7 +310,7 @@ Orden = orden de la fase 3. Entre paréntesis, el permiso. «→ viejo» indica 
   `POST …/reglas/{verificar|plan|aplicar|quitar}`, `POST …/listas/recargar` — todas JSON
   `{ok, texto}` (el texto RouterOS va dentro); `GET /api/v1/mikrotik/destinos.rsc|blocklist.rsc`
   (ajustes.mikrotik)
-- Reglas de Suricata: `POST /api/v1/ajustes/reglas/actualizar` (ajustes.reglas)
+- Reglas de Suricata: `POST /api/v1/ajustes/reglas/actualizar`, `GET /api/v1/ajustes/reglas` y `PUT /api/v1/ajustes/reglas/automatica` (`{activo, hora}`: la actualización automática diaria) (ajustes.reglas)
 - Actualizar el panel: `GET /api/v1/actualizacion`, `POST …/buscar`, `POST …/pedir` {commit} (ajustes.actualizar)
 
 **Diferencias aceptadas al construirla (2026-12-23):**

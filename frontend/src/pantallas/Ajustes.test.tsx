@@ -848,3 +848,65 @@ describe('Ajustes: lo que traía la página anterior', () => {
     fetchSpy.mockRestore()
   })
 })
+
+describe('Ajustes: reglas de Suricata', () => {
+  const estadoReglas = {
+    ok: true,
+    programa: { activo: true, hora: '03:15', zona: 'America/Guayaquil', margenMin: 10, proxima: '2026-12-27T03:15:00-05:00' },
+    actual: '20261226T081500Z',
+    firmas: { completo: 41000 },
+    releases: ['20261226T081500Z', '20261225T081500Z'],
+    ultima: { codigo: 'OK', mensaje: 'reglas 20261226T081500Z', fin: '2026-12-26T03:21:00-05:00' },
+  }
+
+  it('Actualizaciones automáticas: muestra el estado, recomienda una vez al día y guarda con confirmación', async () => {
+    const enviados: unknown[] = []
+    montar('/ajustes/reglas', sesion('admin', ['ajustes.reglas']), (url, init) => {
+      if (url === '/api/v1/ajustes/reglas/automatica' && init?.method === 'PUT') {
+        const body = init.body ? JSON.parse(String(init.body)) : {}
+        enviados.push(body)
+        return crearRespuesta({ ...estadoReglas, programa: { ...estadoReglas.programa, activo: false, proxima: null } })
+      }
+      if (url === '/api/v1/ajustes/reglas') return crearRespuesta(estadoReglas)
+      return undefined
+    })
+
+    expect(await screen.findByText('Actualizaciones automáticas')).toBeInTheDocument()
+    expect(screen.getByText('Recomendado: una vez al día')).toBeInTheDocument()
+    expect(await screen.findByText('Correcta')).toBeInTheDocument()
+    expect(screen.getByText(/41\.000|41,000|41000/)).toBeInTheDocument()
+    expect(screen.getByText(/· en uso/)).toBeInTheDocument()
+
+    const guardar = screen.getByRole('button', { name: 'Guardar' })
+    expect(guardar).toBeDisabled()
+    const sw = screen.getByRole('switch', { name: 'Actualizar las reglas automáticamente' })
+    expect(sw).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(sw)
+    expect(screen.getByLabelText('Hora de la actualización diaria')).toBeDisabled()
+    fireEvent.click(guardar)
+    expect(await screen.findByText('Guardar la actualización automática')).toBeInTheDocument()
+    expect(enviados).toHaveLength(0)
+    const dialogo = screen.getByRole('dialog')
+    fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(enviados).toContainEqual({ activo: false, hora: '03:15' }))
+    expect(await screen.findByText('Programación guardada')).toBeInTheDocument()
+  })
+
+  it('Actualizaciones automáticas: una hora nueva activa Guardar y se envía tal cual', async () => {
+    const enviados: unknown[] = []
+    montar('/ajustes/reglas', sesion('admin', ['ajustes.reglas']), (url, init) => {
+      if (url === '/api/v1/ajustes/reglas/automatica' && init?.method === 'PUT') {
+        enviados.push(init.body ? JSON.parse(String(init.body)) : {})
+        return crearRespuesta({ ...estadoReglas, programa: { ...estadoReglas.programa, hora: '04:30' } })
+      }
+      if (url === '/api/v1/ajustes/reglas') return crearRespuesta(estadoReglas)
+      return undefined
+    })
+    const hora = await screen.findByLabelText('Hora de la actualización diaria')
+    await waitFor(() => expect(hora).toHaveValue('03:15'))
+    fireEvent.change(hora, { target: { value: '04:30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Guardar' }))
+    await waitFor(() => expect(enviados).toContainEqual({ activo: true, hora: '04:30' }))
+  })
+})

@@ -18,7 +18,7 @@ import uuid
 MAX_RESPUESTA = 4 * 1024 * 1024
 # plazo del cliente por orden (s) cuando el orquestador puede tardar más que el timeout normal:
 # dns.recargar espera a unbound-control de cada punto encendido (hasta ~35 s en el orquestador)
-PLAZOS = {"dns.recargar": 60}
+PLAZOS = {"dns.recargar": 60, "reglas.programar": 60}   # reglas.programar: daemon-reload + restart del timer
 
 # códigos propios del panel (no los manda el orquestador)
 SIN_SERVICIO = "SIN_SERVICIO"
