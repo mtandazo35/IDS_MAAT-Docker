@@ -21356,6 +21356,7 @@ def informe_datos(dias, usuario=""):
     cortar = sum(len(c["abonados"]) for c in cats if c["clave"] in ("botnet", "escaneo", "fuerza"))
     return {"empresa": cargar_empresa().get("nombre", ""),
             "nodo": nombre_vista() if nodos.hay_nodo() else "",
+            "todos": nodos.hay_nodo() and nodos.nodo_actual() == nodos.TODOS,
             "desde": ahora - dias * 86400, "hasta": ahora, "dias": dias, "generado": ahora,
             "usuario": usuario, "zona": TZ_EC,
             "totales": {"abonados": len(filas), "alertas": sum(f["alertas"] for f in filas),
@@ -21554,6 +21555,9 @@ def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
                 "<button class=b>Filtrar</button></form>"
                 "<form class=busca method=get action='/informe.pdf'>%s"
                 "<select name=dias title='Periodo del informe'>%s</select>"
+                "<select name=tipo title='Tipo de informe'>"
+                "<option value=ejecutivo>Ejecutivo (1 hoja)</option>"
+                "<option value=detallado>Detallado</option></select>"
                 "<button class='b pri'>Generar informe PDF</button></form>"
                 "</div>" % (por, _nodo_oculto(), esc(q), _nodo_oculto(),
                             "".join("<option value=%d%s>%s</option>" % (
@@ -25516,10 +25520,11 @@ class H(BaseHTTPRequestHandler):
                 _di = CONDUCTA_DIAS
             if informe_pdf is None:
                 return self._html("<p>Falta reportlab para generar el PDF.</p>", code=503)
-            cuerpo = informe_pdf.generar(informe_datos(_di, getattr(CTX, "user", "") or ""))
-            _nom = "informe-%s-%dd-%s.pdf" % ("todos" if nodos.es_todos() else re.sub(r"[^a-z0-9]", "", nodos.nodo_actual()),
-                                              _di if _di in INFORME_DIAS else CONDUCTA_DIAS,
-                                              time.strftime("%Y%m%d-%H%M"))
+            _tipo = informe_pdf.tipo_valido(_qi.get("tipo", [""])[0])
+            cuerpo = informe_pdf.segun(_tipo, informe_datos(_di, getattr(CTX, "user", "") or ""))
+            _nom = informe_pdf.nombre_archivo(
+                _tipo, "todos" if nodos.es_todos() else re.sub(r"[^a-z0-9]", "", nodos.nodo_actual()),
+                _di if _di in INFORME_DIAS else CONDUCTA_DIAS)
             self.send_response(200)
             self.send_header("Content-Type", "application/pdf")
             self.send_header("Content-Disposition", "attachment; filename=" + _nom)

@@ -106,6 +106,69 @@ class Documento(unittest.TestCase):
         self.assertIn("alertas reales en el per", t)
 
 
+class Ejecutivo(unittest.TestCase):
+    def datos(self, cuantos, clave="botnet", cliente="Cliente Uno", todos=False):
+        d = Documento.datos(Documento())
+        base = d["categorias"][0]["abonados"][0]
+        d["categorias"][0]["clave"] = clave
+        d["categorias"][0]["abonados"] = [dict(base, ip="10.3.0.%d" % (k + 1), cliente=cliente,
+                                               alertas=100 + k) for k in range(cuantos)]
+        d["todos"] = todos
+        return d
+
+    def paginas(self, pdf):
+        return len(re.findall(rb"/Type /Page\b(?!s)", pdf))
+
+    def test_el_por_defecto_es_el_ejecutivo(self):
+        self.assertEqual([informe_pdf.tipo_valido(x) for x in ("", "otro", "detallado")],
+                         ["ejecutivo", "ejecutivo", "detallado"])
+        t = texto(informe_pdf.segun("", self.datos(1), comprimir=False))
+        for esperado in ("Informe de seguridad de su red", "Casos urgentes", "10.3.0.1", "Cliente Uno",
+                         "Confidencial"):
+            self.assertIn(esperado, t)
+        for sobra in ("Ficha de cada abonado", "Uso interno", "Nodo Norte"):
+            self.assertNotIn(sobra, t)
+
+    def test_diez_casos_como_mucho_los_de_mas_alertas(self):
+        t = texto(informe_pdf.generar_ejecutivo(self.datos(25), comprimir=False))
+        self.assertIn("Los 10 casos", t)
+        self.assertEqual(len(re.findall(r"10\.3\.0\.\d+", t)), 10)
+        self.assertIn("10.3.0.25", t)
+
+    def test_sin_urgentes_salen_los_de_mas_alertas(self):
+        t = texto(informe_pdf.generar_ejecutivo(self.datos(3, clave="spam"), comprimir=False))
+        self.assertIn("Clientes con", t)
+        self.assertNotIn("urgentes", t)
+
+    def test_sin_nombres_no_hay_columna_de_cliente_y_en_todos_dice_el_punto(self):
+        t = texto(informe_pdf.generar_ejecutivo(self.datos(2, cliente="", todos=True), comprimir=False))
+        self.assertIn("EQUIPO", t)
+        self.assertNotIn("CLIENTE", t)
+        self.assertIn("Nodo Norte", t)
+
+    def test_una_hoja_en_el_peor_caso(self):
+        d = self.datos(12, cliente="Nombre Muy Largo De Un Cliente Cualquiera " * 4, todos=True)
+        d["nodo"] = "Punto con un nombre larguísimo " * 5
+        base = d["categorias"][0]
+        for a in base["abonados"]:
+            a["nodo"] = "Punto de la zona norte y sur " * 3
+        d["categorias"] = [dict(base, clave=k, nombre="Categoría de nombre largo " + k)
+                           for k in ("botnet", "escaneo", "fuerza", "spam", "dnsmal", "minado", "p2p",
+                                     "otros")]
+        self.assertEqual(self.paginas(informe_pdf.generar_ejecutivo(d)), 1)
+
+    def test_sin_alertas_lo_dice(self):
+        d = self.datos(0)
+        d["totales"] = {"abonados": 0, "alertas": 0, "cortar": 0}
+        pdf = informe_pdf.generar_ejecutivo(d, comprimir=False)
+        self.assertIn("No se registraron alertas", texto(pdf))
+        self.assertEqual(self.paginas(pdf), 1)
+
+    def test_nombre_de_archivo_distinto_por_tipo(self):
+        self.assertRegex(informe_pdf.nombre_archivo("ejecutivo", "todos", 7), r"^informe-todos-7d-")
+        self.assertRegex(informe_pdf.nombre_archivo("detallado", "p001", 7), r"^informe-detallado-p001-7d-")
+
+
 class Datos(unittest.TestCase):
     """informe_datos con los mismos casos que test_reporte_ruido: limpio, infectado, navega."""
     def setUp(self):
@@ -169,6 +232,11 @@ class Ruta(unittest.TestCase):
         self.assertRegex(r.cab("Content-Disposition"), r"attachment; filename=informe-todos-7d-\d{8}-\d{4}\.pdf")
         self.assertTrue(r.texto.startswith("%PDF-"))           # el fixture decodifica: la firma es ASCII
         self.assertEqual(r.cab("Cache-Control"), "no-store")
+
+    def test_el_detallado_se_pide_aparte(self):
+        r = self.p.pedir("GET", "/informe.pdf?nodo=_todos&dias=7&tipo=detallado", cookie=self.ana)
+        self.assertEqual(r.status, 200)
+        self.assertRegex(r.cab("Content-Disposition"), r"filename=informe-detallado-todos-7d-")
 
     def test_el_boton_pide_el_pdf_con_periodo_y_ya_no_imprime(self):
         h = self.p.pedir("GET", "/conducta?nodo=p001", cookie=self.ana).texto

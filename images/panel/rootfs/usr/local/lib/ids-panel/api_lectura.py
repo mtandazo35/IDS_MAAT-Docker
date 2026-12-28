@@ -246,10 +246,10 @@ def informe_pdf(pet):
         dias = int(pet.q("dias", str(d.CONDUCTA_DIAS)))
     except (ValueError, TypeError):
         dias = d.CONDUCTA_DIAS
-    cuerpo = d.informe_pdf.generar(d.informe_datos(dias, getattr(d.CTX, "user", "") or ""))
+    tipo = d.informe_pdf.tipo_valido(pet.q("tipo", ""))
+    cuerpo = d.informe_pdf.segun(tipo, d.informe_datos(dias, getattr(d.CTX, "user", "") or ""))
     nodo = "todos" if d.nodos.es_todos() else re.sub(r"[^a-z0-9]", "", d.nodos.nodo_actual())
-    nombre = "informe-%s-%dd-%s.pdf" % (nodo, dias if dias in d.INFORME_DIAS else d.CONDUCTA_DIAS,
-                                       time.strftime("%Y%m%d-%H%M"))
+    nombre = d.informe_pdf.nombre_archivo(tipo, nodo, dias if dias in d.INFORME_DIAS else d.CONDUCTA_DIAS)
     return Binario(200, cuerpo, "application/pdf", nombre)
 
 

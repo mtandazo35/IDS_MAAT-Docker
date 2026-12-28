@@ -354,10 +354,12 @@ describe('Conducta', () => {
 
   it('genera el informe PDF avisando mientras tarda y muestra el motivo si falla', async () => {
     let responder: (r: Response) => void = () => {}
+    const pedidas: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString()
       if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
       if (url.startsWith('/api/v1/informe.pdf')) {
+        pedidas.push(url)
         return new Promise<Response>((resolver) => {
           responder = resolver
         })
@@ -381,5 +383,10 @@ describe('Conducta', () => {
     responder(new Response('<html></html>', { status: 503 }))
     expect(await screen.findByText('No se pudo generar el informe')).toBeInTheDocument()
     expect(screen.getByText(/Prueba con un solo punto o con menos días/)).toBeInTheDocument()
+    expect(pedidas[0]).toContain('tipo=ejecutivo')
+
+    fireEvent.change(screen.getByLabelText('Tipo de informe PDF'), { target: { value: 'detallado' } })
+    fireEvent.click(screen.getByRole('button', { name: /Generar informe PDF/, hidden: true }))
+    await vi.waitFor(() => expect(pedidas[1]).toContain('tipo=detallado'))
   })
 })

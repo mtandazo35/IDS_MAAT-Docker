@@ -18,6 +18,7 @@ import {
   regenerarConducta,
   urlConductaCsv,
   urlInformePdf,
+  type TipoInforme,
   type ConductaFila,
   type VeredictoIa,
   type VictimaPhishing,
@@ -242,6 +243,7 @@ export function Conducta() {
 
   const [busqueda, setBusqueda] = React.useState(qUrl)
   const [diasPdf, setDiasPdf] = React.useState(7)
+  const [tipoPdf, setTipoPdf] = React.useState<TipoInforme>('ejecutivo')
   const [detalleCpe, setDetalleCpe] = React.useState<ConductaFila | null>(null)
   const [nuncaCandidato, setNuncaCandidato] = React.useState<{
     dominio: string
@@ -259,7 +261,9 @@ export function Conducta() {
 
   const mutInforme = useMutation({
     mutationFn: async (dias: number) => {
-      const { archivo, nombre } = await descargarApi(urlInformePdf(dias, nodoActivo || undefined))
+      const { archivo, nombre } = await descargarApi(
+        urlInformePdf(dias, nodoActivo || undefined, tipoPdf),
+      )
       const url = URL.createObjectURL(archivo)
       const enlace = document.createElement('a')
       enlace.href = url
@@ -520,7 +524,16 @@ export function Conducta() {
                   </a>
 
                   {puede('resumen.informe') && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <select
+                        aria-label="Tipo de informe PDF"
+                        value={tipoPdf}
+                        onChange={(e) => setTipoPdf(e.target.value as TipoInforme)}
+                        className="h-8 rounded-[8px] border border-line bg-surface px-2 text-xs font-medium text-ink focus:outline-none focus:ring-2 focus:ring-brand/40"
+                      >
+                        <option value="ejecutivo">Ejecutivo (1 hoja)</option>
+                        <option value="detallado">Detallado</option>
+                      </select>
                       <select
                         aria-label="Periodo del informe PDF"
                         value={diasPdf}

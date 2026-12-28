@@ -5,7 +5,10 @@ Lo pidio el user (2026-10-13): «Generar reporte» solo mandaba a imprimir la pa
 SOLO dibuja: recibe los datos ya calculados por el panel (`dashboard.informe_datos`) y devuelve
 los bytes del PDF. Asi se prueba aislado y no sabe nada de la base ni de los nodos.
 
-La ficha detallada sale solo para los TOPE_FICHAS abonados mas graves: con miles de fichas el PDF
+Hay dos tipos (TIPOS): «ejecutivo», el de por defecto, una sola hoja para entregar al cliente
+(el user eligio ese estilo, 2026-12-28), y «detallado», el de uso interno con todo.
+
+En el detallado, la ficha sale solo para los TOPE_FICHAS abonados mas graves: con miles de fichas el PDF
 tardaba mas de lo que la web espera y no llegaba a descargarse (2026-12-28). Las tablas por
 categoria listan a TODOS.
 
@@ -15,6 +18,7 @@ Usa reportlab (python3-reportlab de Debian en la imagen, como python3-cryptograp
 import io
 import time
 
+from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
@@ -30,6 +34,9 @@ FONDO = colors.HexColor("#f4f6f9")
 AZUL = colors.HexColor("#2a78d6")
 
 TOPE_FICHAS = 200       # fichas detalladas como maximo en un informe
+TIPOS = ("ejecutivo", "detallado")
+URGENTES = ("botnet", "escaneo", "fuerza")    # las categorias que piden actuar ya
+TOPE_URGENTES = 10      # filas de la tabla del ejecutivo: cabe en una hoja
 
 _E = {
     "titulo": ParagraphStyle("titulo", fontName="Helvetica-Bold", fontSize=19, leading=23, textColor=TINTA),
@@ -249,4 +256,119 @@ def generar(datos, comprimir=True):
         h.append(Spacer(1, 3))
 
     doc.build(h, onFirstPage=_pie(datos), onLaterPages=_pie(datos))
+    return buf.getvalue()
+
+
+def tipo_valido(tipo):
+    """El tipo pedido; cualquier otra cosa es el de por defecto."""
+    return tipo if tipo in TIPOS else TIPOS[0]
+
+
+def nombre_archivo(tipo, nodo, dias, ts=None):
+    marca = "detallado-" if tipo_valido(tipo) == "detallado" else ""
+    return "informe-%s%s-%dd-%s.pdf" % (marca, nodo, dias, time.strftime("%Y%m%d-%H%M", time.localtime(ts)))
+
+
+def segun(tipo, datos, comprimir=True):
+    """Bytes del PDF del tipo pedido."""
+    hacer = generar if tipo_valido(tipo) == "detallado" else generar_ejecutivo
+    return hacer(datos, comprimir)
+
+
+# --- ejecutivo: una hoja para el cliente del ISP ---------------------------------------------
+
+def _miles(n):
+    return "{:,}".format(n).replace(",", ".")
+
+
+def _corto(t, tope):
+    """Recorta lo que venga de fuera (nombres): el ejecutivo no puede pasar de una hoja."""
+    t = str(t or "")
+    return t if len(t) <= tope else t[:tope - 1].rstrip() + "\u2026"
+
+
+def _barras(cats, ancho):
+    alto = 17 * len(cats)
+    dib = Drawing(ancho, alto)
+    mayor = max(len(c["abonados"]) for c in cats)
+    for i, c in enumerate(cats):
+        y = alto - 17 * (i + 1) + 4
+        n = len(c["abonados"])
+        largo = max(2, (ancho - 190) * n / mayor)
+        dib.add(String(0, y + 2, _corto(c["nombre"], 30), fontName="Helvetica", fontSize=8.5, fillColor=TINTA))
+        dib.add(Rect(140, y, largo, 11, fillColor=colors.HexColor(c.get("color") or "#2a78d6"),
+                     strokeColor=None))
+        dib.add(String(145 + largo, y + 2, _miles(n), fontName="Helvetica-Bold", fontSize=8.5,
+                       fillColor=TINTA))
+    return dib
+
+
+def _urgentes(cats):
+    """(titulo, [(categoria, abonado)]): los urgentes por gravedad y alertas; si no hay ninguno,
+    los de mas alertas."""
+    pares = [(c, a) for c in cats for a in sorted(c["abonados"], key=lambda a: -(a.get("alertas") or 0))]
+    urg = [p for p in pares if p[0]["clave"] in URGENTES]
+    if urg:
+        titulo = ("Los %d casos más urgentes" % TOPE_URGENTES if len(urg) >= TOPE_URGENTES
+                  else "Casos urgentes")
+        return titulo, urg[:TOPE_URGENTES]
+    pares.sort(key=lambda p: -(p[1].get("alertas") or 0))
+    return "Clientes con más alertas", pares[:TOPE_URGENTES]
+
+
+def _tabla_casos(pares, todos, ancho, zona):
+    nombres = any(a.get("cliente") for _c, a in pares)
+    cab = (["Cliente", "IP"] if nombres else ["Equipo (IP)"]) + (["Punto"] if todos else []) \
+        + ["Problema", "Alertas", "Última vez"]
+    if nombres:
+        anchos = [.25, .15, .17, .17, .09, .17] if todos else [.32, .16, .24, .10, .18]
+    else:
+        anchos = [.22, .25, .26, .10, .17] if todos else [.30, .34, .14, .22]
+    filas = []
+    for c, a in pares:
+        fila = [_corto(a.get("cliente"), 40) or "-", a["ip"]] if nombres else [a["ip"]]
+        if todos:
+            fila.append(_corto(a.get("nodo"), 28))
+        filas.append(fila + [c["nombre"], _miles(a["alertas"]), fecha(a.get("hasta"), zona=zona)])
+    return _tabla(cab, filas, [ancho * w for w in anchos])
+
+
+def generar_ejecutivo(datos, comprimir=True):
+    """Bytes del PDF de una hoja: tres cifras, un grafico por categoria y los casos urgentes.
+    Los mismos `datos` que generar(); `todos` anade la columna del punto."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
+                            topMargin=15 * mm, bottomMargin=18 * mm,
+                            title="Informe de seguridad de su red", author=datos.get("empresa") or "",
+                            subject="Resumen de seguridad", pageCompression=1 if comprimir else 0)
+    ancho = A4[0] - 30 * mm
+    z = datos.get("zona")
+    tot = datos.get("totales", {})
+    cats = [c for c in datos.get("categorias", []) if c.get("abonados")]
+    h = [Paragraph("Informe de seguridad de su red", _E["titulo"]), Spacer(1, 3),
+         Paragraph("<b>%s</b> · %s al %s" % (_x(_corto(datos.get("nodo"), 60)),
+                                             fecha(datos.get("desde"), False, z),
+                                             fecha(datos.get("hasta"), False, z)), _E["sub"]),
+         Spacer(1, 10),
+         _kpis([(_miles(tot.get("abonados", 0)), "clientes con alertas"),
+                (_miles(tot.get("cortar", 0)), "requieren acción"),
+                (_miles(tot.get("alertas", 0)), "alertas en el período")], ancho),
+         Spacer(1, 12)]
+    if cats:
+        titulo, pares = _urgentes(cats)
+        h += [Paragraph("Qué está pasando en su red", _E["h1"]), _barras(cats, ancho), Spacer(1, 8),
+              Paragraph(titulo, _E["h1"]), _tabla_casos(pares, datos.get("todos"), ancho, z)]
+    else:
+        h.append(Paragraph("No se registraron alertas en su red durante el período.", _E["txt"]))
+
+    def pie(canvas, d):
+        canvas.saveState()
+        canvas.setFont("Helvetica", 7.5)
+        canvas.setFillColor(SUAVE)
+        canvas.drawString(d.leftMargin, 10 * mm, "%s · Informe de seguridad · Confidencial"
+                          % (datos.get("empresa") or "IDS"))
+        canvas.setStrokeColor(LINEA)
+        canvas.line(d.leftMargin, 13 * mm, A4[0] - d.rightMargin, 13 * mm)
+        canvas.restoreState()
+    doc.build(h, onFirstPage=pie, onLaterPages=pie)
     return buf.getvalue()

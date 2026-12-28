@@ -430,6 +430,12 @@ export function urlConductaCsv(nodo?: string | null) {
   return `/api/v1/conducta.csv${sufijoNodo(nodo)}`
 }
 
-export function urlInformePdf(dias: number, nodo?: string | null): `/api/v1/${string}` {
-  return `/api/v1/informe.pdf${unirQuery({ dias, nodo: nodo || undefined })}`
+export type TipoInforme = 'ejecutivo' | 'detallado'
+
+export function urlInformePdf(
+  dias: number,
+  nodo?: string | null,
+  tipo: TipoInforme = 'ejecutivo',
+): `/api/v1/${string}` {
+  return `/api/v1/informe.pdf${unirQuery({ dias, tipo, nodo: nodo || undefined })}`
 }
