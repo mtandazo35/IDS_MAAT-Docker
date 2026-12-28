@@ -814,8 +814,21 @@ dominios por línea.
 Las listas se descargan en segundo plano, normalmente cada 12 horas. El botón **Actualizar listas
 ahora** adelanta la descarga. Ante un error se conserva la última copia y se reintenta a la hora; el
 panel muestra el estado, los dominios y los inválidos. La zona elimina duplicados, tiene un límite de
-seguridad (los dominios de los feeds entran primero; lo que se recorta sale de las listas) y se recarga
-solo cuando cambia. Cada cambio de lista queda en la bitácora.
+seguridad (los dominios de los feeds entran primero; lo que se recorta sale de las listas). Cada cambio
+de lista queda en la bitácora.
+
+**Cómo carga los cambios el DNS.** Recargar la lista completa deja a Unbound sin contestar unos 11 s,
+así que hay dos zonas en `/srv/ids/dns/`, escritas por `ids-orq` a partir de la `ids.zone` del panel:
+
+| Fichero | Contiene | Cuándo se recarga |
+|---|---|---|
+| `base.zone` | todos los dominios | de noche (entre las 04:00 y las 06:00, hora del servidor) y al arrancar el contenedor |
+| `delta.zone` | lo añadido desde entonces (bloqueo) y lo quitado (`rpz-passthru.`); Unbound la mira primero | al momento, con cada cambio; si no cambió, no se recarga |
+
+Si la diferencia pasa de 20.000 dominios (`DNS_DELTA_TOPE`: activar o quitar una lista grande), la base
+se recarga en el momento, con su pausa de unos segundos. La cola de entrada del DNS es de 8 MB
+(`so-rcvbuf`; necesita `net.core.rmem_max`, que deja puesto `install.sh`) para no perder consultas en
+las ráfagas.
 
 Los dominios configurados en «nunca bloquear» y los dominios de serie del ISP excluyen también sus
 subdominios. Los sufijos públicos y plataformas de la lista original solo excluyen el nombre exacto.

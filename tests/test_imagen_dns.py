@@ -23,7 +23,10 @@ class ImagenDns(unittest.TestCase):
         self.assertIn("interface: ${TUN_SENSOR}", script)
         self.assertIn("access-control: ${TUN_MK}/32 allow", script)
         self.assertIn("access-control: ${TUN_SENSOR}/32 allow", script)
-        self.assertIn("zonefile: /dns/ids.zone", script)
+        self.assertIn("zonefile: /dns/base.zone", script)
+        # la pequeña (cambios y passthru) va antes: la primera zona que coincide decide
+        self.assertLess(script.index("name: rpz-delta.local"), script.index("name: rpz-ids.local"))
+        self.assertIn("so-rcvbuf: 8m", script)
         self.assertIn('module-config: "respip validator iterator"', script)
         self.assertIn("ln -s /run/unbound/unbound.conf /etc/unbound/unbound.conf", dockerfile)
         self.assertIn("unbound-control status", (IMAGEN / "rootfs/usr/local/bin/salud-dns").read_text(encoding="utf-8"))
@@ -33,14 +36,17 @@ class ImagenDns(unittest.TestCase):
             raiz = Path(temporal)
             (raiz / "run").mkdir()
             (raiz / "dns").mkdir()
-            (raiz / "dns/ids.zone").write_text("zona de prueba\n", encoding="utf-8")
+            for zona in ("base.zone", "delta.zone"):
+                (raiz / "dns" / zona).write_text("zona de prueba\n", encoding="utf-8")
             binario = raiz / "bin"
             binario.mkdir()
             unbound = binario / "unbound"
             unbound.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             unbound.chmod(0o755)
             script = ENTRYPOINT.read_text(encoding="utf-8")
-            script = script.replace("/run", str(raiz / "run")).replace("/dns/ids.zone", str(raiz / "dns/ids.zone"))
+            script = script.replace("/run", str(raiz / "run"))
+            for zona in ("base.zone", "delta.zone"):
+                script = script.replace("/dns/" + zona, str(raiz / "dns" / zona))
             entorno = dict(os.environ, PATH=str(binario) + os.pathsep + os.environ["PATH"],
                            PUNTO="p001", TUN_SENSOR="100.64.1.1", TUN_MK="100.64.1.2")
             entorno.pop("REDES_CLIENTES", None)
@@ -67,7 +73,8 @@ class ImagenDns(unittest.TestCase):
                 self.assertIn("REDES_CLIENTES", resultado.stderr)
             for linea in ("interface: 100.64.1.1", "access-control: 100.64.1.2/32 allow",
                           "access-control: 100.64.1.1/32 allow", "name: rpz-ids.local",
-                          "zonefile: " + str(raiz / "dns/ids.zone"), "ip-freebind: yes"):
+                          "zonefile: " + str(raiz / "dns/base.zone"),
+                          "zonefile: " + str(raiz / "dns/delta.zone"), "ip-freebind: yes"):
                 self.assertIn(linea, config)
             # sin log de cada bloqueo: las estadísticas ya los cuentan y con ~283k dominios
             # llenaría journald
@@ -83,10 +90,10 @@ class ImagenDns(unittest.TestCase):
                 resultado = subprocess.run(["sh", "-c", script], env=malo, capture_output=True, text=True)
                 self.assertNotEqual(resultado.returncode, 0)
                 self.assertIn(campo, resultado.stderr)
-            (raiz / "dns/ids.zone").unlink()
+            (raiz / "dns/delta.zone").unlink()
             resultado = subprocess.run(["sh", "-c", script], env=entorno, capture_output=True, text=True)
             self.assertNotEqual(resultado.returncode, 0)
-            self.assertIn("ids.zone", resultado.stderr)
+            self.assertIn("delta.zone", resultado.stderr)
 
 
 if __name__ == "__main__":

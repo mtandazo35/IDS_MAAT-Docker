@@ -17,7 +17,11 @@ EOF
 ipv4_valida "${TUN_SENSOR:-}" || { echo "DNS: TUN_SENSOR debe contener una IPv4 válida" >&2; exit 1; }
 ipv4_valida "${TUN_MK:-}" || { echo "DNS: TUN_MK debe contener una IPv4 válida" >&2; exit 1; }
 [ -n "${PUNTO:-}" ] || { echo "DNS: falta PUNTO" >&2; exit 1; }
-[ -f /dns/ids.zone ] && [ -r /dns/ids.zone ] || { echo "DNS: falta o no se puede leer /dns/ids.zone" >&2; exit 1; }
+# base.zone: todos los dominios, se recarga de noche; delta.zone: los cambios desde entonces, se
+# recarga al momento (las escribe ids-orq a partir de la ids.zone del panel)
+for zona in /dns/base.zone /dns/delta.zone; do
+    [ -f "$zona" ] && [ -r "$zona" ] || { echo "DNS: falta o no se puede leer $zona" >&2; exit 1; }
+done
 
 reglas_clientes=
 cantidad_redes=0
@@ -59,6 +63,9 @@ server:
     rrset-cache-size: 16m
     key-cache-size: 4m
     so-reuseport: no
+    # las consultas llegan a ráfagas por el túnel y con la cola por defecto (208 KB) se perdían;
+    # sin ser root, el núcleo la limita a net.core.rmem_max (32 MB, host/sysctl/90-ids.conf)
+    so-rcvbuf: 8m
     hide-identity: yes
     hide-version: yes
     qname-minimisation: yes
@@ -76,9 +83,15 @@ server:
     ratelimit: 1000
     trust-anchor-file: "/usr/share/dns/root.key"
     module-config: "respip validator iterator"
+# el orden importa: la primera zona que coincide decide (la pequeña, con sus passthru, antes)
+rpz:
+    name: rpz-delta.local
+    zonefile: /dns/delta.zone
+    rpz-log: no
+    rpz-signal-nxdomain-ra: yes
 rpz:
     name: rpz-ids.local
-    zonefile: /dns/ids.zone
+    zonefile: /dns/base.zone
     rpz-action-override: nxdomain
     rpz-log: no
     rpz-signal-nxdomain-ra: yes

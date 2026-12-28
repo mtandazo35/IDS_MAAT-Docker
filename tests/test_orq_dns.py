@@ -1,6 +1,8 @@
 """Contrato del DNS del orquestador con sistema simulado."""
 
 import json
+import os
+import time
 import unittest
 from unittest.mock import patch
 
@@ -727,6 +729,76 @@ class DNS(unittest.TestCase):
                                                  "num.rpz.action.nodata": 3, "num.rpz.action.passthru": 9}), 160)
         self.assertEqual(self.ultima(r)["bloqueadas"], 15)
 
+    def _zona(self, *dominios):
+        d = self.entorno.ruta("/srv/ids/dns")
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "ids.zone").write_text(self.mod.dns_zona_texto("rpz-ids.local", dominios), encoding="utf-8")
+        return d
+
+    def test_delta_respeta_lo_que_sigue_bloqueado(self):
+        base = {"a.test", "hijo.a.test", "b.test", "c.test", "x.c.test"}
+        deseado = {"hijo.a.test", "c.test", "nuevo.test"}
+        bloquear, permitir = self.mod.dns_delta(base, deseado)
+        self.assertEqual(permitir, {"a.test", "b.test"})           # x.c.test: c.test sigue bloqueado
+        self.assertEqual(bloquear, {"nuevo.test", "hijo.a.test"})  # el hijo, para que *.a.test no lo tape
+        texto = self.mod.dns_zona_texto("rpz-delta.local", bloquear, permitir)
+        self.assertIn("*.a.test CNAME rpz-passthru.\n", texto)
+        self.assertIn("nuevo.test CNAME .\n", texto)
+
+    def test_zonas_base_y_cambios(self):
+        d = self._zona("a.test", "b.test")
+        self.assertTrue(self.mod.dns_zonas_escribir()[0])          # sin base: nace completa
+        self.assertEqual(self.mod.dns_zona_nombres(d / "base.zone"), {"a.test", "b.test"})
+        base = (d / "base.zone").read_text(encoding="utf-8")
+        self._zona("a.test", "c.test")
+        rotada, huella = self.mod.dns_zonas_escribir()
+        self.assertFalse(rotada)
+        self.assertEqual((d / "base.zone").read_text(encoding="utf-8"), base)
+        delta = (d / "delta.zone").read_text(encoding="utf-8")
+        self.assertIn("c.test CNAME .\n", delta)
+        self.assertIn("b.test CNAME rpz-passthru.\n", delta)
+        self.assertEqual(self.mod.dns_zonas_escribir(), (False, huella))
+        with patch.object(self.mod, "DNS_DELTA_TOPE", 1):          # demasiadas diferencias
+            self.assertTrue(self.mod.dns_zonas_escribir()[0])
+        self.assertEqual(self.mod.dns_zona_nombres(d / "base.zone"), {"a.test", "c.test"})
+        self.assertNotIn("passthru", (d / "delta.zone").read_text(encoding="utf-8"))
+
+    def test_recargar_solo_la_pequena_y_solo_si_cambia(self):
+        orq = object.__new__(self.mod.Orquestador)
+        orq.puntos = lambda: [{"pid": "p001"}]
+        d = self._zona("a.test")
+        llamadas = []
+
+        def docker(args, entrada=None, timeout=600):
+            llamadas.append(args[-1])
+            return self.mod.Resultado(0)
+        with patch.object(self.mod, "docker_inspect", return_value={"ids-p001-dns": {"estado": "running"}}), \
+             patch.object(self.mod, "ejecutar", docker):
+            orq.recargar_dns()                                     # sin base: las dos
+            self.assertEqual(llamadas, ["rpz-ids.local", "rpz-delta.local"])
+            self.assertFalse((d / "rotando").exists())
+            del llamadas[:]
+            self.assertTrue(orq.recargar_dns()["ok"])
+            self.assertEqual(llamadas, [])                         # sin cambios no se recarga
+            self._zona("a.test", "b.test")
+            orq.recargar_dns()
+            self.assertEqual(llamadas, ["rpz-delta.local"])
+            del llamadas[:]
+            orq._rotar_dns_en_hilo()
+            self.assertEqual(llamadas, ["rpz-ids.local", "rpz-delta.local"])
+
+    def test_rotacion_nocturna(self):
+        d = self._zona("a.test")
+        self.mod.dns_zonas_escribir()
+        def a_las(hora):
+            return time.mktime((2026, 3, 10, hora, 30, 0, 0, 0, -1))
+        os.utime(d / "base.zone", (a_las(4) - 86400, a_las(4) - 86400))
+        os.utime(d / "ids.zone", (a_las(4) - 3600, a_las(4) - 3600))
+        self.assertTrue(self.mod.dns_rotacion_toca(a_las(4)))
+        self.assertFalse(self.mod.dns_rotacion_toca(a_las(15)))    # de día nunca
+        os.utime(d / "base.zone", (a_las(4), a_las(4)))
+        self.assertFalse(self.mod.dns_rotacion_toca(a_las(5)))     # ya se hizo esta noche
+
     def test_recarga_continua_tras_error(self):
         orq = object.__new__(self.mod.Orquestador)
         orq.puntos = lambda: [{"pid": "p001"}, {"pid": "p002"}, {"pid": "p003"}]
@@ -742,4 +814,4 @@ class DNS(unittest.TestCase):
         self.assertEqual(resultado, {"ok": False, "puntos": {"p001": "fallo", "p002": "ok"}})
         self.assertEqual([x[1] for x in llamadas], [30, 30])       # la zona de HaGeZi tarda en recargar
         self.assertEqual(sorted(x[0][2] for x in llamadas), ["ids-p001-dns", "ids-p002-dns"])
-        self.assertEqual(llamadas[1][0][3:], ["unbound-control", "auth_zone_reload", "rpz-ids.local"])
+        self.assertEqual(llamadas[1][0][3:], ["unbound-control", "auth_zone_reload", "rpz-delta.local"])

@@ -71,7 +71,12 @@ PERFILES = {
 }
 PERFIL_DEFECTO = "reducido"
 MEM_VPN_MB = 192
-DNS_RECARGA_TIMEOUT_S = 30        # unbound-control auth_zone_reload con la zona grande
+DNS_RECARGA_TIMEOUT_S = 30        # unbound-control auth_zone_reload de la zona pequeña (cambios)
+DNS_BASE_TIMEOUT_S = 90           # ídem de la zona base (todos los dominios; congela Unbound ~11 s)
+DNS_DELTA_TOPE = 20000            # con más diferencias que esto, se recarga la base en el momento
+DNS_ROTAR_DESDE_H, DNS_ROTAR_HASTA_H = 4, 6     # hora local: cuándo se recarga la base cada noche
+DNS_ZONA_MAX_BYTES = 128 * 1024 * 1024
+DNS_ZONA_BASE, DNS_ZONA_DELTA = "rpz-ids.local", "rpz-delta.local"
 MEM_DNS_MB = 520
 # mem_limit del contenedor dns (render_compose). Uno creado antes (128m, imagen sin la zona grande)
 # muere por OOM al recargar la zona de HaGeZi: reconciliar_dns y recargar_dns lo recrean antes
@@ -3374,6 +3379,102 @@ def dns_sonda_actualizar(registro, pruebas, t, conf=None):
     return cambio
 
 
+_DNS_NOMBRE = re.compile(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*")
+
+
+def dns_zona_nombres(path):
+    """Los dominios bloqueados de una zona RPZ escrita por el panel (líneas «d CNAME .», sin las
+    «*.d»), o None si no existe. La escribe un contenedor: sin seguir enlaces y con tope."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as f:
+        if os.fstat(f.fileno()).st_size > DNS_ZONA_MAX_BYTES:
+            raise ErrorOrden("FALLO", "la zona DNS %s es demasiado grande" % path)
+        texto = f.read(DNS_ZONA_MAX_BYTES).decode("utf-8", "replace")
+    nombres = set()
+    for linea in texto.split("\n"):
+        if linea.endswith(" CNAME .") and not linea.startswith("*."):
+            nombre = linea[:-8]
+            if len(nombre) <= 230 and _DNS_NOMBRE.fullmatch(nombre):
+                nombres.add(nombre)
+    return nombres
+
+
+def dns_zona_texto(origen, bloquear, permitir=()):
+    """Texto de una zona RPZ: cada dominio y sus subdominios, bloqueados o dejados pasar."""
+    partes = ["$ORIGIN %s.\n$TTL 60\n@ SOA localhost. root.localhost. ( 1 3600 1200 604800 60 )\n"
+              "@ NS localhost.\n" % origen]
+    partes += ["%s CNAME .\n*.%s CNAME .\n" % (d, d) for d in sorted(bloquear)]
+    partes += ["%s CNAME rpz-passthru.\n*.%s CNAME rpz-passthru.\n" % (d, d) for d in sorted(permitir)]
+    return "".join(partes)
+
+
+def dns_delta(base, deseado):
+    """Lo que hay que poner en la zona pequeña (que Unbound mira ANTES que la base) para que base +
+    pequeña respondan como `deseado`: (bloquear, permitir)."""
+    def bajo(nombre, conjunto):
+        i = nombre.find(".")
+        while i >= 0:
+            if nombre[i + 1:] in conjunto:
+                return True
+            i = nombre.find(".", i + 1)
+        return False
+    # lo quitado se deja pasar, salvo que un dominio padre siga bloqueado
+    permitir = {d for d in base - deseado if not bajo(d, deseado)}
+    bloquear = deseado - base
+    if permitir:
+        # «*.padre passthru» taparía en la base a los hijos que siguen bloqueados: se repiten aquí
+        bloquear |= {d for d in deseado if bajo(d, permitir)}
+    return bloquear, permitir
+
+
+def dns_zonas_escribir(rotar=False):
+    """Pone al día base.zone (lo que Unbound tiene cargado como base) y delta.zone (la diferencia
+    con ids.zone, lo que quiere el panel). Con `rotar`, sin base o con más de DNS_DELTA_TOPE
+    diferencias, la base pasa a ser ids.zone y la diferencia queda vacía. Devuelve (rotada, huella
+    de la pequeña); (False, None) si el panel aún no ha escrito ninguna zona."""
+    directorio = ruta("/srv/ids/dns")
+    deseado = dns_zona_nombres(directorio / "ids.zone")
+    if deseado is None:
+        return False, None
+    base = dns_zona_nombres(directorio / "base.zone")
+    bloquear, permitir = (set(), set()) if rotar or base is None else dns_delta(base, deseado)
+    if base is None or len(bloquear) + len(permitir) > DNS_DELTA_TOPE:
+        rotar = True
+        bloquear, permitir = set(), set()
+    if rotar:
+        if base is not None:
+            # la marca queda hasta que los contenedores cargan la base nueva (_recargar_dns)
+            escribir_atomico(directorio / "rotando", "1\n", modo=0o600)
+        escribir_atomico(directorio / "base.zone", dns_zona_texto(DNS_ZONA_BASE, deseado),
+                         modo=0o644, uid=10500, gid=10500)
+    texto = dns_zona_texto(DNS_ZONA_DELTA, bloquear, permitir)
+    pequena = directorio / "delta.zone"
+    try:
+        anterior = pequena.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        anterior = None
+    if anterior != texto:
+        escribir_atomico(pequena, texto, modo=0o644, uid=10500, gid=10500)
+    return rotar, hashlib.sha256(texto.encode("utf-8")).hexdigest()
+
+
+def dns_rotacion_toca(t):
+    """¿Toca la recarga nocturna de la base? Una vez por noche y solo si el panel cambió la zona."""
+    hora = time.localtime(t)
+    if not DNS_ROTAR_DESDE_H <= hora.tm_hour < DNS_ROTAR_HASTA_H:
+        return False
+    try:
+        zona = ruta("/srv/ids/dns/ids.zone").stat().st_mtime
+        base = ruta("/srv/ids/dns/base.zone").stat().st_mtime
+    except OSError:
+        return False
+    inicio = time.mktime((hora.tm_year, hora.tm_mon, hora.tm_mday, DNS_ROTAR_DESDE_H, 0, 0, 0, 0, -1))
+    return base < inicio and zona > base
+
+
 def dns_rpz_muestra(zona, tope=65536):
     """El primer dominio de la zona RPZ (sin leerla entera: puede tener 420.000), o None si está vacía."""
     try:
@@ -3849,6 +3950,7 @@ class Orquestador:
                 if not zona.exists():
                     escribir_atomico(zona, "$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( 1 3600 1200 604800 60 )\n@ NS localhost.\n", modo=0o644, uid=10500, gid=10500)
                 asegurar_dir(ruta("/srv/ids/estado"), 0o700)
+                dns_zonas_escribir()
             for p, path, texto in textos:
                 with ctx.paso("aplicar DNS en %s" % p["pid"]):
                     tocados.append((p, path))
@@ -3905,6 +4007,7 @@ class Orquestador:
             if not imgs.get("dns"):
                 raise ErrorOrden("FALLO", "imagenes.json no trae la imagen dns")
             cfg = config()
+            dns_zonas_escribir()           # el contenedor nuevo necesita base.zone y delta.zone
             info = docker_inspect(["ids-%s-dns" % p["pid"] for p in puntos])
             recreados, al_dia, fallos = [], [], {}
 
@@ -3941,8 +4044,15 @@ class Orquestador:
         ctx.mensaje = "DNS recreado en %d punto(s), %d al día" % (len(datos["recreados"]), len(datos["al_dia"]))
         return datos
 
+    def _dns_memoria(self):
+        """(huella de la pequeña cargada por punto, puntos que se quedaron con la base vieja)."""
+        if getattr(self, "_dns_cargado", None) is None:
+            self._dns_cargado, self._dns_base_vieja = {}, set()
+        return self._dns_cargado, self._dns_base_vieja
+
     def recargar_dns(self):
-        """dns.recargar (el panel, tras regenerar la zona). Un contenedor dns viejo (menos de
+        """dns.recargar (el panel, tras regenerar la zona). Solo recarga la zona pequeña (al
+        instante); la base, de noche o si la diferencia pasa de DNS_DELTA_TOPE. Un contenedor dns viejo (menos de
         MEM_DNS_LIMITE_MB o con otra imagen) NO se recarga: moriría por OOM con la zona grande y
         Docker lo relanzaría en bucle. Se recrea como en reconciliar_dns y carga la zona al arrancar."""
         cerrojo = self._cerrojo_dns()
@@ -3953,24 +4063,62 @@ class Orquestador:
         finally:
             cerrojo.release()
 
-    def _recargar_dns(self):
+    def _rotar_dns_en_hilo(self):
+        """Recarga de la base: la nocturna o la que quedó a medias antes de un reinicio."""
+        try:
+            with self._cerrojo_dns():
+                r = self._recargar_dns(rotar=True)
+            log("DNS: zona base recargada: %s" % (r["puntos"] or "sin contenedores"))
+        except Exception as e:  # noqa: BLE001 - nunca para la supervisión
+            log("DNS: no se pudo recargar la zona base: %r" % e)
+
+    def _recargar_dns(self, rotar=False):
+        cargado, base_vieja = self._dns_memoria()
+        rotada, huella = dns_zonas_escribir(rotar)
+        if rotada:
+            cargado.clear()
         puntos = [p for p in self.puntos() if not es_directo(p)]
         nombres = ["ids-%s-dns" % p["pid"] for p in puntos]
         info = docker_inspect(nombres)
         resultados = {}
         previo = {}                    # imagenes() y config(), una vez y solo si hay que recrear
 
-        def recargar(pid, nombre):
-            # 30 s: con la zona de HaGeZi (~283k dominios) la recarga tarda varios segundos
-            # (el job dns-memoria del CI lo mide); en paralelo, para no sumar los puntos
-            r = ejecutar(["docker", "exec", nombre, "unbound-control", "auth_zone_reload", "rpz-ids.local"],
-                         timeout=DNS_RECARGA_TIMEOUT_S)
-            resultados[pid] = "ok" if r.rc == 0 else (r.err.strip() or r.out.strip() or "falló la recarga")[:200]
+        def recargar(p, nombre):
+            pid = p["pid"]
+            con_base = rotada or pid in base_vieja
+            if not con_base and huella and cargado.get(pid) == huella:
+                resultados[pid] = "ok"                     # ya tiene esto mismo: no se recarga
+                return
+            # la base primero: la pequeña de antes sigue siendo válida mientras carga
+            zonas = [(DNS_ZONA_BASE, DNS_BASE_TIMEOUT_S)] if con_base else []
+            for zona, plazo in zonas + [(DNS_ZONA_DELTA, DNS_RECARGA_TIMEOUT_S)]:
+                r = ejecutar(["docker", "exec", nombre, "unbound-control", "auth_zone_reload", zona],
+                             timeout=plazo)
+                if r.rc != 0:
+                    error = (r.err.strip() or r.out.strip() or "falló la recarga")[:200]
+                    cargado.pop(pid, None)
+                    if not con_base:
+                        resultados[pid] = error
+                        return
+                    base_vieja.add(pid)
+                    if "imgs" not in previo:
+                        try:
+                            previo["imgs"], previo["cfg"] = imagenes(), config()
+                        except ErrorOrden:
+                            resultados[pid] = error
+                            return
+                    recrear(p, "falló la recarga de la base: %s" % error)    # el nuevo carga del disco
+                    return
+            cargado[pid] = huella
+            base_vieja.discard(pid)
+            resultados[pid] = "ok"
 
         def recrear(p, motivo):
             try:
                 self._recrear_dns(p, previo["imgs"], previo["cfg"])
                 resultados[p["pid"]] = "recreado"
+                base_vieja.discard(p["pid"])
+                cargado[p["pid"]] = huella
                 log("%s: DNS recreado en vez de recargado (%s)" % (p["pid"], motivo))
             except Exception as e:  # noqa: BLE001
                 resultados[p["pid"]] = ("no se pudo recrear (%s): %s" % (motivo, getattr(e, "mensaje", e)))[:200]
@@ -3997,14 +4145,22 @@ class Orquestador:
                     lanzados.append(p["pid"])
                     continue
             if i.get("estado") == "running":
-                hilos.append(threading.Thread(target=recargar, args=(p["pid"], nombre), daemon=True))
+                hilos.append(threading.Thread(target=recargar, args=(p, nombre), daemon=True))
                 lanzados.append(p["pid"])
         for h in hilos:
             h.start()
+        plazo = DNS_RECARGA_TIMEOUT_S + 5 + (DNS_BASE_TIMEOUT_S if rotada or base_vieja else 0)
         for h in hilos:
-            h.join(DNS_RECARGA_TIMEOUT_S + 5)
+            h.join(plazo)
         for pid in lanzados:
-            resultados.setdefault(pid, "sin terminar tras %d s" % (DNS_RECARGA_TIMEOUT_S + 5))
+            resultados.setdefault(pid, "sin terminar tras %d s" % plazo)
+            if resultados[pid].startswith("sin terminar") and rotada:
+                base_vieja.add(pid)
+        if rotada and not base_vieja:
+            try:
+                ruta("/srv/ids/dns/rotando").unlink()
+            except OSError:
+                pass
         resultados = {pid: resultados[pid] for pid in sorted(resultados)}
         return {"ok": all(x in ("ok", "recreado") for x in resultados.values()), "puntos": resultados}
 
@@ -4584,6 +4740,12 @@ class Orquestador:
             self._dns_sonda_ultimo = t
             self._dns_sonda_hilo = threading.Thread(target=self._sondear_dns, args=(int(t),), daemon=True)
             self._dns_sonda_hilo.start()
+        hilo = getattr(self, "_dns_rotar_hilo", None)
+        a_medias = getattr(self, "_dns_rotar_pendiente", False)
+        if (hilo is None or not hilo.is_alive()) and (a_medias or dns_rotacion_toca(t)):
+            self._dns_rotar_pendiente = False
+            self._dns_rotar_hilo = threading.Thread(target=self._rotar_dns_en_hilo, daemon=True)
+            self._dns_rotar_hilo.start()
         for (pid, parte), cuando in list(self._programados.items()):
             if cuando <= t:
                 del self._programados[(pid, parte)]
@@ -4836,6 +4998,12 @@ class Orquestador:
         # otra vez este servicio
         if unidad_en_marcha(ACTUALIZAR_UNIDAD):
             self._actualizando = ahora() - ACTUALIZAR_ARRANQUE_S
+        # zonas del DNS al día antes de recrear nada; una recarga de la base a medias se repite
+        try:
+            dns_zonas_escribir()
+            self._dns_rotar_pendiente = ruta("/srv/ids/dns/rotando").exists()
+        except Exception as e:  # noqa: BLE001 - el DNS no impide arrancar
+            log("DNS: no se pudieron preparar las zonas: %r" % e)
         self.encolar_interno("sistema.reconciliar", {}, "orq:arranque")
         # detrás de la reconciliación: recrea los dns que se quedaron con el compose de antes
         # (imagen vieja, 128m) tras una actualización; en la cola, así no bloquea el arranque

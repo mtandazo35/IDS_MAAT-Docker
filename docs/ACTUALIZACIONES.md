@@ -205,7 +205,8 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
    - `ids-orq` encola `dns.reconciliar` cada vez que arranca, detrás de `sistema.reconciliar` (en la
      cola, así no bloquea el arranque ni se pisa con un alta; tras un reinicio de «Actualizar» corre
      cuando termina la unidad);
-   - `dns.recargar` (lo pide el panel al regenerar la zona) no recarga un dns con menos de 512 MiB o
+   - `dns.recargar` (lo pide el panel al regenerar la zona; recarga solo la zona de cambios,
+     [OPERACION.md](OPERACION.md) §7) no recarga un dns con menos de 512 MiB o
      con otra imagen: lo recrea como en el paso 8 y el contenedor nuevo carga la zona al arrancar.
    Encender el DNS de un punto (`sistema.dns`) comprueba antes la memoria: cuenta 350 MB por DNS en
    la memoria comprometida y exige ese tanto libre más el margen; si no cabe, lo rechaza con

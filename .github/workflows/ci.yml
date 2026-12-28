@@ -237,6 +237,11 @@ jobs:
           cuerpo = "".join(d + " CNAME .\n*." + d + " CNAME .\n" for d in sorted(doms))
           open("zona/ids.zone", "w").write("$ORIGIN rpz-ids.local.\n$TTL 60\n@ SOA localhost. root.localhost. ( %d 3600 1200 604800 60 )\n@ NS localhost.\n" % time.time() + cuerpo)
           print("dominios:", len(doms), "inválidos:", inv + inv_phishing)
+          sys.path.insert(0, "orquestador")
+          import ids_orq
+          base = ids_orq.dns_zona_nombres("zona/ids.zone")
+          open("zona/base.zone", "w").write(ids_orq.dns_zona_texto(ids_orq.DNS_ZONA_BASE, base))
+          open("zona/delta.zone", "w").write(ids_orq.dns_zona_texto(ids_orq.DNS_ZONA_DELTA, ()))
           PY
           chmod -R a+rX zona
           lim=$(sed -n 's/^MEM_DNS_LIMITE_MB = \([0-9][0-9]*\).*/\1/p' orquestador/ids_orq.py)
@@ -283,6 +288,48 @@ jobs:
             fi
             docker logs dnsm 2>&1 | tail -5
           done
+
+      - name: la zona de cambios manda sobre la base (Unbound real)
+        run: |
+          mkdir -p dos
+          cat > escribir.py <<'PY'
+          import sys
+          sys.path.insert(0, "orquestador")
+          import ids_orq as o
+          base = {"example.com", "sub.example.com", "iana.org", "example.net", "x.example.net"}
+          deseado = {"sub.example.com", "example.net", "example.org"}
+          if sys.argv[1] == "cambios":
+              open("dos/base.zone", "w").write(o.dns_zona_texto(o.DNS_ZONA_BASE, base))
+              open("dos/delta.zone", "w").write(o.dns_zona_texto(o.DNS_ZONA_DELTA, *o.dns_delta(base, deseado)))
+          else:
+              open("dos/base.zone", "w").write(o.dns_zona_texto(o.DNS_ZONA_BASE, deseado))
+              open("dos/delta.zone", "w").write(o.dns_zona_texto(o.DNS_ZONA_DELTA, ()))
+          PY
+          python3 escribir.py cambios
+          chmod -R a+rX dos
+          docker run -d --name dnsd -e PUNTO=p001 -e TUN_SENSOR=192.0.2.1 -e TUN_MK=192.0.2.2 -v "$PWD/dos:/dns:ro" ids-maat-dns:ci >/dev/null
+          for i in $(seq 1 30); do docker exec dnsd unbound-control status >/dev/null 2>&1 && break; sleep 1; done
+          # bloqueado = NXDOMAIN sin RA (rpz-signal-nxdomain-ra); un NXDOMAIN de verdad lleva RA
+          bloqueado() {
+            r=$(docker exec dnsd drill -p 53 "$1" @127.0.0.1 2>&1 || true)
+            echo "$r" | grep -q "rcode: NXDOMAIN" && ! echo "$r" | grep -E "^;; flags:" | grep -qw ra
+          }
+          comprobar() {
+            mal=0
+            for d in sub.example.com a.sub.example.com example.org www.example.org example.net x.example.net; do
+              bloqueado "$d" || { echo "$1: $d debía estar bloqueado"; mal=1; }
+            done
+            for d in example.com www.example.com iana.org www.iana.org; do
+              if bloqueado "$d"; then echo "$1: $d no debía estar bloqueado"; mal=1; fi
+            done
+            return $mal
+          }
+          comprobar "con cambios"
+          python3 escribir.py rotada
+          docker exec dnsd unbound-control auth_zone_reload rpz-ids.local
+          docker exec dnsd unbound-control auth_zone_reload rpz-delta.local
+          comprobar "tras recargar la base"
+          docker logs dnsd 2>&1 | tail -5
 
   imagenes-panel-web:
     # que el «Actualizar» de un servidor pueda construir las dos imágenes de la separación (sin publicarlas)
