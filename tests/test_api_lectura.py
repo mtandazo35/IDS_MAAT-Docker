@@ -75,7 +75,8 @@ class Lectura(unittest.TestCase):
         nodos = SimpleNamespace(nodo_actual=lambda: "p001", es_todos=lambda: False)
         pdf = Mock(return_value=b"%PDF-prueba")
         d = SimpleNamespace(nodos=nodos, cargar_conducta=lambda: {"filas": []},
-                            conducta_csv=Mock(return_value=b"ip\n"), informe_pdf=SimpleNamespace(generar=pdf),
+                            conducta_csv=Mock(return_value=b"ip\n"), informe_pdf=SimpleNamespace(tipo_valido=lambda t: t or "ejecutivo", segun=pdf,
+                                                                        nombre_archivo=lambda *a: "informe.pdf"),
                             informe_datos=Mock(return_value={"dias": 7}), CTX=SimpleNamespace(user="operador"),
                             CONDUCTA_DIAS=3, INFORME_DIAS=(1, 3, 7, 30))
         csv = api_lectura.conducta_csv(self.pet(d))
@@ -83,7 +84,7 @@ class Lectura(unittest.TestCase):
         informe = api_lectura.informe_pdf(self.pet(d, {"dias": ["7"]}))
         self.assertEqual((informe.estado, informe.datos, informe.tipo), (200, b"%PDF-prueba", "application/pdf"))
         d.informe_datos.assert_called_once_with(7, "operador")
-        pdf.assert_called_once_with({"dias": 7})
+        pdf.assert_called_once_with("ejecutivo", {"dias": 7})
 
     def test_reporte_pendiente_y_datos(self):
         with tempfile.TemporaryDirectory() as directorio:
