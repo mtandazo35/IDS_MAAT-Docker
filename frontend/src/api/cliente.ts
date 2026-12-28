@@ -94,6 +94,42 @@ async function ejecutarPeticion<T>(
   return respuesta.json() as Promise<T>
 }
 
+/**
+ * Descarga un archivo de la API v1 (GET). No marca la API como caída: un 502/503/504 aquí suele ser
+ * un archivo que tardó demasiado en generarse, no el panel apagado.
+ */
+export async function descargarApi(
+  ruta: `/api/v1/${string}`,
+): Promise<{ archivo: Blob; nombre: string | null }> {
+  let respuesta: Response
+  try {
+    respuesta = await fetch(ruta, { method: 'GET', credentials: 'same-origin' })
+  } catch {
+    throw new ErrorApi('Se cortó la conexión con el panel', undefined, true, 'SIN_SERVICIO')
+  }
+
+  if (!respuesta.ok) {
+    let detalle: RespuestaErrorJson | null = null
+    try {
+      detalle = (await respuesta.json()) as RespuestaErrorJson
+    } catch {
+      detalle = null
+    }
+    if (respuesta.status === 401) {
+      informarNoSesion()
+    }
+    const sinRespuesta = [502, 503, 504].includes(respuesta.status)
+    const mensaje =
+      detalle?.mensaje ||
+      detalle?.msg ||
+      (sinRespuesta ? 'El panel no respondió a tiempo' : 'Error al consultar la API')
+    throw new ErrorApi(mensaje, respuesta.status, sinRespuesta, detalle?.codigo, detalle?.campos)
+  }
+
+  const nombre = /filename="?([^";]+)"?/.exec(respuesta.headers.get('Content-Disposition') ?? '')
+  return { archivo: await respuesta.blob(), nombre: nombre?.[1] ?? null }
+}
+
 /** Realiza una petición GET JSON a la API v1. */
 export async function consultarApi<T>(ruta: `/api/v1/${string}`): Promise<T> {
   return ejecutarPeticion<T>(ruta, { method: 'GET' })

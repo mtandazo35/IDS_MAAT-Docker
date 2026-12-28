@@ -63,6 +63,34 @@ class Documento(unittest.TestCase):
         t = texto(informe_pdf.generar(self.datos(), comprimir=False))
         self.assertNotIn("Spam", t)                  # sin abonados: ni seccion ni fila del resumen
 
+    def muchos(self, botnet, spam):
+        d = self.datos()
+        base = d["categorias"][0]["abonados"][0]
+        for i, (n, prefijo) in enumerate(((botnet, "10.1"), (spam, "10.2"))):
+            d["categorias"][i]["abonados"] = [
+                dict(base, ip="%s.0.%d" % (prefijo, k + 1), alertas=1000 + k, firmas=[])
+                for k in range(n)]
+        return d
+
+    def test_las_fichas_se_limitan_a_las_mas_graves(self):
+        cats = self.muchos(3, 4)["categorias"]
+        elegidos = informe_pdf._con_ficha(cats, 5)
+        self.assertEqual([len(a) for _c, a in elegidos], [3, 2])          # primero la mas grave
+        self.assertEqual(sorted(a["alertas"] for a in elegidos[1][1]), [1002, 1003])
+        self.assertEqual(len(informe_pdf._con_ficha(cats, 2)), 1)
+
+    def test_recortado_lo_dice_y_la_tabla_lista_a_todos(self):
+        self.addCleanup(setattr, informe_pdf, "TOPE_FICHAS", informe_pdf.TOPE_FICHAS)
+        informe_pdf.TOPE_FICHAS = 5
+        t = texto(informe_pdf.generar(self.muchos(3, 4), comprimir=False))
+        self.assertIn("fichas de 7 abonados", t)
+        self.assertEqual(t.count("10.2.0.1"), 1)          # en la tabla, sin ficha
+        self.assertEqual(t.count("10.2.0.4"), 2)          # tabla y ficha
+
+    def test_sin_recorte_no_hay_nota(self):
+        t = texto(informe_pdf.generar(self.datos(), comprimir=False))
+        self.assertNotIn("fichas de", t)
+
     def test_fecha_aproximada_dice_el_dia_y_lo_marca(self):
         d = self.datos()
         a = d["categorias"][0]["abonados"][0]

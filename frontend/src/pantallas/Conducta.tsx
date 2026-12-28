@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { agregarNuncaDnsIds } from '../api/ajustes'
-import { ErrorApi } from '../api/cliente'
+import { descargarApi, ErrorApi } from '../api/cliente'
 import {
   obtenerConducta,
   regenerarConducta,
@@ -256,6 +256,31 @@ export function Conducta() {
   React.useEffect(() => {
     setBusqueda(qUrl)
   }, [qUrl])
+
+  const mutInforme = useMutation({
+    mutationFn: async (dias: number) => {
+      const { archivo, nombre } = await descargarApi(urlInformePdf(dias, nodoActivo || undefined))
+      const url = URL.createObjectURL(archivo)
+      const enlace = document.createElement('a')
+      enlace.href = url
+      enlace.download = nombre ?? 'informe.pdf'
+      document.body.appendChild(enlace)
+      enlace.click()
+      enlace.remove()
+      // el navegador aún está leyendo la URL justo después del clic
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+    },
+    onError: (error) => {
+      const sinRespuesta = error instanceof ErrorApi && error.noDisponible
+      setAviso({
+        titulo: 'No se pudo generar el informe',
+        mensaje: sinRespuesta
+          ? `${error.message}. Prueba con un solo punto o con menos días.`
+          : error.message,
+        tono: 'bad',
+      })
+    },
+  })
 
   const consulta = useQuery({
     queryKey: ['conducta', nodoActivo, qUrl, pUrl, nUrl],
@@ -508,15 +533,19 @@ export function Conducta() {
                           </option>
                         ))}
                       </select>
-                      <a
-                        href={urlInformePdf(diasPdf, nodoActivo || undefined)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-gradient-to-b from-[#3a8af0] to-[#2a78d6] px-3 text-xs font-semibold text-white shadow-sm hover:from-[#2a78d6] hover:to-[#1c5cab]"
+                      <button
+                        type="button"
+                        disabled={mutInforme.isPending}
+                        onClick={() => mutInforme.mutate(diasPdf)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-gradient-to-b from-[#3a8af0] to-[#2a78d6] px-3 text-xs font-semibold text-white shadow-sm hover:from-[#2a78d6] hover:to-[#1c5cab] disabled:cursor-wait disabled:opacity-70"
                       >
-                        <FileDown className="size-3.5" aria-hidden="true" />
-                        Generar informe PDF
-                      </a>
+                        {mutInforme.isPending ? (
+                          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <FileDown className="size-3.5" aria-hidden="true" />
+                        )}
+                        {mutInforme.isPending ? 'Generando informe…' : 'Generar informe PDF'}
+                      </button>
                     </div>
                   )}
                 </div>

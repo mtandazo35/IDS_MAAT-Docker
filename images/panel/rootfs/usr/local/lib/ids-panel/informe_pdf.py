@@ -5,6 +5,10 @@ Lo pidio el user (2026-10-13): «Generar reporte» solo mandaba a imprimir la pa
 SOLO dibuja: recibe los datos ya calculados por el panel (`dashboard.informe_datos`) y devuelve
 los bytes del PDF. Asi se prueba aislado y no sabe nada de la base ni de los nodos.
 
+La ficha detallada sale solo para los TOPE_FICHAS abonados mas graves: con miles de fichas el PDF
+tardaba mas de lo que la web espera y no llegaba a descargarse (2026-12-28). Las tablas por
+categoria listan a TODOS.
+
 Usa reportlab (python3-reportlab de Debian en la imagen, como python3-cryptography).
 """
 
@@ -24,6 +28,8 @@ SUAVE = colors.HexColor("#5b6675")
 LINEA = colors.HexColor("#dfe3e8")
 FONDO = colors.HexColor("#f4f6f9")
 AZUL = colors.HexColor("#2a78d6")
+
+TOPE_FICHAS = 200       # fichas detalladas como maximo en un informe
 
 _E = {
     "titulo": ParagraphStyle("titulo", fontName="Helvetica-Bold", fontSize=19, leading=23, textColor=TINTA),
@@ -108,6 +114,19 @@ def _pie(datos):
     return dibujar
 
 
+def _con_ficha(cats, tope):
+    """[(categoria, abonados)] con ficha: hasta `tope`, por gravedad de la categoria (el orden en que
+    llegan) y, dentro, los de mas alertas. Los elegidos quedan ordenados por cuando cayeron."""
+    salida = []
+    for c in cats:
+        if tope <= 0:
+            break
+        elegidos = sorted(c["abonados"], key=lambda a: -(a.get("alertas") or 0))[:tope]
+        tope -= len(elegidos)
+        salida.append((c, sorted(elegidos, key=lambda a: (a.get("desde") or 9e18))))
+    return salida
+
+
 def generar(datos, comprimir=True):
     """Bytes del PDF. `datos` (lo arma dashboard.informe_datos):
       empresa, nodo, desde, hasta, dias, generado, usuario, zona (tzinfo o None),
@@ -188,8 +207,16 @@ def generar(datos, comprimir=True):
         h.append(Paragraph("Qué hizo cada cliente en el período, firma por firma, con la primera y la "
                            "última vez que se vio. Ordenado por gravedad y, dentro, por cuándo cayó.",
                            _E["nota"]))
-    for c in cats:
-        for a in sorted(c["abonados"], key=lambda a: (a.get("desde") or 9e18)):
+        total = sum(len(c["abonados"]) for c in cats)
+        if total > TOPE_FICHAS:
+            h.append(Spacer(1, 4))
+            h.append(Paragraph(
+                "<b>Aquí salen %d fichas de %s abonados: los más graves.</b> Las tablas por categoría "
+                "los listan a todos. El informe de un solo punto lleva las fichas de sus %d abonados "
+                "más graves." % (TOPE_FICHAS, "{:,}".format(total).replace(",", "."), TOPE_FICHAS),
+                _E["txt"]))
+    for c, elegidos in _con_ficha(cats, TOPE_FICHAS):
+        for a in elegidos:
             ficha = [Paragraph("%s &nbsp;<font size=9 color='#5b6675'>%s · %s · %s</font>" % (
                 _x(a["ip"]), _x(a.get("cliente") or "cliente sin identificar"), _x(a.get("nodo", "")),
                 _x(c["nombre"])), _E["h2"]),

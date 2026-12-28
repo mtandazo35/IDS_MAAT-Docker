@@ -47,3 +47,4 @@ test_ia_modelos_compatibles
 test_ia_decision
 test_ia_modelos_probados
 test_conducta_dns
+test_informe_pdf

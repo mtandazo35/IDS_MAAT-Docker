@@ -351,4 +351,35 @@ describe('Conducta', () => {
     expect(within(seccion).getByText('Sin datos de DNS para este periodo')).toBeInTheDocument()
     expect(within(seccion).queryByRole('table')).not.toBeInTheDocument()
   })
+
+  it('genera el informe PDF avisando mientras tarda y muestra el motivo si falla', async () => {
+    let responder: (r: Response) => void = () => {}
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/informe.pdf')) {
+        return new Promise<Response>((resolver) => {
+          responder = resolver
+        })
+      }
+      if (url.startsWith('/api/v1/conducta')) return Promise.resolve(crearRespuesta(conductaEjemplo))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/conducta']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /Generar informe PDF/ }))
+    expect(await screen.findByRole('button', { name: /Generando informe/ })).toBeDisabled()
+
+    responder(new Response('<html></html>', { status: 503 }))
+    expect(await screen.findByText('No se pudo generar el informe')).toBeInTheDocument()
+    expect(screen.getByText(/Prueba con un solo punto o con menos días/)).toBeInTheDocument()
+  })
 })

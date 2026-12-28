@@ -30,6 +30,15 @@ class ImagenWeb(unittest.TestCase):
         return [re.compile(e) for e, cuerpo in re.findall(r'location ~ (\S+) \{(.*?)\}', texto, re.S)
                 if 'try_files /index.html' in cuerpo]
 
+    def test_el_informe_pdf_espera_mas_que_el_resto(self):
+        texto = PLANTILLA.read_text(encoding='utf-8')
+        for ruta in ('/api/v1/informe.pdf', '/informe.pdf'):
+            cuerpo = re.search(r'location = %s \{(.*?)\n        \}' % re.escape(ruta), texto, re.S).group(1)
+            for cadena in ('proxy_pass @UPSTREAM@;', 'proxy_read_timeout 300s;', 'X-Forwarded-For',
+                           'X-Forwarded-Proto', 'X-Forwarded-Host', 'error_page 502 503 504'):
+                self.assertIn(cadena, cuerpo)
+        self.assertEqual(texto.count('proxy_read_timeout'), 2)
+
     def test_cada_pantalla_del_router_sale_en_la_raiz(self):
         router = (RAIZ / 'frontend/src/rutas/Router.tsx').read_text(encoding='utf-8')
         self.assertNotIn('basename', router)
