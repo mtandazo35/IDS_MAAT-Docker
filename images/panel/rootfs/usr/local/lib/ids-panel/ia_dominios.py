@@ -400,7 +400,9 @@ def revisar(dominios, contexto, *, ruta, timeout, key="", modelo="", url="", res
     if proveedores is None:
         proveedores = [{"ranura": "groq", "nombre": "Groq", "url": url, "key": key, "modelo": modelo,
                         "reservar": reservar or (lambda: True)}]
-    pedidos = list(dict.fromkeys(d for d in dominios if dns_ids.dominio_valido(d)))
+    # los que llevan una IP dentro salen tapados: la respuesta no casa y se volverian a pedir siempre
+    pedidos = list(dict.fromkeys(d for d in dominios
+                                 if dns_ids.dominio_valido(d) and ia_privacidad.dominio_enviable(d)))
     resultado = consultar_cache(pedidos, ruta, criterio)
     recientes = intentos_recientes(pedidos, ruta)
     pendientes = [d for d in pedidos if d not in resultado and d not in recientes]

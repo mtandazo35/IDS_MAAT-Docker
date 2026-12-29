@@ -616,13 +616,13 @@ class HistPodar(Base):
         """Corrección de defecto (un VPS de producción, 2026-10-16): un abonado con miles de destinos en un día
         dejaba hist_podar sin terminar (subconsulta correlacionada: el grupo se reordenaba por cada fila)
         y el refrescador parado, sin informes nuevos en ningún punto. Ahora es una pasada: queda el top
-        HIST_TOP de cada (día, CPE, tipo) y el resto de grupos intacto."""
+        HIST_TOP de cada (día, CPE, tipo) (en firmas, HIST_TOP_FIRMAS) y el resto de grupos intacto."""
         dia = time.strftime("%Y-%m-%d")
         c = self.d._hist_con("p001")
         try:
             filas = [(dia, IP, "destino", "198.51.100.%d:%d" % (i % 250, i), i) for i in range(4000)]
             filas += [(dia, "10.0.0.6", "destino", "192.0.2.%d" % i, 1) for i in range(3)]
-            filas += [(dia, IP, "firma", "firma %d" % i, 100 - i) for i in range(20)]
+            filas += [(dia, IP, "firma", "firma %d" % i, 1000 - i) for i in range(self.d.HIST_TOP_FIRMAS + 20)]
             c.executemany("INSERT INTO detalle(dia,cpe,tipo,clave,n) VALUES(?,?,?,?,?)", filas)
             c.commit()
             t0 = time.time()
@@ -633,7 +633,8 @@ class HistPodar(Base):
                 "SELECT n FROM detalle WHERE cpe=? AND tipo='destino'", (IP,))), reverse=True)
             self.assertEqual(ns, list(range(3999, 3999 - top, -1)))          # los de mayor n
             self.assertEqual(c.execute("SELECT COUNT(*) FROM detalle WHERE cpe='10.0.0.6'").fetchone()[0], 3)
-            self.assertEqual(c.execute("SELECT COUNT(*) FROM detalle WHERE tipo='firma'").fetchone()[0], top)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM detalle WHERE tipo='firma'").fetchone()[0],
+                             self.d.HIST_TOP_FIRMAS)
             self.assertLess(dur, tope(3.0), "hist_podar tardó %.1f s con un grupo de 4000 filas" % dur)
         finally:
             c.close()

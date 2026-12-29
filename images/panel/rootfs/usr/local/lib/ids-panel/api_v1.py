@@ -108,7 +108,8 @@ def atender(h, metodo):
         if not elegida:
             raise ErrorApi(405, "METODO", "Método no permitido.")
         r, params = elegida
-        if r.permiso != "publico" and not d.ip_confiable(h._client_ip()):
+        # tambien en el inicio de sesion: si no, desde cualquier IP se podian probar claves
+        if not d.ip_confiable(h._client_ip()):
             raise ErrorApi(403, "IP_NO_PERMITIDA", "IP no permitida.")
         cuerpo = {}
         if metodo in ("POST", "PUT", "PATCH", "DELETE"):

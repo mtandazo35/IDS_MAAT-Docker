@@ -18,6 +18,8 @@ def _fecha(valor):
 
 def _retencion(pid, punto):
     datos = dict(puntos_web.retencion(pid, punto))
+    if puntos_web.nodos.limitado():      # el disco es del servidor entero, no de su punto
+        datos.update(disco_total=None, disco_libre=None, pct_disco=None)
     return datos
 
 

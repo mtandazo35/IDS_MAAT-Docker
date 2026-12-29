@@ -2860,13 +2860,16 @@ def _leer_json(s):
     return json.loads(buf.decode("utf-8") or "{}")
 
 
-def suricata_comando(pid, comando):
+RECARGA_REGLAS_S = 300
+
+
+def suricata_comando(pid, comando, timeout=10):
     """Una orden por el socket de control de Suricata. Cada mensaje JSON va terminado en salto
     de línea: Suricata 7 cierra la conexión si la orden llega sin él (visto en el laboratorio:
     `reopen-log-files` fallaba tras cada rotación, el eve nuevo se quedaba sin `stats` y el
     contenedor acababa reiniciado por «unhealthy»)."""
     path = ruta("/srv/ids/ctl/%s/suricata/suricata-command.socket" % pid)
-    s = _unix(path)
+    s = _unix(path, timeout)
     try:
         s.sendall((json.dumps({"version": "0.2"}) + "\n").encode())
         r = _leer_json(s)
@@ -4727,7 +4730,9 @@ class Orquestador:
             return
         if accion == "start" and parte == "vpn":
             self.comprobar_netns(pid)
-        elif accion == "die" and p["deseado"] == "activo" and (self._en_curso or {}).get("pid") != pid:
+        elif (accion == "die" and p["deseado"] == "activo" and (self._en_curso or {}).get("pid") != pid
+              # estas reinician los puntos a propósito y no llevan pid: no son caídas
+              and (self._en_curso or {}).get("orden") not in ("reglas.actualizar", "redes.migrar")):
             self.x("INSERT INTO reinicio (pid, parte, ts) VALUES (?,?,?)", (pid, parte, ahora()))
             # A3: un bucle de reinicios (Docker lo relanza con unless-stopped) no llega a unhealthy
             # con el start_period de 600 s: la regla de 3 en 1 h se aplica también a las muertes
@@ -6280,7 +6285,9 @@ class Orquestador:
         recarga = "reload-rules"
         with ctx.paso("recargar reglas"):
             try:
-                suricata_comando(pid, "reload-rules")
+                # responde al terminar de cargar las reglas: con ET Open entero son decenas de segundos, y
+                # con el plazo normal se daba por fallida y se reiniciaba (cortando el espejo)
+                suricata_comando(pid, "reload-rules", timeout=RECARGA_REGLAS_S)
             except Exception as e:  # noqa: BLE001 - socket ausente, NOK o timeout: se reinicia
                 ctx.registrar("reload-rules falló: %s; se reinicia suricata" % getattr(e, "mensaje", e))
                 recarga = "reinicio"
@@ -6461,6 +6468,11 @@ class Orquestador:
 
     def o_reconciliar(self, ctx, prm):
         levantados, huerfanos = [], []
+        # el respaldo no trae datos/, run/ ni ctl/: al recuperar en un VPS nuevo las creaba Docker, de
+        # root y sin el grupo del panel, y el panel no podía leer las alertas
+        for p in self.puntos():
+            if p["estado"] not in ("creando", "borrando"):
+                self.crear_dirs(p["pid"])
         for p in self.puntos():
             if p["deseado"] != "activo" or p["estado"] in ("error", "creando", "borrando"):
                 continue

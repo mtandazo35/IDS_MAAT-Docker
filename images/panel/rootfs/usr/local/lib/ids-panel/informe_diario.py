@@ -196,7 +196,8 @@ def analizar(pid, excl, cutoff, umbral):
     victimas = set()
     files = [f for _pid, f in nodos.ficheros_eventos(pid, ("eve.json*", "dns.json*"))
              if not os.path.islink(f)]
-    files.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0)
+    # lo mas nuevo primero: si se llega al tope de lineas, lo que falta es lo viejo
+    files.sort(key=lambda p: os.path.getmtime(p) if os.path.exists(p) else 0, reverse=True)
     for p in files:
         try:
             if os.path.getmtime(p) < cutoff - 3600:
@@ -256,6 +257,12 @@ def analizar(pid, excl, cutoff, umbral):
                 if sig.startswith("ET INFO") or "Not Suspicious" in cat or "Misc activity" in cat:
                     continue
                 src = str(e.get("src_ip", "?")); dst = str(e.get("dest_ip", "?"))
+                # solo equipos propios: un atacante de internet salia en «aislar y avisar al cliente»
+                try:
+                    if redes and not any(ipaddress.ip_address(src) in red for red in redes):
+                        continue
+                except ValueError:
+                    continue
                 if excluido(excl, pid, src, dst, e.get("dest_port"), a.get("signature_id")):
                     continue
                 nivel, expl, accion = clasifica(sig)

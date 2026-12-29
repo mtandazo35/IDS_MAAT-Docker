@@ -20,6 +20,8 @@ _MAC = re.compile(r"\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b")
 _CORREO = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _IPV6 = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}:){2,7}(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9A-Fa-f]{0,4})"
                    r"(?:%[\w.-]+)?(?![\w:])")
+# lo que _IPV6 no ve por ir pegado a algo: «src:2001:db8::45», «from 2001:db8::45: failed»
+_IPV6_PEGADA = re.compile(r"[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*")
 _IPV4 = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 _IP_GUIONES = re.compile(r"\b\d{1,3}(?:[-_]\d{1,3}){3}\b")
 _LOCAL = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home|internal|intranet|localdomain|corp|"
@@ -38,6 +40,22 @@ def _ipv6(m):
     return IP
 
 
+def _ipv6_pegada(m):
+    texto = m.group(0)
+    if sum(1 for x in texto.split(":") if x) < 2:
+        return texto                      # «std::string»
+    cola = texto[len(texto.rstrip(".")):]
+    t = texto.rstrip(".")
+    for cand, resto in ((t, cola), (t[:-1], t[-1:] + cola), (t.partition(":")[2], cola),
+                        (t.partition(":")[2][:-1], t[-1:] + cola)):
+        try:
+            ipaddress.IPv6Address(cand)
+        except ValueError:
+            continue
+        return IP + resto
+    return texto
+
+
 def limpiar(texto):
     """El texto sin IPs, MAC, correos ni nombres locales."""
     texto = str(texto)
@@ -45,6 +63,7 @@ def limpiar(texto):
     texto = _CORREO.sub(CORREO, texto)
     texto = _LOCAL.sub(LOCAL, texto)
     texto = _IPV6.sub(_ipv6, texto)
+    texto = _IPV6_PEGADA.sub(_ipv6_pegada, texto)
     texto = _IPV4.sub(IP, texto)
     return _IP_GUIONES.sub(IP, texto)
 

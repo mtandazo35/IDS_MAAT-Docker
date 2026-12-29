@@ -566,6 +566,22 @@ def cargar_exclusiones():
 
 EXCL = cargar_exclusiones()
 
+def _ip_normal(ip):
+    """Suricata escribe las IPv6 enteras y las exclusiones se guardan comprimidas."""
+    if ":" not in (ip or ""):
+        return ip
+    try:
+        return str(_ipr.ip_address(ip))
+    except ValueError:
+        return ip
+
+def origen_excluido(src):
+    """Exclusion del CPE entero o de su puerto 53. Las de destino NO valen para las consultas DNS a
+    dominios malos: excluir tu resolutor como destino las callaria todas."""
+    return any(tipo == "src" and _ip_normal(ip_de(src)) == _ip_normal(ip) and not rsid
+               and (not rnodo or rnodo == rid_de(src)) and (not pts or 53 in pts)
+               for tipo, ip, pts, rsid, rnodo in EXCL)
+
 def excluido(src, dst, dport, sid=None):
     """`src` es la identidad del CPE (pid|ip): se compara su IP, y el nodo de la regla
     (si lo tiene) con el punto del evento."""
@@ -573,7 +589,7 @@ def excluido(src, dst, dport, sid=None):
         if rnodo and rnodo != rid_de(src):
             continue                                     # regla de otro nodo
         quien = dst if tipo == "dst" else ip_de(src)
-        if quien != ip:
+        if quien != ip and _ip_normal(quien) != _ip_normal(ip):
             continue
         if pts and not (dport is not None and dport in pts):
             continue
@@ -1074,7 +1090,7 @@ for _pid, line in _fuente_lineas():
                         _tv = parse_ts(_mt.group(1)) if _mt else None
                         if _tv is None or _tv >= cutoff:
                             anotar_phishing(_pid, _sm.group(1), _dom, _tv, "dns")
-                    elif DOM_OK and dominio_malo(_dom):
+                    elif DOM_OK and dominio_malo(_dom) and not origen_excluido(clave_cpe(_sm.group(1), _pid)):
                         _mt = _RE["ts"].search(line)
                         _tv = parse_ts(_mt.group(1)) if _mt else None
                         if _tv is None or _tv >= cutoff:
@@ -1127,7 +1143,7 @@ for _pid, line in _fuente_lineas():
             proto = g("proto")
             if excluido(src, dst, int(dport) if dport else None, g("sid")):   # exclusiones configuradas
                 continue
-            if dst in DEST_OK:     # destino marcado confiable (falso positivo): la alerta no cuenta
+            if dst in DEST_OK or _ip_normal(dst) in DEST_OK:     # destino marcado confiable (falso positivo): la alerta no cuenta
                 continue
             # --- metricas del dia (solo lo que aun no se habia contado) ---
             if ts:
@@ -1865,7 +1881,9 @@ def top_origenes_section(n_src=5, n_sub=8):
     tops = by_src.most_common(n_src)
     if not tops:
         return ("<!--TOP_INI--><section class=\"card\"><h2>Top 5 IPs origen que más peticionan</h2>"
-                "<p class=\"muted\">Sin ataques en la ventana.</p></section><!--TOP_FIN-->")
+                "<p class=\"muted\">Sin ataques en la ventana.</p></section>"
+                # estas escriben ademas sus JSON: sin alertas puede haber dominios malos consultados
+                + top_destinos_section() + dominios_section() + entrantes_section() + "<!--TOP_FIN-->")
     cards = []
     for i, (src, tot) in enumerate(tops, 1):
         agg = {}                       # (sport,dst,dport,proto) -> veces
@@ -2493,7 +2511,8 @@ def entrantes_section(n_src=8, n_sub=6, max_src=5000, max_det=60):
             _tf = sub[0][0] if sub else ("", "", "", "")
             _den = (f"<button class='qsend' title='Denunciar esta IP a AbuseIPDB "
                     f"(acción pública y a tu nombre)' onclick=\"qden(this,'{esc(_ipa)}',"
-                    f"'{esc((_tf[3] or '')[:90])}','{esc(_tf[1] or '')}','{esc(_tf[2] or '')}',"
+                    # como cadena JS y despues como atributo: el navegador deshace el escape HTML antes
+                    f"{esc(json.dumps((_tf[3] or '')[:90]))},'{esc(_tf[1] or '')}','{esc(_tf[2] or '')}',"
                     f"'{e['n']}')\">&#9873; Denunciar</button>")
         cards.append(
             f"<div class='tcard'>"
@@ -3116,7 +3135,7 @@ try:
                    "puertos": dict(v["puertos"]), "cats": dict(v["cats"]),
                    "nodos": dict(v["nodos"])}
                for d, v in dias_m.items()}
-    _sal = fusionar_metricas(_mprev, _nuevos, ts_max or METR_DESDE, _hueco)
+    _sal = fusionar_metricas(_mprev, _nuevos, max(ts_max or 0, METR_DESDE or 0) or METR_DESDE, _hueco)
     _tmpm = METRICAS_FILE + ".tmp"
     with open(_tmpm, "w", encoding="utf-8") as _f:
         json.dump(_sal, _f)

@@ -391,7 +391,8 @@ Las cifras son orientativas para Suricata 7.0.x de Debian. **Se miden en el cana
 | Datasets | unos MB | por instancia |
 | `vpn` | < 192 MB | `mem_reservation` (reserva blanda) |
 
-**No hay recarga en caliente** (`reload-rules`), así que no existe el pico de doble motor (§11).
+La actualización de reglas **reinicia** en serie; la recarga en caliente (`reload-rules`) solo se usa al
+cambiar exclusiones (§11.2), y mientras carga el motor nuevo convive con el anterior.
 
 ### 10.2 Perfiles por punto y capacidad estimada en 8 GB
 

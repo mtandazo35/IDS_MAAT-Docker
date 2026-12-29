@@ -26,7 +26,7 @@ class Base(unittest.TestCase):
         self.socket = []                     # órdenes que recibió el «socket de control»
         self.socket_falla = False
 
-        def suricata_comando(pid, comando):
+        def suricata_comando(pid, comando, timeout=10):
             self.socket.append((pid, comando))
             if self.socket_falla:
                 raise self.mod.ErrorOrden("FALLO", "suricata: NOK")

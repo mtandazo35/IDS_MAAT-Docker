@@ -301,8 +301,20 @@ LOGIN_WINDOW = 600     # ventana y duracion del bloqueo (segundos)
 # a la vez (todas por debajo de LOGIN_MAX), probaban todas y el r[0] += 1 de unas pisaba el de otras
 _LOGIN_LOCK = threading.RLock()
 
+def _login_origen(ip):
+    """Con que se cuentan los intentos: la IP, o su /64 si es IPv6 (un abonado tiene la /64 entera
+    y, contando por direccion, cambiar de una a otra daba intentos sin limite)."""
+    try:
+        o = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if o.version == 4:
+        return ip
+    return str(o.ipv4_mapped or ipaddress.ip_network((int(o) >> 64 << 64, 64)))
+
 def login_bloqueado(ip):
     """Segundos restantes de bloqueo para esa IP, o 0 si puede intentar."""
+    ip = _login_origen(ip)
     with _LOGIN_LOCK:
         r = LOGIN_FAILS.get(ip)
         if not r:
@@ -314,6 +326,7 @@ def login_bloqueado(ip):
         return int(LOGIN_WINDOW - (time.time() - t0)) if intentos >= LOGIN_MAX else 0
 
 def login_fallo(ip, user=""):
+    ip = _login_origen(ip)
     with _LOGIN_LOCK:
         now = time.time()
         u = (user or "")[:64]   # tope: un usuario valido tiene 32 como mucho (RE_USUARIO); el login admite 16 KiB
@@ -333,6 +346,7 @@ def login_reservar(ip):
     0 si puede probar, y el intento queda apartado hasta login_soltar; si no, los segundos
     de espera. Los intentos en marcha cuentan como fallos hasta saber el resultado, asi que
     nunca hay mas de LOGIN_MAX claves probandose o falladas por ventana."""
+    ip = _login_origen(ip)
     with _LOGIN_LOCK:
         espera = login_bloqueado(ip)
         if espera > 0:
@@ -347,6 +361,7 @@ def login_soltar(ip, fallo, user=""):
     """Devuelve el intento apartado por login_reservar y, si la clave era mala, anota el fallo
     (contra ese usuario) en el mismo paso: no queda hueco en el que la plaza este libre y el
     fallo sin contar."""
+    ip = _login_origen(ip)
     with _LOGIN_LOCK:
         if fallo:
             login_fallo(ip, user)
@@ -360,6 +375,7 @@ def login_ok(ip, user):
     """Login correcto: quita de la IP solo los fallos contra ESE usuario. Antes se borraba el
     contador entero y, con una cuenta cualquiera, se probaban claves de otra sin limite
     (7 fallos contra admin, entrar con la propia, y vuelta a empezar)."""
+    ip = _login_origen(ip)
     with _LOGIN_LOCK:
         r = LOGIN_FAILS.get(ip)
         if not r:
@@ -1654,17 +1670,25 @@ def _mk_send(sock, words):
         _mk_word(sock, w)
     sock.sendall(b"\x00")
 
+def _mk_recv(sock, n):
+    """Exactamente n bytes: recv puede dar menos, y con la longitud a medias la conversacion quedaba
+    desincronizada (o saltaba un IndexError que no contaba como router caido)."""
+    data = b""
+    while len(data) < n:
+        chunk = sock.recv(n - len(data))
+        if not chunk: raise IOError("conexión cerrada")
+        data += chunk
+    return data
+
 def _mk_rlen(sock):
-    c = sock.recv(1)
-    if not c: raise IOError("conexión cerrada")
-    c = c[0]
+    c = _mk_recv(sock, 1)[0]
     if c & 0x80 == 0: return c
-    if c & 0xC0 == 0x80: return ((c & 0x3F) << 8) + sock.recv(1)[0]
+    if c & 0xC0 == 0x80: return ((c & 0x3F) << 8) + _mk_recv(sock, 1)[0]
     if c & 0xE0 == 0xC0:
-        b = sock.recv(2); return ((c & 0x1F) << 16) + (b[0] << 8) + b[1]
+        b = _mk_recv(sock, 2); return ((c & 0x1F) << 16) + (b[0] << 8) + b[1]
     if c & 0xF0 == 0xE0:
-        b = sock.recv(3); return ((c & 0x0F) << 24) + (b[0] << 16) + (b[1] << 8) + b[2]
-    b = sock.recv(4); return int.from_bytes(b, "big")
+        b = _mk_recv(sock, 3); return ((c & 0x0F) << 24) + (b[0] << 16) + (b[1] << 8) + b[2]
+    return int.from_bytes(_mk_recv(sock, 4), "big")
 
 def _mk_read(sock):
     """Lee una sentencia (lista de palabras hasta la palabra vacia)."""
@@ -1673,12 +1697,7 @@ def _mk_read(sock):
         n = _mk_rlen(sock)
         if n == 0:
             return words
-        data = b""
-        while len(data) < n:
-            chunk = sock.recv(n - len(data))
-            if not chunk: raise IOError("conexión cerrada")
-            data += chunk
-        words.append(data.decode("utf-8", "replace"))
+        words.append(_mk_recv(sock, n).decode("utf-8", "replace"))
 
 def _mk_reply(sock):
     """Junta sentencias hasta !done/!fatal. Devuelve (ok, sentencias, mensaje_error)."""
@@ -2772,11 +2791,23 @@ def _mk_print_estricto(s_, cmd, props):
     return filas
 
 
+# Lo que decide A QUE trafico se aplica una regla. Si el router tiene uno de estos y la regla
+# deseada no, la regla que hay NO es la que se pide aunque todo lo demas coincida.
+_CRITERIOS_REGLA = frozenset((
+    "protocol", "dst-port", "src-port", "port", "dst-limit", "limit", "psd", "tcp-flags", "tcp-mss",
+    "connection-state", "connection-nat-state", "connection-type", "connection-mark", "packet-mark",
+    "routing-mark", "connection-limit", "connection-bytes", "connection-rate", "content", "tls-host",
+    "layer7-protocol", "icmp-options", "packet-size", "random", "nth", "time", "ttl", "dscp", "fragment",
+    "src-address", "dst-address", "src-address-list", "dst-address-list", "src-address-type",
+    "dst-address-type", "src-mac-address", "in-interface", "out-interface", "in-interface-list",
+    "out-interface-list", "in-bridge-port", "out-bridge-port", "hotspot", "ipsec-policy"))
+
+
 def _reglas_nuestras(s_, cat, deseadas=(), leidas=None):
     """{tabla: [fila]} de lo que ya hay en el router con nuestro comentario de esa clase.
-    Se leen las propiedades de la tabla MAS las que usen las reglas deseadas (las propias
-    pueden traer cualquier campo): si no se leyeran, compararian contra vacio y se
-    reescribirian en cada corrida.
+    Se lee SIN proplist: hay que ver tambien los criterios que la regla deseada no tiene
+    (_CRITERIOS_REGLA). Leyendo solo los deseados, al pasar de «sin correo» a «Cortar todo» la regla
+    conservaba su dst-port=25 y el panel decia «Verificado» sin cortar nada mas que el correo.
 
     La lectura es ESTRICTA: si el router no contesta o rechaza el print, ErrorLecturaMK (una
     tabla que no se pudo leer no es una tabla vacia: el plan propondria add y duplicaria).
@@ -2786,14 +2817,13 @@ def _reglas_nuestras(s_, cat, deseadas=(), leidas=None):
     distintas (las propias, cualquier campo) y con todas no le falta ninguna."""
     out = {}
     pref = _prefijo_regla(cat)
-    for tabla, props in _PROPS_TABLA.items():
+    for tabla in _PROPS_TABLA:
         if leidas is not None:
             if tabla not in leidas:
                 leidas[tabla] = _mk_print_estricto(s_, tabla + "/print", [])
             filas = leidas[tabla]
         else:
-            extra = sorted({k for t, p in deseadas if t == tabla for k in p if not k.startswith("_")} - set(props))
-            filas = _mk_print_estricto(s_, tabla + "/print", [".id", "comment"] + props + extra)
+            filas = _mk_print_estricto(s_, tabla + "/print", [])
         out[tabla] = [f for f in filas if (f.get("comment") or "").startswith(pref)]
     return out
 
@@ -2821,7 +2851,11 @@ def _plan(cat, deseadas, existentes):
             acciones.append(("add", tabla, props, com, ""))
             continue
         usados.add((tabla, act.get(".id")))
-        if (act.get("comment") or "") == com and all(
+        sobran = sorted(k for k in _CRITERIOS_REGLA if act.get(k) and k not in props)
+        if sobran:
+            # `set` no quita propiedades: se cambia por una nueva en el mismo sitio (_aplicar_en)
+            acciones.append(("set", tabla, dict(props, _sobran=sobran), com, act.get(".id", "")))
+        elif (act.get("comment") or "") == com and all(
                 str(act.get(k, "")) == str(v) for k, v in props.items() if not k.startswith("_")):
             acciones.append(("igual", tabla, props, com, act.get(".id", "")))
         else:
@@ -2910,6 +2944,7 @@ def _plan_en(s_, cat, accion=None, m=None, verificar=True, leidas=None):
             act = next((f for f in existentes.get(t, []) if f.get(".id") == rid), {})
             dif[c] = [(k, str(v), str(act.get(k, ""))) for k, v in p.items()
                       if not k.startswith("_") and str(act.get(k, "")) != str(v)]
+            dif[c] += [(k, "", str(act.get(k, ""))) for k in p.get("_sobran", ())]
     # una regla pegada con place-before=[find ... comment="X"]: si X no existe en ESTE
     # router, ira la primera de su cadena. Se dice antes de aplicar, no despues.
     _refs = {(t, p["_antes_de"], p.get("_antes_cadena", "")) for op, t, p, _c, _i in acciones
@@ -3049,7 +3084,8 @@ def respaldar_firewall(router, s_=None):
         s_ = mk_conectar(d)
     try:
         datos = {"router": d.get("HOST", ""), "id": (router or {}).get("id", ""), "ts": int(time.time()),
-                 "tablas": {t: _mk_print_todo(s_, t + "/print") for t in _PROPS_TABLA}}
+                 # estricta: un print rechazado daba un respaldo vacio que se tomaba por bueno
+                 "tablas": {t: _mk_print_estricto(s_, t + "/print", []) for t in _PROPS_TABLA}}
     finally:
         if propio:
             try: s_.close()
@@ -3100,6 +3136,13 @@ def _aplicar_en(s_, router, cat, accion, quien, m):
         return (False, "no se pudo respaldar el firewall del router (%s): no se toca nada" % ex, plan)
     hechos = {"add": 0, "set": 0, "remove": 0}
     _tope = {}          # (tabla, cadena) -> .id de la que era la primera antes de insertar
+
+    def _orden(palabras):
+        """Manda una orden. (ok, .id de lo creado o "", error)."""
+        _mk_send(s_, palabras)
+        ok_, frases_, err_ = _mk_reply(s_)
+        return ok_, next((a[5:] for f in frases_ for a in f if a.startswith("=ret=")), ""), err_
+
     for op, tabla, props, com, rid in plan["acciones"]:
         if op == "igual":
             continue
@@ -3124,12 +3167,20 @@ def _aplicar_en(s_, router, cat, accion, quien, m):
                 destino = _tope[clave_t]
             if destino:
                 words.append("=place-before=" + destino)
+        elif op == "set" and props.get("_sobran"):
+            # la nueva delante de la vieja y despues fuera la vieja: el sitio es el mismo y no hay un
+            # momento sin regla. Si se corta en medio, el plan siguiente quita la que sobra.
+            ok, nuevo, err = _orden([tabla + "/add"] + ["=%s=%s" % (k, v) for k, v in limpias.items()]
+                                    + ["=comment=" + com, "=place-before=" + rid])
+            if ok and nuevo:
+                _tope.update({k: nuevo for k, v in _tope.items() if v == rid})
+            words = [tabla + "/remove", "=.id=" + rid]
         elif op == "set":
             words = [tabla + "/set", "=.id=" + rid] + ["=%s=%s" % (k, v) for k, v in limpias.items()] + ["=comment=" + com]
         else:
             words = [tabla + "/remove", "=.id=" + rid]
-        _mk_send(s_, words)
-        ok, _fr, err = _mk_reply(s_)
+        if not (op == "set" and props.get("_sobran")) or ok:
+            ok, _nuevo, err = _orden(words)
         if not ok:
             mk_log("REGLAS-ERROR", "-", quien, "router=%s clase=%s %s %s: %s" % (
                 (router or {}).get("id", ""), cat, op, com, err))
@@ -4105,7 +4156,9 @@ def destinos_rsc(lista="suricata-destinos-malos", ttl="1d"):
            ':local viejas [find list=%s comment~"feed"]' % lista,
            ":foreach i in=$viejas do={remove $i}"]
     for ind, fuente in filas:
-        out.append('add list=%s address=%s timeout=%s comment="feed %s"'
+        # on-error: la misma direccion puede estar ya bloqueada a mano en esta lista, y un add
+        # repetido paraba el /import y dejaba fuera el resto
+        out.append(':do {add list=%s address=%s timeout=%s comment="feed %s"} on-error={}'
                    % (lista, ind, ttl, re.sub(r"[^A-Za-z0-9-]", "", fuente)[:20]))
     return "\n".join(out) + "\n"
 
@@ -6577,7 +6630,11 @@ def medir_sensor(pid=None):
     era_mal = prev.get("alert_estado", "ok") in ("warn", "down")
     aviso = None
     donde = "%s / %s" % (_hostname(), nodos.nombre(pid))
-    if mal and (not era_mal or o["titulo"] != o["alert_titulo"] or now - o["alert_ts"] > 6 * 3600):
+    # el titulo lleva cifras que cambian en cada medida (minutos sin eventos, %): sin quitarlas, cada
+    # minuto parecia un motivo nuevo y se avisaba otra vez
+    def _motivo(txt):
+        return re.sub(r"\d+(?:[.,]\d+)*", "#", str(txt or ""))
+    if mal and (not era_mal or _motivo(o["titulo"]) != _motivo(o["alert_titulo"]) or now - o["alert_ts"] > 6 * 3600):
         ico = "⛔" if o["nivel"] == "down" else "⚠️"
         det = []
         if o.get("pps") is not None: det.append(f"{o['pps']:,.0f} pkts/s")
@@ -6955,6 +7012,8 @@ def aplicar_politicas(pid=None):
         k = clave_cpe(ip, pid)             # a que nodo pertenece este CPE
         if nunca_bloquear(k):
             continue                       # «Nunca bloquear» (global o de este punto): ni se mira
+        if es_publica_declarada(ip):
+            continue                       # tu IP de NAT (sensor post-NAT): cortarla dejaria sin internet a todos
         if act == "cuarentena":
             deseado[k] = (sc, cat)
         elif act == "notificar":
@@ -6996,6 +7055,11 @@ def aplicar_politicas(pid=None):
             continue
         a_enviar.append((k, sc, cat, lst))
     a_quitar = []                      # (registro, clave, lista)
+    # top_riesgo se corta en los 80 con mas alertas: quien se cae de ahi con la red muy activa no ha
+    # dejado de atacar. Si el reporte lo sigue viendo (`vigiladas`) y su banda aun pide cuarentena, se queda.
+    en_top = {clave_cpe(c.get("ip", ""), pid) for c in top}
+    bandas = {clave_cpe(c.get("ip", ""), c.get("router", "") or pid): c.get("banda", "")
+              for c in cq.get("vigiladas", []) or []}
     for k in list(env.keys()):        # sacar los que entraron por politica y ya no califican
         if rid_de(k) != pid:
             continue                   # de otro punto: ni se mira
@@ -7003,6 +7067,9 @@ def aplicar_politicas(pid=None):
             if (env[k].get("por") == "politica-rapida" and not nunca_bloquear(k)
                     and _rapida_sigue(k, env[k], cq, pid)):
                 continue               # infeccion confirmada por el barrido: no sale por la banda
+            if (k not in en_top and k in bandas and not nunca_bloquear(k) and not es_publica_declarada(ip_de(k))
+                    and accion_para(env[k].get("categoria", ""), bandas[k], m) == "cuarentena"):
+                continue
             # de la lista en la que ESTA (la guardada), no de la que le tocaria hoy
             lst = env[k].get("lista") or m.get("LIST", "")
             if lst:
@@ -8626,7 +8693,8 @@ def precargar_abuseipdb(max_por_ciclo=4):
         elif err:
             break               # sin cuota o sin red: no machacar en este ciclo
     if hechas:
-        _aidb_guardar_cache(_aidb_cache())
+        with _AIDB_LOCK:            # otra peticion puede estar anadiendo a la misma cache
+            _aidb_guardar_cache(_aidb_cache())
     return hechas
 
 # --- Denunciar de vuelta -----------------------------------------------------------
@@ -8881,7 +8949,7 @@ def es_publica_declarada(ip):
                 if "/" in e:
                     if o in ipaddress.ip_network(e, strict=False):
                         return e
-                elif str(o) == e:
+                elif o == ipaddress.ip_address(e):     # como direccion: una IPv6 se escribe de varias formas
                     return e
             except ValueError:
                 continue
@@ -8942,7 +9010,7 @@ def guardar_publicas_de(rid, texto, origen_nuevas=""):
             (ok.append(str(red)) if red is not None else mal.append(f"{t} ({porque})"))
         else:
             v, porque = aidb_ip_valida(t)
-            (ok.append(t) if v else mal.append(f"{t} ({porque})"))
+            (ok.append(str(ipaddress.ip_address(t))) if v else mal.append(f"{t} ({porque})"))
     ok, tapadas = cubrir_publicas(sorted(set(ok)))
     with _PUB_LOCK:     # releido y guardado dentro del cerrojo: no pisa lo de otro nodo (A-16)
         d = cargar_publicas()
@@ -9272,7 +9340,13 @@ ZEN_COD = {
 _PBL = ("127.0.0.10", "127.0.0.11")
 
 def _invertida(ip):
+    if ":" in ip:      # IPv6: nibbles al reves (RFC 5782)
+        return ".".join(reversed(ipaddress.ip_address(ip).exploded.replace(":", "")))
     return ".".join(reversed(ip.split(".")))
+
+# «ese nombre no existe» = no esta en la lista. Cualquier otro fallo del resolutor (EAI_AGAIN: no
+# responde o SERVFAIL) no dice nada de la IP.
+_DNS_NO_EXISTE = {getattr(socket, n) for n in ("EAI_NONAME", "EAI_NODATA") if hasattr(socket, n)}
 
 def dnsbl_una(ip, zona):
     """Consulta una IP en una lista. Devuelve (estado, [codigos]).
@@ -9283,8 +9357,8 @@ def dnsbl_una(ip, zona):
     confundirlo daria una falsa tranquilidad."""
     try:
         res = socket.gethostbyname_ex(_invertida(ip) + "." + zona)[2]
-    except socket.gaierror:
-        return "limpia", []            # NXDOMAIN = no esta en la lista
+    except socket.gaierror as ex:
+        return ("limpia" if ex.errno in _DNS_NO_EXISTE else "error"), []
     except OSError:
         return "error", []
     if any(str(r).startswith("127.255.255.") for r in res):
@@ -9313,7 +9387,10 @@ def dnsbl_revisar(entrada, tope=DNSBL_MAX_IPS):
     import licencias_feeds
     fichas = {x.get("zona"): i for i, x in licencias_feeds.registro().items() if x.get("zona")}
     omitidas = {nom for z, nom in DNSBL if not licencias_feeds.permitida(fichas.get(z, z))[0]}
-    tareas = [(ip, z, nom) for ip in ips for z, nom in DNSBL if nom not in omitidas]
+    # de estas listas solo Spamhaus ZEN tiene IPv6: en las demas «no existe» no significa limpia
+    v6 = ":" in entrada
+    listas = [(z, nom) for z, nom in DNSBL if nom not in omitidas and (not v6 or nom == "Spamhaus ZEN")]
+    tareas = [(ip, z, nom) for ip in ips for z, nom in listas]
     porip = {}
     rechazadas = set()
     inciertas = set()          # no se pudo consultar: ni listada ni limpia
@@ -9344,7 +9421,7 @@ def dnsbl_revisar(entrada, tope=DNSBL_MAX_IPS):
     graves = {k: v for k, v in porip.items() if not v["solo_pbl"]}
     return {"ts": int(time.time()), "n_ips": len(ips), "truncado": truncado,
             "rechazadas": sorted(rechazadas), "omitidas": sorted(omitidas),
-            "sin_consultar": len(omitidas) == len(DNSBL), "ips": porip,
+            "sin_consultar": not listas, "ips": porip,
             "inciertas": sorted(inciertas),
             "n_listadas": len(graves), "n_pbl": len(porip) - len(graves)}
 
@@ -9688,6 +9765,22 @@ def vigilar_dnsbl(solo=None):
     finally:
         _revisar_soltar("dnsbl", mias)
 
+def _dnsbl_conservar(antes, r):
+    """Lo que esta vez no se pudo saber se queda como estaba: las IPs que dieron error de DNS y las
+    listas que rechazaron la consulta. Si se borrara, el panel diria «limpia», el historial «salio» y
+    la revision siguiente volveria a avisar de una entrada que no es nueva."""
+    rech = tuple(r.get("rechazadas") or ())
+    inciertas = set(r.get("inciertas") or ())
+    for ip, v in (antes or {}).items():
+        listas = [x for x in v.get("listas") or [] if ip in inciertas or (rech and x.startswith(rech))]
+        if not listas:
+            continue
+        e = r["ips"].setdefault(ip, {"listas": [], "solo_pbl": True})
+        e["listas"] += [x for x in listas if x not in e["listas"]]
+        e["solo_pbl"] = all("PBL" in x for x in e["listas"])
+    r["n_listadas"] = sum(1 for v in r["ips"].values() if not v["solo_pbl"])
+    r["n_pbl"] = len(r["ips"]) - r["n_listadas"]
+
 def _vigilar_dnsbl(pares):
     if not pares:
         return 0
@@ -9704,6 +9797,7 @@ def _vigilar_dnsbl(pares):
         if not isinstance(h, dict):
             h = {"dias": {}}
         antes = int(h.get("n_listadas", 0))
+        _dnsbl_conservar(h.get("ips"), r)
         h["router"] = rid
         h["dias"] = h.get("dias") or {}
         h["dias"][hoy] = r["n_listadas"]
@@ -9974,10 +10068,10 @@ def perfil_abuso(dias, n=7):
         "categorias": sorted(cats.items(), key=lambda kv: -kv[1])[:6],
     }
 
-def reglas_puertos(puertos, lista):
+def reglas_puertos(puertos, listas):
     """Las lineas de MikroTik para cerrar esos puertos de salida.
 
-    Van contra la address-list de los abonados que ya estan fichados, no contra todo el
+    Van contra las address-list de los abonados que ya estan fichados, no contra todo el
     mundo: cerrar el 25 a TODA la red es una decision de negocio (hay clientes que mandan
     correo de verdad) y no se toma desde aqui por su cuenta. Quien quiera el corte general
     quita el src-address-list y lo sabe."""
@@ -9994,10 +10088,11 @@ def reglas_puertos(puertos, lista):
         if proto not in ("tcp", "udp"):
             continue
         que = que_es_puerto("%d/%s" % (num, proto))
-        out.append('add chain=forward src-address-list=%s protocol=%s dst-port=%d '
-                   'action=drop comment="Suricata: salida %d/%s%s"'
-                   % (ros_lista(lista), proto, num, num, proto,
-                      (" - " + que) if que else ""))
+        for lista in dict.fromkeys(listas):
+            out.append('add chain=forward src-address-list=%s protocol=%s dst-port=%d '
+                       'action=drop comment="Suricata: salida %d/%s%s"'
+                       % (ros_lista(lista), proto, num, num, proto,
+                          (" - " + que) if que else ""))
     return "\n".join(out) if len(out) > 1 else ""
 
 IA_PLAN_SISTEMA = (
@@ -10184,7 +10279,8 @@ def datos_plan_bloqueo(bl, limpio):
         ia = {"resumen": plan["resumen"], "modelo": plan.get("modelo", ""),
               "inventados": len(plan.get("inventados") or [])}
     return {"dias": perfil["dias"], "filas": filas, "ia": ia,
-            "reglas": reglas_puertos(orden[:5], lista_de_categoria("otros")) or "",
+            # una por lista de clase: «Otros» sola (lo de antes) esta siempre vacia, la politica no manda a nadie
+            "reglas": reglas_puertos(orden[:5], [lista_de_categoria(c[0]) for c in CAT_CPE]) or "",
             "limpio": int(limpio or 0)}
 
 
@@ -13014,6 +13110,7 @@ def _vuelta_refrescador(estado):
             except Exception as error:
                 sys.stderr.write("notificar_phishing: %s\n" % error)
             if not _PARAR.is_set() and not todos_primero:
+                latir()
                 generar_reporte(nodos.TODOS, vmin)   # la vista acumulada, al final y sola
             if _GEN_CANCELAR.is_set():
                 return
@@ -13028,6 +13125,7 @@ def _vuelta_refrescador(estado):
             for _gid, _pg in sorted((grupos or {}).items()):
                 if _PARAR.is_set():
                     break
+                latir()
                 try:
                     generar_grupo(_pg, vmin)
                 except Exception as _e:
@@ -14599,7 +14697,9 @@ def baja_limpiar_router(pid, usuario=None, op=None, avance=None):
             _PREBAJA[pid] = (time.time() + PREBAJA_S, op)
             try:
                 # espera corta: la tarea de fondo del punto puede tardar minutos (H3)
-                with cerrojo_operacion(pid, "fondo", espera=30):
+                # y el de «politica»: el barrido rapido manda con ese, y una tanda ya abierta metia IPs en
+                # el router despues de limpiarlo (el CPE quedaba cortado sin que nadie lo soltara)
+                with cerrojo_operacion(pid, "fondo", espera=30), cerrojo_operacion(pid, "politica", espera=30):
                     _avisar_avance(avance, "conectar")
                     s_ = mk_conectar(m, timeout=15)
                     try:
@@ -14691,6 +14791,18 @@ def purgar_punto(pid, quien=None):
                 if ks:
                     guardar_enviados(env, path)
             hecho[os.path.basename(path)] = len(ks)
+        with _ENV_LOCK:                          # los destinos van por IP con su lista de puntos
+            env = cargar_enviados(MK_SENT_DST)
+            suyos = [ip for ip, v in env.items() if pid in ((v or {}).get("puntos") or [])]
+            for ip in suyos:
+                resto = [x for x in env[ip]["puntos"] if x != pid]
+                if resto:
+                    env[ip]["puntos"], env[ip]["nodos"] = resto, len(resto)
+                else:
+                    env.pop(ip)
+            if suyos:
+                guardar_enviados(env, MK_SENT_DST)
+            hecho[os.path.basename(MK_SENT_DST)] = len(suyos)
         # su chat de Telegram (bloque D): la baja no deja guardado el Chat ID del cliente
         try:
             with _TG_PUNTOS_LOCK, _USR_LOCK:
@@ -14830,6 +14942,8 @@ def _pids_con_restos():
         pass
     for path in (MK_SENT, MK_SENT_DNS, MK_SENT_GRAD):
         vistos |= {rid_de(k) for k in cargar_enviados(path) if nodos.pid_valido(rid_de(k))}
+    for v in cargar_enviados(MK_SENT_DST).values():
+        vistos |= {x for x in ((v or {}).get("puntos") or []) if nodos.pid_valido(str(x))}
     return vistos
 
 AUSENTE_CONFIRMAR_S = 600    # cuanto tiene que faltar un punto de estado.json antes de purgarlo
@@ -19257,6 +19371,8 @@ def culpables_ficha_html(ip, cats, esc=None, tope=6, ejemplos=None):
     # dentro y la seccion desaparecia sin decir nada.
     ids = [c[0] if isinstance(c, (list, tuple)) else c for c in cats]
     rid = rid_de_publica(ip)
+    if not rid:
+        return ""        # no es una IP tuya: no hay abonados entre los que buscar
     culp = culpables_de(rid, ids, tope=tope)
 
     # Si por categoria no sale nadie, se mira lo que DICEN las denuncias. Es lo unico
@@ -20050,6 +20166,7 @@ def _cd_podar(d, tope):
 HIST_DB = "historial.db"     # por nodo: nodos/<pid>/historial.db
 HIST_DIAS = 30        # cuanto se conserva (el informe pide 3; sobra margen)
 HIST_TOP = 8          # cuantas claves por tipo y dia se guardan de cada CPE
+HIST_TOP_FIRMAS = 200 # las firmas, casi todas: de ellas salen las alertas y la categoria del informe
 HIST_CADA = 300       # cada cuanto se ingiere lo nuevo, en segundos
 
 def _hist_con(pid=None):
@@ -20090,6 +20207,11 @@ def _hist_con(pid=None):
       -- cuantos destinos DISTINTOS tuvo cada abonado cada dia, como bosquejo de bits (QA D-03):
       -- el detalle se poda al top HIST_TOP, asi que contar sus filas nunca pasaba de 8 por dia
       CREATE TABLE IF NOT EXISTS destinos_dist(
+        dia  TEXT NOT NULL,
+        cpe  TEXT NOT NULL,
+        bits BLOB NOT NULL,
+        PRIMARY KEY(dia, cpe));
+      CREATE TABLE IF NOT EXISTS puertos_dist(      -- lo mismo para los puertos de destino
         dia  TEXT NOT NULL,
         cpe  TEXT NOT NULL,
         bits BLOB NOT NULL,
@@ -20209,6 +20331,7 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
         res, det, tope, leidos = {}, {}, desde, 0
         fts = {}            # (dia, cpe, firma) -> [primera, ultima]
         dsk = {}            # (dia, cpe) -> destinos de esta pasada (para destinos_dist, QA D-03)
+        psk = {}            # y puertos (para puertos_dist)
         offs = _hist_offsets(c)
         vistos = {}
         # QA D-01 (2026-11-14): al agotar el tope la pasada se CORTA. Antes el for seguia,
@@ -20318,7 +20441,9 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
                     if tipo == "alert":
                         r[0] += 1
                         fir = ((ev.get("alert") or {}).get("signature") or "")[:90]
-                        if fir:
+                        # el ruido (ET INFO...) no entra: no cuenta en el informe y, al podar, echaba a
+                        # las firmas de verdad (un CPE con Mirai desaparecia del Reporte)
+                        if fir and not cd_es_ruido(fir):
                             det[(dia, ip, "firma", fir)] = det.get((dia, ip, "firma", fir), 0) + 1
                             pu = fts.get((dia, ip, fir))
                             if pu is None:
@@ -20343,6 +20468,7 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
                     if dp:
                         k = (dia, ip, "puerto", str(dp))
                         det[k] = det.get(k, 0) + 1
+                        psk.setdefault((dia, ip), set()).add(str(dp))
                 try:
                     hasta = fh.tell()
                 except (OSError, ValueError):
@@ -20389,11 +20515,12 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
             "ON CONFLICT(dia,cpe,firma) DO UPDATE SET primera=MIN(primera,excluded.primera),"
             "ultima=MAX(ultima,excluded.ultima)",
             [(d, ip, f, int(v[0]), int(v[1])) for (d, ip, f), v in fts.items()])
-        for (d, ip), ds in dsk.items():
-            f = c.execute("SELECT bits FROM destinos_dist WHERE dia=? AND cpe=?", (d, ip)).fetchone()
-            c.execute("INSERT INTO destinos_dist(dia,cpe,bits) VALUES(?,?,?) "
-                      "ON CONFLICT(dia,cpe) DO UPDATE SET bits=excluded.bits",
-                      (d, ip, bytes(_dest_sketch(f[0] if f else None, ds))))
+        for tabla, distintos in (("destinos_dist", dsk), ("puertos_dist", psk)):
+            for (d, ip), ds in distintos.items():
+                f = c.execute("SELECT bits FROM %s WHERE dia=? AND cpe=?" % tabla, (d, ip)).fetchone()
+                c.execute("INSERT INTO %s(dia,cpe,bits) VALUES(?,?,?) "
+                          "ON CONFLICT(dia,cpe) DO UPDATE SET bits=excluded.bits" % tabla,
+                          (d, ip, bytes(_dest_sketch(f[0] if f else None, ds))))
         hist_marca(c, tope)
         c.commit()
         hist_podar(c)
@@ -20414,6 +20541,7 @@ def hist_podar(c=None, pid=None):
         c.execute("DELETE FROM detalle WHERE dia < ?", (corte_d,))
         c.execute("DELETE FROM firma_ts WHERE dia < ?", (corte_d,))
         c.execute("DELETE FROM destinos_dist WHERE dia < ?", (corte_d,))
+        c.execute("DELETE FROM puertos_dist WHERE dia < ?", (corte_d,))
         # el top de cada (dia, cpe, tipo) con una ventana, en una sola pasada. La version anterior
         # (rowid NOT IN una subconsulta correlacionada con ORDER BY n LIMIT) reordenaba el grupo
         # entero por cada fila: con un abonado de 21 955 destinos en un dia no terminaba nunca (470 GB
@@ -20421,10 +20549,10 @@ def hist_podar(c=None, pid=None):
         # un VPS de producción, 2026-10-16). Con ROW_NUMBER() esa misma base se recorta en 0,47 s.
         c.execute("""DELETE FROM detalle WHERE rowid IN (
                        SELECT rowid FROM (
-                         SELECT rowid, ROW_NUMBER() OVER (
+                         SELECT rowid, tipo, ROW_NUMBER() OVER (
                            PARTITION BY dia, cpe, tipo ORDER BY n DESC, rowid) AS rn
                          FROM detalle)
-                       WHERE rn > ?)""", (HIST_TOP,))
+                       WHERE rn > CASE WHEN tipo = 'firma' THEN ? ELSE ? END)""", (HIST_TOP_FIRMAS, HIST_TOP))
         c.commit()
     finally:
         if propia:
@@ -20450,6 +20578,12 @@ def _hist_conducta_dns(c, corte_d, pid):
     cl = _dns_clasificador()
     return conducta_dns.armar(por_cpe, cl.nombre if cl else None, nodo=pid)
 
+def hist_desde(dias, ahora=None):
+    """Cuando empieza un periodo de N dias: a las 00:00. El detalle se guarda por dia entero; con un
+    corte a media tarde el informe contaba tambien las alertas de esa manana, anteriores a su «desde»."""
+    dia = time.localtime((ahora or time.time()) - dias * 86400)
+    return time.mktime((dia.tm_year, dia.tm_mon, dia.tm_mday, 0, 0, 0, 0, 0, -1))
+
 def hist_conducta(dias=None, pid=None):
     """El informe, leido de la base en vez de releer gigabytes de log. De UN punto; en
     «Todos» (pid TODOS o el contexto) se unen las filas de cada punto con su `nodo`: la
@@ -20467,7 +20601,7 @@ def hist_conducta(dias=None, pid=None):
     pid = nodos.exigir_pid(nodo)
     c = _hist_con(pid)
     try:
-        corte = time.time() - dias * 86400
+        corte = hist_desde(dias)
         filas = {}
         for cpe, al, ev_, by, pri, ult, hs in c.execute(
                 "SELECT cpe, SUM(alertas), SUM(eventos), SUM(bytes), MIN(hora), MAX(hora),"
@@ -20487,10 +20621,11 @@ def hist_conducta(dias=None, pid=None):
             acc.setdefault(cpe, {}).setdefault(tipo, {})[clave] = n
         # cuando se vio cada firma real en el periodo (para «cayo en la categoria»); lo ingerido
         # antes de existir firma_ts solo tiene el dia (detalle): sale como aproximado
-        dist = {}           # cpe -> bosquejo de destinos del periodo (OR de sus dias)
-        for cpe, bits in c.execute("SELECT cpe, bits FROM destinos_dist WHERE dia >= ?", (corte_d,)):
-            prev = dist.get(cpe)
-            dist[cpe] = bytes(bits) if prev is None else bytes(a | b for a, b in zip(prev, bits))
+        dist, distp = {}, {}    # cpe -> bosquejo de destinos y de puertos del periodo (OR de sus dias)
+        for tabla, d_ in (("destinos_dist", dist), ("puertos_dist", distp)):
+            for cpe, bits in c.execute("SELECT cpe, bits FROM %s WHERE dia >= ?" % tabla, (corte_d,)):
+                prev = d_.get(cpe)
+                d_[cpe] = bytes(bits) if prev is None else bytes(a | b for a, b in zip(prev, bits))
         tsf, diaf = {}, {}
         for cpe, fir, pri, ult in c.execute(
                 "SELECT cpe, firma, MIN(primera), MAX(ultima) FROM firma_ts "
@@ -20509,6 +20644,7 @@ def hist_conducta(dias=None, pid=None):
             reales = _cd_firmas_reales(t.get("firma", {}))
             f["alertas"] = sum(reales.values())         # sin ruido: ver CD_NO_CUENTA
             f["firmas"] = _cd_top(reales)
+            f["clases"] = sorted({traducir(x) for x in reales})   # de TODAS, no solo de las que se enseñan
             f["destinos"] = _cd_top(t.get("destino", {}))
             f["puertos"] = _cd_top(t.get("puerto", {}))
             f["dominios"] = _cd_top(t.get("dominio", {}))
@@ -20516,7 +20652,7 @@ def hist_conducta(dias=None, pid=None):
             # el bosquejo cuenta TODOS los destinos (el detalle esta podado); lo ingerido antes de
             # que existiera solo tiene el detalle, por eso el mayor de los dos
             f["destinos_n"] = max(len(t.get("destino", {})), _dest_estimar(dist.get(cpe)))
-            f["puertos_n"] = len(t.get("puerto", {}))
+            f["puertos_n"] = max(len(t.get("puerto", {})), _dest_estimar(distp.get(cpe)))
         # solo abonados con alertas reales: los que solo navegaron llenaban «Otros — revisar a
         # mano» con 0 alertas (30 de 36 en un punto) e inflaban «abonados con actividad»
         out = sorted((f for f in filas.values() if f["alertas"] > 0),
@@ -20759,7 +20895,7 @@ def conducta_categoria(f):
     Se traduce cada firma a su categoria y gana la PRIMERA de CAT_CPE que casa, que va
     de lo mas grave a lo mas leve: quien tiene botnet y ademas P2P es un CPE con
     botnet, aunque el P2P tenga diez veces mas alertas."""
-    suyas = {traducir(fir) for fir, _ in (f.get("firmas") or [])}
+    suyas = set(f.get("clases") or ()) or {traducir(fir) for fir, _ in (f.get("firmas") or [])}
     for cat, _nom, cats, _l in CAT_CPE:
         if suyas & set(cats):
             return cat
@@ -21400,7 +21536,7 @@ def informe_datos(dias, usuario=""):
     return {"empresa": cargar_empresa().get("nombre", ""),
             "nodo": nombre_vista() if nodos.hay_nodo() else "",
             "todos": nodos.hay_nodo() and nodos.nodo_actual() == nodos.TODOS,
-            "desde": ahora - dias * 86400, "hasta": ahora, "dias": dias, "generado": ahora,
+            "desde": hist_desde(dias, ahora), "hasta": ahora, "dias": dias, "generado": ahora,
             "usuario": usuario, "zona": TZ_EC,
             "totales": {"abonados": len(filas), "alertas": sum(f["alertas"] for f in filas),
                         "cortar": cortar},
@@ -23368,6 +23504,9 @@ def accion_atacantes_enviar():
                     "renovadas": x["renovadas"], "fallos": x["fallos"]} for x in resultados]}
 
 
+# cada lista tiene su permiso; lo demas va con «cuarentena.enviar»
+_PERMISO_LISTA = {"dns": "cuarentena.dns", "graduada": "cuarentena.graduada"}
+
 def accion_cuarentena_quitar_uno(tipo, clave):
     clave = clave.strip()
     ip = ip_de(clave)
@@ -23624,11 +23763,17 @@ def _enviar_confirmados(nodo_form, tipo, por_punto=None):
             # cierra al salir pase lo que pase, antes de soltar el cerrojo.
             with cerrojo_operacion(pid, "envio-" + tipo), contextlib.ExitStack() as pila:
                 ya = cargar_enviados(reg)            # releido: otro envio pudo terminar mientras
-                lote = por_nodo[pid][:50]
+                lote = por_nodo[pid]
                 s = None
                 for i, (clave, c) in enumerate(lote):
                     if clave in ya:
                         continue
+                    if ok_n + err_n >= 50:
+                        # el tope es de envios, no de candidatos mirados: contando los de evidencia
+                        # vieja, repetir la orden volvia siempre a los mismos 50
+                        corte = "; quedan %d sin enviar (50 por tanda): repite el envío para seguir" % (
+                            sum(1 for k, _c in lote[i:] if k not in ya))
+                        break
                     ip = ip_de(clave)
                     try:
                         ev = evidencia_reciente(clave, cq_pid)
@@ -24696,7 +24841,10 @@ def accion_mikrotik(self, ruta, q):
         for _cat, _nom, _cs, _def in CAT_CPE:
             _k = "LISTA_" + _cat.upper()
             _v = (q.get("lista_" + _cat, [""])[0]).strip()[:64]
-            if _v and _v != _def:          # el defecto viene cargado: no es un cambio
+            if _v and not re.match(r"^[A-Za-z0-9._:/+ -]+$", _v):
+                _err_reglas.append("%s: el nombre de la lista solo admite letras sin tilde, números, "
+                                   "espacios y . _ - : / +" % _nom)
+            elif _v and _v != _def:        # el defecto viene cargado: no es un cambio
                 m[_k] = _v
             else:
                 m.pop(_k, None)
@@ -24993,7 +25141,8 @@ class H(BaseHTTPRequestHandler):
         peer = self._peer_ip()
         if not self._proxy_confiable():
             return peer
-        saltos = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
+        # todas las cabeceras: hay proxys que anaden otra en vez de unir, y la primera la pone el cliente
+        saltos = [x.strip() for x in ",".join(self.headers.get_all("X-Forwarded-For") or []).split(",") if x.strip()]
         for ip in reversed(saltos):
             try:
                 ipaddress.ip_address(ip)
@@ -25758,7 +25907,8 @@ class H(BaseHTTPRequestHandler):
             body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
         except Exception:
             body = ""
-        q = urllib.parse.parse_qs(body)
+        # en /mikrotik un campo vacio es una orden (quitar la lista WAN, borrar las reglas propias)
+        q = urllib.parse.parse_qs(body, keep_blank_values=ruta == "/mikrotik")
         # el formulario de la peticion en curso (un valor por campo), para las funciones que
         # necesitan lo que vio el usuario (la huella del plan del espejo)
         CTX.form = {k: v[0] for k, v in q.items()}
@@ -26131,6 +26281,8 @@ class H(BaseHTTPRequestHandler):
             # la seleccion llega como "cuar|IP" o, con varios nodos, "cuar|router|IP":
             # primero se separa el tipo de lista, y lo que queda ES la identidad del CPE
             tipo, _, clave = (q.get("sel", [""])[0] or "").partition("|")
+            if not self._puede(_PERMISO_LISTA.get(tipo, "cuarentena.enviar")):
+                return self._json({"ok": False, "err": "sin permiso"}, 403)
             resultado = accion_cuarentena_quitar_uno(tipo, clave)
             return self._json(resultado, 400 if resultado["err"] == "destino no válido" else 200)
         if ruta == "/cuarentena/quitar-varios":
@@ -26157,6 +26309,8 @@ class H(BaseHTTPRequestHandler):
                     errores.append(f"{ip or '?'} (IP inválida)"); continue
                 if not _destino_ok(clave):
                     errores.append(f"{ip} (destino no válido)"); continue
+                if not self._puede(_PERMISO_LISTA.get(tipo, "cuarentena.enviar")):
+                    errores.append(f"{ip} (sin permiso sobre esa lista)"); continue
                 reg = MK_SENT_DNS if tipo == "dns" else MK_SENT
                 rt = _router_de_pid(rid_de(clave))
                 if clave not in en_reg[reg]:   # evita el falso exito de "0 entradas quitadas"
@@ -26301,7 +26455,7 @@ class H(BaseHTTPRequestHandler):
                     continue
                 tipo = r.get("tipo", "dst"); tipo = tipo if tipo in ("src", "dst") else "dst"
                 pts = []
-                for p in (r.get("puertos") or []):
+                for p in (r["puertos"] if isinstance(r.get("puertos"), list) else []):
                     try:
                         p = int(p)
                         if 0 < p < 65536:

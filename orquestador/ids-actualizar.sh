@@ -297,7 +297,10 @@ respaldar() {
   done
   ls "$SD"/ids-* >/dev/null 2>&1 && rutas+=("$SD"/ids-*)
   # la clave maestra NO va en el mismo tar que los secretos que cifra (OPERACION §3, B-06)
-  (umask 077; tar -czf "$f" --exclude=ids-maat/master.key "${rutas[@]}" 2>>"$LOG") || return 1
+  # 1 = algún fichero cambió mientras se leía (panel y orquestador en marcha): vale, se comprueba abajo
+  local rc=0
+  (umask 077; tar -czf "$f" --exclude=ids-maat/master.key "${rutas[@]}" 2>>"$LOG") || rc=$?
+  [ "$rc" -le 1 ] || return 1
   tar -tzf "$f" >/dev/null 2>&1 || return 1
   if tar -tzf "$f" | grep -E '(^|/)master\.key$' >/dev/null; then
     rm -f "$f"

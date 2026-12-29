@@ -43,7 +43,10 @@ respaldar() {
   ls /etc/systemd/system/ids-* >/dev/null 2>&1 && rutas+=(/etc/systemd/system/ids-*)
   # la clave maestra NO va en el mismo tar que los secretos que cifra (/srv/ids/panel): se
   # respalda aparte (OPERACION §3, auditoría B-06)
-  (umask 077; tar -czf "$f" --exclude=ids-maat/master.key "${rutas[@]}" 2>/dev/null) || fallar "no se pudo crear el respaldo"
+  # 1 = algún fichero cambió mientras se leía: vale, se comprueba abajo
+  local rc=0
+  (umask 077; tar -czf "$f" --exclude=ids-maat/master.key "${rutas[@]}" 2>/dev/null) || rc=$?
+  [ "$rc" -le 1 ] || fallar "no se pudo crear el respaldo"
   tar -tzf "$f" >/dev/null || fallar "el respaldo $f no se puede leer"
   if tar -tzf "$f" | grep -E '(^|/)master\.key$' >/dev/null; then
     rm -f "$f"; fallar "el respaldo llevaba la clave maestra: borrado; no se toca nada"

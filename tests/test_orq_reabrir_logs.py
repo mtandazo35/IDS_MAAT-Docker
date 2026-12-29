@@ -26,7 +26,7 @@ class ReabrirLogsPerdidos(unittest.TestCase):
         self.pedidas = []
         self.fallar = None
 
-        def suricata_comando(pid, comando):
+        def suricata_comando(pid, comando, timeout=10):
             self.pedidas.append((pid, comando))
             if self.fallar:
                 raise self.mod.ErrorOrden("FALLO", self.fallar)

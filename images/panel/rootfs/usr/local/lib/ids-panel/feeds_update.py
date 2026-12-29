@@ -767,18 +767,17 @@ for name, s in sources.items():
 _tmp_ctx = os.path.join(DIR, "contexto-dominios.lst.tmp")
 open(_tmp_ctx, "w", encoding="utf-8").write("\n".join(ctx_dom_lines) + ("\n" if ctx_dom_lines else ""))
 os.replace(_tmp_ctx, os.path.join(DIR, "contexto-dominios.lst"))
-if port_lines:
-    tmp = os.path.join(DIR, "c2ports.lst.tmp")
-    open(tmp, "w", encoding="utf-8").write("\n".join(port_lines) + "\n")
-    os.replace(tmp, os.path.join(DIR, "c2ports.lst"))
+# siempre, vacías si ya no queda ninguna fuente vigente: no se arrastra una lista vieja
+tmp = os.path.join(DIR, "c2ports.lst.tmp")
+open(tmp, "w", encoding="utf-8").write("\n".join(port_lines) + ("\n" if port_lines else ""))
+os.replace(tmp, os.path.join(DIR, "c2ports.lst"))
 # siempre, vacío si ASN-DROP caducó (como domains.lst): no se arrastra una lista vieja
 tmp = os.path.join(DIR, "asndrop.lst.tmp")
 open(tmp, "w", encoding="utf-8").write("\n".join(asn_lines) + ("\n" if asn_lines else ""))
 os.replace(tmp, os.path.join(DIR, "asndrop.lst"))
-if rep_lines:
-    tmp = os.path.join(DIR, "reputation.lst.tmp")
-    open(tmp, "w", encoding="utf-8").write("\n".join(rep_lines) + "\n")
-    os.replace(tmp, os.path.join(DIR, "reputation.lst"))
+tmp = os.path.join(DIR, "reputation.lst.tmp")
+open(tmp, "w", encoding="utf-8").write("\n".join(rep_lines) + ("\n" if rep_lines else ""))
+os.replace(tmp, os.path.join(DIR, "reputation.lst"))
 # SIEMPRE, vacío si no queda ninguna fuente de dominios vigente: el DNS del IDS bloquea con este
 # fichero y no debe seguir bloqueando para siempre dominios de un feed caducado (v22)
 tmp = os.path.join(DIR, "domains.lst.tmp")

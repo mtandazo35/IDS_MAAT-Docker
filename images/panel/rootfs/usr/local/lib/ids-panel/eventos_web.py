@@ -402,7 +402,7 @@ def _agujas(f):
     a = []
     if f["tipo"] != "todos":
         a.append(('"%s"' % f["tipo"]).encode())
-    if f["ip"]:
+    if f["ip"] and ":" not in f["ip"]:      # una IPv6 puede venir escrita de otra forma: la mira casa()
         a.append(f["ip"].encode())
     if f["sid"] is not None:
         a.append(str(f["sid"]).encode())
@@ -416,6 +416,16 @@ def _aguja_firma(f):
     if t and t.isascii() and not any(c in t for c in '"\\/') and t.isprintable():
         return t.lower().encode()
     return None
+
+
+def _ip_normal(ip):
+    """La IP escrita como el filtro (Suricata escribe las IPv6 enteras, sin comprimir)."""
+    if ":" not in str(ip or ""):
+        return ip
+    try:
+        return str(ipaddress.ip_address(ip))
+    except ValueError:
+        return ip
 
 
 def casa(ev, f):
@@ -435,7 +445,7 @@ def casa(ev, f):
         if f["sev"] is not None and not _ent_igual(al.get("severity"), f["sev"]):
             return False
     if f["ip"]:
-        s, d = ev.get("src_ip"), ev.get("dest_ip")
+        s, d = _ip_normal(ev.get("src_ip")), _ip_normal(ev.get("dest_ip"))
         if f["ipdir"] == "src":
             ok = s == f["ip"]
         elif f["ipdir"] == "dst":
