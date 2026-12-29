@@ -5,9 +5,9 @@
 #        -o /root/ids-maat-install.sh && bash /root/ids-maat-install.sh
 #
 # Las instalaciones nuevas salen de main (decisión del dueño 2026-10-19), que instala la última release
-# (VERSION_DEFECTO) y al terminar pone el panel y el orquestador al día con main, lo mismo que el
-# botón «Actualizar» (decisión del dueño 2026-10-27: recién instalado, nada pendiente); el
-# install.sh de una etiqueta (.../vX.Y.Z/install.sh) instala la suya.
+# firmada (VERSION_DEFECTO) y se queda en ella (issue #34, 2026-12-29); el install.sh de una etiqueta
+# (.../vX.Y.Z/install.sh) instala la suya. Solo con --canal pruebas (laboratorio) pone además el
+# panel y el orquestador al día con main.
 #
 # Sin opciones instala todo (la release de este instalador, reglas, timers y panel) con el nombre =
 # la IP pública del VPS, la zona America/Guayaquil y el acceso ABIERTO: SSH y panel desde cualquier
@@ -22,9 +22,11 @@
 #        --imagenes vpn=<ref>,suricata=<ref>,panel=<ref>,dns=<ref>,web=<ref> [--nombre …] [--gestion …] [--panel …]
 #
 # Opciones (todas opcionales; en una reinstalación, la que falta conserva lo que ya había):
-#   --version          release vX.Y.Z; por defecto la de este instalador. Con --version se queda en
-#                      esa release; sin ella, al terminar se pone al día con main (como «Actualizar»)
-#   --solo-release     sin --version: instala la release y NO se pone al día con main
+#   --version          release vX.Y.Z; por defecto la de este instalador
+#   --canal            de dónde salen las actualizaciones: estable (por defecto: versiones firmadas y
+#                      aprobadas), canario (también las firmadas que están a prueba) o pruebas (cada
+#                      cambio de main, sin firma). Después se cambia con: ids-orq canal <canal>
+#   --solo-release     con el canal pruebas y sin --version: NO se pone al día con main
 #   --nombre           nombre DNS (o IP) con el que los MikroTik llegan al VPS; por defecto la IP
 #                      pública: la de la ruta por defecto o, si es privada (detrás de NAT), la que
 #                      se averigua por internet; si no se averigua, la privada (MikroTik de la red)
@@ -76,7 +78,7 @@ GESTION_ABIERTA=0 PANEL_ABIERTO=0 NOMBRE_AUTO=0 IP_LOCAL=""
 VERSION="" NOMBRE="" GESTION="" PANEL="" TUN_BASE="100.64" TUN_BASE_DADO=0 DUENO=""
 DESDE_REPO="" IMAGENES="" SOLO_VALIDAR=0 CONFIRMAR=0 SIN_REVERSION=0 FORZAR_ACCESO=0
 SOLO_RELEASE=0 VERSION_DADA=0 AL_DIA="" POOL_ANTERIOR=""
-DOMINIO="" CORREO="" SIN_DOMINIO=0
+DOMINIO="" CORREO="" SIN_DOMINIO=0 CANAL=""
 HOST_DIR="" IMG_VPN="" IMG_SUR="" IMG_PANEL="" IMG_DNS="" IMG_WEB="" DEV=false TS="" T0_REVERSION="" ZONA=""
 USUARIO_PANEL=admin PANEL_ESTADO="" CLAVE_PANEL="" LOG_INSTALL=""
 PANEL_IP=10.254.0.2      # IP fija del panel en la red ids-core (túnel SSH de emergencia)
@@ -168,7 +170,7 @@ parsear_args() {
       --sin-dominio) SIN_DOMINIO=1; shift; continue ;;
       -h|--help) uso; exit 0 ;;
       --proxy) fallar "--proxy ya no existe: el panel no va detrás de un proxy; para abrirlo a una red usa --panel" ;;
-      --version|--nombre|--gestion|--panel|--tun-base|--dueno-ip|--desde-repo|--imagenes|--zona|--dominio|--correo)
+      --version|--nombre|--gestion|--panel|--tun-base|--dueno-ip|--desde-repo|--imagenes|--zona|--dominio|--correo|--canal)
         if [ -z "$val" ]; then
           [ $# -ge 2 ] || fallar "falta el valor de $op"
           val="$2"; shift
@@ -188,6 +190,7 @@ parsear_args() {
       --zona) ZONA="$val" ;;
       --dominio) DOMINIO="$val" ;;
       --correo) CORREO="$val" ;;
+      --canal) CANAL="$val" ;;
     esac
   done
 }
@@ -344,6 +347,10 @@ validar_args() {
     [ -z "$IMAGENES" ] || fallar "--imagenes solo vale con --desde-repo (en producción salen de release.json)"
     VERSION="${VERSION:-$VERSION_DEFECTO}"
   fi
+  case "$CANAL" in
+    ""|estable|canario|pruebas) ;;
+    *) fallar "--canal debe ser estable, canario o pruebas" ;;
+  esac
   [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fallar "--version debe ser vX.Y.Z (p. ej. v0.1.0)"
 }
 
@@ -672,6 +679,11 @@ usuario_y_arbol() {
   mkd /root/backups 0700
 }
 
+canal_actual() {   # --canal, el que hubiera en ids.conf o estable
+  local c="${CANAL:-$(valor_conf CANAL)}"
+  echo "${c:-estable}"
+}
+
 escribir_ids_conf() {
   local tmp="${R}/etc/ids-maat/.ids.conf.nuevo"
   elegir_zona     # ZONA_HORARIA siempre: --zona, la que hubiera o la de Ecuador
@@ -700,6 +712,7 @@ EOF
     val_ed=$(valor_conf "$clave")
     if [ -n "$val_ed" ]; then echo "$clave=$val_ed" >> "$tmp"; fi
   done
+  echo "CANAL=$(canal_actual)" >> "$tmp"
   chmod 0644 "$tmp"
   mv "$tmp" "${R}/etc/ids-maat/ids.conf"
 }
@@ -1251,8 +1264,10 @@ panel() {
 # orquestador al último commit de main, con respaldo y vuelta atrás; los puntos no se tocan). Con
 # --version, --solo-release o en laboratorio se queda en la release. Si falla, la instalación sigue
 # buena en la release y se avisa: se repite desde el panel.
+# Desde el 2026-12-29 (issue #34), solo en el canal de pruebas: los demás no instalan nada sin firma.
 al_dia_con_main() {
   local refs main tag script
+  [ "$(canal_actual)" = pruebas ] || { AL_DIA="release"; return 0; }
   if [ "$DEV" = true ] || [ "$VERSION_DADA" = 1 ] || [ "$SOLO_RELEASE" = 1 ]; then
     return 0
   fi
@@ -1446,7 +1461,7 @@ principal() {
   arrancar                   # 12
   panel                      # F1b: núcleo ids-core y primer admin
   ssl_propio                 # --dominio: HTTPS con Let's Encrypt (o renovar el que ya hubiera)
-  al_dia_con_main            # panel y orquestador al último commit de main (como «Actualizar»)
+  al_dia_con_main            # solo canal pruebas: panel y orquestador al último commit de main
   limpiar_restos             # el VPS limpio: solo lo último de cada instalación
   resumen                   # 13 (URL, usuario y clave del panel)
 }

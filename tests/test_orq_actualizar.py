@@ -34,7 +34,11 @@ class Actualizar(unittest.TestCase):
             return 0, "", ""
         return 1, "", "no simulado"
 
+    def canal(self, nombre):
+        self.mod.ids_conf_cambiar({"CANAL": nombre})
+
     def instalar(self):
+        self.canal("pruebas")               # las de siempre piden commits de main
         for f in (self.mod.ACTUALIZAR_SCRIPT, "/etc/systemd/system/" + self.mod.ACTUALIZAR_UNIDAD):
             p = self.e.ruta(f)
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -136,6 +140,33 @@ class Actualizar(unittest.TestCase):
                 d["commit"] = commit
                 p.write_text(json.dumps(d), encoding="utf-8")
                 self.assertEqual(self.orq.construir_estado(con_puntos=False)["commit"], esperado)
+
+    def test_fuera_de_pruebas_solo_versiones_firmadas(self):
+        """Issue #34: estable (también sin la clave) y canario rechazan un commit; aceptan vX.Y.Z."""
+        self.instalar()
+        for canal in (None, "estable", "canario"):
+            with self.subTest(canal=canal):
+                self.canal(canal)
+                r = A.ejecutar_orden(self.orq, "sistema.actualizar", {"commit": SHA})
+                self.assertEqual(r["codigo"], "CONFLICTO", A.explicar(r))
+                self.assertIn("solo instala versiones firmadas", r["mensaje"])
+                self.assertEqual(self.arrancadas, [])
+        r = A.ejecutar_orden(self.orq, "sistema.actualizar", {"commit": "v0.1.31"}, op_id=OP)
+        self.assertEqual(r["codigo"], "OK", A.explicar(r))
+        ped = json.loads(self.e.ruta(self.mod.ACTUALIZAR_PEDIDO).read_text(encoding="utf-8"))
+        self.assertEqual(ped["commit"], "v0.1.31")
+        for malo in ("0.1.31", "v0.1", "v0.1.31-rc1", "v0.1.31\n"):
+            self.assertEqual(self.orq.atender(A.peticion("sistema.actualizar", {"commit": malo}))["codigo"], "INVALIDO")
+
+    def test_canal_en_estado_y_por_consola(self):
+        self.canal(None)
+        self.assertEqual(self.orq.construir_estado(con_puntos=False)["canal"], "estable")
+        a = self.mod.construir_parser().parse_args(["canal", "canario"])
+        self.assertEqual(self.mod.cli_canal(a), 0)
+        self.assertEqual(self.orq.construir_estado(con_puntos=False)["canal"], "canario")
+        self.canal("otro")
+        with self.assertRaises(self.mod.ErrorOrden):
+            self.mod.config()
 
     def test_cli(self):
         a = self.mod.construir_parser().parse_args(["actualizar", SHA[:7]])

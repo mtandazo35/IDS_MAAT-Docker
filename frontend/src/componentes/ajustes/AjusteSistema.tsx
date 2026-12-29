@@ -330,6 +330,17 @@ export function AjusteReglas() {
   )
 }
 
+/** El sha corto de un commit; una versión (v0.1.100) va entera. */
+function versionCorta(ref: string | undefined): string {
+  return /^[0-9a-f]{7,40}$/.test(ref ?? '') ? ref!.slice(0, 7) : ref || '?'
+}
+
+const CANALES: Record<string, { nombre: string; texto: string }> = {
+  estable: { nombre: 'Estable', texto: 'solo se instalan versiones firmadas y aprobadas.' },
+  canario: { nombre: 'Canario', texto: 'se instalan versiones firmadas, también las que están a prueba.' },
+  pruebas: { nombre: 'Pruebas', texto: 'se instala cada cambio de la rama principal, sin firma. No lo uses con clientes.' },
+}
+
 function formatearEpoch(epochS: number | undefined): string {
   return formatearFechaHora(epochS, { vacio: '' })
 }
@@ -378,7 +389,7 @@ export function AjusteActualizar() {
         setAviso({
           titulo: res.busqueda.disponible ? 'Actualización disponible' : 'Panel al día',
           mensaje: res.busqueda.disponible
-            ? 'Hay una versión nueva disponible en la rama principal.'
+            ? 'Hay una versión nueva disponible.'
             : 'Ya estás en la última versión disponible.',
           tono: 'ok',
         })
@@ -443,7 +454,7 @@ export function AjusteActualizar() {
       <CabeceraAjuste
         titulo="Actualizar el panel"
         icono={Download}
-        descripcion="Consulta cambios nuevos en la rama principal de GitHub y solicita al orquestador actualizar el panel y el orquestador con respaldo previo y vuelta atrás automática si algo falla. Los contenedores de los puntos (VPN y Suricata) no se interrumpen."
+        descripcion="Busca versiones nuevas en GitHub y solicita al orquestador actualizar el panel y el orquestador con respaldo previo y vuelta atrás automática si algo falla. Los contenedores de los puntos (VPN y Suricata) no se interrumpen."
       />
 
       {consulta.isLoading ? (
@@ -486,7 +497,7 @@ export function AjusteActualizar() {
                   {!tieneBusqueda
                     ? 'Aún no se ha buscado: pulsa «Buscar actualizaciones».'
                     : disponible
-                      ? `Hay actualizaciones disponibles${busqueda.n ? ` (${busqueda.n} cambio(s) en main)` : ''}.`
+                      ? `Hay actualizaciones disponibles${busqueda.n ? ` (${busqueda.n} ${busqueda.n === 1 ? 'cambio' : 'cambios'})` : ''}.`
                       : busqueda.error
                         ? `No se pudo consultar GitHub: ${busqueda.error}`
                         : 'Estás en la última versión.'}
@@ -495,6 +506,12 @@ export function AjusteActualizar() {
                   <p className="mt-1 text-ink-2">
                     Último cambio en GitHub: <strong className="text-ink">{busqueda.ultimo}</strong>
                     {busqueda.fecha ? ` (${formatearFechaAjuste(busqueda.fecha)})` : ''}
+                  </p>
+                )}
+                {CANALES[busqueda.canal ?? ''] && (
+                  <p className="mt-1 text-ink-2">
+                    Canal <strong className="text-ink">{CANALES[busqueda.canal!].nombre}</strong>:{' '}
+                    {CANALES[busqueda.canal!].texto}
                   </p>
                 )}
                 {busqueda.checked ? (
@@ -572,8 +589,8 @@ export function AjusteActualizar() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span>
                         ✓ Actualizado de{' '}
-                        <strong className="font-mono">{(avance.desde || '?').slice(0, 7)}</strong> a{' '}
-                        <strong className="font-mono">{(avance.a || '?').slice(0, 7)}</strong>
+                        <strong className="font-mono">{versionCorta(avance.desde)}</strong> a{' '}
+                        <strong className="font-mono">{versionCorta(avance.a)}</strong>
                         {avance.quien ? ` por ${avance.quien.split(':').pop()}` : ''}
                         {avance.fin || avance.ts
                           ? ` (${formatearEpoch(avance.fin || avance.ts)})`
@@ -589,7 +606,7 @@ export function AjusteActualizar() {
                   ) : avance.estado === 'revertida' ? (
                     <span>
                       ⚠ La actualización a{' '}
-                      <strong className="font-mono">{(avance.a || '?').slice(0, 7)}</strong> falló y
+                      <strong className="font-mono">{versionCorta(avance.a)}</strong> falló y
                       se volvió automáticamente a la versión anterior. {avance.mensaje || ''}
                     </span>
                   ) : (
@@ -699,7 +716,7 @@ export function AjusteActualizar() {
           if (confirmarCommit) mutPedir.mutate(confirmarCommit)
         }}
         titulo="Actualizar el panel y el orquestador"
-        mensaje="Se descargará la versión seleccionada de GitHub, se construirá en el servidor solo lo que haya cambiado (panel, web o DNS), con respaldo previo en /root/backups, y se reiniciará solo eso. Los puntos (VPN y Suricata) siguen funcionando. Si algo falla, vuelve solo a la versión actual."
+        mensaje="Se descargará la versión seleccionada de GitHub, con respaldo previo en /root/backups, y se reiniciará solo lo que haya cambiado (panel, web o DNS). Los puntos (VPN y Suricata) siguen funcionando. Si algo falla, vuelve solo a la versión actual."
         textoConfirmar="Actualizar"
         ocupado={mutPedir.isPending}
       />

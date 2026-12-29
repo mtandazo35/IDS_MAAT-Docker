@@ -146,9 +146,9 @@ curl -fsSL --retry 5 --retry-all-errors \
 bash /root/ids-maat-install.sh --solo-release
 ```
 
-- `--solo-release` deja las **imágenes firmadas** de la última release.
-- Sin esa opción, al terminar el instalador se pone además al día con la rama `main` (construye en el
-  servidor, sin firma), igual que el botón Actualizar.
+- Deja las **imágenes firmadas** de la última release.
+- Solo con `--canal pruebas` y sin `--solo-release`, al terminar se pone además al día con la rama `main`
+  (construye en el servidor, sin firma).
 
 Para ver antes qué valores va a usar, sin tocar nada:
 
@@ -191,8 +191,12 @@ puntos](#8-reconfigurar-los-puntos).
 En el panel, como administrador: **Ajustes → Versión → Buscar actualizaciones → Actualizar ahora**.
 No toca los puntos y, si el panel o el orquestador no quedan sanos, vuelve solo a lo anterior.
 
-Requisitos: el servidor llega a GitHub y el último commit de `main` tiene sus comprobaciones (CI) en
-verde.
+Requisitos: el servidor llega a GitHub y, si sigue `main`, su último commit tiene las comprobaciones (CI)
+en verde.
+
+**Después de actualizar cambia de dónde salen las versiones:** el servidor pasa al canal `estable` y solo
+ofrecerá versiones firmadas y aprobadas. Si es de laboratorio y debe seguir `main`:
+`ids-orq canal pruebas`.
 
 ### 5.1 Desde v0.1.20 o posterior
 

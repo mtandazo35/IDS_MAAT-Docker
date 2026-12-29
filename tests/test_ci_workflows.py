@@ -402,6 +402,18 @@ class Workflows(unittest.TestCase):
             v_rel = re.search(r"%s: (\S+)" % var, rel).group(1)
             v_inst = re.search(r"^%s=(\S+)$" % var, inst, re.M).group(1)
             self.assertEqual(v_rel, v_inst, var)
+            for otro, patron in ((self.leer("promover.yml"), r"%s: (\S+)"),
+                                 ((REPO / "orquestador/ids-actualizar.sh").read_text(encoding="utf-8"), r"(?m)^%s=(\S+)")):
+                self.assertEqual(re.search(patron % var, otro).group(1), v_rel, var)
+
+    def test_una_version_nace_a_prueba_y_solo_promover_la_aprueba(self):
+        """Issue #34: el canal estable no recibe una versión hasta que una persona la aprueba."""
+        self.assertIn("--verify-tag --prerelease", self.leer("release.yml"))
+        self.assertNotIn("--prerelease=false", self.leer("release.yml"))
+        prom = self.leer("promover.yml")
+        self.assertIn("workflow_dispatch", prom)
+        self.assertNotIn("push:", prom)
+        self.assertLess(prom.index("verify-blob"), prom.index("--prerelease=false"))
 
 
 if __name__ == "__main__":

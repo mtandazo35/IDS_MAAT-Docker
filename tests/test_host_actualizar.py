@@ -11,6 +11,7 @@ ids-orq falsos que apuntan lo que se les pide. Comprueba:
 
 Tipo «capacidad nueva». Necesita Linux con bash, git, flock, tar y python3 (se corre en la VPS).
 """
+import hashlib
 import json
 import os
 import shutil
@@ -52,12 +53,26 @@ exit 0
 # ejecuciones) o «error» (sin red). Por defecto en verde (QA T-03: «Actualizar» exige el CI en verde).
 FALSO_CURL = """#!/bin/bash
 echo "curl $*" >> "$LLAMADAS"
+url="${@: -1}"; destino=""
+while [ $# -gt 1 ]; do [ "$1" = -o ] && destino="$2"; shift; done
+case "$url" in
+  */releases/tags/*) [ -f "$VERSIONES/${url##*/}/api.json" ] || exit 22; cat "$VERSIONES/${url##*/}/api.json"; exit 0 ;;
+  https://descargas.test/*) cp "$VERSIONES/${url#https://descargas.test/}" "$destino" || exit 22; exit 0 ;;
+esac
 case "${CI_FALSO:-completed/success}" in
   error) exit 22 ;;
   vacio) echo '{"workflow_runs": []}' ;;
   rama-verde) echo '{"workflow_runs": [{"path": ".github/workflows/ci.yml", "status": "completed", "conclusion": "success", "run_number": 1}, {"path": ".github/workflows/ci.yml", "status": "in_progress", "conclusion": null, "run_number": 2}]}' ;;
   *) printf '{"workflow_runs": [{"path": ".github/workflows/ci.yml", "status": "%s", "conclusion": "%s", "run_number": 1}]}\\n' "${CI_FALSO%%/*}" "${CI_FALSO#*/}" ;;
 esac
+"""
+
+
+# cosign: falla para lo que diga $FIRMA_MALA (un trozo del argumento)
+FALSO_COSIGN = """#!/bin/bash
+echo "cosign $*" >> "$LLAMADAS"
+[ -n "${FIRMA_MALA:-}" ] && [[ "$*" == *"$FIRMA_MALA"* ]] && exit 1
+exit 0
 """
 
 
@@ -82,7 +97,7 @@ class Actualizador(unittest.TestCase):
         self._raiz()
         self.falsos.mkdir()
         for nombre, txt in (("docker", FALSO_DOCKER), ("systemctl", FALSO_SYSTEMCTL), ("ids-orq", FALSO_ORQ),
-                            ("curl", FALSO_CURL)):
+                            ("curl", FALSO_CURL), ("cosign", FALSO_COSIGN)):
             p = self.falsos / nombre
             p.write_text(txt, encoding="utf-8", newline="\n")
             p.chmod(0o755)
@@ -124,6 +139,7 @@ class Actualizador(unittest.TestCase):
         (etc / "imagenes.json").write_text(json.dumps(self.imagenes), encoding="utf-8")
         (etc / "master.key").write_text("0" * 64 + "\n", encoding="utf-8")
         (etc / "logrotate.conf").write_text("# viejo\n", encoding="utf-8")
+        (etc / "ids.conf").write_text("VERSION=0.1.3\nCANAL=pruebas\n", encoding="utf-8")
         lib = R / "usr" / "local" / "lib" / "ids-orq"
         (lib / "plantillas").mkdir(parents=True)
         (lib / "ids_orq.py").write_text("# orquestador viejo\n", encoding="utf-8")
@@ -137,8 +153,12 @@ class Actualizador(unittest.TestCase):
             (R / d).mkdir(parents=True, exist_ok=True)
         (R / "srv/ids/panel/conf/usuarios.json").write_text("[]", encoding="utf-8")
 
-    def correr(self, *args, etiqueta="", ci="completed/success", sin_ci=None, falla_dns=False):
+    def correr(self, *args, etiqueta="", ci="completed/success", sin_ci=None, falla_dns=False,
+               firma_mala=""):
         entorno = dict(os.environ, IDS_RAIZ=str(self.R), IDS_REPO_URL=str(self.repo), CI_FALSO=ci,
+                       VERSIONES=str(self.d / "versiones"), IDS_URL_RELEASES="https://descargas.test",
+                       IDS_API_RELEASES="https://api.test/releases", FIRMA_MALA=firma_mala,
+                       IDS_COSIGN_BIN=str(self.falsos / "cosign"),
                        FALLA_DNS="1" if falla_dns else "0",
                        IDS_ORQ_BIN=str(self.falsos / "ids-orq"), IDS_ESPERA_ORQ_S="2",
                        PATH="%s:%s" % (self.falsos, os.environ.get("PATH", "")),
@@ -405,11 +425,11 @@ class Actualizador(unittest.TestCase):
         self.assertEqual((av["id"], av["quien"], av["estado"]), (OP, "panel:ana", "ok"))
         self.assertFalse(ped.exists())
 
-    def _pedido(self, commit, ci="completed/success"):
+    def _pedido(self, commit, ci="completed/success", firma_mala=""):
         ped = self.R / "srv/ids/estado/actualizar-pedido.json"
         ped.write_text(json.dumps({"commit": commit[:7], "quien": "panel:ana", "op_id": OP, "ts": 1}),
                        encoding="utf-8")
-        return self.correr("--pedido", etiqueta="main-" + commit[:7], ci=ci)
+        return self.correr("--pedido", etiqueta="main-" + commit[:7], ci=ci, firma_mala=firma_mala)
 
     def _instalado(self, commit):
         self.imagenes = dict(self.imagenes, commit=commit, version="main-" + commit[:7], dev=True)
@@ -488,6 +508,116 @@ class Actualizador(unittest.TestCase):
         r = self.correr("--pedido", etiqueta="main-" + self.c2[:7], ci="completed/failure", sin_ci="1")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("no está en verde", self.avance()["mensaje"])
+
+    # ---- versiones firmadas y canales (issue #34) ----
+    def _canal(self, canal):
+        (self.R / "etc/ids-maat/ids.conf").write_text(
+            "VERSION=0.1.3\n" + ("CANAL=%s\n" % canal if canal else ""), encoding="utf-8")
+
+    def _version(self, ver="0.1.4", prueba=False, commit=None, **cambios):
+        d = self.d / "versiones" / ("v" + ver)
+        d.mkdir(parents=True)
+        tar = d / ("ids-maat-host-%s.tar.gz" % ver)
+        git(self.repo, "archive", "--format=tar.gz", "-o", str(tar), commit or self.c2, "orquestador", "host")
+        refs = {p: "ghcr.io/mtandazo35/ids-maat-%s@sha256:%s" % (p, c * 64)
+                for p, c in (("panel", "1"), ("dns", "2"), ("web", "3"), ("vpn", "4"), ("suricata", "5"))}
+        rel = {"v": 1, "version": ver, "imagenes": refs, "commit": commit or self.c2, "migraciones": [],
+               "host_tar": {"nombre": tar.name, "sha256": hashlib.sha256(tar.read_bytes()).hexdigest()}}
+        rel.update(cambios)
+        (d / "release.json").write_text(json.dumps(rel), encoding="utf-8")
+        (d / "release.json.bundle").write_text("{}", encoding="utf-8")
+        (d / "api.json").write_text(json.dumps({"tag_name": "v" + ver, "draft": False, "prerelease": prueba}),
+                                    encoding="utf-8")
+        return refs
+
+    def _no_se_toco_nada(self, r, texto):
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        av = self.avance()
+        self.assertEqual(av["estado"], "fallo", av)
+        self.assertIn(texto, av["mensaje"])
+        self.assertIn("No se cambió nada", av["mensaje"])
+        self.assertEqual(json.loads(self.leer("etc/ids-maat/imagenes.json")), self.imagenes)
+        self.assertEqual(self.leer("usr/local/lib/ids-orq/ids_orq.py"), "# orquestador viejo\n")
+        self.assertNotIn("docker pull", self.llamadas.read_text(encoding="utf-8"))
+
+    def test_estable_instala_una_version_firmada(self):
+        self._canal(None)                                   # sin la clave: estable
+        refs = self._version()
+        r = self._pedido("v0.1.4")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        av = self.avance()
+        self.assertEqual((av["estado"], av["a"], av["desde"]), ("ok", "v0.1.4", "0.1.3"))
+        self.assertIn("Actualizado a v0.1.4.", av["mensaje"])
+        img = json.loads(self.leer("etc/ids-maat/imagenes.json"))
+        self.assertEqual((img["dev"], img["version"], img["imagenes"], "commit" in img), (False, "0.1.4", refs, False))
+        self.assertIn("# version nueva del orquestador", self.leer("usr/local/lib/ids-orq/ids_orq.py"))
+        ll = self.llamadas.read_text(encoding="utf-8")
+        self.assertNotIn("docker build", ll)
+        self.assertEqual(ll.count("docker pull"), 5)
+        self.assertEqual(ll.count("cosign verify "), 5)
+        self.assertIn("release.yml@refs/tags/v0.1.4 ", ll)
+        self.assertLess(ll.rindex("cosign verify "), ll.index("docker pull"))        # primero la firma
+        self.assertFalse((self.R / "root/ids-maat/actualizar/version").exists())
+        self.assertEqual(len(list((self.R / "root/backups").glob("*.tar.gz"))), 1)
+
+    def test_estable_y_canario_no_instalan_commits(self):
+        for canal in (None, "estable", "canario", "inventado"):
+            with self.subTest(canal=canal):
+                self._canal(canal)
+                self._no_se_toco_nada(self._pedido(self.c2), "inventado" if canal == "inventado" else
+                                      "solo instala versiones firmadas")
+
+    def test_una_version_a_prueba_solo_entra_en_canario(self):
+        self._version(prueba=True)
+        self._canal("estable")
+        self._no_se_toco_nada(self._pedido("v0.1.4"), "todavía está a prueba")
+        self._canal("canario")
+        self.assertEqual(self._pedido("v0.1.4").returncode, 0)
+
+    def test_firma_invalida_no_se_instala(self):
+        self._canal("estable")
+        self._version()
+        self._no_se_toco_nada(self._pedido("v0.1.4", firma_mala="verify-blob"), "la firma de la versión v0.1.4 no es válida")
+        self._no_se_toco_nada(self._pedido("v0.1.4", firma_mala="ids-maat-suricata@"), "ids-maat-suricata de v0.1.4 no es válida")
+
+    def test_tar_cambiado_incompatible_o_inexistente(self):
+        self._canal("estable")
+        self._version()
+        with open(self.d / "versiones/v0.1.4/ids-maat-host-0.1.4.tar.gz", "ab") as f:
+            f.write(b"x")
+        self._no_se_toco_nada(self._pedido("v0.1.4"), "no es el que firmó")
+        self._version("0.1.5", migraciones=["algo"])
+        self._no_se_toco_nada(self._pedido("v0.1.5"), "install.sh --version v0.1.5")
+        self._version("0.1.6", version="0.1.4")             # el release.json firmado de otra versión
+        self._no_se_toco_nada(self._pedido("v0.1.6"), "no tiene el formato esperado")
+        self._no_se_toco_nada(self._pedido("v0.1.7"), "no se pudo consultar la versión v0.1.7")
+
+    def test_desde_el_panel_una_version_solo_avanza(self):
+        self._canal("estable")
+        self._version("0.1.2")
+        self._no_se_toco_nada(self._pedido("v0.1.2"), "es anterior a lo instalado (0.1.3)")
+        r = self.correr("v0.1.2", "root")                   # a mano, sí
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(json.loads(self.leer("etc/ids-maat/imagenes.json"))["version"], "0.1.2")
+
+    def test_de_un_commit_de_main_a_una_version(self):
+        self._canal("estable")
+        self._version("0.1.4", commit=self.c1)
+        self._version("0.1.5")
+        self._instalado(self.c2)
+        self._no_se_toco_nada(self._pedido("v0.1.4"), "es anterior a lo instalado")
+        r = self._pedido("v0.1.5")                          # lleva dentro lo instalado
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_version_que_no_queda_sana_vuelve_atras(self):
+        self._canal("estable")
+        self._version()
+        self.fallos_panel.write_text("1", encoding="utf-8")
+        r = self._pedido("v0.1.4")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertEqual(self.avance()["estado"], "revertida")
+        self.assertEqual(json.loads(self.leer("etc/ids-maat/imagenes.json")), self.imagenes)
+        self.assertEqual(self.leer("usr/local/lib/ids-orq/ids_orq.py"), "# orquestador viejo\n")
 
     def test_ayuda_y_sintaxis(self):
         self.assertEqual(subprocess.run(["bash", "-n", str(SCRIPT)]).returncode, 0)

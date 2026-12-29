@@ -23,9 +23,9 @@ Referencia: [Ley Orgánica de Protección de Datos Personales](https://www.spdp.
 
 **Riesgo principal:** las consultas DNS revelan hábitos de una persona. Son el dato más delicado: conviene conservar el
 mínimo y dar acceso a muy pocos. El sistema no guarda el contenido de las comunicaciones, pero sí a qué
-servidor se conectó cada equipo. En servicios **sin cifrar** guarda más: la dirección de la página web, el remitente y
-el destinatario de un correo y las órdenes de FTP, que pueden llevar el usuario y la clave. [Decidir si se dejan de
-registrar el correo y el FTP.]
+servidor se conectó cada equipo. En las páginas web **sin cifrar** guarda además su dirección. El correo y el FTP sin
+cifrar ya no se registran (2026-12-29), porque podían llevar el usuario y la clave. Dos límites: una **alerta** de esos
+servicios puede incluir un fragmento de lo que la disparó, y lo registrado antes del cambio sigue hasta que vence su plazo.
 
 El plazo exacto y dónde se cambia cada uno está en [DATOS.md](../DATOS.md) §5.
 

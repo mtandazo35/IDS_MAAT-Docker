@@ -2,6 +2,8 @@
 
 - `buscar()` pregunta a la API pública de GitHub (sin token) qué commits de la rama main faltan
   desde lo instalado y deja el resultado en `estado/actualizacion-busqueda.json`.
+  Eso es el canal de pruebas; en los canales estable y canario (`canal` de estado.json, issue #34)
+  lo que se busca es la última versión publicada y firmada, y el objetivo es su etiqueta (vX.Y.Z).
 - `avance()` lee `RUN/actualizacion.json`, que escribe en el servidor ids-actualizar.sh mientras
   actualiza (y deja al acabar con el resultado).
 
@@ -27,6 +29,8 @@ RE_SHA = re.compile(r"\A[0-9a-f]{7,40}\Z")
 RE_SHA_COMPLETO = re.compile(r"\A[0-9a-f]{40}\Z")
 RE_VERSION_COMMIT = re.compile(r"\A(?:main|lab)-([0-9a-f]{7,40})\Z")
 RE_VERSION_ETIQUETA = re.compile(r"\Av?([0-9]+\.[0-9]+\.[0-9]+)\Z")
+RE_ETIQUETA = re.compile(r"\Av([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,4})\Z")
+CANALES_FIRMADOS = ("estable", "canario")
 HISTORIAL = 15              # commits de main que salen en «Historial de cambios»
 MAX_MEJORAS = 40            # novedades que se listan (el resto se cuentan)
 BUSCAR_CADA_S = 1800        # búsqueda automática como mucho cada 30 min (la API da 60/h por IP)
@@ -35,6 +39,28 @@ TIMEOUT_S = 15
 
 FICHERO_BUSQUEDA = "actualizacion-busqueda.json"
 FICHERO_AVANCE = "actualizacion.json"
+
+
+def canal(estado):
+    """Canal del servidor. Un orquestador de antes no lo publica y sigue main: «pruebas»."""
+    c = estado.get("canal") if isinstance(estado, dict) else ""
+    return c if c in CANALES_FIRMADOS else "pruebas"
+
+
+def objetivo_valido(texto):
+    """¿Se puede pedir? Un commit o una versión publicada (el servidor decide según su canal)."""
+    return bool(RE_SHA.match(texto or "") or RE_ETIQUETA.match(texto or ""))
+
+
+def corto(ref):
+    """Lo que se enseña: el sha corto, o la versión entera (v0.1.100 no se corta)."""
+    ref = str(ref or "")
+    return ref[:7] if RE_SHA.match(ref) else ref
+
+
+def _numeros(etiqueta):
+    m = RE_ETIQUETA.match(etiqueta if isinstance(etiqueta, str) else "")
+    return tuple(int(x) for x in m.groups()) if m else None
 
 
 def instalada(estado, version_imagen=""):
@@ -93,6 +119,57 @@ def _es_merge(c):
     return len(c.get("parents") or []) > 1 or _asunto(c).lower().startswith("merge")
 
 
+def _buscar_version(out, ref, texto, pedir):
+    """La última versión firmada del canal: en «estable», sin las que están a prueba (pre-release)."""
+    try:
+        lista = pedir("%s/releases?per_page=30" % API)
+        if not isinstance(lista, list):
+            raise ValueError("lista de versiones ilegible")
+    except Exception as e:  # noqa: BLE001 - se enseña el motivo, no se cae la página
+        out["error"] = motivo(e)
+        return out
+    def firmada(r):
+        return {"release.json", "release.json.bundle"} <= {a.get("name") for a in r.get("assets") or []
+                                                          if isinstance(a, dict)}
+    vers = sorted((r for r in lista if isinstance(r, dict) and _numeros(r.get("tag_name"))
+                   and r.get("draft") is False and firmada(r)
+                   and (r.get("prerelease") is False or out["canal"] == "canario")),
+                  key=lambda r: _numeros(r["tag_name"]), reverse=True)
+    if not vers:
+        out["error"] = "todavía no hay ninguna versión firmada publicada"
+        return out
+    ultima, puesta = vers[0]["tag_name"], _numeros(ref)
+
+    def linea(r):
+        return "Versión %s%s" % (r["tag_name"], " (a prueba)" if r.get("prerelease") else "")
+    out.update(objetivo=ultima, ultimo=linea(vers[0]), fecha=str(vers[0].get("published_at") or ""))
+    if puesta is None or _numeros(ultima) > puesta:
+        cmp = None
+        if not ref:
+            out["disponible"] = True
+            out["error"] = "no se sabe qué versión hay instalada: se puede actualizar igual a la última"
+        else:
+            try:
+                cmp = pedir("%s/compare/%s...%s" % (API, ref, ultima))
+                if not isinstance(cmp, dict):
+                    raise ValueError("comparación ilegible")
+            except Exception as e:  # noqa: BLE001
+                out["error"] = "no se pudo comparar %s con %s: %s" % (texto or ref, ultima, motivo(e))
+                out["disponible"] = True
+        # con un commit de main instalado, solo si la versión lo lleva dentro («ahead»): nunca atrás
+        if cmp is not None and (puesta is not None or cmp.get("status") == "ahead"):
+            commits = [c for c in (cmp.get("commits") or []) if isinstance(c, dict)]
+            out["disponible"] = True
+            out["n"] = cmp.get("ahead_by") if isinstance(cmp.get("ahead_by"), int) else len(commits)
+            out["mejoras"] = [_asunto(c) for c in reversed(commits)
+                              if not _es_merge(c) and _asunto(c)][:MAX_MEJORAS]
+    out["historial"] = [{"sha": r["tag_name"], "asunto": linea(r), "fecha": str(r.get("published_at") or ""),
+                         "nuevo": out["disponible"] and (_numeros(r["tag_name"]) > puesta if puesta
+                                                         else r is vers[0])}
+                        for r in vers[:HISTORIAL]]
+    return out
+
+
 def buscar(estado, version_imagen="", pedir=None, ahora=None):
     """Lo que hay nuevo en main respecto a lo instalado. Nunca lanza: un fallo vuelve en «error».
 
@@ -104,7 +181,9 @@ def buscar(estado, version_imagen="", pedir=None, ahora=None):
     ref, texto = instalada(estado, version_imagen)
     out = {"v": 1, "checked": ahora, "instalada": texto, "ref": ref, "disponible": False,
            "objetivo": "", "ultimo": "", "fecha": "", "n": 0, "mejoras": [], "historial": [],
-           "error": ""}
+           "error": "", "canal": canal(estado)}
+    if out["canal"] in CANALES_FIRMADOS:
+        return _buscar_version(out, ref, texto, pedir)
     try:
         lista = pedir("%s/commits?sha=%s&per_page=%d" % (API, RAMA, HISTORIAL))
         if not isinstance(lista, list) or not lista or not RE_SHA_COMPLETO.match(str(lista[0].get("sha", ""))):
@@ -168,7 +247,8 @@ def vigente(busqueda, estado, version_imagen=""):
     if not busqueda:
         return {}
     ref, _ = instalada(estado, version_imagen)
-    return busqueda if busqueda.get("ref") == ref else {}
+    mismo_canal = busqueda.get("canal", "pruebas") == canal(estado)
+    return busqueda if busqueda.get("ref") == ref and mismo_canal else {}
 
 
 def toca_buscar(busqueda, ahora=None):

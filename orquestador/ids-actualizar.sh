@@ -4,6 +4,7 @@
 #   ids-actualizar.sh --pedido           lo que hace ids-actualizar.service: lee el pedido que dejó
 #                                        ids-orq (orden sistema.actualizar) en
 #                                        /srv/ids/estado/actualizar-pedido.json
+#   ids-actualizar.sh vX.Y.Z [quién]     instala esa versión publicada y firmada, a mano, como root
 #   ids-actualizar.sh <commit> [quién]   lo mismo a mano, como root (la cola de ids-orq no se pausa:
 #                                        mejor desde el panel o con `ids-orq actualizar <commit>`).
 #                                        A mano sí se puede volver a un commit ANTERIOR al instalado;
@@ -11,7 +12,15 @@
 #                                        Siempre exige el CI «ci» de GitHub en verde para el commit;
 #                                        a mano, IDS_SIN_CI=1 lo salta (queda anotado; QA T-03)
 #
-# Lleva el PANEL y el ORQUESTADOR al commit pedido de la rama main de GitHub:
+# De dónde salen las actualizaciones lo dice CANAL en /etc/ids-maat/ids.conf (`ids-orq canal`, issue #34):
+#   estable (por defecto)  solo versiones publicadas, firmadas por release.yml y ya aprobadas
+#   canario                además, las firmadas que aún están a prueba («pre-release» en GitHub)
+#   pruebas                además, cualquier commit de main con el CI en verde (laboratorio)
+# Con una versión no se construye nada: se comprueba la firma de release.json y de cada imagen, se
+# descargan por su digest y el orquestador sale del tar que nombra ese release.json. vpn y suricata
+# quedan apuntadas para los puntos, que siguen con la suya hasta un `punto reconfigurar`.
+#
+# Con un commit (canal de pruebas) lleva el PANEL y el ORQUESTADOR a ese commit de la rama main:
 #   1. descarga el commit en /root/ids-maat/actualizar/src y comprueba que es de main;
 #   2. valida que trae lo necesario y que ids_orq.py arranca;
 #   3. construye en este servidor SOLO las imágenes que cambiaron (ids-maat-<parte>:main-<sha7>, sin
@@ -34,6 +43,10 @@ set -uo pipefail     # sin -e: cada paso comprueba lo suyo y decide si hay que v
 R="${IDS_RAIZ:-}"    # prefijo de rutas: solo las pruebas lo cambian
 REPO_URL="${IDS_REPO_URL:-https://github.com/mtandazo35/IDS_MAAT-Docker.git}"
 API_RUNS="${IDS_API_RUNS:-https://api.github.com/repos/mtandazo35/IDS_MAAT-Docker/actions/runs}"
+API_RELEASES="${IDS_API_RELEASES:-https://api.github.com/repos/mtandazo35/IDS_MAAT-Docker/releases}"
+URL_RELEASES="${IDS_URL_RELEASES:-https://github.com/mtandazo35/IDS_MAAT-Docker/releases/download}"
+COSIGN_VERSION=v2.6.5            # los mismos que install.sh y release.yml (test_ci_workflows)
+COSIGN_SHA256=c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c79d1644
 RAMA=main
 GUARDA="$R/root/ids-maat/actualizar"
 SRC="$GUARDA/src"
@@ -56,10 +69,11 @@ NOMBRES=("descargar el commit" "validar" "construir las imágenes" "respaldo"
 ESTADOS=(pendiente pendiente pendiente pendiente pendiente pendiente pendiente pendiente)
 P=0
 COMMIT="" QUIEN="" ID="" DESDE="" SHA7="" IMG="" IMG_ANTES="" IMG_DNS="" DNS_ANTES="" RESPALDO=""
+VER="" CANAL="" IMG_VPN="" IMG_SUR=""      # VER: versión X.Y.Z pedida (vacía si se pide un commit)
 IMG_WEB="" WEB_ANTES="" CONSTRUIR=() ORQ_CAMBIA=1 AVISO_DNS=""
 INICIO=$(date +%s)
 
-uso() { sed -n '2,30p' "$0"; }
+uso() { sed -n '2,/^[^#]/p' "$0" | sed '$d'; }
 
 # QA T-03 (2026-11-14, decisión del dueño: «solo el CI de GitHub»): «Actualizar» instalaba cualquier
 # commit de main sin mirar si el CI estaba en verde. Ahora exige que alguna ejecución del
@@ -96,6 +110,111 @@ exigir_ci() {   # $1 = sha completo
         abortar "el CI de GitHub de ${1:0:7} todavía está en marcha ($estado); reintenta en unos minutos" ;;
     *) abortar "el CI de GitHub de ${1:0:7} no está en verde ($estado): no se instala" ;;
   esac
+}
+
+leer_canal() {
+  local c
+  c=$(sed -n 's/^CANAL=//p' "$ETC/ids.conf" 2>/dev/null | head -n1 | tr -d '[:space:]')
+  printf '%s' "${c:-estable}"
+}
+
+# ¿$1 es una versión anterior a $2? (X.Y.Z)
+es_anterior() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n1)" = "$1" ]; }
+
+bajar() {   # bajar <destino> <url>
+  curl -fsSL --connect-timeout 20 --speed-limit 1024 --speed-time 30 --retry 5 --retry-delay 3 \
+    --retry-all-errors -o "$1" "$2" 2>>"$LOG"
+}
+
+buscar_cosign() {   # imprime la ruta de cosign; lo descarga (con su sha256) si no está
+  local bin="$R/root/ids-maat/bin/cosign-$COSIGN_VERSION"
+  if [ -n "$R" ] && [ -n "${IDS_COSIGN_BIN:-}" ]; then echo "$IDS_COSIGN_BIN"; return 0; fi   # solo pruebas
+  if [ -x "$bin" ] && echo "$COSIGN_SHA256  $bin" | sha256sum -c --status 2>/dev/null; then echo "$bin"; return 0; fi
+  install -d -m 0700 "${bin%/*}" || return 1
+  bajar "$bin.tmp" "https://github.com/sigstore/cosign/releases/download/$COSIGN_VERSION/cosign-linux-amd64" || return 1
+  echo "$COSIGN_SHA256  $bin.tmp" | sha256sum -c --status || { rm -f "$bin.tmp"; return 1; }
+  chmod 0755 "$bin.tmp" && mv -f "$bin.tmp" "$bin" && echo "$bin"
+}
+
+# Paso 1 con una versión: aprobada para este canal, firmada, compatible y, desde el panel, nunca más
+# vieja que lo instalado. Deja en SRC el orquestador y en IMG_* las imágenes por digest. Nada de lo
+# descargado se usa antes de comprobarlo.
+descargar_version() {
+  local d="$GUARDA/version" base="$URL_RELEASES/v$VER" cosign id iss estado datos commit tar_n tar_s img
+  local anterior
+  estado=$(curl -fsSL --max-time 20 -H "Accept: application/vnd.github+json" "$API_RELEASES/tags/v$VER" 2>>"$LOG" \
+    | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert d["tag_name"] == sys.argv[1]
+print("borrador" if d.get("draft") is not False else "prueba" if d.get("prerelease") is not False else "aprobada")' "v$VER" 2>>"$LOG") \
+    || abortar "no se pudo consultar la versión v$VER en GitHub (¿existe?, ¿sin salida a GitHub o límite de la API?)"
+  case "$estado:$CANAL" in
+    aprobada:*|prueba:canario|prueba:pruebas) log "v$VER ($estado), canal $CANAL" ;;
+    prueba:*) abortar "la versión v$VER todavía está a prueba: este servidor es del canal $CANAL y solo instala las aprobadas" ;;
+    *) abortar "la versión v$VER no está publicada" ;;
+  esac
+  cosign=$(buscar_cosign) || abortar "no se pudo preparar cosign, que comprueba las firmas"
+  rm -rf "$d" && install -d -m 0700 "$d" || abortar "no se pudo preparar $d"
+  bajar "$d/release.json" "$base/release.json" && bajar "$d/release.json.bundle" "$base/release.json.bundle" \
+    || abortar "no se pudo descargar release.json de la versión v$VER"
+  # la identidad lleva la etiqueta exacta: el release.json de otra versión no vale para esta
+  id="https://github.com/mtandazo35/IDS_MAAT-Docker/.github/workflows/release.yml@refs/tags/v$VER"
+  iss="https://token.actions.githubusercontent.com"
+  "$cosign" verify-blob --bundle "$d/release.json.bundle" --certificate-identity "$id" \
+    --certificate-oidc-issuer "$iss" "$d/release.json" >>"$LOG" 2>&1 \
+    || abortar "la firma de la versión v$VER no es válida: no se instala"
+  datos=$(python3 - "$d/release.json" "$VER" 2>>"$LOG" <<'PY'
+import json, re, sys
+d = json.load(open(sys.argv[1], encoding="utf-8"))
+if d.get("v") != 1 or d.get("migraciones"):
+    print("incompatible")
+    raise SystemExit
+assert d["version"] == sys.argv[2]
+refs = [d["imagenes"][p] for p in ("panel", "dns", "web", "vpn", "suricata")]
+for p, ref in zip(("panel", "dns", "web", "vpn", "suricata"), refs):
+    assert re.fullmatch(r"ghcr\.io/mtandazo35/ids-maat-%s@sha256:[0-9a-f]{64}" % p, ref), ref
+t = d["host_tar"]
+assert t["nombre"] == "ids-maat-host-%s.tar.gz" % sys.argv[2] and re.fullmatch(r"[0-9a-f]{64}", t["sha256"])
+commit = d.get("commit") or "-"
+assert commit == "-" or re.fullmatch(r"[0-9a-f]{40}", commit)
+print(commit, t["nombre"], t["sha256"], *refs)
+PY
+  ) || abortar "release.json de v$VER no tiene el formato esperado"
+  [ "$datos" != incompatible ] || abortar "la versión v$VER necesita pasos que este actualizador no conoce: instálala desde la consola con install.sh --version v$VER"
+  read -r commit tar_n tar_s IMG IMG_DNS IMG_WEB IMG_VPN IMG_SUR <<<"$datos"
+  # solo se avanza (como con los commits, QA O-01); volver atrás, a mano en la consola
+  if [ "$MODO" = pedido ]; then
+    anterior="la versión v$VER es anterior a lo instalado (${DESDE:0:12}): desde el panel solo se avanza; para volver atrás, en la consola del servidor: ids-actualizar.sh v$VER"
+    if [[ "$DESDE" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      ! es_anterior "$VER" "$DESDE" || abortar "$anterior"
+    elif [[ "$DESDE" =~ ^[0-9a-f]{7,40}$ ]]; then
+      # instalado un commit de main: la versión tiene que llevarlo dentro
+      [ "$commit" != - ] || abortar "$anterior"
+      preparar_repo
+      git -C "$SRC" merge-base --is-ancestor "$DESDE" "$commit" 2>>"$LOG" || abortar "$anterior"
+    fi
+  fi
+  bajar "$d/$tar_n" "$base/$tar_n" || abortar "no se pudo descargar $tar_n"
+  echo "$tar_s  $d/$tar_n" | sha256sum -c --status || abortar "$tar_n no es el que firmó la versión v$VER"
+  for img in "$IMG" "$IMG_DNS" "$IMG_WEB" "$IMG_VPN" "$IMG_SUR"; do
+    "$cosign" verify --certificate-identity "$id" --certificate-oidc-issuer "$iss" "$img" >>"$LOG" 2>&1 \
+      || abortar "la firma de la imagen ${img%%@*} de v$VER no es válida: no se instala"
+  done
+  install -d -m 0700 "$d/host" && tar -xzf "$d/$tar_n" -C "$d/host" --no-same-owner 2>>"$LOG" \
+    || abortar "no se pudo abrir $tar_n"
+  SRC="$d/host"
+  COMMIT="v$VER"
+  log "v$VER: firma de la versión y de las 5 imágenes comprobadas (commit ${commit:0:7})"
+}
+
+preparar_repo() {   # el repositorio en SRC con main al día
+  if [ ! -d "$SRC/.git" ]; then
+    rm -rf "$SRC"
+    git clone -q --no-checkout "$REPO_URL" "$SRC" >>"$LOG" 2>&1 || abortar "no se pudo clonar $REPO_URL (¿sin salida a GitHub?)"
+  fi
+  git -C "$SRC" fetch -q --prune origin "+refs/heads/$RAMA:refs/remotes/origin/$RAMA" >>"$LOG" 2>&1 \
+    || abortar "no se pudo descargar la rama $RAMA de GitHub"
 }
 
 log() {
@@ -230,6 +349,11 @@ PY
 # distintos. Ante la duda (release firmada, commit desconocido, imagen que ya no está) se construye.
 hay_que_construir() {   # $1 = panel | dns | web ; $2 = referencia instalada
   local origen rutas=("images/$1" images/base.env images/build.sh)
+  if [ -n "$VER" ]; then   # versión publicada: cambia si el digest es otro (o se repite la instalada)
+    [ "$DESDE" != "$VER" ] || return 0
+    case "$1" in panel) [ "$2" != "$IMG" ] ;; dns) [ "$2" != "$IMG_DNS" ] ;; web) [ "$2" != "$IMG_WEB" ] ;; esac
+    return
+  fi
   [ "$1" = web ] && rutas+=(frontend)
   [ "$DESDE" != "$COMMIT" ] || return 0
   [[ "$2" =~ ^ids-maat-$1:main-([0-9a-f]{7})$ ]] || return 0
@@ -242,7 +366,7 @@ hay_que_construir() {   # $1 = panel | dns | web ; $2 = referencia instalada
 # instalados, no los commits. Los demás ficheros se instalan igual, pero no piden reiniciarlo.
 orq_cambia() {
   local f
-  [ "$DESDE" != "$COMMIT" ] || return 0
+  [ "$DESDE" != "${VER:-$COMMIT}" ] || return 0
   cmp -s "$SRC/orquestador/ids_orq.py" "$LIB/ids_orq.py" || return 0
   cmp -s "$SRC/host/systemd/ids-orq.service" "$SD/ids-orq.service" || return 0
   for f in "$SRC"/orquestador/plantillas/*.tmpl; do
@@ -261,12 +385,13 @@ decidir_partes() {   # fija CONSTRUIR, las referencias que se instalan y los nom
   if hay_que_construir web "$WEB_ANTES"; then CONSTRUIR+=(web); else IMG_WEB="$WEB_ANTES"; fi
   if orq_cambia; then ORQ_CAMBIA=1; else ORQ_CAMBIA=0; fi
   for parte in panel dns web; do
-    se_construye "$parte" && log "$parte: cambió, se construye" || log "$parte: sin cambios, sigue con su imagen"
+    se_construye "$parte" && log "$parte: cambió, imagen nueva" || log "$parte: sin cambios, sigue con su imagen"
   done
   lista="${CONSTRUIR[*]}"
   if [ -n "$lista" ]; then NOMBRES[2]="construir solo lo que cambió: ${lista// /, }"
   else NOMBRES[2]="construir: nada, las imágenes no cambian"; fi
   [ "$lista" = "panel dns web" ] && NOMBRES[2]="construir las imágenes: panel, dns, web"
+  [ -z "$VER" ] || NOMBRES[2]="descargar las imágenes firmadas"
   if [ "$ORQ_CAMBIA" = 0 ]; then
     NOMBRES[4]="instalar los ficheros (el orquestador no cambia)"
     NOMBRES[5]="orquestador sin cambios: no se reinicia"
@@ -329,13 +454,19 @@ instalar_fichero() {   # $1 = origen, $2 = destino, $3 = modo; con rename: el sc
 }
 
 poner_imagenes() {
-  python3 - "$ETC/imagenes.json" "$SHA7" "$COMMIT" "$IMG" "$IMG_DNS" "$IMG_WEB" <<'PY'
+  python3 - "$ETC/imagenes.json" "$SHA7" "$COMMIT" "$IMG" "$IMG_DNS" "$IMG_WEB" "$VER" "$IMG_VPN" "$IMG_SUR" <<'PY'
 import json, os, sys
-p, sha7, commit, panel, dns, web = sys.argv[1:7]
+p, sha7, commit, panel, dns, web, ver, vpn, suricata = sys.argv[1:10]
 d = json.load(open(p, encoding="utf-8"))
-d["dev"] = True                  # imagen del panel construida aquí, sin firma
-d["version"] = "main-" + sha7
-d["commit"] = commit
+if ver:                          # versión firmada: todas las imágenes son suyas
+    d["dev"] = False
+    d["version"] = ver
+    d.pop("commit", None)
+    d.setdefault("imagenes", {}).update(vpn=vpn, suricata=suricata)
+else:
+    d["dev"] = True              # imagen del panel construida aquí, sin firma
+    d["version"] = "main-" + sha7
+    d["commit"] = commit
 d.setdefault("imagenes", {})["panel"] = panel
 d["imagenes"]["dns"] = dns
 d["imagenes"]["web"] = web
@@ -443,7 +574,12 @@ case "${1:-}" in
   --pedido) leer_pedido; MODO=pedido ;;
   *) COMMIT="$1"; QUIEN="${2:-root}"; ID="manual-$TS"; MODO=manual ;;
 esac
-[[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]] || { echo "commit inválido: '$COMMIT' (7 a 40 hex en minúsculas)" >&2; exit 2; }
+if [[ "$COMMIT" =~ ^v([0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4})$ ]]; then
+  VER="${BASH_REMATCH[1]}"
+  NOMBRES[0]="descargar y comprobar la firma"
+elif ! [[ "$COMMIT" =~ ^[0-9a-f]{7,40}$ ]]; then
+  echo "versión o commit inválido: '$COMMIT' (vX.Y.Z, o 7 a 40 hex en minúsculas)" >&2; exit 2
+fi
 QUIEN=$(printf '%s' "$QUIEN" | tr -c 'A-Za-z0-9_:.@-' '_' | cut -c1-64)
 [ "$(id -u)" = 0 ] || [ -n "$R" ] || { echo "hay que ser root" >&2; exit 2; }
 command -v git >/dev/null || { echo "falta git (apt-get install git)" >&2; exit 2; }
@@ -457,15 +593,20 @@ DNS_ANTES=$(dns_instalado)
 WEB_ANTES=$(web_instalado)
 log "actualización $ID pedida por $QUIEN: ${DESDE:-?} -> $COMMIT"
 escribir_avance en_curso "Empezando…"
+CANAL=$(leer_canal)
 
 # 1. descargar ------------------------------------------------------------------------------
 empezar 0
-if [ ! -d "$SRC/.git" ]; then
-  rm -rf "$SRC"
-  git clone -q --no-checkout "$REPO_URL" "$SRC" >>"$LOG" 2>&1 || abortar "no se pudo clonar $REPO_URL (¿sin salida a GitHub?)"
-fi
-git -C "$SRC" fetch -q --prune origin "+refs/heads/$RAMA:refs/remotes/origin/$RAMA" >>"$LOG" 2>&1 \
-  || abortar "no se pudo descargar la rama $RAMA de GitHub"
+case "$CANAL" in
+  estable|canario|pruebas) ;;
+  *) abortar "CANAL=$CANAL en ids.conf no es estable, canario ni pruebas (ids-orq canal estable)" ;;
+esac
+if [ -n "$VER" ]; then
+  descargar_version
+else
+# La puerta de verdad está aquí, no en el panel: un panel comprometido no puede colar código sin firmar
+[ "$CANAL" = pruebas ] || abortar "este servidor es del canal $CANAL y solo instala versiones firmadas (vX.Y.Z); para instalar commits de main, en la consola: ids-orq canal pruebas"
+preparar_repo
 COMPLETO=$(git -C "$SRC" rev-parse -q --verify "$COMMIT^{commit}" 2>>"$LOG") || abortar "el commit $COMMIT no está en GitHub"
 git -C "$SRC" merge-base --is-ancestor "$COMPLETO" "origin/$RAMA" 2>>"$LOG" || abortar "el commit $COMMIT no es de la rama $RAMA"
 # QA O-01 (2026-11-14): lo que pide el panel solo AVANZA. Un panel comprometido (o un pedido viejo)
@@ -489,12 +630,16 @@ IMG="ids-maat-panel:main-$SHA7"
 IMG_DNS="ids-maat-dns:main-$SHA7"
 IMG_WEB="ids-maat-web:main-$SHA7"
 log "commit $SHA7: $(git -C "$SRC" log -1 --format=%s | cut -c1-100)"
+fi
+SHA7="${SHA7:-$COMMIT}"          # de aquí en adelante, lo que se enseña: sha corto o vX.Y.Z
 hecho
 
 # 2. validar --------------------------------------------------------------------------------
 empezar 1
-for f in orquestador/ids_orq.py orquestador/ids-actualizar.sh images/build.sh images/panel/Dockerfile images/dns/Dockerfile images/web/Dockerfile \
-         host/logrotate/ids-maat.conf host/systemd/ids-orq.service host/systemd/ids-actualizar.service; do
+FICHEROS=(orquestador/ids_orq.py orquestador/ids-actualizar.sh host/logrotate/ids-maat.conf
+          host/systemd/ids-orq.service host/systemd/ids-actualizar.service)
+[ -n "$VER" ] || FICHEROS+=(images/build.sh images/panel/Dockerfile images/dns/Dockerfile images/web/Dockerfile)
+for f in "${FICHEROS[@]}"; do
   [ -f "$SRC/$f" ] || abortar "al commit le falta $f"
 done
 ls "$SRC"/orquestador/plantillas/*.tmpl >/dev/null 2>&1 || abortar "al commit le faltan las plantillas del orquestador"
@@ -505,11 +650,17 @@ hecho
 
 # 3. construir ------------------------------------------------------------------------------
 empezar 2
+if [ -n "$VER" ]; then
+  for img in "$IMG" "$IMG_DNS" "$IMG_WEB" "$IMG_VPN" "$IMG_SUR"; do
+    docker pull -q "$img" >>"$LOG" 2>&1 || abortar "no se pudo descargar la imagen ${img%%@*} de v$VER (detalle en $LOG)"
+  done
+else
 for parte in ${CONSTRUIR[@]+"${CONSTRUIR[@]}"}; do
   log "construyendo ids-maat-$parte:main-$SHA7"
   VERSION="main-$SHA7" bash "$SRC/images/build.sh" "$parte" "main-$SHA7" >>"$LOG" 2>&1 \
     || abortar "falló la construcción de la imagen $parte (detalle en $LOG)"
 done
+fi
 hecho
 
 # 4. respaldo -------------------------------------------------------------------------------
@@ -542,9 +693,9 @@ fi
 podar_imagenes
 # «anterior» solo sirve para volver atrás DURANTE esta actualización: ya terminó bien, fuera
 # (el user, 2026-12-26: el VPS limpio). La siguiente la vuelve a crear al empezar.
-rm -rf -- "$GUARDA/anterior"
-log "listo: panel y orquestador en $SHA7"
 PEND=$(host_pendiente || true)
+rm -rf -- "$GUARDA/anterior" "$GUARDA/version"
+log "listo: panel y orquestador en $SHA7"
 MSG="Actualizado a $SHA7." DMSG="actualizado a $SHA7"
 if [ -n "$AVISO_DNS" ]; then
   MSG="$MSG Aviso: $AVISO_DNS."

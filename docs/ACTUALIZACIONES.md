@@ -88,7 +88,45 @@ cosign verify --certificate-identity-regexp "$ID" --certificate-oidc-issuer "$IS
 
 ## 4. Botón «Actualizar»
 
-### 4.1 Lo que hay hoy: panel y orquestador desde la rama main
+### 4.0 Canales (issue #34, decisión del dueño 2026-12-29)
+
+`CANAL` en `/etc/ids-maat/ids.conf` dice qué puede instalar cada servidor. Sin la clave, `estable`.
+
+| Canal | Instala | Para |
+|---|---|---|
+| `estable` | versiones firmadas y aprobadas | clientes |
+| `canario` | además, versiones firmadas que están a prueba | el servidor donde se prueba antes |
+| `pruebas` | además, cualquier commit de `main` con el CI en verde, sin firma (§4.1) | laboratorio |
+
+Se cambia con `ids-orq canal <canal>` o, al instalar, con `install.sh --canal <canal>`. Quien lo hace
+cumplir es `ids-actualizar.sh` en el servidor, no el panel: un panel comprometido no puede instalar código
+sin firma ni volver a una versión anterior.
+
+**Publicar una versión:**
+
+1. Subir el número en `install.sh`, `ids_orq.py`, `idspanel/__init__.py` y el README, y poner la etiqueta
+   `vX.Y.Z` en un commit de `main` con el CI en verde. `release.yml` construye, firma y la publica **a
+   prueba** (pre-release).
+2. Actualizar el servidor canario y dejarlo trabajar. Llevar al menos un punto a la imagen nueva con
+   `ids-orq punto reconfigurar <pid>`.
+3. Si va bien, GitHub › Actions › **promover** › Run workflow, con el número. Vuelve a comprobar la firma
+   (y las licencias, en la edición comercial) y la aprueba. Desde ahí la ven los servidores estables.
+
+Para retirar una versión aprobada, marcarla otra vez como *pre-release* en GitHub: deja de ofrecerse, pero
+los que ya la tienen no vuelven atrás solos. Ojo: `install.sh` instala `VERSION_DEFECTO` aunque siga a
+prueba; hasta aprobarla, instale clientes nuevos con `--version` y la anterior.
+
+**Qué comprueba el servidor antes de cambiar nada:** que la versión está publicada y aprobada para su
+canal; la firma de `release.json` con la identidad de `release.yml` en esa etiqueta exacta; que no pide
+pasos que no conoce (`v` y `migraciones`); que no es anterior a lo instalado (una versión, por su número; un
+commit de `main`, porque el `commit` firmado lo lleva dentro); el sha256 del tar del host y la firma de las
+cinco imágenes. Después siguen los pasos de §4.1 con respaldo y vuelta atrás, descargando las imágenes por
+su digest en vez de construirlas. `imagenes.json` queda con `dev: false` y también apunta las de `vpn` y
+`suricata`, que cada punto toma con `ids-orq punto reconfigurar <pid>`.
+
+A mano, `ids-actualizar.sh vX.Y.Z` sí puede volver a una versión anterior.
+
+### 4.1 Canal de pruebas: panel y orquestador desde la rama main
 
 El dueño lo pidió el 2026-10-15: «integrar el botón de actualizaciones como tiene el oficial». Decidió
 que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga de **cada commit de
@@ -220,13 +258,16 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
 A mano, desde la consola: `ids-orq actualizar <commit>` (pasa por la cola). Volver a ejecutar
 `install.sh` con `--version` (o `--solo-release`) deja otra vez las imágenes firmadas de esa release.
 
-`install.sh` sin `--version` hace esto mismo al terminar (decisión del dueño 2026-10-27,
+`install.sh --canal pruebas` sin `--version` hace esto mismo al terminar (decisión del dueño 2026-10-27,
 `al_dia_con_main`): si el último commit de `main` no es el de la etiqueta de la release, llama a
 `ids-actualizar.sh <commit> install.sh` y el resumen dice «panel y orquestador main-<sha7>». Si falla, la
 instalación queda en la release con un aviso y se repite desde el panel. También se queda en la release
 si el CI de ese commit todavía no está en verde (por ejemplo, recién subido).
 
-### 4.2 Diseño completo (pendiente): release firmada, con canario
+### 4.2 Pendiente: también los puntos, de uno en uno y con canario automático
+
+Las firmas y los canales ya están (§4.0). Falta que la actualización pase sola los puntos y vigile el
+primero.
 
 `panel → orq: sistema.actualizar {version, canario}`. La orden retiene la cola del orquestador
 mientras dura.

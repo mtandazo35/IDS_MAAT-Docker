@@ -1110,6 +1110,8 @@ export interface BusquedaActualizacion {
   checked?: number
   instalada?: string
   instalada_sha?: string
+  /** estable y canario: versiones firmadas (vX.Y.Z); pruebas: commits de main. */
+  canal?: 'estable' | 'canario' | 'pruebas'
   ref?: string
   disponible?: boolean
   objetivo?: string

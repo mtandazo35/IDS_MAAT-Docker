@@ -1172,6 +1172,20 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(screen.getByRole('button', { name: /Actualizar ahora/ })).toBeDisabled()
   })
 
+  it('Actualizar: dice el canal y no corta el número de la versión', async () => {
+    montar('/ajustes/actualizar', sesion('admin', ['ajustes.actualizar']), (url) =>
+      url.startsWith('/api/v1/actualizacion')
+        ? crearRespuesta({
+            ok: true, servicio: true, avance: { estado: 'ok', desde: 'a'.repeat(40), a: 'v0.1.100' },
+            busqueda: { checked: 1766518000, instalada: 'v0.1.100', disponible: false, objetivo: 'v0.1.100', canal: 'estable' },
+          })
+        : undefined,
+    )
+    expect(await screen.findByText(/solo se instalan versiones firmadas y aprobadas/)).toBeInTheDocument()
+    expect(screen.getAllByText('v0.1.100').length).toBeGreaterThan(1)
+    expect(screen.getByText('aaaaaaa')).toBeInTheDocument()
+  })
+
   // el user, 2026-12-26: «cuando no existan actualizaciones el boton debe permanecer desactivado»
   it.each([
     [false, true],

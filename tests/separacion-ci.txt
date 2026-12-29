@@ -51,3 +51,8 @@ test_ia_modelos_probados
 test_ia_licencias
 test_conducta_dns
 test_informe_pdf
+# actualizaciones firmadas y canales (issue #34): el actualizador solo se puede probar en Linux
+test_host_actualizar
+test_orq_actualizar
+test_panel_actualizaciones
+test_ci_workflows

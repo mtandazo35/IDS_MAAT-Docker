@@ -201,6 +201,7 @@ ACTUALIZAR_PEDIDO = "/srv/ids/estado/actualizar-pedido.json"
 ACTUALIZAR_ARRANQUE_S = 30          # lo que puede tardar la unidad en pasar a «activating»
 ACTUALIZAR_MAX_S = 3600             # una actualización colgada no para la cola más que esto
 RE_COMMIT = re.compile(r"\A[0-9a-f]{7,40}\Z")
+RE_ETIQUETA = re.compile(r"\Av[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}\Z")     # versión publicada y firmada
 
 # Actualización automática de las reglas (Ajustes → Reglas → «Actualizaciones automáticas»). El
 # timer del instalador (host/systemd/ids-reglas.timer) corre a las 08:15 UTC; la hora que elige el
@@ -453,6 +454,9 @@ def _redes(txt, campo):
 
 
 EDICIONES = ("laboratorio", "comercial")
+# De dónde salen las actualizaciones (issue #34): solo versiones firmadas y aprobadas, también las firmadas
+# que están a prueba, o cualquier commit de main (laboratorio). Lo hace cumplir ids-actualizar.sh.
+CANALES = ("estable", "canario", "pruebas")
 RE_FEED_AUTORIZADO = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,60}|lista:[0-9a-f]{12}|ia:[A-Za-z0-9._:/@+-]{3,200})\Z")
 
 
@@ -508,6 +512,10 @@ class Config:
         if self.edicion not in EDICIONES:
             raise ErrorOrden("FALLO", "ids.conf: EDICION debe ser %s" % " o ".join(EDICIONES))
         self.feeds_autorizados = feeds_autorizados(kv.get("FEEDS_AUTORIZADOS"))
+        # Sin la clave (servidores de antes), estable: solo versiones firmadas (decisión del dueño 2026-12-29)
+        self.canal = (kv.get("CANAL") or CANALES[0]).strip().lower()
+        if self.canal not in CANALES:
+            raise ErrorOrden("FALLO", "ids.conf: CANAL debe ser %s" % ", ".join(CANALES))
 
     def entorno_edicion(self):
         """Variables de la política de licencias, iguales para el panel y para ids-reglas. En laboratorio,
@@ -2812,8 +2820,10 @@ def validar_params(orden, params, cfg_fn):
         return {}
     if orden == "sistema.actualizar":
         _solo(params, {"commit"}, ("commit",))
-        if not isinstance(params["commit"], str) or not RE_COMMIT.match(params["commit"]):
-            raise _inv("commit debe ser el hash de un commit de main (7 a 40 caracteres hex en minúsculas)")
+        if not isinstance(params["commit"], str) or not (RE_COMMIT.match(params["commit"])
+                                                         or RE_ETIQUETA.match(params["commit"])):
+            raise _inv("commit debe ser una versión publicada (vX.Y.Z) o el hash de un commit de main "
+                       "(7 a 40 caracteres hex en minúsculas)")
         return {"commit": params["commit"]}
     if orden == "op.estado":
         _solo(params, {"op_id"}, ("op_id",))
@@ -4340,7 +4350,8 @@ class Orquestador:
                    "caben": {}}
         libre = disco_libre_pct()
         est = {"v": 1, "ts": t, "orq_version": ORQ_VERSION, "version": version,
-               "dev": bool(imgs.get("dev")), "commit": imgs.get("commit") or "", "tun_base": base,
+               "dev": bool(imgs.get("dev")), "commit": imgs.get("commit") or "",
+               "canal": cfg.canal if cfg else CANALES[0], "tun_base": base,
                "cola": {"en_curso": en_curso, "pendientes": pend}, "capacidad": cap,
                "reglas": leer_reglas(), "disco": dict(self._medicion_disco or {"total": None, "usado": None, "libre": None},
                                                    srv_ids_libre_pct=libre), "puntos": {}}
@@ -6437,8 +6448,9 @@ class Orquestador:
 
     def o_actualizar(self, ctx, prm):
         """sistema.actualizar (botón «Actualizar» del panel, ACTUALIZACIONES.md §4): deja el pedido
-        en ACTUALIZAR_PEDIDO y arranca ids-actualizar.service, que trae ese commit de main,
-        construye y reinicia solo lo que cambió (panel, web, DNS, orquestador), con respaldo y
+        en ACTUALIZAR_PEDIDO y arranca ids-actualizar.service, que trae esa versión firmada (o, en el
+        canal de pruebas, ese commit de main) y reinicia solo lo que cambió (panel, web, DNS,
+        orquestador), con respaldo y
         vuelta atrás. Los puntos no se tocan. La orden acaba al lanzar la unidad; el avance lo
         escribe la unidad en /srv/ids/run/actualizacion.json (con el op_id de esta orden) y,
         mientras corre, la cola no empieza nada (_cola_en_pausa)."""
@@ -6448,6 +6460,10 @@ class Orquestador:
                 if not ruta(f).is_file():
                     raise ErrorOrden("FALLO", "falta %s: este servidor no tiene el actualizador; "
                                      "instálalo desde la consola (install.sh)" % f)
+            canal = config().canal
+            if canal != "pruebas" and not RE_ETIQUETA.match(prm["commit"]):
+                raise ErrorOrden("CONFLICTO", "este servidor es del canal %s y solo instala versiones firmadas "
+                                 "(vX.Y.Z); se cambia en la consola con «ids-orq canal pruebas»" % canal)
             if unidad_en_marcha(ACTUALIZAR_UNIDAD):
                 raise ErrorOrden("CONFLICTO", "ya hay una actualización en curso")
         with ctx.paso("lanzar la actualización"):
@@ -6856,8 +6872,8 @@ def construir_parser():
     redes.add_subparsers(dest="sub", required=True).add_parser("migrar", parents=[comun])
     sub.add_parser("reconciliar", parents=[comun])
     ac = sub.add_parser("actualizar", parents=[comun],
-                        help="lleva el panel y el orquestador a un commit de main (botón Actualizar)")
-    ac.add_argument("commit")
+                        help="lleva el panel y el orquestador a una versión firmada (botón Actualizar)")
+    ac.add_argument("commit", metavar="versión", help="vX.Y.Z; en el canal de pruebas, también un commit de main")
     sub.add_parser("estado", parents=[comun])
     op = sub.add_parser("op", parents=[comun])
     op.add_argument("op_id")
@@ -6874,6 +6890,10 @@ def construir_parser():
     ed = sub.add_parser("edicion", help="fuentes de inteligencia: laboratorio o comercial (local, como root)")
     ed.add_argument("edicion", nargs="?", choices=EDICIONES, help="sin ella, enseña la actual")
     ed.add_argument("--autorizar", help="fuentes con contrato o permiso, separadas por comas (sustituye la lista)")
+    ca = sub.add_parser("canal", help="de dónde salen las actualizaciones (local, como root)")
+    ca.add_argument("canal", nargs="?", choices=CANALES,
+                    help="estable: versiones firmadas y aprobadas; canario: también las que están a prueba; "
+                         "pruebas: cualquier commit de main. Sin él, enseña el actual")
     sub.add_parser("seguridad", help="repasa la configuración segura del servidor, sin cambiar nada (local, como root)")
     tl = sub.add_parser("tls", help="núcleo: SSL propio del panel con Let's Encrypt (local, como root)")
     tls = tl.add_subparsers(dest="sub", required=True)
@@ -7422,6 +7442,18 @@ def edicion_cambiar(nueva, autorizar=None):
         raise
 
 
+def cli_canal(a):
+    """`ids-orq canal [estable|canario|pruebas]`: sin canal, lo enseña. No instala nada."""
+    try:
+        if a.canal is not None:
+            ids_conf_cambiar({"CANAL": a.canal})
+        print("canal %s" % config().canal)
+    except (ErrorOrden, OSError) as e:
+        print("FALLO %s" % getattr(e, "mensaje", e), file=sys.stderr)
+        return CODIGOS_SALIDA.get(getattr(e, "codigo", ""), 1)
+    return 0
+
+
 def cli_edicion(a, cliente=None):
     """`ids-orq edicion [laboratorio|comercial] [--autorizar a,b]`: sin edición, la enseña."""
     try:
@@ -7480,6 +7512,8 @@ def seguridad_revisar(cfg, puntos, routers):
     dudosos = sorted(p for p, r in con_api.items() if p not in claros and not (r.get("CERT_FP") and r.get("CERT_FP_QUIEN")))
     poner("certificado del router confirmado", not dudosos,
           "sin huella confirmada por un administrador: %s" % ", ".join(dudosos), "aviso")
+    poner("solo versiones firmadas y aprobadas", cfg.canal == "estable",
+          "canal %s: ids-orq canal estable" % cfg.canal, "aviso")
     poner("edición comercial", cfg.edicion == "comercial",
           "laboratorio: usa fuentes e IA sin licencia comercial", "aviso")
     return salida
@@ -7635,6 +7669,8 @@ def main(argv=None, cliente=None):
         return cli_panel(a)
     if a.cmd == "edicion":
         return cli_edicion(a, cliente)
+    if a.cmd == "canal":
+        return cli_canal(a)
     if a.cmd == "seguridad":
         return cli_seguridad()
     if a.cmd == "tls":

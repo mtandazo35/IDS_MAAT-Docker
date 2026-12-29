@@ -95,8 +95,9 @@ outputs:
         # TLS siguen funcionando (el analizador tls sigue activo) y sus alertas van en «- alert».
         - files:
             force-magic: no
-        - smtp
-        - ftp
+        # sin «- smtp» ni «- ftp» (2026-12-29, decisión del dueño): sin cifrar llevan destinatarios de
+        # correo y órdenes de FTP con el usuario y la clave del abonado. Los analizadores siguen activos:
+        # las firmas de correo y de FTP detectan igual y sus alertas van en «- alert».
         - rdp
         - nfs
         - smb

@@ -25,6 +25,7 @@ válida, pero alguien tiene que haberla tomado.
 | Espejo directo | Solo dentro de una red propia: va sin cifrar y quien alcance el puerto puede meter tráfico falso | [RED-Y-FIREWALL.md](RED-Y-FIREWALL.md) §11 |
 | API del router | API-SSL, con la huella del certificado confirmada por un administrador | Ficha del punto |
 | Usuarios | Uno por persona, cada uno con sus puntos y el mínimo permiso | Ajustes › Usuarios |
+| Actualizaciones | Canal estable: solo versiones firmadas y aprobadas | `ids-orq canal estable` |
 | Edición | Comercial | `ids-orq edicion comercial` |
 
 **Límite conocido:** el panel no tiene segundo factor. Por eso restringir las redes de acceso no es opcional.

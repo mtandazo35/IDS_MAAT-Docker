@@ -210,6 +210,7 @@ IGNOREIP_DUENO=203.0.113.20
 PUERTO_PANEL=5637
 POOL_DOCKER=10.254.0.0/24
 ZONA_HORARIA=America/Guayaquil
+CANAL=estable
 EOF
   diff "$T/ids.conf.esperado" "$IDS_RAIZ/etc/ids-maat/ids.conf" || return 8
   secretos || return 9
@@ -620,7 +621,24 @@ al_dia_preparar() {   # $1 = commit de main que da GitHub
     printf '%s\trefs/heads/main\n%s\trefs/tags/v0.1.0\n%s\trefs/tags/v0.1.0^{}\n' \
       "$GIT_MAIN" 3333333333333333333333333333333333333333 "$SHA_TAG"
   }
-  VERSION=v0.1.0 DEV=false VERSION_DADA=0 SOLO_RELEASE=0 AL_DIA="" LOG_INSTALL="$T/log_install"
+  VERSION=v0.1.0 DEV=false VERSION_DADA=0 SOLO_RELEASE=0 AL_DIA="" LOG_INSTALL="$T/log_install" CANAL=pruebas
+}
+
+p_al_dia_solo_en_el_canal_de_pruebas() {   # issue #34: sin --canal pruebas no se instala nada sin firma
+  local c
+  for c in "" estable canario; do
+    al_dia_preparar "$SHA_MAIN"
+    CANAL="$c"
+    al_dia_con_main || return 1
+    [ -s "$T/actualizar" ] && { cat "$T/actualizar"; return 2; }
+    [ "$AL_DIA" = release ] || return 3
+  done
+  parsear_args --canal canario && [ "$(canal_actual)" = canario ] || return 4
+  CANAL=""
+  mkdir -p "$IDS_RAIZ/etc/ids-maat"
+  echo "CANAL=pruebas" > "$IDS_RAIZ/etc/ids-maat/ids.conf"
+  [ "$(canal_actual)" = pruebas ] || return 5      # una reinstalación conserva el que había
+  return 0
 }
 
 p_al_dia_main_por_delante() {   # sin --version y main por delante: se actualiza a main
@@ -1512,6 +1530,7 @@ esperar 0 "al día con main: main = release, nada"         en_instalador p_al_di
 esperar 0 "al día con main: no con --version/--solo-release/lab" en_instalador p_al_dia_no_con_version_ni_solo_release_ni_lab
 esperar 0 "al día con main: si falla, queda en la release" en_instalador p_al_dia_falla_no_rompe_la_instalacion
 esperar 0 "al día con main: sin GitHub, aviso y sigue"    en_instalador p_al_dia_sin_github_no_rompe
+esperar 0 "al día con main: solo en el canal de pruebas"  en_instalador p_al_dia_solo_en_el_canal_de_pruebas
 esperar 0 "resumen con el acceso abierto"                en_instalador p_resumen_abierto
 esperar 0 "reinstalación: IPS_PROXY ancho pasa a REDES_PANEL" en_instalador p_reinstalacion_mueve_proxy_ancho_a_panel
 esperar 0 "--panel cierra un panel abierto"  en_instalador p_panel_cierra_lo_abierto

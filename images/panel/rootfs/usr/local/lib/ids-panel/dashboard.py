@@ -13877,7 +13877,7 @@ def _actualizacion_nav():
         "<button type=button class=updx onclick=\"document.getElementById('updov').style.display='none'\" title=Cerrar>&times;</button>"
         "<h3 id=updtit>Actualizaci&oacute;n disponible</h3>"
         f"<p class=updsub>Hay una versi&oacute;n nueva en GitHub (instalada: <b>{html.escape(b.get('instalada') or '?')}</b>, "
-        f"nueva: <b>{html.escape(str(b.get('objetivo'))[:7])}</b>). Se actualizan el panel y el orquestador; los puntos "
+        f"nueva: <b>{html.escape(actualizaciones.corto(b.get('objetivo')))}</b>). Se actualizan el panel y el orquestador; los puntos "
         "(VPN y Suricata) no se tocan. Mejoras incluidas:</p>"
         f"<ul class=updlist>{items}</ul>"
         + _act_form(b["objetivo"], "updform_nav") + "</div></div>")
@@ -13928,10 +13928,10 @@ def _act_ultima(av):
     cuando = _act_hora(av.get("fin") or av.get("ts"))
     quien = str(av.get("quien") or "").split(":", 1)[-1]
     if av.get("estado") == "ok":
-        return (f"<div class='verlast ok'>&#10003; Actualizado de <b>{esc(desde)}</b> a <b>{esc(a[:7])}</b>"
+        return (f"<div class='verlast ok'>&#10003; Actualizado de <b>{esc(desde)}</b> a <b>{esc(actualizaciones.corto(a))}</b>"
                 + (f" por {esc(quien)}" if quien else "") + (f" el <b>{esc(cuando)}</b>" if cuando else "") + ".</div>")
     if av.get("estado") == "revertida":
-        return (f"<div class='verlast aviso'>&#9888; La actualización a <b>{esc(a[:7])}</b>"
+        return (f"<div class='verlast aviso'>&#9888; La actualización a <b>{esc(actualizaciones.corto(a))}</b>"
                 + (f" del {esc(cuando)}" if cuando else "") + f" falló y se volvió a la versión anterior. "
                 f"{esc(av.get('mensaje') or '')}</div>")
     if av.get("estado") == "colgada":
@@ -13950,7 +13950,7 @@ def act_pedir(commit):
     r = puntos_web.cliente().pedir("sistema.actualizar", {"commit": commit},
                                    quien="panel:%s" % (getattr(CTX, "user", "?") or "?"),
                                    ip=getattr(CTX, "ip", "") or "", op_id=op)
-    bitacora("ACTUALIZAR-PANEL", "a=%s resultado=%s op=%s" % (commit[:7], r.get("codigo"), op))
+    bitacora("ACTUALIZAR-PANEL", "a=%s resultado=%s op=%s" % (actualizaciones.corto(commit), r.get("codigo"), op))
     return op, r
 
 def act_estado_json(op=""):
@@ -14056,7 +14056,7 @@ def tarjeta_version():
         n = b.get("n") or 0
         badge = "<span class='verbadge new'>hay una versión nueva</span>"
         estado = ("<div class='verstatus new'>&#9432; Hay actualizaciones disponibles"
-                  + (f" ({esc(str(n))} cambio(s) en main)" if n else "") + "</div>")
+                  + (f" ({esc(str(n))} cambio(s))" if n else "") + "</div>")
     elif err:
         badge = "<span class='verbadge warn'>sin verificar</span>"
         estado = f"<div class='verstatus warn'>&#9888; No se pudo consultar GitHub: {esc(err)}</div>"
@@ -14095,7 +14095,7 @@ def tarjeta_version():
         cuerpo_hist = ("<p class=sub2 style='padding:12px;margin:0'>Sin historial todavía. Pulsa "
                        "<b>Buscar actualizaciones</b> para traerlo de GitHub.</p>")
     tabla = ("<div id=histwrap hidden style='margin-top:12px'><div class=verchg>"
-             f"<div class=verchgh>Registro de cambios (rama main)</div>{cuerpo_hist}</div></div>")
+             f"<div class=verchgh>Registro de cambios</div>{cuerpo_hist}</div></div>")
     instalada = b.get("instalada") or (str(est.get("commit") or "")[:7]) or PANEL_VERSION
     buscada = _act_hora(b.get("checked")) if b else ""
     return (
@@ -14110,9 +14110,11 @@ def tarjeta_version():
         + (f" <span class=hint>({esc(fecha_ec(b.get('fecha')))})</span>" if b.get("fecha") else "") + "</div></div>"
         "<hr class=versep>" + estado + aviso_err + lista_mej + acciones + _act_ultima(av) + tabla
         + "<p class=sub2 style='margin-top:14px;color:#8a8a86'>Actualiza el <b>panel</b> y el "
-        "<b>orquestador</b> a la última versión de la rama main de GitHub: el servidor descarga el "
-        "código, construye solo lo que cambió (panel, web o DNS; sin firma, como el laboratorio) y reinicia "
-        "solo eso. Antes deja un respaldo en <code>/root/backups</code> y, si el orquestador o el panel no "
+        "<b>orquestador</b> a la última versión: "
+        + ("el servidor descarga el último cambio de la rama main, construye solo lo que cambió (panel, web "
+           "o DNS; sin firma, canal de pruebas) y reinicia solo eso. " if actualizaciones.canal(est) == "pruebas" else
+           "el servidor comprueba su firma, descarga las imágenes y reinicia solo lo que cambió. ")
+        + "Antes deja un respaldo en <code>/root/backups</code> y, si el orquestador o el panel no "
         "quedan sanos, vuelve solo a la versión anterior. Los <b>puntos</b> (VPN y Suricata) no se "
         "tocan: siguen con su versión hasta que se recreen en el servidor "
         "(<code>ids-orq punto reconfigurar &lt;punto&gt;</code>). Tu configuración no depende de la versión."
@@ -24156,7 +24158,7 @@ def reglas_programar(activo, hora):
 
 
 def accion_pedir_actualizacion(commit):
-    if not actualizaciones.RE_SHA.match(commit):
+    if not actualizaciones.objetivo_valido(commit):
         return "invalido", None, None
     if actualizaciones.en_curso(act_avance()):
         return "curso", None, None

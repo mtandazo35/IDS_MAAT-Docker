@@ -157,6 +157,11 @@ class Estructura(unittest.TestCase):
         tipos = nombres_tipos(eve["types"])
         self.assertFalse(FUERA_DEL_EVE & set(tipos), tipos)
         self.assertIn("alert", tipos)
+        # sin cifrar llevan la clave del abonado y sus correos (decisión del dueño, 2026-12-29); los
+        # analizadores siguen, para que las firmas detecten igual
+        self.assertFalse({"ftp", "smtp"} & set(tipos), tipos)
+        for proto in ("ftp", "smtp"):
+            self.assertEqual(self.cfg["app-layer"]["protocols"][proto]["enabled"], "yes")
         stats = [t["stats"] for t in eve["types"] if isinstance(t, dict) and "stats" in t]
         self.assertEqual(stats, [{"totals": "yes", "threads": "no", "deltas": "no"}])
 

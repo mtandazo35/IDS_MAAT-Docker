@@ -117,6 +117,48 @@ class Modulo(unittest.TestCase):
         self.assertTrue(d["disponible"])
         self.assertIn("no se sabe qué versión", d["error"])
 
+    # ---- canales de versiones firmadas (issue #34) ----
+    @staticmethod
+    def version(etiqueta, prueba=False, borrador=False, firmada=True):
+        return {"tag_name": etiqueta, "prerelease": prueba, "draft": borrador, "published_at": "2026-12-29T10:00:00Z",
+                "assets": [{"name": n} for n in (("release.json", "release.json.bundle") if firmada else ("x",))]}
+
+    def test_estable_y_canario_miran_las_versiones(self):
+        lista = [self.version("v0.1.9"), self.version("v0.1.100"), self.version("v0.1.102", borrador=True),
+                 self.version("v0.1.103", firmada=False), self.version("v0.1.101", prueba=True)]
+        gh = github({"/releases": lista, "/compare/": COMPARA})
+        for canal, esperada in (("estable", "v0.1.100"), ("canario", "v0.1.101")):
+            with self.subTest(canal=canal):
+                b = A.buscar({"canal": canal}, "0.1.99", pedir=gh)
+                self.assertEqual((b["objetivo"], b["disponible"], b["error"], b["canal"]), (esperada, True, "", canal))
+                self.assertEqual(b["mejoras"], ["Panel: botón Actualizar", "Orquestador: sistema.actualizar"])
+        self.assertFalse([u for u in gh.pedidas if "/commits" in u])
+        b = A.buscar({"canal": "estable"}, "0.1.100", pedir=gh)
+        self.assertEqual((b["disponible"], b["n"], b["error"]), (False, 0, ""))
+
+    def test_con_un_commit_instalado_la_version_tiene_que_llevarlo_dentro(self):
+        for estado, disponible in (("ahead", True), ("behind", False), ("identical", False), ("diverged", False)):
+            with self.subTest(estado=estado):
+                gh = github({"/releases": [self.version("v0.1.31")], "/compare/": dict(COMPARA, status=estado)})
+                self.assertEqual(A.buscar({"canal": "estable", "commit": VIEJO}, pedir=gh)["disponible"], disponible)
+
+    def test_sin_versiones_o_sin_github(self):
+        b = A.buscar({"canal": "estable"}, "0.1.30", pedir=github({"/releases": []}))
+        self.assertIn("ninguna versión firmada", b["error"])
+        b = A.buscar({"canal": "estable"}, "0.1.30", pedir=github({"/releases": http_error(403)}))
+        self.assertIn("60 por hora", b["error"])
+        self.assertFalse(b["disponible"])
+
+    def test_cambiar_de_canal_descarta_la_busqueda(self):
+        b = {"ref": VIEJO, "objetivo": NUEVO2}
+        self.assertEqual(A.vigente(b, {"commit": VIEJO}), b)
+        self.assertEqual(A.vigente(b, {"commit": VIEJO, "canal": "estable"}), {})
+
+    def test_objetivo_y_texto_corto(self):
+        for x, vale in (("v0.1.31", True), (NUEVO2, True), ("0.1.31", False), ("main", False), ("", False), (None, False)):
+            self.assertEqual(A.objetivo_valido(x), vale, x)
+        self.assertEqual((A.corto(NUEVO2), A.corto("v0.1.100")), (NUEVO2[:7], "v0.1.100"))
+
     def test_avance(self):
         import tempfile
         with tempfile.TemporaryDirectory() as td:
@@ -215,7 +257,7 @@ class Panel(unittest.TestCase):
         self.busqueda()
         t = self.get("/ajustes")
         self.assertIn("Versión y actualizaciones", t)
-        self.assertIn("Hay actualizaciones disponibles (3 cambio(s) en main)", t)
+        self.assertIn("Hay actualizaciones disponibles (3 cambio(s))", t)
         self.assertIn("Buscar actualizaciones", t)
         self.assertIn("Historial de cambios", t)
         self.assertIn("<span class=vnew>Nuevo</span>", t)

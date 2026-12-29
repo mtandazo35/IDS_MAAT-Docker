@@ -146,13 +146,14 @@ jobs:
           git archive --format=tar.gz -o "$tar_nombre" HEAD orquestador host install.sh
           python3 .github/scripts/release_json.py --version "$v" --vpn "$ref_vpn" \
             --suricata "$ref_suricata" --panel "$ref_panel" --dns "$ref_dns" --web "$ref_web" --suricata-version "$suricata_version" \
-            --tar "$tar_nombre" > release.json
+            --tar "$tar_nombre" --commit "$GITHUB_SHA" > release.json
           cat release.json
           "$RUNNER_TEMP/cosign" sign-blob --yes --bundle release.json.bundle release.json
           # comercial: en borrador hasta que estén el código fuente y los avisos (issue #24)
           borrador=()
           if [ "$EDICION" = comercial ]; then borrador=(--draft); fi
-          gh release create "$ETIQUETA" --title "ids-maat $ETIQUETA" --verify-tag "${borrador[@]}" \
+          # nace a prueba (canal canario); promover.yml la pasa al canal estable (issue #34)
+          gh release create "$ETIQUETA" --title "ids-maat $ETIQUETA" --verify-tag --prerelease "${borrador[@]}" \
             --notes "Imágenes por digest y tar del host en release.json (firma: release.json.bundle). Código fuente de los paquetes de terceros en fuentes.json y fuentes-ids-maat-*.tar." \
             release.json release.json.bundle "$tar_nombre"
           echo "version=$v" >> "$GITHUB_OUTPUT"
