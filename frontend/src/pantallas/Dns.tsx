@@ -144,7 +144,7 @@ function TiposDns({ tipos }: { tipos: [string, number][] }) {
             </span>
             <span className="h-2 min-w-0 flex-1" aria-hidden="true">
               <span
-                className="block h-full rounded-r-[4px] bg-brand"
+                className="barra-crece block h-full rounded-r-[4px] bg-brand"
                 style={{ width: `${Math.max(1, (v / max) * 100)}%` }}
               />
             </span>

@@ -262,7 +262,7 @@ function ProblemasAbonados({ categorias, cuantos }: { categorias: string[]; cuan
                 <span className="flex min-w-0 flex-1 items-center gap-2">
                   <span
                     aria-hidden="true"
-                    className="h-3 shrink-0 rounded-r-[4px]"
+                    className="barra-crece h-3 shrink-0 rounded-r-[4px]"
                     style={{
                       width: `${Math.max(2, (cuantos[c] / max) * 85)}%`,
                       backgroundColor: COLOR_GRAVEDAD[info.nivel] ?? 'var(--ids-ink-3)',

@@ -42,6 +42,18 @@ function partes(d: Date, opciones: Intl.DateTimeFormatOptions): Record<string, s
   return r
 }
 
+/** Momento (epoch en segundos) como lo piden los filtros de Eventos: `AAAA-MM-DDTHH:MM`, en hora de Ecuador. */
+export function paraFiltro(epochS: number): string {
+  const p = partes(new Date(epochS * 1000), {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`
+}
+
 export interface OpcionesFecha {
   /** Unidad de los números (por defecto segundos). */
   unidad?: UnidadEpoch

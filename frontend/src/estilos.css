@@ -130,13 +130,106 @@ pre {
 }
 
 .tl-bar {
+  transition: fill-opacity 0.2s, opacity 0.2s;
   transform-box: fill-box;
   transform-origin: bottom;
   animation: tl-grow 0.55s cubic-bezier(0.2, 0.75, 0.3, 1) both;
 }
 
+/* la barra del intervalo en curso late: es lo que está pasando ahora */
+@keyframes latido {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.tl-viva {
+  animation:
+    tl-grow 0.55s cubic-bezier(0.2, 0.75, 0.3, 1) both,
+    latido 1.8s ease-in-out 1s infinite;
+}
+
+@keyframes barra-crece {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+.barra-crece {
+  transform-origin: left;
+  animation: barra-crece 0.8s cubic-bezier(0.2, 0.75, 0.3, 1) both;
+  transition: width 0.5s ease-out;
+}
+
+@keyframes casilla-entra {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+.casilla {
+  animation: casilla-entra 0.35s ease-out both;
+}
+
+/* Líneas que se dibujan solas: el trazo mide 1 (pathLength) y se descubre de principio a fin */
+@keyframes trazo {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.trazo {
+  stroke-dasharray: 1;
+  animation: trazo 1.1s ease-out both;
+}
+
+/* Mapa: destello que viaja por el arco (el trazo mide 100) y onda al llegar al país */
+@keyframes cometa {
+  from {
+    stroke-dashoffset: 10;
+  }
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+
+.cometa {
+  stroke-dasharray: 10 110;
+  stroke-dashoffset: 10;
+  animation: cometa var(--dura, 3s) linear var(--espera, 0s) infinite;
+}
+
+@keyframes onda {
+  from {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(4);
+  }
+}
+
+.onda {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: onda var(--dura, 3s) ease-out var(--espera, 0s) infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .tl-bar {
+  .tl-bar,
+  .tl-viva,
+  .barra-crece,
+  .casilla,
+  .trazo,
+  .cometa,
+  .onda {
     animation: none;
+    transition: none;
   }
 }

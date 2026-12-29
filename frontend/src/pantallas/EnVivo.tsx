@@ -19,7 +19,7 @@ import { Punto } from '../componentes/ui/Punto'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
-import { formatearFechaHora } from '../lib/fechas'
+import { formatearFechaHora, paraFiltro } from '../lib/fechas'
 import { COLOR_NIVEL, nivelRelativo } from '../lib/niveles'
 
 const VENTANAS_OPCIONES = [
@@ -121,7 +121,7 @@ function TablaRanking({
                 <Td valor={f.valor}>
                   <div className="mx-auto h-2 w-full max-w-20 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
                     <div
-                      className="h-full rounded-full"
+                      className="barra-crece h-full rounded-full"
                       style={{
                         width: `${Math.max(3, Math.round((f.valor / maxVal) * 100))}%`,
                         backgroundColor: COLOR_NIVEL[nivelRelativo(f.valor / maxVal)],
@@ -328,6 +328,13 @@ export function EnVivo() {
             ventanaMin={resumenData.ventana_min}
             cobertura={resumenData.cobertura}
             generado={resumenData.generado}
+            enlaceEventos={
+              puede('resumen.eventos')
+                ? // el filtro incluye entero el minuto final
+                  (desde, hasta) =>
+                    `/eventos?tipo=alert&desde=${encodeURIComponent(paraFiltro(desde))}&hasta=${encodeURIComponent(paraFiltro(hasta - 60))}`
+                : undefined
+            }
           />
 
           <MapaDestinos mapa={resumenData.resumen.mapa} />

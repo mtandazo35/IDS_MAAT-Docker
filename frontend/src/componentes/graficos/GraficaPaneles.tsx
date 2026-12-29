@@ -165,6 +165,8 @@ export function GraficaPaneles({
                       className="tl-bar"
                       d={trazoBarra(centro(i) - anchoBarra / 2, base - h, anchoBarra, h)}
                       fill={p.colorDe?.(i) ?? p.color}
+                      fillOpacity={activa !== null && activa !== i ? 0.45 : 1}
+                      style={{ animationDelay: `${Math.round((i / n) * 600)}ms` }}
                     />
                   )
                 })
@@ -180,6 +182,8 @@ export function GraficaPaneles({
                       <polyline
                         points={tramo.map(punto).join(' ')}
                         fill="none"
+                        pathLength={1}
+                        className="trazo"
                         stroke={p.color}
                         strokeWidth={2}
                         strokeLinejoin="round"

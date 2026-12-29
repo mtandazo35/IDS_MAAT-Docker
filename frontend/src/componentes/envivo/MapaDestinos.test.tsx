@@ -56,6 +56,33 @@ describe('Mapa de destinos', () => {
     expect(anchoVista()).toBe(1000)
   })
 
+  it('los arcos llevan destello, se pueden parar y se quedan quietos si el equipo no quiere animaciones', async () => {
+    const cuadrado = [[[0, 0], [1, 0], [1, 1], [0, 0]]]
+    const conPais = () =>
+      new Response(
+        JSON.stringify({
+          type: 'Topology',
+          objects: { countries: { type: 'GeometryCollection', geometries: [{ type: 'Polygon', id: 840, arcs: [[0]] }] } },
+          arcs: cuadrado,
+        }),
+      )
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(conPais()))
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
+    const { container, unmount } = render(<MapaDestinos mapa={mapa} />)
+    await waitFor(() => expect(container.querySelectorAll('.cometa')).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: 'Parar la animación del mapa' }))
+    expect(container.querySelectorAll('.cometa, .onda')).toHaveLength(0)
+    expect(container.querySelector('[data-arco="US"]')).toBeInTheDocument()
+    unmount()
+    localStorage.clear()
+
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
+    const quieto = render(<MapaDestinos mapa={mapa} />)
+    await waitFor(() => expect(quieto.container.querySelector('[data-arco="US"]')).toBeInTheDocument())
+    expect(quieto.container.querySelectorAll('.cometa')).toHaveLength(0)
+    vi.unstubAllGlobals()
+  })
+
   it('la leyenda dice desde cuántas alertas es rojo, naranja o verde y cuántos países hay en cada uno', () => {
     render(<MapaDestinos mapa={{ ...mapa, paises: { US: 999, DE: 120, NL: 20, JP: 2 }, total: 1141 }} />)
     const leyenda = screen.getByRole('list', { name: 'Colores del mapa' })

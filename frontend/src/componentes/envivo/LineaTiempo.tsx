@@ -1,6 +1,8 @@
 import * as React from 'react'
+import { ArrowRight } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { aFecha, formatearHora } from '../../lib/fechas'
-import { COLOR_NIVEL, marcasEje, nivelRelativo } from '../../lib/niveles'
+import { COLOR_NIVEL, marcasEje, nivelRelativo, type Nivel } from '../../lib/niveles'
 import { trazoBarra } from '../graficos/comun'
 import { LeyendaNiveles } from '../graficos/LeyendaNiveles'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
@@ -29,15 +31,21 @@ export function LineaTiempo({
   ventanaMin,
   cobertura,
   generado,
+  enlaceEventos,
 }: {
   intervalos: [number, number][]
   intervaloS: number
   ventanaMin: number
   cobertura: string
   generado?: string
+  /** Dirección de los eventos entre dos momentos (epoch en segundos); sin permiso para verlos, no se pasa. */
+  enlaceEventos?: (desde: number, hasta: number) => string
 }) {
   const wrapRef = React.useRef<HTMLDivElement>(null)
   const [activa, setActiva] = React.useState<number | null>(null)
+  // intervalo pulsado, por su número real: si llega un resumen nuevo sigue siendo la misma hora
+  const [fijado, setFijado] = React.useState<number | null>(null)
+  const [nivelVisto, setNivelVisto] = React.useState<Nivel | null>(null)
   // se dibuja en píxeles reales: los textos y el grosor no cambian con el ancho de la pantalla
   const [ancho, setAncho] = React.useState(1120)
   React.useEffect(() => {
@@ -76,7 +84,13 @@ export function LineaTiempo({
   const promedio = cerradas.reduce((s, v) => s + v, 0) / cerradas.length
   const pico = maximo > 0 ? valores.indexOf(maximo) : -1
 
-  const colorDe = (v: number) => COLOR_NIVEL[nivelRelativo(maximo > 0 ? v / maximo : 0)]
+  const nivelDe = (v: number) => nivelRelativo(maximo > 0 ? v / maximo : 0)
+  const colorDe = (v: number) => COLOR_NIVEL[nivelDe(v)]
+  const fija = fijado !== null && fijado >= inicio && fijado <= ultimo ? fijado - inicio : null
+  const enfocada = activa ?? fija
+  /** Se atenúa lo que no se está mirando. */
+  const atenuada = (i: number) =>
+    enfocada !== null ? i !== enfocada : nivelVisto !== null && nivelDe(valores[i]) !== nivelVisto
   const comparado = (v: number) => {
     if (promedio <= 0) return ''
     const pct = Math.round((v / promedio - 1) * 100)
@@ -98,10 +112,16 @@ export function LineaTiempo({
   const cada = Math.max(1, Math.ceil(nBarras / maxMarcas))
   const marcas = valores.map((_, i) => i).filter((i) => (nBarras - 1 - i) % cada === 0)
 
-  const alMover = (e: React.MouseEvent<SVGSVGElement>) => {
+  const barraEn = (e: React.MouseEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
     const i = Math.floor((e.clientX - r.left - izquierda) / paso)
-    setActiva(i >= 0 && i < nBarras ? i : null)
+    return i >= 0 && i < nBarras ? i : null
+  }
+  const alMover = (e: React.MouseEvent<SVGSVGElement>) => setActiva(barraEn(e))
+  const alPulsar = (e: React.MouseEvent<SVGSVGElement>) => {
+    const i = barraEn(e)
+    setActiva(i)
+    setFijado(i === null || i === fija ? null : inicio + i)
   }
 
   const yProm = y(promedio)
@@ -131,11 +151,11 @@ export function LineaTiempo({
             width={ancho}
             height={ALTO}
             viewBox={`0 0 ${ancho} ${ALTO}`}
-            className="block max-w-full touch-pan-y"
+            className="block max-w-full cursor-pointer touch-pan-y"
             role="img"
             aria-label={`Alertas por intervalo de tiempo: ${total.toLocaleString('es-EC')} en total, pico de ${maximo.toLocaleString('es-EC')}${pico >= 0 ? ` a las ${hora(pico)}` : ''}`}
             onMouseMove={alMover}
-            onClick={alMover}
+            onClick={alPulsar}
             onMouseLeave={() => setActiva(null)}
           >
             {guias.map((g) => (
@@ -173,11 +193,11 @@ export function LineaTiempo({
               return (
                 <path
                   key={i}
-                  className="tl-bar"
+                  className={enCurso && i === nBarras - 1 ? 'tl-bar tl-viva' : 'tl-bar'}
                   d={trazoBarra(centro(i) - anchoBarra / 2, base - h, anchoBarra, h)}
                   fill={colorDe(v)}
-                  fillOpacity={enCurso && i === nBarras - 1 ? 0.45 : 1}
-                  style={{ animationDelay: `${Math.min(i, 40) * 10}ms` }}
+                  fillOpacity={(enCurso && i === nBarras - 1 ? 0.45 : 1) * (atenuada(i) ? 0.35 : 1)}
+                  style={{ animationDelay: `${Math.min(i, 60) * 14}ms` }}
                 />
               )
             })}
@@ -222,7 +242,7 @@ export function LineaTiempo({
             <div
               data-prueba="detalle-barra"
               style={{ left: Math.min(ancho - 84, Math.max(84, centro(activa))), top: 0 }}
-              className="pointer-events-none absolute z-10 w-40 -translate-x-1/2 rounded-[10px] border border-line bg-surface px-3 py-2 text-xs text-ink-2 shadow-[var(--ids-shadow-2)]"
+              className="pointer-events-none absolute z-10 w-40 -translate-x-1/2 rounded-[10px] border border-line bg-surface px-3 py-2 text-xs text-ink-2 shadow-[var(--ids-shadow-2)] transition-[left] duration-150 ease-out motion-reduce:transition-none"
             >
               <p className="tabular-nums">
                 {hora(activa)} – {hora(activa + 1)}
@@ -241,8 +261,26 @@ export function LineaTiempo({
             </div>
           )}
         </div>
+        {fija !== null && (
+          <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] bg-surface-2 px-3 py-2 text-xs text-ink-2">
+            <span>
+              De {hora(fija)} a {hora(fija + 1)}:{' '}
+              <b className="tabular-nums text-ink">{valores[fija].toLocaleString('es-EC')}</b> alertas
+              {comparado(valores[fija]) && `, ${comparado(valores[fija])}`}
+            </span>
+            {enlaceEventos && valores[fija] > 0 && (
+              <Link
+                to={enlaceEventos((inicio + fija) * bucket, (inicio + fija + 1) * bucket)}
+                className="inline-flex items-center gap-1 font-semibold text-brand-ink hover:underline"
+              >
+                Ver esos eventos
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Link>
+            )}
+          </p>
+        )}
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
-          <LeyendaNiveles />
+          <LeyendaNiveles elegido={nivelVisto} onElegir={setNivelVisto} />
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-ink-2" />
             Promedio

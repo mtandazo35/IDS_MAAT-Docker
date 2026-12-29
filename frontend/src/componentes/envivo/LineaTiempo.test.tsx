@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 import { LineaTiempo } from './LineaTiempo'
 
@@ -38,6 +39,29 @@ describe('Línea de tiempo', () => {
     const { container } = render(<LineaTiempo {...base} intervalos={[[999000, 10], [999001, 40], [999002, 100]]} />)
     const colores = [...container.querySelectorAll('.tl-bar')].map((b) => b.getAttribute('fill'))
     expect(colores).toEqual(['#1baf7a', '#eb6834', '#e34948'])
+  })
+
+  it('pulsar una barra la deja fija con el enlace a sus eventos, y volver a pulsarla la suelta', () => {
+    render(
+      <MemoryRouter>
+        <LineaTiempo {...base} enlaceEventos={(desde, hasta) => `/eventos?desde=${desde}&hasta=${hasta}`} />
+      </MemoryRouter>,
+    )
+    const grafica = screen.getByRole('img')
+    fireEvent.click(grafica, { clientX: 1000 })
+    const enlace = screen.getByRole('link', { name: /Ver esos eventos/ })
+    expect(enlace).toHaveAttribute('href', `/eventos?desde=${999003 * 1800}&hasta=${999004 * 1800}`)
+    fireEvent.click(grafica, { clientX: 1000 })
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('pulsar un color de la leyenda atenúa los demás niveles', () => {
+    const { container } = render(<LineaTiempo {...base} intervalos={[[999000, 10], [999001, 40], [999002, 100]]} />)
+    const opacidades = () => [...container.querySelectorAll('.tl-bar')].map((b) => b.getAttribute('fill-opacity'))
+    fireEvent.click(screen.getByRole('button', { name: /^Alto/ }))
+    expect(opacidades()).toEqual(['0.35', '0.35', '1'])
+    fireEvent.click(screen.getByRole('button', { name: /^Alto/ }))
+    expect(opacidades()).toEqual(['1', '1', '1'])
   })
 
   it('sin alertas se dibuja vacía', () => {

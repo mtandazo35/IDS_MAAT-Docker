@@ -1,8 +1,10 @@
 import * as React from 'react'
 import { feature } from 'topojson-client'
-import { Minus, Plus, RotateCcw, X } from 'lucide-react'
+import { Minus, Pause, Play, Plus, RotateCcw, X } from 'lucide-react'
 import type { MapaResumen } from '../../api/resumen'
 import { COLOR_NIVEL, cortesMapa, nivelMapa, type Nivel } from '../../lib/niveles'
+import { useMovimiento } from '../../lib/movimiento'
+import { useAncho } from '../graficos/comun'
 import { Boton } from '../ui/Boton'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 
@@ -51,6 +53,11 @@ const ALTO = 500
 const VB0 = { x: 0, y: 20, w: 1000, h: 392 }
 
 const CLAVE_VISTA = 'mapa-destinos:vista'
+const CLAVE_QUIETO = 'ids-mapa-quieto'
+/** Cuántos arcos llevan destello: con cientos de países el mapa sería ruido y cargaría el equipo. */
+const MAX_COMETAS = 30
+/** Segundos que tarda el destello: donde más atacan, va más rápido. */
+const DURA_NIVEL: Record<Nivel, number> = { alto: 2.2, medio: 3.4, bajo: 5 }
 
 type Vista = { x: number; y: number; w: number; h: number }
 
@@ -189,6 +196,24 @@ export interface PropsMapaDestinos {
   mapa: MapaResumen
 }
 
+/** La vista tras acercar o alejar alrededor de un punto del mapa (el centro si no se da). */
+function zoomar(v: Vista, factor: number, px?: number, py?: number): Vista {
+  const ar = VB0.w / VB0.h
+  let nw = v.w * factor
+  let nh = v.h * factor
+  if (nw > VB0.w) {
+    nw = VB0.w
+    nh = VB0.h
+  }
+  if (nw < 60) {
+    nw = 60
+    nh = nw / ar
+  }
+  const cx = px ?? v.x + v.w / 2
+  const cy = py ?? v.y + v.h / 2
+  return { x: cx - (cx - v.x) * (nw / v.w), y: cy - (cy - v.y) * (nh / v.h), w: nw, h: nh }
+}
+
 /** Mapa mundial coropleta de destinos con zoom, detalle al pasar el ratón y ranking top. */
 export function MapaDestinos({ mapa }: PropsMapaDestinos) {
   const [paisesSvg, setPaisesSvg] = React.useState<PaisSvg[]>([])
@@ -198,7 +223,12 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
   const [vb, setVb] = React.useState(vistaGuardada?.v ?? VB0)
   const [seleccionado, setSeleccionado] = React.useState<string>(vistaGuardada?.s ?? '')
   const [hover, setHover] = React.useState<{ iso: string; x: number; y: number } | null>(null)
-  const contenedorRef = React.useRef<HTMLDivElement>(null)
+  const [contenedorRef, anchoMapa] = useAncho(1000)
+  const [resaltado, setResaltado] = React.useState('')
+  const conMovimiento = useMovimiento()
+  const [quieto, setQuieto] = React.useState(() => localStorage.getItem(CLAVE_QUIETO) === '1')
+  const animado = conMovimiento && !quieto
+  const vueloRef = React.useRef(0)
   const svgRef = React.useRef<SVGSVGElement>(null)
   const arrastreRef = React.useRef<{ x: number; y: number; vx: number; vy: number } | null>(null)
   const movidoRef = React.useRef(false)
@@ -214,25 +244,35 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
     return () => window.clearTimeout(t)
   }, [vb, seleccionado])
 
-  // acercar o alejar alrededor de un punto del mapa (el centro si no se da)
   const zoomEn = React.useCallback((factor: number, px?: number, py?: number) => {
-    setVb((v) => {
-      const ar = VB0.w / VB0.h
-      let nw = v.w * factor
-      let nh = v.h * factor
-      if (nw > VB0.w) {
-        nw = VB0.w
-        nh = VB0.h
-      }
-      if (nw < 60) {
-        nw = 60
-        nh = nw / ar
-      }
-      const cx = px ?? v.x + v.w / 2
-      const cy = py ?? v.y + v.h / 2
-      return { x: cx - (cx - v.x) * (nw / v.w), y: cy - (cy - v.y) * (nh / v.h), w: nw, h: nh }
-    })
+    cancelAnimationFrame(vueloRef.current)
+    setVb((v) => zoomar(v, factor, px, py))
   }, [])
+
+  // la cámara viaja hasta la vista nueva en vez de saltar
+  const volarA = (destino: Vista) => {
+    cancelAnimationFrame(vueloRef.current)
+    if (!conMovimiento) {
+      setVb(destino)
+      return
+    }
+    const desde = vb
+    const t0 = performance.now()
+    const paso = (t: number) => {
+      const f = Math.min(1, Math.max(0, (t - t0) / 550))
+      const k = 1 - Math.pow(1 - f, 3)
+      const entre = (a: number, b: number) => a + (b - a) * k
+      setVb({
+        x: entre(desde.x, destino.x),
+        y: entre(desde.y, destino.y),
+        w: entre(desde.w, destino.w),
+        h: entre(desde.h, destino.h),
+      })
+      if (f < 1) vueloRef.current = requestAnimationFrame(paso)
+    }
+    vueloRef.current = requestAnimationFrame(paso)
+  }
+  React.useEffect(() => () => cancelAnimationFrame(vueloRef.current), [])
 
   // arrastrar para mover y Ctrl (o Cmd) + rueda para el zoom, como el mapa del panel anterior
   React.useEffect(() => {
@@ -245,6 +285,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
       const dy = e.clientY - a.y
       if (!movidoRef.current && Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return
       movidoRef.current = true
+      cancelAnimationFrame(vueloRef.current)
       setHover(null)
       const r = svg.getBoundingClientRect()
       if (!r.width || !r.height) return
@@ -376,7 +417,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
       w = 60
       h = w / ar
     }
-    setVb({
+    volarA({
       x: b.x + b.w / 2 - w / 2,
       y: b.y + b.h / 2 - h / 2,
       w,
@@ -384,12 +425,28 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
     })
   }
 
-  const hacerZoom = (factor: number) => zoomEn(factor)
+  const hacerZoom = (factor: number) => volarA(zoomar(vb, factor))
 
   const restablecer = () => {
     setSeleccionado('')
-    setVb(VB0)
+    volarA(VB0)
   }
+
+  const alternarMovimiento = () => {
+    const nuevo = !quieto
+    setQuieto(nuevo)
+    localStorage.setItem(CLAVE_QUIETO, nuevo ? '1' : '0')
+  }
+
+  // unidades del mapa que mide un píxel: así los trazos no engordan al acercar ni desaparecen en el teléfono
+  const px = vb.w / anchoMapa
+  // de menos a más: los rojos quedan encima
+  const arcos = paisesSvg
+    .filter((p) => p.iso && datos[p.iso] > 0 && p.centroide)
+    .sort((a, b) => datos[a.iso] - datos[b.iso])
+  // al señalar un país (en el mapa o en la lista) se apagan los demás arcos
+  const senalado = hover?.iso || resaltado
+  const foco = senalado && datos[senalado] > 0 ? senalado : ''
 
   const detalleActivo = seleccionado ? mapa.detalle[seleccionado] : undefined
   const detalleHover = hover ? mapa.detalle[hover.iso] : undefined
@@ -436,6 +493,18 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
               >
                 <Minus className="size-3.5" />
               </Boton>
+              {conMovimiento && totalPaises > 0 && (
+                <Boton
+                  variante="contorno"
+                  tamano="sm"
+                  onClick={alternarMovimiento}
+                  aria-label={quieto ? 'Animar el mapa' : 'Parar la animación del mapa'}
+                  title={quieto ? 'Animar' : 'Parar la animación'}
+                  className="h-7 w-7 p-0"
+                >
+                  {quieto ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+                </Boton>
+              )}
               <Boton
                 variante="contorno"
                 tamano="sm"
@@ -444,7 +513,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 className="h-7 px-2.5 text-xs"
               >
                 <RotateCcw className="size-3" />
-                Vista completa
+                <span className="sr-only sm:not-sr-only">Vista completa</span>
               </Boton>
             </div>
 
@@ -531,48 +600,100 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 ))}
 
               {/* Arcos desde el origen hacia los países con alertas */}
-              {paisesSvg
-                .filter((p) => p.iso && datos[p.iso] > 0 && p.centroide)
-                // de menos a más: los rojos quedan encima
-                .sort((a, b) => datos[a.iso] - datos[b.iso])
-                .map((p) => {
-                  const ce = p.centroide!
-                  const dx = ce[0] - home[0]
-                  const dy = ce[1] - home[1]
-                  const midX = (home[0] + ce[0]) / 2 - dy * 0.18
-                  const midY = (home[1] + ce[1]) / 2 + dx * 0.18
-                  const d = `M${home[0].toFixed(1)} ${home[1].toFixed(1)} Q${midX.toFixed(1)} ${midY.toFixed(1)} ${ce[0].toFixed(1)} ${ce[1].toFixed(1)}`
-                  const nivel = nivelDe(datos[p.iso])
-                  const color = COLOR_NIVEL[nivel]
-                  const w = nivel === 'alto' ? 2 : nivel === 'medio' ? 1.4 : 0.9
-                  return (
-                    <g key={`arco-${p.iso}`} className="pointer-events-none">
-                      <path
-                        d={d}
-                        fill="none"
-                        stroke={color}
-                        strokeOpacity={nivel === 'bajo' ? 0.45 : 0.7}
-                        strokeWidth={w}
-                        vectorEffect="non-scaling-stroke"
-                      />
-                      <circle
-                        cx={ce[0]}
-                        cy={ce[1]}
-                        r={(nivel === 'alto' ? 4 : nivel === 'medio' ? 3 : 2.2) * (vb.w / VB0.w)}
-                        fill={color}
-                        className="stroke-white dark:stroke-slate-900"
-                        strokeWidth={1.2}
-                        vectorEffect="non-scaling-stroke"
-                      />
-                    </g>
-                  )
-                })}
+              {arcos.map((p, i) => {
+                const ce = p.centroide!
+                const dx = ce[0] - home[0]
+                const dy = ce[1] - home[1]
+                const midX = (home[0] + ce[0]) / 2 - dy * 0.18
+                const midY = (home[1] + ce[1]) / 2 + dx * 0.18
+                const d = `M${home[0].toFixed(1)} ${home[1].toFixed(1)} Q${midX.toFixed(1)} ${midY.toFixed(1)} ${ce[0].toFixed(1)} ${ce[1].toFixed(1)}`
+                const nivel = nivelDe(datos[p.iso])
+                const color = COLOR_NIVEL[nivel]
+                const w = nivel === 'alto' ? 2 : nivel === 'medio' ? 1.4 : 0.9
+                const r = (nivel === 'alto' ? 4 : nivel === 'medio' ? 3 : 2.2) * px
+                const dura = DURA_NIVEL[nivel]
+                // repartidos (proporción áurea) para que no salgan todos a la vez
+                const espera = 1 + ((i * 0.618) % 1) * dura
+                const conCometa = animado && arcos.length - i <= MAX_COMETAS
+                const ritmo = (desfase: number) =>
+                  ({ '--dura': `${dura}s`, '--espera': `${(espera + desfase).toFixed(2)}s` }) as React.CSSProperties
+                return (
+                  <g
+                    key={`arco-${p.iso}`}
+                    data-arco={p.iso}
+                    className="pointer-events-none transition-opacity duration-200"
+                    opacity={foco && foco !== p.iso ? 0.12 : 1}
+                  >
+                    <path
+                      d={d}
+                      fill="none"
+                      pathLength={1}
+                      className="trazo"
+                      stroke={color}
+                      strokeOpacity={nivel === 'bajo' ? 0.4 : 0.5}
+                      strokeWidth={(foco === p.iso ? w + 1 : w) * px}
+                    />
+                    {conCometa && (
+                      <>
+                        <path
+                          d={d}
+                          fill="none"
+                          pathLength={100}
+                          className="cometa"
+                          style={ritmo(0)}
+                          stroke={color}
+                          strokeWidth={(w + 2) * px}
+                          strokeLinecap="round"
+                        />
+                        <path
+                          d={d}
+                          fill="none"
+                          pathLength={100}
+                          className="cometa hidden stroke-white dark:inline"
+                          style={ritmo(0)}
+                          strokeOpacity={0.85}
+                          strokeWidth={w * 0.7 * px}
+                          strokeLinecap="round"
+                        />
+                        {/* la onda sale cuando llega el destello */}
+                        <circle
+                          cx={ce[0]}
+                          cy={ce[1]}
+                          r={r}
+                          className="onda"
+                          style={ritmo(dura * 0.92)}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth={1.5 * px}
+                        />
+                      </>
+                    )}
+                    <circle
+                      cx={ce[0]}
+                      cy={ce[1]}
+                      r={r}
+                      fill={color}
+                      className="stroke-white dark:stroke-slate-900"
+                      strokeWidth={1.2 * px}
+                    />
+                  </g>
+                )
+              })}
 
+              {totalPaises > 0 && animado && (
+                <circle
+                  cx={home[0]}
+                  cy={home[1]}
+                  r={3.5 * px}
+                  className="onda pointer-events-none fill-ink dark:fill-white"
+                  style={{ '--dura': '2.4s' } as React.CSSProperties}
+                />
+              )}
               {totalPaises > 0 && (
                 <circle
                   cx={home[0]}
                   cy={home[1]}
-                  r={3 * (vb.w / VB0.w)}
+                  r={3.5 * px}
                   className="pointer-events-none fill-ink dark:fill-white"
                 />
               )}
@@ -716,6 +837,10 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                     key={iso}
                     type="button"
                     onClick={() => encuadrarPais(iso)}
+                    onMouseEnter={() => setResaltado(iso)}
+                    onMouseLeave={() => setResaltado('')}
+                    onFocus={() => setResaltado(iso)}
+                    onBlur={() => setResaltado('')}
                     className="grid cursor-pointer grid-cols-[20px_34px_minmax(75px,1fr)_minmax(50px,1fr)_48px_36px] items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-2"
                   >
                     <span className="text-right font-mono text-ink-3">{i + 1}</span>
@@ -727,7 +852,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                     </span>
                     <span className="h-1.5 overflow-hidden rounded-full bg-line-2">
                       <span
-                        className="block h-full rounded-full"
+                        className="barra-crece block h-full rounded-full"
                         style={{ width: `${ancho}%`, backgroundColor: COLOR_NIVEL[nivelDe(count)] }}
                       />
                     </span>

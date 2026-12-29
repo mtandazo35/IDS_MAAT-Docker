@@ -48,7 +48,7 @@ export function BarraValor({
     <span className={cn('mx-auto block w-full max-w-28', className)}>
       <span className="block">{children}</span>
       <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-line-2" aria-hidden="true">
-        <span className="block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: COLOR_NIVEL[nivelRelativo(max > 0 ? valor / max : 0)] }} />
+        <span className="barra-crece block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: COLOR_NIVEL[nivelRelativo(max > 0 ? valor / max : 0)] }} />
       </span>
     </span>
   )

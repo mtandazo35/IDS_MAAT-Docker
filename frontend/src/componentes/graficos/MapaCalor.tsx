@@ -68,8 +68,11 @@ export function MapaCalor({
                     aria-label={`${columnas[c].largo}: ${medido === null ? 'sin datos' : v.toLocaleString('es-EC')}`}
                     onMouseEnter={() => setActiva({ f: i, c })}
                     onClick={() => setActiva({ f: i, c })}
-                    className={`relative flex h-7 items-center justify-center overflow-hidden rounded-[4px] ${medido === null ? 'border border-dashed border-line' : 'bg-line-2'}`}
-                    style={v > 0 ? { backgroundColor: COLOR_NIVEL[nivelRelativo(v / maximo)] } : undefined}
+                    className={`casilla relative flex h-7 items-center justify-center overflow-hidden rounded-[4px] ${medido === null ? 'border border-dashed border-line' : 'bg-line-2'}`}
+                    style={{
+                      animationDelay: `${Math.round((c / columnas.length) * 500) + i * 30}ms`,
+                      ...(v > 0 ? { backgroundColor: COLOR_NIVEL[nivelRelativo(v / maximo)] } : {}),
+                    }}
                   >
                     {conNumeros && v > 0 && (
                       <span className="hidden text-[11px] font-semibold tabular-nums text-[#0f1720] sm:inline">

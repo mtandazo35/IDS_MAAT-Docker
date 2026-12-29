@@ -5,8 +5,7 @@ import {
   formatearFecha,
   formatearFechaHora,
   formatearFechaHoraCorta,
-  formatearHora,
-} from './fechas'
+  formatearHora, paraFiltro } from './fechas'
 
 // 23/12/2026 19:30:05 UTC = 14:30:05 en Ecuador (UTC−5), sea cual sea la zona de la máquina de pruebas
 const ISO = '2026-12-23T19:30:05Z'
@@ -42,5 +41,9 @@ describe('fechas (es-EC, America/Guayaquil)', () => {
   it('día/mes de un día AAAA-MM-DD sin tocar la zona', () => {
     expect(formatearDiaMes('2026-12-01')).toBe('01/12')
     expect(formatearDiaMes('otra cosa')).toBe('otra cosa')
+  })
+
+  it('da el momento como lo piden los filtros de Eventos, en hora de Ecuador', () => {
+    expect(paraFiltro(Date.UTC(2026, 11, 29, 3, 5) / 1000)).toBe('2026-12-28T22:05')
   })
 })

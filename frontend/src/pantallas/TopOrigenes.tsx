@@ -137,7 +137,7 @@ function ComparaOrigenes({ filas }: { filas: TopOrigen[] }) {
                 <span className="order-last flex min-w-0 basis-full items-center gap-2 sm:order-none sm:flex-1 sm:basis-0">
                   <span
                     aria-hidden="true"
-                    className="h-3 shrink-0 rounded-r-[4px]"
+                    className="barra-crece h-3 shrink-0 rounded-r-[4px]"
                     style={{
                       width: `${Math.max(1, (f.alertas / max) * 80)}%`,
                       backgroundColor: COLOR_NIVEL[NIVEL_RIESGO[varianteRiesgo(f.riesgo)]],
