@@ -13,6 +13,7 @@ import {
 } from '../api/lectura'
 import { AZUL, BarraValor } from '../componentes/graficos/comun'
 import { GraficaPaneles } from '../componentes/graficos/GraficaPaneles'
+import { LeyendaNiveles } from '../componentes/graficos/LeyendaNiveles'
 import { MapaCalor } from '../componentes/graficos/MapaCalor'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
@@ -25,6 +26,7 @@ import { Kpi } from '../componentes/ui/Kpi'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { COLOR_NIVEL, nivelRelativo } from '../lib/niveles'
 import { porSemanas, servicioPuerto } from '../lib/graficos'
 import { formatearDiaMes, formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
 
@@ -153,6 +155,7 @@ function GraficoSerie({
   const conCuarentena = new Set(
     serie.map(([f], i) => (cuarentenasDe(acciones, f) > 0 ? i : -1)).filter((i) => i >= 0),
   )
+  const maximo = Math.max(1, ...serie.map(([, d]) => Number(d?.sal ?? 0)))
   const haySinDatos = serie.some(([, d]) => sinMedir(d))
   const hayIncompletos = serie.some(([, d]) => d?.hueco)
   const total = serie.reduce((s, [, d]) => s + Number(d?.sal ?? 0), 0)
@@ -173,7 +176,10 @@ function GraficoSerie({
             alto: 170,
             promedio: media,
             pico: true,
-            colorDe: (i) => (serie[i][1]?.hueco ? 'color-mix(in srgb, var(--ids-ink-3) 50%, transparent)' : undefined),
+            colorDe: (i) =>
+              serie[i][1]?.hueco
+                ? 'color-mix(in srgb, var(--ids-ink-3) 50%, transparent)'
+                : COLOR_NIVEL[nivelRelativo(Number(serie[i][1]?.sal ?? 0) / maximo)],
           },
           {
             titulo: 'Abonados distintos atacando',
@@ -215,6 +221,7 @@ function GraficoSerie({
         }}
       />
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
+        <LeyendaNiveles />
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-ink-2" />
           Media diaria: {media.toLocaleString('es-EC')}
@@ -515,7 +522,7 @@ export function Historico() {
                 <div>
                   <TarjetaTitulo>Qué tipo de ataque hubo cada {dias > 31 ? 'semana' : 'día'}</TarjetaTitulo>
                   <p className="mt-0.5 text-xs text-ink-2">
-                    Una fila que se oscurece es un ataque que está creciendo; una casilla suelta, un brote puntual.
+                    Una fila que pasa de verde a rojo es un ataque que está creciendo; una casilla suelta, un brote puntual.
                   </p>
                 </div>
               </TarjetaCabecera>

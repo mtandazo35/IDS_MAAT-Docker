@@ -1,8 +1,8 @@
 import * as React from 'react'
 import { aFecha, formatearHora } from '../../lib/fechas'
-import { umbralAnormal } from '../../lib/graficos'
-import { marcasEje } from '../../lib/niveles'
-import { AZUL, ROJO, trazoBarra } from '../graficos/comun'
+import { COLOR_NIVEL, marcasEje, nivelRelativo } from '../../lib/niveles'
+import { trazoBarra } from '../graficos/comun'
+import { LeyendaNiveles } from '../graficos/LeyendaNiveles'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 
 const ALTO = 230
@@ -76,10 +76,7 @@ export function LineaTiempo({
   const promedio = cerradas.reduce((s, v) => s + v, 0) / cerradas.length
   const pico = maximo > 0 ? valores.indexOf(maximo) : -1
 
-  // rojo solo lo que se sale de lo normal: con el tráfico parejo, antes salía todo en rojo
-  const umbral = umbralAnormal(cerradas)
-  const colorDe = (v: number) => (umbral !== null && v >= umbral ? ROJO : AZUL)
-  const altos = umbral === null ? 0 : valores.filter((v) => v >= umbral).length
+  const colorDe = (v: number) => COLOR_NIVEL[nivelRelativo(maximo > 0 ? v / maximo : 0)]
   const comparado = (v: number) => {
     if (promedio <= 0) return ''
     const pct = Math.round((v / promedio - 1) * 100)
@@ -245,17 +242,7 @@ export function LineaTiempo({
           )}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="size-2.5 rounded-[3px]" style={{ backgroundColor: AZUL }} />
-            Dentro de lo normal
-          </span>
-          {umbral !== null && (
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="size-2.5 rounded-[3px]" style={{ backgroundColor: ROJO }} />
-              Fuera de lo normal (desde {Math.ceil(umbral).toLocaleString('es-EC')}):{' '}
-              {altos === 0 ? 'ninguno' : altos === 1 ? '1 intervalo' : `${altos} intervalos`}
-            </span>
-          )}
+          <LeyendaNiveles />
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-ink-2" />
             Promedio

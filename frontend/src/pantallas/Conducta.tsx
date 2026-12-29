@@ -36,6 +36,7 @@ import { Modal } from '../componentes/ui/Modal'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
+import { COLOR_NIVEL } from '../lib/niveles'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta } from '../lib/fechas'
 
@@ -232,7 +233,13 @@ function DominiosConsultados({
   )
 }
 
-const COLOR_GRAVEDAD: Partial<Record<VarianteChip, string>> = { bad: 'var(--ids-bad)', warn: 'var(--ids-warn)' }
+/** Color por gravedad; lo informativo queda en gris. */
+const COLOR_GRAVEDAD: Record<string, string> = {
+  Crítico: COLOR_NIVEL.alto,
+  Alto: COLOR_NIVEL.alto,
+  Medio: COLOR_NIVEL.medio,
+  Bajo: COLOR_NIVEL.bajo,
+}
 
 /** Cuántos abonados tiene cada problema; al pulsar baja a su tabla. */
 function ProblemasAbonados({ categorias, cuantos }: { categorias: string[]; cuantos: Record<string, number> }) {
@@ -258,7 +265,7 @@ function ProblemasAbonados({ categorias, cuantos }: { categorias: string[]; cuan
                     className="h-3 shrink-0 rounded-r-[4px]"
                     style={{
                       width: `${Math.max(2, (cuantos[c] / max) * 85)}%`,
-                      backgroundColor: COLOR_GRAVEDAD[info.variante] ?? 'var(--ids-ink-3)',
+                      backgroundColor: COLOR_GRAVEDAD[info.nivel] ?? 'var(--ids-ink-3)',
                     }}
                   />
                   <b className="tabular-nums text-ink">{cuantos[c].toLocaleString('es-EC')}</b>

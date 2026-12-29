@@ -20,8 +20,7 @@ describe('Línea de tiempo', () => {
     const barras = container.querySelectorAll('.tl-bar')
     expect(barras).toHaveLength(3)
     expect(barras[2]).toHaveAttribute('fill-opacity', '0.45')
-    // con tres intervalos no hay con qué comparar: ninguno se marca
-    expect(barras[1]).toHaveAttribute('fill', 'var(--ids-brand)')
+    expect(barras[1]).toHaveAttribute('fill', '#e34948')
 
     fireEvent.mouseMove(grafica, { clientX: 1000 })
     expect(container.querySelector('[data-prueba="detalle-barra"]')).toHaveTextContent('8 alertas')
@@ -35,16 +34,10 @@ describe('Línea de tiempo', () => {
     expect(screen.queryByText(/intervalo en curso/)).not.toBeInTheDocument()
   })
 
-  it('solo pinta en rojo lo que se sale de lo normal', () => {
-    const ver = (intervalos: [number, number][]) => {
-      const { container, unmount } = render(<LineaTiempo {...base} ventanaMin={150} intervalos={intervalos} />)
-      const colores = [...container.querySelectorAll('.tl-bar')].map((b) => b.getAttribute('fill'))
-      unmount()
-      return colores
-    }
-    const azul = 'var(--ids-brand)'
-    expect(ver([[999000, 100], [999001, 105], [999002, 98], [999003, 110], [999004, 102]])).toEqual(Array(5).fill(azul))
-    expect(ver([[999000, 100], [999001, 105], [999002, 98], [999003, 400], [999004, 102]])[3]).toBe('#e34948')
+  it('cada color es un nivel respecto al pico: verde bajo, naranja medio y rojo alto', () => {
+    const { container } = render(<LineaTiempo {...base} intervalos={[[999000, 10], [999001, 40], [999002, 100]]} />)
+    const colores = [...container.querySelectorAll('.tl-bar')].map((b) => b.getAttribute('fill'))
+    expect(colores).toEqual(['#1baf7a', '#eb6834', '#e34948'])
   })
 
   it('sin alertas se dibuja vacía', () => {

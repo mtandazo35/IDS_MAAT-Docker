@@ -1,7 +1,8 @@
 import * as React from 'react'
+import { COLOR_NIVEL, nivelRelativo } from '../../lib/niveles'
 import { cn } from '../../lib/utils'
 
-/** Los dos colores de los gráficos: lo normal en azul y lo que hay que mirar en rojo (se distinguen con daltonismo). */
+/** Azul: cantidades que no son ataques (tráfico, abonados). Rojo: lo bloqueado. Los ataques van por COLOR_NIVEL. */
 export const AZUL = 'var(--ids-brand)'
 export const ROJO = '#e34948'
 
@@ -30,18 +31,16 @@ export function trazoBarra(x: number, y: number, w: number, h: number): string {
   return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`
 }
 
-/** Número con su barra debajo, para comparar las filas de una tabla de un vistazo. */
+/** Número con su barra debajo, para comparar las filas de una tabla de un vistazo; el color es el nivel, como en «En vivo». */
 export function BarraValor({
   valor,
   max,
   children,
-  color = AZUL,
   className,
 }: {
   valor: number
   max: number
   children: React.ReactNode
-  color?: string
   className?: string
 }) {
   const pct = max > 0 && valor > 0 ? Math.max(3, Math.min(100, (valor / max) * 100)) : 0
@@ -49,7 +48,7 @@ export function BarraValor({
     <span className={cn('mx-auto block w-full max-w-28', className)}>
       <span className="block">{children}</span>
       <span className="mt-1 block h-1.5 overflow-hidden rounded-full bg-line-2" aria-hidden="true">
-        <span className="block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+        <span className="block h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: COLOR_NIVEL[nivelRelativo(max > 0 ? valor / max : 0)] }} />
       </span>
     </span>
   )

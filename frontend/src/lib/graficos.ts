@@ -1,21 +1,3 @@
-/** Mediana de una lista (0 si está vacía). */
-export function mediana(valores: number[]): number {
-  if (valores.length === 0) return 0
-  const v = [...valores].sort((a, b) => a - b)
-  const m = Math.floor(v.length / 2)
-  return v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2
-}
-
-/**
- * Desde cuánto un intervalo se sale de lo normal: vez y media la mediana de los que tuvieron algo. La mediana no
- * se mueve con un pico suelto (el promedio sí). Con menos de 4 intervalos no hay con qué comparar: null.
- */
-export function umbralAnormal(valores: number[]): number | null {
-  const conAlgo = valores.filter((v) => v > 0)
-  if (conAlgo.length < 4) return null
-  return Math.max(5, mediana(conAlgo) * 1.5)
-}
-
 const SERVICIOS: Record<string, string> = {
   '21': 'FTP',
   '22': 'SSH',

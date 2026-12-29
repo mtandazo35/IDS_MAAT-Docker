@@ -20,6 +20,7 @@ import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
+import { COLOR_NIVEL } from '../lib/niveles'
 import { useSesion } from '../contexto/SesionContexto'
 
 type DuenoCache = Record<string, { org: string; legit: boolean; via: string }>
@@ -118,7 +119,8 @@ function ComparaOrigenes({ filas }: { filas: TopOrigen[] }) {
       <TarjetaCabecera>
         <div>
           <TarjetaTitulo>Quién ataca más</TarjetaTitulo>
-          <p className="mt-0.5 text-xs text-ink-2">Alertas de cada IP en la ventana. Pulsa una para ver a quién ataca.</p>
+          <p className="mt-0.5 text-xs text-ink-2">El largo son las alertas y el color, el riesgo: verde bajo, naranja medio y rojo alto. Pulsa una para ver a
+            quién ataca.</p>
         </div>
       </TarjetaCabecera>
       <TarjetaCuerpo>
@@ -135,8 +137,11 @@ function ComparaOrigenes({ filas }: { filas: TopOrigen[] }) {
                 <span className="order-last flex min-w-0 basis-full items-center gap-2 sm:order-none sm:flex-1 sm:basis-0">
                   <span
                     aria-hidden="true"
-                    className="h-3 shrink-0 rounded-r-[4px] bg-brand"
-                    style={{ width: `${Math.max(1, (f.alertas / max) * 80)}%` }}
+                    className="h-3 shrink-0 rounded-r-[4px]"
+                    style={{
+                      width: `${Math.max(1, (f.alertas / max) * 80)}%`,
+                      backgroundColor: COLOR_NIVEL[NIVEL_RIESGO[varianteRiesgo(f.riesgo)]],
+                    }}
                   />
                   <b className="tabular-nums text-ink">{f.alertas.toLocaleString('es-EC')}</b>
                 </span>
@@ -151,6 +156,8 @@ function ComparaOrigenes({ filas }: { filas: TopOrigen[] }) {
     </Tarjeta>
   )
 }
+
+const NIVEL_RIESGO = { ok: 'bajo', warn: 'medio', bad: 'alto' } as const
 
 function varianteRiesgo(riesgo: number) {
   return riesgo >= 70 ? 'bad' : riesgo >= 40 ? 'warn' : 'ok'
@@ -211,7 +218,7 @@ function TarjetaOrigen({
             <Th peso={1.2}>Puerto origen</Th>
             <Th peso={1.5}>IP destino (a dónde)</Th>
             <Th peso={2.4}>Dueño / organización</Th>
-            <Th peso={1.1}>Puerto destino</Th>
+            <Th peso={1.25}>Puerto destino</Th>
             <Th>Protocolo</Th>
             <Th>Servicio</Th>
             <Th peso={1.1}>Peticiones</Th>

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { GraficaPaneles } from './GraficaPaneles'
-import { MapaCalor, pasoCalor } from './MapaCalor'
+import { MapaCalor } from './MapaCalor'
 
 describe('GraficaPaneles', () => {
   const pintar = () =>
@@ -53,8 +53,16 @@ describe('GraficaPaneles', () => {
 })
 
 describe('MapaCalor', () => {
-  it('va de 0 a 5 y no deja en blanco lo pequeño', () => {
-    expect([0, 1, 250, 1000].map((v) => pasoCalor(v, 1000))).toEqual([0, 1, 3, 5])
+  it('pinta lo bajo en verde, lo medio en naranja y lo alto en rojo', () => {
+    render(
+      <MapaCalor
+        etiqueta="Niveles"
+        filas={[{ nombre: 'Spam', valores: [20, 500, 1000] }]}
+        columnas={['a', 'b', 'c'].map((x) => ({ corto: x, largo: x }))}
+      />,
+    )
+    const colores = screen.getAllByRole('cell').map((c) => c.style.backgroundColor)
+    expect(colores).toEqual(['rgb(27, 175, 122)', 'rgb(235, 104, 52)', 'rgb(227, 73, 72)'])
   })
   it('enseña la cifra de la casilla', () => {
     render(

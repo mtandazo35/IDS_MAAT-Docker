@@ -1,4 +1,6 @@
 import * as React from 'react'
+import { COLOR_NIVEL, nivelRelativo } from '../../lib/niveles'
+import { LeyendaNiveles } from './LeyendaNiveles'
 
 export interface FilaCalor {
   nombre: string
@@ -6,15 +8,7 @@ export interface FilaCalor {
   valores: (number | null)[]
 }
 
-const FUERZA = [0, 0.12, 0.3, 0.5, 0.75, 1]
-
-/** 0 si no hubo nada y de 1 a 5 según el valor; en raíz, para que un pico no deje lo demás en blanco. */
-export function pasoCalor(valor: number, maximo: number): number {
-  if (valor <= 0 || maximo <= 0) return 0
-  return Math.min(5, Math.max(1, Math.ceil(Math.sqrt(valor / maximo) * 5)))
-}
-
-/** Filas por columnas de tiempo con un solo color: más oscuro es más. */
+/** Filas por columnas de tiempo con los mismos niveles que las barras: verde bajo, naranja medio y rojo alto. */
 export function MapaCalor({
   etiqueta,
   filas,
@@ -54,12 +48,8 @@ export function MapaCalor({
             'Pasa el ratón o toca una casilla para ver la cifra.'
           )}
         </span>
-        <span className="inline-flex items-center gap-1" aria-hidden="true">
-          Menos
-          {FUERZA.slice(1).map((o) => (
-            <span key={o} className="size-2.5 rounded-[3px] bg-brand" style={{ opacity: o }} />
-          ))}
-          Más
+        <span className="flex flex-wrap gap-x-4 gap-y-1">
+          <LeyendaNiveles />
         </span>
       </div>
       <div role="table" aria-label={etiqueta} className="space-y-0.5 text-xs">
@@ -71,7 +61,6 @@ export function MapaCalor({
             <div className="grid min-w-0 flex-1 gap-0.5" style={rejilla}>
               {f.valores.map((medido, c) => {
                 const v = medido ?? 0
-                const paso = pasoCalor(v, maximo)
                 return (
                   <span
                     key={c}
@@ -80,14 +69,10 @@ export function MapaCalor({
                     onMouseEnter={() => setActiva({ f: i, c })}
                     onClick={() => setActiva({ f: i, c })}
                     className={`relative flex h-7 items-center justify-center overflow-hidden rounded-[4px] ${medido === null ? 'border border-dashed border-line' : 'bg-line-2'}`}
+                    style={v > 0 ? { backgroundColor: COLOR_NIVEL[nivelRelativo(v / maximo)] } : undefined}
                   >
-                    {paso > 0 && (
-                      <span className="absolute inset-0 bg-brand" style={{ opacity: FUERZA[paso] }} aria-hidden="true" />
-                    )}
                     {conNumeros && v > 0 && (
-                      <span
-                        className={`relative hidden text-[11px] font-semibold tabular-nums sm:inline ${paso === 5 ? 'text-white' : 'text-ink'}`}
-                      >
+                      <span className="hidden text-[11px] font-semibold tabular-nums text-[#0f1720] sm:inline">
                         {v.toLocaleString('es-EC')}
                       </span>
                     )}
