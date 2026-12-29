@@ -449,6 +449,21 @@ export function Marco({ children }: PropsMarco) {
         </header>
 
         <main className="mx-auto w-full max-w-[1600px] p-4 md:p-6">{children}</main>
+        {/* el enlace a DB-IP lo exige su licencia (CC-BY-4.0) donde se usen sus países */}
+        <footer className="px-4 pb-4 text-center text-[11px] text-ink-3">
+          <a href="https://db-ip.com" target="_blank" rel="noreferrer" className="hover:underline">
+            IP Geolocation by DB-IP
+          </a>
+          {' · '}
+          <a
+            href={`${import.meta.env.BASE_URL}avisos-terceros.txt`}
+            target="_blank"
+            rel="noreferrer"
+            className="hover:underline"
+          >
+            Avisos de terceros
+          </a>
+        </footer>
       </div>
     </div>
   )

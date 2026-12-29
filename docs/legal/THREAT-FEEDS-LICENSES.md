@@ -69,7 +69,7 @@ release** si una fuente aprobada no tiene evidencia, firma o una revisión de me
 - **HaGeZi, IPsum, Phishing.Database, ET Open:** ¿basta su licencia si agregan datos de terceros?
 - **DNSBL:** faltan las condiciones de SpamCop (página de políticas), Barracuda y UCEPROTECT; PSBL, confirmarlo.
 - **Shadowserver:** ¿se pueden mostrar sus informes a los clientes de un servicio de pago?
-- La base geográfica DB-IP (CC BY 4.0, exige enlace) no es una fuente de amenazas: va en el issue #25.
+- La base geográfica DB-IP (CC BY 4.0, exige enlace) no es una fuente de amenazas: ver [OWNERSHIP.md](OWNERSHIP.md).
 
 ## Fuentes
 
