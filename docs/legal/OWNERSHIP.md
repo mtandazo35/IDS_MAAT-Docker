@@ -30,6 +30,7 @@ El detalle de terceros está en [THIRD-PARTY-NOTICES.md](../../THIRD-PARTY-NOTIC
 5. **Repositorio público sin licencia.** Verlo no da derecho a usarlo, pero el código ya está expuesto. Hacerlo
    privado sin preparar antes la migración puede romper instalaciones y actualizaciones: es el issue #27.
 6. **Código fuente GPL.** Distribuir las imágenes obliga a ofrecer el código fuente exacto de Suricata, OpenVPN y
-   los demás paquetes GPL. Los avisos no bastan: es el issue #24.
+   los demás paquetes GPL. Cada versión nueva lo adjunta sola; faltan las ya publicadas:
+   [GPL-SOURCE.md](GPL-SOURCE.md).
 7. **Independencia del motor.** El panel habla con Suricata por archivos y sockets, como procesos separados.
    Confirmar con el abogado que eso lo deja fuera de la GPL.

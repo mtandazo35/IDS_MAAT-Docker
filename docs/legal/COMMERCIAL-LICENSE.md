@@ -30,7 +30,7 @@ auditoría y mantenimiento interno, bajo confidencialidad.]
 
 El software incluye piezas con licencia propia, como Suricata y OpenVPN (GPL-2.0), enumeradas en
 `THIRD-PARTY-NOTICES.md`. **Para esas piezas prevalece su licencia sobre este contrato**, y nada de lo aquí escrito
-limita los derechos que ella da. El Titular facilitará el código fuente que esas licencias exijan en [medio].
+limita los derechos que ella da. El Titular facilitará el código fuente que esas licencias exijan junto a cada versión publicada, en [dirección de descarga].
 
 Las fuentes de amenazas tienen condiciones propias. Las que requieran contrato con su proveedor las contrata
 [el Cliente / el Titular].

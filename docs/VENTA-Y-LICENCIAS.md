@@ -55,5 +55,5 @@ más puntos. Se paga por adelantado: una licencia ya entregada no se puede anula
 
 ## Antes de la primera venta
 
-Resolver [legal/OWNERSHIP.md](legal/OWNERSHIP.md) (titularidad, logo, repositorio público, código fuente GPL), aprobar el
+Resolver [legal/OWNERSHIP.md](legal/OWNERSHIP.md) (titularidad, logo, repositorio público, código fuente GPL de las versiones ya publicadas), aprobar el
 [contrato](legal/COMMERCIAL-LICENSE.md) y las [fuentes de amenazas](legal/THREAT-FEEDS-LICENSES.md).

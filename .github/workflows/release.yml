@@ -103,6 +103,8 @@ jobs:
   release:
     needs: imagen
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.publicar.outputs.version }}
     permissions:
       contents: write
       packages: read
@@ -116,8 +118,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: release.json, tar del host y firma
+        id: publicar
         env:
           ETIQUETA: ${{ github.ref_name }}
+          EDICION: ${{ vars.IDS_EDICION }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
@@ -145,9 +149,38 @@ jobs:
             --tar "$tar_nombre" > release.json
           cat release.json
           "$RUNNER_TEMP/cosign" sign-blob --yes --bundle release.json.bundle release.json
-          gh release create "$ETIQUETA" --title "ids-maat $ETIQUETA" --verify-tag \
-            --notes "Imágenes por digest y tar del host en release.json (firma: release.json.bundle)." \
+          # comercial: en borrador hasta que estén el código fuente y los avisos (issue #24)
+          borrador=()
+          if [ "$EDICION" = comercial ]; then borrador=(--draft); fi
+          gh release create "$ETIQUETA" --title "ids-maat $ETIQUETA" --verify-tag "${borrador[@]}" \
+            --notes "Imágenes por digest y tar del host en release.json (firma: release.json.bundle). Código fuente de los paquetes de terceros en fuentes.json y fuentes-ids-maat-*.tar." \
             release.json release.json.bundle "$tar_nombre"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  # Código fuente exacto de lo que llevan las imágenes, adjunto a la misma release (GPL, issue #24)
+  fuentes:
+    needs: release
+    permissions:
+      contents: write
+      packages: read
+      id-token: write
+    uses: ./.github/workflows/fuentes.yml
+    with:
+      version: ${{ needs.release.outputs.version }}
+
+  # Edición comercial: la release sale del borrador solo con sus fuentes adjuntas y comprobadas
+  publicar-comercial:
+    needs: fuentes
+    if: vars.IDS_EDICION == 'comercial'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: publicar la release
+        env:
+          ETIQUETA: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$ETIQUETA" --repo "$GITHUB_REPOSITORY" --draft=false
 
   # Los paquetes de GHCR nacen privados aunque el repo sea público y la API no deja cambiarlo en
   # paquetes de usuario: este job falla (en rojo, con el enlace) hasta que se hagan públicos una vez

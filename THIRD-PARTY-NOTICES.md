@@ -9,6 +9,12 @@ OISF ni respaldado por ella.
 
 Geolocalización: [IP Geolocation by DB-IP](https://db-ip.com), CC-BY-4.0.
 
+## Código fuente
+
+Cada versión publicada lleva adjunto el código fuente exacto de los paquetes de Debian de sus imágenes,
+incluidos todos los GPL y LGPL: los archivos `fuentes-ids-maat-*.tar`, con su inventario en `fuentes.json`,
+en la página de esa versión: https://github.com/mtandazo35/IDS_MAAT-Docker/releases
+
 ## Paquetes de Debian de las imágenes
 
 El aviso completo de cada uno, y el de sus dependencias, está en la imagen, en
