@@ -63,7 +63,7 @@ export function Copiar({ texto, className, flotante = false, bloque = false, tru
         aria-label={copiado ? 'Copiado' : `Copiar ${texto}`}
         title={copiado ? 'Copiado' : 'Copiar'}
         className={cn(
-          'shrink-0 cursor-pointer rounded p-0.5 text-ink-3 opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 group-hover/copia:opacity-100 [@media(hover:none)]:opacity-100',
+          'toque relative shrink-0 cursor-pointer rounded p-0.5 text-ink-3 opacity-0 transition-opacity hover:text-ink focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 group-hover/copia:opacity-100 [@media(hover:none)]:opacity-100',
           flotante && 'absolute left-full top-1/2 ml-0.5 -translate-y-1/2 bg-surface',
         )}
       >

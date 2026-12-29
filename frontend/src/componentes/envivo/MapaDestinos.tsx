@@ -807,7 +807,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                     onMouseLeave={() => setResaltado('')}
                     onFocus={() => setResaltado(iso)}
                     onBlur={() => setResaltado('')}
-                    className="grid cursor-pointer grid-cols-[20px_34px_minmax(75px,1fr)_minmax(50px,1fr)_48px_36px] items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-2"
+                    className="grid cursor-pointer grid-cols-[18px_30px_minmax(50px,1fr)_minmax(20px,1fr)_44px_34px] sm:grid-cols-[20px_34px_minmax(75px,1fr)_minmax(50px,1fr)_48px_36px] items-center gap-2 rounded px-1.5 py-1.5 text-left text-xs transition-colors hover:bg-surface-2"
                   >
                     <span className="text-right font-mono text-ink-3">{i + 1}</span>
                     <span className="rounded bg-surface-2 px-1 py-0.5 text-center font-mono text-[11px] font-semibold text-ink-2">

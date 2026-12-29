@@ -86,7 +86,7 @@ export function SaludSensor({ sensor, refrescoS = 300 }: PropsSaludSensor) {
 
   return (
     <Tarjeta className="space-y-2.5 px-4 py-3" data-prueba="salud-sensor">
-      <Punto tono={TONO[sensor.nivel ?? ''] ?? 'warn'} late={sensor.nivel !== 'ok'}>
+      <Punto tono={TONO[sensor.nivel ?? ''] ?? 'warn'} late={sensor.nivel !== 'ok'} className="flex-wrap whitespace-normal">
         <b className="text-ink">{sensor.titulo || 'Salud del sensor'}</b>
         {hace !== null && <span className="text-ink-2">— medido hace {hace} s</span>}
       </Punto>

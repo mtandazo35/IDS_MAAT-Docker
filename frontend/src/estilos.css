@@ -90,8 +90,56 @@ select optgroup {
   color: var(--ids-ink);
 }
 
+/* Todo el panel se mide sobre este tamaño: con cambiarlo aquí crece o encoge entero, sin tocar cada pantalla */
 html {
   font-size: 14px;
+  -webkit-text-size-adjust: 100%;
+}
+
+/* con el dedo hace falta algo más grande que con el ratón; en los teléfonos más estrechos no cabría */
+@media (pointer: coarse) and (min-width: 360px) {
+  html {
+    font-size: 15px;
+  }
+}
+
+/* pantallas grandes y de sala: se ven de lejos */
+@media (min-width: 1920px) {
+  html {
+    font-size: 16px;
+  }
+}
+
+@media (min-width: 2400px) {
+  html {
+    font-size: 19px;
+  }
+}
+
+@media (pointer: coarse) {
+  /* por debajo de 16 px el iPhone amplía la página al tocar un campo y la deja descolocada */
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file']),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  /* zona que responde al dedo, más ancha que el dibujo del botón */
+  .toque::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+  }
+}
+
+/* sin la espera del doble toque ni el recuadro gris al pulsar */
+button,
+a,
+select,
+label,
+[role='button'] {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {
@@ -288,6 +336,37 @@ pre {
 
 .late {
   animation: late 2s steps(12) infinite;
+}
+
+/* Acceso */
+/* Edge pone su propio «ojo» en las claves: con el del panel saldrían dos */
+input::-ms-reveal {
+  display: none;
+}
+
+@keyframes sacude {
+  25% {
+    transform: translateX(-6px);
+  }
+  75% {
+    transform: translateX(6px);
+  }
+}
+
+.sacude {
+  animation: sacude 0.16s ease-in-out 2;
+}
+
+/* el barrido del radar gira a saltos pequeños: se ve continuo y cuesta la quinta parte */
+@keyframes barrido {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+.barrido {
+  background: conic-gradient(from 0deg, transparent 0 285deg, rgb(59 130 246 / 0.5) 360deg);
+  animation: barrido 6s steps(120) infinite;
 }
 
 /* Sin movimiento: porque lo pide el equipo o porque se quitó en el menú del usuario. El giro de «cargando» se queda:

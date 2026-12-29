@@ -6,6 +6,8 @@ COPY frontend/package*.json ./
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY frontend/ ./
 RUN npm run build
+# comprimidos una sola vez, aquí y al máximo, para que Nginx los entregue tal cual (gzip_static)
+RUN find dist -type f \( -name '*.js' -o -name '*.css' -o -name '*.json' -o -name '*.txt' \) -size +1k -exec gzip -9 -n -k {} +
 
 FROM ${BASE_IMAGE}
 ARG VERSION=dev

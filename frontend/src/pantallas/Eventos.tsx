@@ -255,9 +255,9 @@ export function Eventos() {
               e.preventDefault()
               aplicarFiltros(form, false)
             }}
-            className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6"
+            className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6"
           >
-            <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">
+            <label className="col-span-2 flex flex-col gap-1 text-xs font-medium text-ink-2 md:col-span-1">
               Desde
               <input
                 type="datetime-local"
@@ -267,7 +267,7 @@ export function Eventos() {
                 className={inputCls}
               />
             </label>
-            <label className="flex flex-col gap-1 text-xs font-medium text-ink-2">
+            <label className="col-span-2 flex flex-col gap-1 text-xs font-medium text-ink-2 md:col-span-1">
               Hasta
               <input
                 type="datetime-local"

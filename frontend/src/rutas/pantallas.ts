@@ -18,6 +18,17 @@ const CARGAS = {
   '/documentacion': () => import('../pantallas/Documentacion').then((m) => ({ default: m.Documentacion })),
 }
 
+/** El armazón (menú y cabecera) no hace falta en la pantalla de acceso. */
+const cargarMarco = () => import('../componentes/ui/Marco').then((m) => ({ default: m.Marco }))
+export const Marco = React.lazy(cargarMarco)
+
+/** Descarga ya lo que pide la dirección, sin esperar a que arranque el resto. */
+export function precargarArranque(direccion: string): void {
+  cargarMarco().catch(() => {})
+  const [, primera] = direccion.split('/')
+  precargar(`/${primera}`)
+}
+
 /** Al acercarse a una opción del menú se adelanta su descarga, para que abra al instante. */
 export function precargar(ruta: string): void {
   // si falla (sin red), se volverá a pedir al abrirla

@@ -1,6 +1,5 @@
 import * as React from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
-import { Marco } from '../componentes/ui/Marco'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
 import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta } from '../componentes/ui/Tarjeta'
@@ -16,6 +15,7 @@ import {
   Eventos,
   Exclusiones,
   Historico,
+  Marco,
   OperacionPunto,
   PuntoFicha,
   Puntos,
@@ -43,17 +43,19 @@ function RutaProtegida({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <Marco>
-      <React.Suspense
-        fallback={
-          <Tarjeta>
-            <Cargando texto="Abriendo…" />
-          </Tarjeta>
-        }
-      >
-        {children}
-      </React.Suspense>
-    </Marco>
+    <React.Suspense fallback={<div className="grid min-h-screen place-items-center text-sm text-ink-2">Abriendo…</div>}>
+      <Marco>
+        <React.Suspense
+          fallback={
+            <Tarjeta>
+              <Cargando texto="Abriendo…" />
+            </Tarjeta>
+          }
+        >
+          {children}
+        </React.Suspense>
+      </Marco>
+    </React.Suspense>
   )
 }
 

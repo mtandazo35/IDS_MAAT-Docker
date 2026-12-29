@@ -102,7 +102,7 @@ class ImagenWeb(unittest.TestCase):
             (base / 'tls/key.pem').touch()
             tls = ejecutar('http://192.0.2.1:5637')
             self.assertEqual(tls.returncode, 0, tls.stderr)
-            self.assertIn('listen 8080 ssl;', tls.stdout)
+            self.assertIn('listen 8080 ssl http2;', tls.stdout)
             self.assertNotRegex(tls.stdout, r'@[A-Z_]+@')
             self.assertIn('error_page 497 =301 https://$http_host$request_uri;', tls.stdout)
             self.assertIn('ssl_protocols TLSv1.2 TLSv1.3;', tls.stdout)

@@ -1,16 +1,19 @@
 import * as React from 'react'
+import { equipoLento } from './equipo'
 
 const CONSULTA = '(prefers-reduced-motion: no-preference)'
 const CLAVE = 'ids-animaciones'
 const oyentes = new Set<() => void>()
 
-/** ¿El usuario dejó las animaciones puestas en este navegador? (lo normal es que sí) */
+/** ¿Van puestas las animaciones? Manda lo que eligió el usuario; si no ha elegido, van salvo en equipos lentos. */
 export function animacionesPuestas(): boolean {
   try {
-    return localStorage.getItem(CLAVE) !== '0'
+    const elegido = localStorage.getItem(CLAVE)
+    if (elegido) return elegido === '1'
   } catch {
-    return true
+    // Sin almacenamiento disponible: no hay nada elegido.
   }
+  return !equipoLento()
 }
 
 /** Marca el documento para que los estilos quiten todo el movimiento de una vez. */

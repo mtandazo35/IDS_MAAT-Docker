@@ -36,7 +36,7 @@ export function Kpi({ valor, etiqueta, tono, ayuda, className }: PropsKpi) {
             <button
               type="button"
               aria-label={`Ayuda sobre ${etiqueta}`}
-              className="absolute right-3 top-3 inline-flex size-5 cursor-pointer items-center justify-center rounded-full text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+              className="toque absolute right-3 top-3 inline-flex size-5 cursor-pointer items-center justify-center rounded-full text-ink-3 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
             >
               <HelpCircle className="size-4" />
             </button>
@@ -54,7 +54,7 @@ export function Kpi({ valor, etiqueta, tono, ayuda, className }: PropsKpi) {
           </Popover.Portal>
         </Popover.Root>
       )}
-      <div className="text-[28px] font-extrabold leading-none tracking-tight text-ink tabular-nums">
+      <div className="text-[22px] font-extrabold sm:text-[28px] leading-none tracking-tight text-ink tabular-nums">
         {typeof valor === 'string' || typeof valor === 'number' ? <NumeroAnimado valor={valor} /> : valor}
       </div>
       <div className="mt-2 flex items-center gap-2 text-xs font-medium text-ink-2">

@@ -32,7 +32,7 @@ export const Boton = React.forwardRef<HTMLButtonElement, PropsBoton>(
       ref={ref}
       type={type}
       className={cn(
-        'inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap font-semibold transition-[color,background-color,border-color,scale] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
+        'toque relative inline-flex cursor-pointer items-center justify-center gap-2 whitespace-nowrap font-semibold transition-[color,background-color,border-color,scale] active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 disabled:pointer-events-none disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0',
         clasesVariante[variante],
         clasesTamano[tamano],
         className,

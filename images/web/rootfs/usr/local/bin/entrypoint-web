@@ -44,7 +44,7 @@ reenvio="map \$http_x_forwarded_proto \$proto_reenviado { default \$http_x_forwa
 hsts=''
 if [ -f /tls/cert.pem ] && [ -f /tls/key.pem ]; then
     # http:// al puerto TLS (497): a https en el mismo nombre y puerto que pidió el navegador
-    escucha='listen 8080 ssl; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem; ssl_protocols TLSv1.2 TLSv1.3; ssl_session_cache shared:ids_tls:5m; ssl_session_timeout 1h; error_page 497 =301 https://$http_host$request_uri;'
+    escucha='listen 8080 ssl http2; ssl_certificate /tls/cert.pem; ssl_certificate_key /tls/key.pem; ssl_protocols TLSv1.2 TLSv1.3; ssl_session_cache shared:ids_tls:5m; ssl_session_timeout 1h; error_page 497 =301 https://$http_host$request_uri;'
     reenvio="map \$scheme \$proto_reenviado { default \$scheme; } map \$scheme \$host_reenviado { default \$http_host; }"
     # sin includeSubDomains: el resto de subdominios del cliente no tiene por qué ir por HTTPS
     hsts='add_header Strict-Transport-Security "max-age=15552000" always;'

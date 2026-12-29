@@ -33,7 +33,7 @@ export function LeyendaNiveles({
         title="Resaltar solo este nivel"
         onClick={() => onElegir(elegido === nivel ? null : nivel)}
         className={cn(
-          'inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50',
+          'toque relative inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-transparent px-2 py-0.5 transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50',
           elegido === nivel && 'border-line bg-surface-2 font-semibold text-ink',
         )}
       >

@@ -40,7 +40,7 @@ export function Modal({
         <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/55 velo" />
         <DialogPrimitive.Content
           className={cn(
-            'ventana fixed left-1/2 top-1/2 z-50 grid max-h-[90vh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[16px] border border-line bg-surface p-5 text-ink shadow-[var(--ids-shadow-2)]',
+            'ventana fixed left-1/2 top-1/2 z-50 grid max-h-[90dvh] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 overflow-y-auto rounded-[16px] border border-line bg-surface p-5 text-ink shadow-[var(--ids-shadow-2)]',
             anchoModal[tamano],
             className,
           )}
