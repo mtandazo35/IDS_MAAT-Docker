@@ -145,6 +145,8 @@ class PanelP:
         self._redirigir_rutas()
         import puntos_web
         self.pw = puntos_web
+        if "api_puntos" in sys.modules:    # la API de una prueba anterior apunta al puntos_web de aquella
+            sys.modules["api_puntos"].puntos_web = puntos_web
         self.orq = OrqFalso()
         puntos_web.TRANSPORTE = self.orq
         puntos_web.ORQ_TOKEN = os.environ["IDS_ORQ_TOKEN"]

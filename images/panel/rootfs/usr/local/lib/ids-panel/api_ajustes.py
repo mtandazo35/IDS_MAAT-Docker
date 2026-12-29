@@ -1,6 +1,7 @@
 """API de ajustes."""
 
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -676,7 +677,8 @@ def descarga_mikrotik(pet):
 
 def actualizacion(pet):
     datos = pet.d.act_estado_json(pet.q("op", ""))
-    datos.update({"ok": True, "busqueda": pet.d.act_busqueda()})
+    # sin el servicio del servidor (copia de prueba, o parado) no hay quien instale nada
+    datos.update({"ok": True, "busqueda": pet.d.act_busqueda(), "servicio": os.path.exists(pet.d.ORQ_SOCK)})
     return 200, datos
 
 
@@ -686,7 +688,7 @@ def buscar_actualizacion(pet):
 
 def pedir_actualizacion(pet):
     commit = _texto(pet, "commit").strip()
-    estado, op, _respuesta = pet.d.accion_pedir_actualizacion(commit)
+    estado, op, respuesta = pet.d.accion_pedir_actualizacion(commit)
     if estado == "invalido":
         raise ErrorApi(422, "DATOS_INVALIDOS", "La versión pedida no es válida.", {"commit": "Versión no válida."})
     if estado == "curso":
@@ -695,7 +697,10 @@ def pedir_actualizacion(pet):
         import suscripcion as modulo
         raise ErrorApi(409, "SUSCRIPCION", modulo.bloqueo("actualizar"))
     if estado == "fallo":
-        raise ErrorApi(503, "NO_DISPONIBLE", "No se pudo pedir la actualización.")
+        r = respuesta or {}
+        raise ErrorApi(503, "NO_DISPONIBLE",
+                       pet.d.orq_textos.traducir(r.get("codigo"), r.get("mensaje"), r.get("datos"))
+                       or "El servicio del servidor no aceptó la actualización.")
     return 202, {"ok": True, "op_id": op}
 
 

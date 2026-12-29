@@ -1159,6 +1159,19 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(screen.getByText('Cuota diaria de IA agotada.')).toBeInTheDocument()
   })
 
+  it('Actualizar: sin el servicio del servidor lo explica y no ofrece el botón', async () => {
+    montar('/ajustes/actualizar', sesion('admin', ['ajustes.actualizar']), (url) =>
+      url.startsWith('/api/v1/actualizacion')
+        ? crearRespuesta({
+            ok: true, avance: {}, servicio: false,
+            busqueda: { checked: 1766518000, instalada: 'dev-local', disponible: true, objetivo: 'abcdef1' },
+          })
+        : undefined,
+    )
+    expect(await screen.findByText('Desde aquí no se puede actualizar.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Actualizar ahora/ })).toBeDisabled()
+  })
+
   // el user, 2026-12-26: «cuando no existan actualizaciones el boton debe permanecer desactivado»
   it.each([
     [false, true],

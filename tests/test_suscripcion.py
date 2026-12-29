@@ -137,6 +137,17 @@ class Suscripcion(unittest.TestCase):
         otra = dict(alta, nombre="otro", op=str(uuid.uuid4()))
         self.assertEqual(self.pedir("POST", "/api/v1/puntos", otra)[0], 409)  # la primera sigue en marcha
 
+    def test_actualizar_sin_el_servicio_dice_por_que(self):
+        self.S.guardar(self.lic())
+        d = self.panel.d
+        fallo = ("fallo", "op", {"codigo": d.orq_textos.SIN_SERVICIO, "mensaje": ""})
+        with mock.patch.object(d, "accion_pedir_actualizacion", return_value=fallo):
+            estado, r = self.pedir("POST", "/api/v1/actualizacion/pedir", {"commit": "a" * 40})
+        self.assertEqual(estado, 503)
+        self.assertIn("ids-orq", r["mensaje"])
+        with mock.patch.object(d, "ORQ_SOCK", str(Path(d.nodos.RUN) / "no-existe.sock")):
+            self.assertIs(self.pedir("GET", "/api/v1/actualizacion")[1]["servicio"], False)
+
     def test_vencida_no_quita_la_consulta(self):
         self.S.guardar(self.lic(-100))
         self.assertEqual(self.pedir("POST", "/api/v1/actualizacion/pedir", {"commit": "a" * 40})[0], 409)

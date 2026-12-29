@@ -419,6 +419,7 @@ export function AjusteActualizar() {
   const op = consulta.data?.op
   const tieneBusqueda = Object.keys(busqueda).length > 0
   const disponible = Boolean(busqueda.disponible && busqueda.objetivo)
+  const sinServicio = consulta.data?.servicio === false
   const instalada = busqueda.instalada || sesion?.version || '—'
   const historial = busqueda.historial ?? []
   const mejoras = busqueda.mejoras ?? []
@@ -517,14 +518,25 @@ export function AjusteActualizar() {
                 </div>
               )}
 
+              {sinServicio && !enCurso && (
+                <div className="flex items-start gap-2 rounded-[10px] border border-warn/30 bg-warn-soft p-3 text-xs text-ink">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden="true" />
+                  <p>
+                    <strong>Desde aquí no se puede actualizar.</strong> No se encuentra el servicio que instala las
+                    actualizaciones. En una copia de prueba es lo normal. En un servidor, revísalo con{' '}
+                    <code className="font-mono">systemctl status ids-orq</code>.
+                  </p>
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* sin nada nuevo el botón queda desactivado (el user, 2026-12-26) */}
                 {!enCurso && (
                   <Boton
                     type="button"
                     variante="primario"
-                    disabled={!disponible || mutPedir.isPending}
-                    title={disponible ? undefined : 'Estás en la última versión'}
+                    disabled={!disponible || sinServicio || mutPedir.isPending}
+                    title={sinServicio ? 'El servicio de actualización no está en marcha' : disponible ? undefined : 'Estás en la última versión'}
                     onClick={() => {
                       if (disponible && busqueda.objetivo) setConfirmarCommit(busqueda.objetivo)
                     }}

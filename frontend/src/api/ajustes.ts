@@ -1151,6 +1151,8 @@ export interface ActualizacionRespuesta {
   avance: AvanceActualizacion
   busqueda: BusquedaActualizacion
   op?: EstadoOpActualizacion
+  /** false: el servicio que instala las actualizaciones no está en marcha (o es una copia de prueba). */
+  servicio?: boolean
 }
 
 export function obtenerActualizacion(opId?: string) {
