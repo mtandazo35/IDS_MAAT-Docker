@@ -2,7 +2,8 @@ import * as React from 'react'
 
 export interface FilaCalor {
   nombre: string
-  valores: number[]
+  /** null: no se midió (no es lo mismo que cero). */
+  valores: (number | null)[]
 }
 
 const FUERZA = [0, 0.12, 0.3, 0.5, 0.75, 1]
@@ -27,7 +28,7 @@ export function MapaCalor({
   unidad?: string
 }) {
   const [activa, setActiva] = React.useState<{ f: number; c: number } | null>(null)
-  const maximo = Math.max(0, ...filas.flatMap((f) => f.valores))
+  const maximo = Math.max(0, ...filas.flatMap((f) => f.valores.map((v) => v ?? 0)))
   const conNumeros = columnas.length <= 10
   const cada = Math.max(1, Math.ceil(columnas.length / 10))
   const rejilla = { gridTemplateColumns: `repeat(${columnas.length}, minmax(0, 1fr))` }
@@ -40,7 +41,14 @@ export function MapaCalor({
           {visto ? (
             <>
               <b className="text-ink">{filas[visto.f].nombre}</b> · {columnas[visto.c].largo}:{' '}
-              <b className="tabular-nums text-ink">{filas[visto.f].valores[visto.c].toLocaleString('es-EC')}</b> {unidad}
+              {filas[visto.f].valores[visto.c] === null ? (
+                'sin datos'
+              ) : (
+                <>
+                  <b className="tabular-nums text-ink">{filas[visto.f].valores[visto.c]?.toLocaleString('es-EC')}</b>{' '}
+                  {unidad}
+                </>
+              )}
             </>
           ) : (
             'Pasa el ratón o toca una casilla para ver la cifra.'
@@ -61,16 +69,17 @@ export function MapaCalor({
               {f.nombre}
             </span>
             <div className="grid min-w-0 flex-1 gap-0.5" style={rejilla}>
-              {f.valores.map((v, c) => {
+              {f.valores.map((medido, c) => {
+                const v = medido ?? 0
                 const paso = pasoCalor(v, maximo)
                 return (
                   <span
                     key={c}
                     role="cell"
-                    aria-label={`${columnas[c].largo}: ${v.toLocaleString('es-EC')}`}
+                    aria-label={`${columnas[c].largo}: ${medido === null ? 'sin datos' : v.toLocaleString('es-EC')}`}
                     onMouseEnter={() => setActiva({ f: i, c })}
                     onClick={() => setActiva({ f: i, c })}
-                    className="relative flex h-7 items-center justify-center overflow-hidden rounded-[4px] bg-line-2"
+                    className={`relative flex h-7 items-center justify-center overflow-hidden rounded-[4px] ${medido === null ? 'border border-dashed border-line' : 'bg-line-2'}`}
                   >
                     {paso > 0 && (
                       <span className="absolute inset-0 bg-brand" style={{ opacity: FUERZA[paso] }} aria-hidden="true" />

@@ -29,6 +29,7 @@ const historicoEjemplo = {
   ok: true,
   dias: 7,
   serie: [
+    ['2026-12-21', {}],
     ['2026-12-22', { sal: 120, ruido: 10, cpes_n: 4, cats: { Escaneo: 80 }, puertos: { '23': 80 } }],
     ['2026-12-23', { sal: 90, ruido: 5, cpes_n: 3, hueco: true, cats: { Escaneo: 60 }, puertos: { '23': 60 } }],
   ],
@@ -95,6 +96,8 @@ describe('Historico', () => {
       expect(screen.getByText('210')).toBeInTheDocument()
     })
 
+    expect(screen.getByText('Día sin medir')).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '21/12: sin datos' })).toBeInTheDocument()
     expect(screen.getByText('203.0.113.45')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /Enviar al MikroTik ahora/i }))

@@ -129,6 +129,11 @@ function agregarCampo(
     }))
 }
 
+/** Un día sin medir llega vacío (o nulo): no es un día con cero ataques. */
+function sinMedir(d: MetricaDia | null): boolean {
+  return !d || Object.keys(d).length === 0
+}
+
 const PUESTAS = ['ENVIADO', 'POLITICA-ENVIADO', 'POLITICA-RAPIDA']
 
 function cuarentenasDe(acciones: Record<string, Record<string, number>> | undefined, fecha: string): number {
@@ -148,6 +153,7 @@ function GraficoSerie({
   const conCuarentena = new Set(
     serie.map(([f], i) => (cuarentenasDe(acciones, f) > 0 ? i : -1)).filter((i) => i >= 0),
   )
+  const haySinDatos = serie.some(([, d]) => sinMedir(d))
   const hayIncompletos = serie.some(([, d]) => d?.hueco)
   const total = serie.reduce((s, [, d]) => s + Number(d?.sal ?? 0), 0)
 
@@ -157,6 +163,7 @@ function GraficoSerie({
         etiqueta={`Ataques salientes y abonados atacando por día: ${total.toLocaleString('es-EC')} ataques en ${serie.length} días`}
         eje={serie.map(([f]) => ddmm(f))}
         marcas={conCuarentena}
+        sinDatos={(i) => sinMedir(serie[i][1])}
         paneles={[
           {
             titulo: 'Ataques por día',
@@ -185,7 +192,7 @@ function GraficoSerie({
           return (
             <>
               <p className="font-semibold tabular-nums text-ink">{ddmm(fecha)}</p>
-              {d ? (
+              {d && !sinMedir(d) ? (
                 <>
                   <p>
                     <b className="tabular-nums text-ink">{Number(d.sal ?? 0).toLocaleString('es-EC')}</b> ataques ·{' '}
@@ -218,6 +225,12 @@ function GraficoSerie({
             Día con datos incompletos
           </span>
         )}
+        {haySinDatos && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-[3px] bg-ink/10" aria-hidden="true" />
+            Día sin medir
+          </span>
+        )}
         {conCuarentena.size > 0 && (
           <span className="inline-flex items-center gap-1.5">
             <span className="inline-block size-2 rotate-45 bg-ok" aria-hidden="true" />
@@ -241,7 +254,9 @@ function CalorTipos({ serie, tipos }: { serie: [string, MetricaDia | null][]; ti
       })}
       filas={tipos.map((nombre) => ({
         nombre,
-        valores: grupos.map((g) => g.reduce((s, [, d]) => s + Number(d?.cats?.[nombre] ?? 0), 0)),
+        valores: grupos.map((g) =>
+          g.some(([, d]) => !sinMedir(d)) ? g.reduce((s, [, d]) => s + Number(d?.cats?.[nombre] ?? 0), 0) : null,
+        ),
       }))}
     />
   )

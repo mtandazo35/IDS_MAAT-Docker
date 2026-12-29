@@ -26,6 +26,20 @@ describe('GraficaPaneles', () => {
     expect(screen.getByText('40 · 03/12')).toBeInTheDocument()
   })
 
+  it('un momento sin medir corta la línea en vez de bajarla a cero', () => {
+    const { container } = render(
+      <GraficaPaneles
+        etiqueta="Hueco"
+        eje={['a', 'b', 'c', 'd', 'e']}
+        paneles={[{ titulo: 'x', valores: [3, 4, 0, 5, 6], color: 'blue', tipo: 'linea', alto: 50 }]}
+        sinDatos={(i) => i === 2}
+        detalle={() => null}
+      />,
+    )
+    expect(container.querySelectorAll('polyline')).toHaveLength(2)
+    expect(container.querySelectorAll('[data-sin-datos]')).toHaveLength(1)
+  })
+
   it('el detalle se recorre también con el teclado', () => {
     pintar()
     const g = screen.getByRole('img', { name: 'Prueba' })

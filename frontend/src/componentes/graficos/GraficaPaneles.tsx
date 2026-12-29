@@ -30,6 +30,7 @@ export function GraficaPaneles({
   eje,
   detalle,
   marcas,
+  sinDatos,
 }: {
   /** Qué enseña, para lectores de pantalla. */
   etiqueta: string
@@ -39,6 +40,8 @@ export function GraficaPaneles({
   detalle: (i: number) => React.ReactNode
   /** Posiciones señaladas con un rombo bajo el primer panel (p. ej. días con cuarentenas). */
   marcas?: Set<number>
+  /** Momentos que no se midieron: van sombreados y cortan la línea, porque no son un cero. */
+  sinDatos?: (i: number) => boolean
 }) {
   const [ref, ancho] = useAncho(900)
   const [activa, setActiva] = React.useState<number | null>(null)
@@ -89,6 +92,19 @@ export function GraficaPaneles({
         onBlur={() => setActiva(null)}
         onKeyDown={alTeclear}
       >
+        {eje.map((_, i) =>
+          sinDatos?.(i) ? (
+            <rect
+              key={i}
+              data-sin-datos
+              x={izquierda + i * paso}
+              y={cajas[0].arriba}
+              width={paso}
+              height={cajas[cajas.length - 1].base - cajas[0].arriba}
+              className="fill-ink/[0.04]"
+            />
+          ) : null,
+        )}
         {activa !== null && (
           <rect
             x={izquierda + activa * paso}
@@ -104,7 +120,16 @@ export function GraficaPaneles({
           const y = (v: number) => base - ((base - arriba) * v) / tope
           const maximo = Math.max(0, ...p.valores)
           const iPico = maximo > 0 ? p.valores.indexOf(maximo) : -1
-          const puntos = p.valores.map((v, i) => `${centro(i)},${y(v)}`).join(' ')
+          // un tramo de línea por cada racha de momentos medidos
+          const tramos: number[][] = []
+          if (p.tipo === 'linea')
+            p.valores.forEach((_, i) => {
+              if (sinDatos?.(i)) return
+              const ultimo = tramos[tramos.length - 1]
+              if (ultimo && ultimo[ultimo.length - 1] === i - 1) ultimo.push(i)
+              else tramos.push([i])
+            })
+          const punto = (i: number) => `${centro(i)},${y(p.valores[i])}`
           return (
             <g key={p.titulo} data-panel={p.titulo}>
               <text x={0} y={arriba - 16} className="fill-ink-2 text-[11px] font-semibold">
@@ -145,28 +170,36 @@ export function GraficaPaneles({
                 })
               ) : (
                 <>
-                  <polygon
-                    points={`${centro(0)},${base} ${puntos} ${centro(n - 1)},${base}`}
-                    fill={p.color}
-                    fillOpacity={0.1}
-                  />
-                  <polyline
-                    points={puntos}
-                    fill="none"
-                    stroke={p.color}
-                    strokeWidth={2}
-                    strokeLinejoin="round"
-                    strokeLinecap="round"
-                  />
-                  {(activa ?? (n === 1 ? 0 : null)) !== null && (
-                    <circle
-                      cx={centro(activa ?? 0)}
-                      cy={y(p.valores[activa ?? 0])}
-                      r={4}
-                      fill={p.color}
-                      className="stroke-surface"
-                      strokeWidth={2}
-                    />
+                  {tramos.map((tramo) => (
+                    <g key={tramo[0]}>
+                      <polygon
+                        points={`${centro(tramo[0])},${base} ${tramo.map(punto).join(' ')} ${centro(tramo[tramo.length - 1])},${base}`}
+                        fill={p.color}
+                        fillOpacity={0.1}
+                      />
+                      <polyline
+                        points={tramo.map(punto).join(' ')}
+                        fill="none"
+                        stroke={p.color}
+                        strokeWidth={2}
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  ))}
+                  {/* un momento suelto no hace línea: se ve como punto */}
+                  {p.valores.map((v, i) =>
+                    !sinDatos?.(i) && (i === activa || tramos.some((tr) => tr.length === 1 && tr[0] === i)) ? (
+                      <circle
+                        key={i}
+                        cx={centro(i)}
+                        cy={y(v)}
+                        r={4}
+                        fill={p.color}
+                        className="stroke-surface"
+                        strokeWidth={2}
+                      />
+                    ) : null,
                   )}
                 </>
               )}
