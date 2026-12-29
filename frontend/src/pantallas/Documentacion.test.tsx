@@ -42,7 +42,7 @@ function montar(ruta: string) {
 
 describe('Documentación', () => {
   it('tiene el índice de la vieja más «Cómo moverse por el panel» , «HTTPS propio» y «Suscripción»: 39 temas en 7 categorías', () => {
-    expect(SECCIONES_DOCUMENTACION).toHaveLength(39)
+    expect(SECCIONES_DOCUMENTACION).toHaveLength(40)
     expect(SECCIONES_DOCUMENTACION[0]).toMatchObject({
       slug: 'como-moverse-por-el-panel',
       categoria: 'Primeros pasos',
@@ -56,7 +56,7 @@ describe('Documentación', () => {
       'Ajustes',
       'Mantenimiento',
     ])
-    expect(new Set(SECCIONES_DOCUMENTACION.map((s) => s.slug)).size).toBe(39)
+    expect(new Set(SECCIONES_DOCUMENTACION.map((s) => s.slug)).size).toBe(40)
     for (const s of SECCIONES_DOCUMENTACION) {
       expect(s.html.length).toBeGreaterThan(0)
       expect(s.html).not.toContain('<script')

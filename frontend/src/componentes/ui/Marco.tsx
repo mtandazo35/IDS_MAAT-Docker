@@ -5,6 +5,7 @@ import {
   Activity,
   BookOpen,
   ChevronDown,
+  Crosshair,
   Download,
   FileBarChart2,
   FilterX,
@@ -58,6 +59,7 @@ export interface SeccionNav {
 
 export const SECCIONES_NAV: SeccionNav[] = [
   { ruta: '/', grupo: 'Vigilancia', texto: 'En vivo', icono: Activity, permiso: 'resumen.ver' },
+  { ruta: '/ataques', grupo: 'Vigilancia', texto: 'Ataques', icono: Crosshair, permiso: 'resumen.ver' },
   { ruta: '/top', grupo: 'Vigilancia', texto: 'Top orígenes', icono: TrendingUp, permiso: 'resumen.ver' },
   { ruta: '/detalle', grupo: 'Vigilancia', texto: 'Detalle', icono: ListFilter, permiso: 'resumen.ver' },
   { ruta: '/cuarentena', grupo: 'Respuesta', texto: 'Cuarentena', icono: ShieldAlert, permiso: 'cuarentena.ver' },
@@ -440,6 +442,10 @@ export function Marco({ children }: PropsMarco) {
     )
   }, [pathname])
 
+  React.useEffect(() => {
+    document.title = `${seccionActual.texto} · IDS MAAT`
+  }, [seccionActual])
+
   const alternarTema = () => {
     const nuevo = oscuro ? 'light' : 'dark'
     // los dos temas se funden en vez de saltar, donde el navegador sabe hacerlo
@@ -450,6 +456,13 @@ export function Marco({ children }: PropsMarco) {
 
   return (
     <div className="min-h-screen md:flex">
+      {/* con el teclado, para no recorrer todo el menú en cada pantalla */}
+      <a
+        href="#contenido"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-3 focus:z-[70] focus:rounded-[9px] focus:bg-brand focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+      >
+        Saltar al contenido
+      </a>
       <div className={cn('hidden md:block md:w-16 md:shrink-0', menuFijo && 'xl:w-[calc(208rem/14)]')} aria-hidden="true" />
 
       {menuMovil && (
@@ -633,7 +646,7 @@ export function Marco({ children }: PropsMarco) {
           )}
         </header>
 
-        <main className="pantalla mx-auto w-full max-w-[115rem] p-4 md:p-6">
+        <main id="contenido" tabIndex={-1} className="pantalla focus:outline-none mx-auto w-full max-w-[115rem] p-4 md:p-6">
           {sesion?.suscripcion && <BandaSuscripcion aviso={sesion.suscripcion} />}
           {children}
         </main>

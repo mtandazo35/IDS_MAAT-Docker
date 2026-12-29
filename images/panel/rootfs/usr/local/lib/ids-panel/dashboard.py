@@ -24,7 +24,9 @@ if _AQUI not in sys.path:
 import nodos, secretos   # noqa: E402  (rutas/nodo del hilo y secretos cifrados: CONTRATO-F2 §2, §10.3)
 from servicios import servicio_de   # noqa: E402  (nombre del servicio del puerto destino en el Top)
 import permisos          # noqa: E402  (permisos a la carta por secciones, 2026-10-22)
+import ataques           # noqa: E402  (analisis de los ataques de internet y novedades)
 import geo_base          # noqa: E402  (base GeoIP del mapa: la de la imagen y la que renueva el panel)
+import geo_ciudad        # noqa: E402  (ciudad y operador de una IP: ficha del atacante)
 import descarte_sensor   # noqa: E402  (% de descarte real con deltas de stats, issue #12)
 import anycast           # noqa: E402  (catálogo de DNS públicos anycast: proveedor por IP exacta, issue #17)
 
@@ -12364,6 +12366,19 @@ def _geo_hilo():
         if _PARAR.wait(GEO_REINTENTO_S if ok is False and not hay else GEO_REVISION_S):
             return
 
+def _geo_ciudad_hilo():
+    """Baja las bases de ciudad y operador que falten o esten viejas (geo_ciudad). En su hilo: la de
+    ciudades son ~60 MB y no debe retrasar la del mapa. Sin ellas la ficha sale con el pais."""
+    while True:
+        try:
+            avisos = geo_ciudad.renovar()
+        except Exception as e:
+            avisos = [str(e)]
+        for a in avisos:
+            sys.stderr.write("Ubicacion por ciudad: %s; otro intento en %d h\n" % (a, geo_ciudad.REINTENTO_S // 3600))
+        if _PARAR.wait(geo_ciudad.REINTENTO_S if avisos else GEO_REVISION_S):
+            return
+
 # --- tareas de fondo ----------------------------------------------------------------------
 _PARAR = threading.Event()          # SIGTERM: los hilos de fondo terminan su vuelta y salen
 _DESPERTAR = threading.Event()      # cambio de ventana: el refrescador no espera a su siguiente vuelta
@@ -12888,6 +12903,7 @@ def refrescador():
     `nodos.contexto(pid)`; los reportes se generan de uno en uno, y despues una pasada
     de «Todos» para la vista acumulada."""
     threading.Thread(target=_geo_hilo, daemon=True).start()   # base GeoIP (reintenta cada hora si falta)
+    threading.Thread(target=_geo_ciudad_hilo, daemon=True).start()   # ciudad y operador, para la ficha del atacante
     threading.Thread(target=_act_hilo, daemon=True).start()   # ¿hay algo nuevo en main? (cada 30 min)
     publicar_routers_map()   # nombres de los puntos para el generador
     publicar_flags()         # y si las denuncias a AbuseIPDB estan activadas
@@ -20218,7 +20234,7 @@ def _hist_con(pid=None):
         PRIMARY KEY(dia, cpe));
       CREATE INDEX IF NOT EXISTS i_resumen_hora ON resumen(hora);
       CREATE INDEX IF NOT EXISTS i_detalle_dia  ON detalle(dia);
-    """)
+    """ + ataques.ESQUEMA)
     return c
 
 DEST_SKETCH_BITS = 4096      # 512 bytes por abonado y dia
@@ -20332,6 +20348,7 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
         fts = {}            # (dia, cpe, firma) -> [primera, ultima]
         dsk = {}            # (dia, cpe) -> destinos de esta pasada (para destinos_dist, QA D-03)
         psk = {}            # y puertos (para puertos_dist)
+        entra = {}          # ataques de internet a la red (tabla entrante)
         offs = _hist_offsets(c)
         vistos = {}
         # QA D-01 (2026-11-14): al agotar el tope la pasada se CORTA. Antes el for seguia,
@@ -20427,7 +20444,15 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
                     except ValueError:
                         continue
                     ip = ev.get("src_ip") or ""
-                    if not ip or not es_mi_cpe(ip):
+                    if not ip:
+                        continue
+                    if not es_mi_cpe(ip):
+                        # un ataque de internet a la red: aparte, para saber que es nuevo (ataques.py)
+                        if ev.get("event_type") == "alert" and es_mi_cpe(ev.get("dest_ip") or ""):
+                            ts = _cd_ts(ev.get("timestamp", ""))
+                            if ts and ts > desde:
+                                tope = max(tope, ts)
+                                ataques.anotar(entra, ev, time.strftime("%Y-%m-%d", time.localtime(ts)), ts)
                         continue
                     ts = _cd_ts(ev.get("timestamp", ""))
                     if not ts or ts <= desde:
@@ -20494,6 +20519,7 @@ def hist_ingerir(pid=None, limite_lineas=4000000):
             # dns.json* se solapan en el tiempo, y lo pendiente con fecha anterior a la marca
             # se descartaria al leerlo en la pasada siguiente
             tope = max(desde, min(tope, min(sin_leer) - 1e-6))
+        ataques.guardar(c, entra, time.time())
         if not res and not det:
             # aunque no haya nada que contar hay que guardar por donde se llego, o la
             # pasada siguiente vuelve a leer lo mismo y el contador no avanza jamas
@@ -20542,6 +20568,7 @@ def hist_podar(c=None, pid=None):
         c.execute("DELETE FROM firma_ts WHERE dia < ?", (corte_d,))
         c.execute("DELETE FROM destinos_dist WHERE dia < ?", (corte_d,))
         c.execute("DELETE FROM puertos_dist WHERE dia < ?", (corte_d,))
+        ataques.podar(c, corte_d)
         # el top de cada (dia, cpe, tipo) con una ventana, en una sola pasada. La version anterior
         # (rowid NOT IN una subconsulta correlacionada con ORDER BY n LIMIT) reordenaba el grupo
         # entero por cada fila: con un abonado de 21 955 destinos en un dia no terminaba nunca (470 GB

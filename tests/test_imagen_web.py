@@ -1,4 +1,6 @@
 """Contrato de la imagen web sin construir contenedores."""
+import base64
+import hashlib
 import os
 import re
 from pathlib import Path
@@ -23,6 +25,18 @@ class ImagenWeb(unittest.TestCase):
         texto = PLANTILLA.read_text(encoding='utf-8')
         for cadena in ('/assets/', 'location = / {', '/api/', 'location / {', 'immutable', 'client_max_body_size 20m', 'server_tokens off', 'X-Forwarded-For', 'X-Forwarded-Proto', 'X-Forwarded-Host', 'Upgrade', 'Connection', 'X-Content-Type-Options', 'Referrer-Policy', 'X-Frame-Options SAMEORIGIN', '"codigo": "SIN_SERVICIO"', 'no-disponible.html'):
             self.assertIn(cadena, texto)
+
+    def test_solo_se_ejecuta_lo_que_sirve_el_panel(self):
+        """La página lleva CSP y su huella es la del único script escrito dentro de index.html."""
+        pagina = (WEB / 'rootfs/usr/local/share/ids-web/pagina.conf').read_text(encoding='utf-8')
+        csp = re.search(r'Content-Security-Policy "([^"]+)" always;', pagina).group(1)
+        dentro = re.findall(r'<script>(.*?)</script>', (RAIZ / 'frontend/index.html').read_text(encoding='utf-8'), re.S)
+        self.assertEqual(len(dentro), 1)
+        huella = base64.b64encode(hashlib.sha256(dentro[0].encode('utf-8')).digest()).decode()
+        self.assertIn("script-src 'self' 'sha256-%s';" % huella, csp)
+        self.assertNotIn("script-src 'self' 'unsafe-inline'", csp)
+        for regla in ("default-src 'self'", "object-src 'none'", "base-uri 'self'", "frame-ancestors 'self'"):
+            self.assertIn(regla, csp)
 
     def _pantallas(self):
         """Las expresiones de Nginx que entregan index.html."""

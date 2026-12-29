@@ -4,6 +4,7 @@ import * as React from 'react'
 const CARGAS = {
   '/': () => import('../pantallas/EnVivo').then((m) => ({ default: m.EnVivo })),
   '/top': () => import('../pantallas/TopOrigenes').then((m) => ({ default: m.TopOrigenes })),
+  '/ataques': () => import('../pantallas/Ataques').then((m) => ({ default: m.Ataques })),
   '/detalle': () => import('../pantallas/Detalle').then((m) => ({ default: m.Detalle })),
   '/cuarentena': () => import('../pantallas/Cuarentena').then((m) => ({ default: m.Cuarentena })),
   '/reputacion': () => import('../pantallas/Reputacion').then((m) => ({ default: m.Reputacion })),
@@ -37,6 +38,7 @@ export function precargar(ruta: string): void {
 
 export const EnVivo = React.lazy(CARGAS['/'])
 export const TopOrigenes = React.lazy(CARGAS['/top'])
+export const Ataques = React.lazy(CARGAS['/ataques'])
 export const Detalle = React.lazy(CARGAS['/detalle'])
 export const Cuarentena = React.lazy(CARGAS['/cuarentena'])
 export const Reputacion = React.lazy(CARGAS['/reputacion'])

@@ -1,11 +1,13 @@
 import * as React from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
+import { ErrorPantalla } from '../componentes/ErrorPantalla'
 import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta } from '../componentes/ui/Tarjeta'
 import { Login } from '../pantallas/Login'
 import {
   Ajustes,
+  Ataques,
   Conducta,
   Cuarentena,
   Detalle,
@@ -52,7 +54,7 @@ function RutaProtegida({ children }: { children: React.ReactNode }) {
             </Tarjeta>
           }
         >
-          {children}
+          <ErrorPantalla clave={location.pathname}>{children}</ErrorPantalla>
         </React.Suspense>
       </Marco>
     </React.Suspense>
@@ -77,6 +79,14 @@ export function RutasAplicacion() {
           element={
             <RutaProtegida>
               <TopOrigenes />
+            </RutaProtegida>
+          }
+        />
+        <Route
+          path="/ataques"
+          element={
+            <RutaProtegida>
+              <Ataques />
             </RutaProtegida>
           }
         />

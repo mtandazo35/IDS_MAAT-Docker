@@ -37,6 +37,7 @@ import { Modal } from '../componentes/ui/Modal'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
+import { descargarArchivo } from '../lib/descargar'
 import { COLOR_NIVEL } from '../lib/niveles'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta } from '../lib/fechas'
@@ -315,15 +316,7 @@ export function Conducta() {
       const { archivo, nombre } = await descargarApi(
         urlInformePdf(dias, nodoActivo || undefined, tipoPdf),
       )
-      const url = URL.createObjectURL(archivo)
-      const enlace = document.createElement('a')
-      enlace.href = url
-      enlace.download = nombre ?? 'informe.pdf'
-      document.body.appendChild(enlace)
-      enlace.click()
-      enlace.remove()
-      // el navegador aún está leyendo la URL justo después del clic
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      descargarArchivo(archivo, nombre ?? 'informe.pdf')
     },
     onError: (error) => {
       const sinRespuesta = error instanceof ErrorApi && error.noDisponible

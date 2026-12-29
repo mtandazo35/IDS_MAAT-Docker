@@ -19,6 +19,29 @@ const rutasLectura: RutaSimulada[] = [
   { patron: '/api/v1/conducta', cuerpo: conductaData },
 ]
 
+test('capturas de Ataques y de la ficha del atacante', async ({ page }) => {
+  await mockApi(page, {
+    autenticado: true,
+    rutas: [
+      { patron: '/api/v1/ataques/', cuerpo: cargarJson('ataques-ficha.json') },
+      { patron: '/api/v1/ataques', cuerpo: cargarJson('ataques.json') },
+    ],
+  })
+  await ponerTema(page, 'light')
+  for (const [nombre, width, height] of [['escritorio', 1440, 900], ['movil', 390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/ataques')
+    await expect(page.getByText('Quién te ataca')).toBeVisible()
+    await capturar(page, `ataques-${nombre}`)
+    await page.goto('/ataques?ip=192.0.2.10')
+    await expect(page.getByText('Huella del atacante')).toBeVisible()
+    // nada de la ficha puede ser más ancho que ella
+    const desborde = await page.getByRole('dialog').evaluate((d) => d.scrollWidth - d.clientWidth)
+    expect(desborde).toBeLessThanOrEqual(0)
+    await capturar(page, `ataques-ficha-${nombre}`)
+  }
+})
+
 test('capturas de Top orígenes, Detalle, Eventos, Histórico y Conducta', async ({ page }) => {
   await mockApi(page, { autenticado: true, rutas: rutasLectura })
 

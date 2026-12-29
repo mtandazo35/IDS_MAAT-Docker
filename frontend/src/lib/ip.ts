@@ -28,3 +28,20 @@ export function gruposIpv6(ip: string): number[] | null {
   if (!grupos.every((g) => /^[0-9a-f]{1,4}$/i.test(g))) return null
   return grupos.map((g) => parseInt(g, 16))
 }
+
+/** Si es una dirección de internet (no de una red interna, reservada ni de grupo). */
+export function esPublica(ip: string): boolean {
+  const n = ipv4ANumero(ip)
+  if (n === null) {
+    const g = gruposIpv6(ip)
+    return g !== null && g[0] >= 0x2000 && g[0] < 0x4000 && !(g[0] === 0x2001 && g[1] === 0x0db8)
+  }
+  const [a, b] = [Math.floor(n / 2 ** 24), Math.floor(n / 2 ** 16) % 256]
+  if (a === 0 || a === 10 || a === 127 || a >= 224) return false
+  return !(
+    (a === 100 && b >= 64 && b < 128) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b < 32) ||
+    (a === 192 && b === 168)
+  )
+}

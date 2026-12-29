@@ -1,0 +1,146 @@
+{
+  "ok": true,
+  "filas": [
+    {
+      "ip": "192.0.2.10",
+      "alertas": 310,
+      "objetivos": 24,
+      "firma": "ET SCAN Potential SSH Scan",
+      "tipo": "fuerza_bruta",
+      "titulo": "Fuerza bruta de contraseñas",
+      "puertos": [
+        "22"
+      ],
+      "pais": "DE",
+      "ciudad": "Ciudad Ejemplo",
+      "red": "Operador Ejemplo",
+      "ultima": 1798500000,
+      "puntos_riesgo": 78,
+      "nivel": "alto",
+      "feeds": 2,
+      "en_router": {
+        "estado": "en_router",
+        "en": 1,
+        "va": 1,
+        "ts": 1798500000,
+        "hasta": 1798586400
+      }
+    },
+    {
+      "ip": "192.0.2.20",
+      "alertas": 40,
+      "objetivos": 6,
+      "firma": "ET SCAN Potential SSH Scan",
+      "tipo": "escaneo",
+      "titulo": "Escaneo",
+      "puertos": [
+        "23"
+      ],
+      "pais": "BR",
+      "ciudad": "",
+      "red": "Operador Ejemplo",
+      "ultima": 1798500000,
+      "puntos_riesgo": 38,
+      "nivel": "medio",
+      "feeds": 2,
+      "en_router": {
+        "estado": "pendiente"
+      }
+    },
+    {
+      "ip": "192.0.2.30",
+      "alertas": 3,
+      "objetivos": 1,
+      "firma": "ET SCAN Potential SSH Scan",
+      "tipo": "tor",
+      "titulo": "Red Tor",
+      "puertos": [
+        "443"
+      ],
+      "pais": "",
+      "ciudad": "",
+      "red": "",
+      "ultima": 1798500000,
+      "puntos_riesgo": 7,
+      "nivel": "bajo",
+      "feeds": 2,
+      "en_router": {
+        "estado": "no_va"
+      }
+    }
+  ],
+  "total": 3,
+  "niveles": {
+    "alto": 1,
+    "medio": 1,
+    "bajo": 1
+  },
+  "lista_negra": {
+    "puntos": 2,
+    "activos": 1,
+    "auto": 1,
+    "en_router": 12,
+    "lista": "suricata-atacantes"
+  },
+  "novedades": {
+    "aprendiendo": [],
+    "entrantes": [
+      {
+        "clase": "firma",
+        "clave": "ET EXPLOIT Ejemplo RCE Attempt (CVE-2026-0001)",
+        "primera": 1798492800,
+        "ultima": 1798500000,
+        "n": 41,
+        "puntos": [
+          "p001"
+        ],
+        "titulo": "Intento de explotar un fallo",
+        "que": "Manda una petición preparada."
+      },
+      {
+        "clase": "puerto",
+        "clave": "5555/tcp",
+        "primera": 1798491000,
+        "ultima": 1798500000,
+        "n": 17,
+        "puntos": [
+          "p001",
+          "p002"
+        ],
+        "servicio": "Depuración de Android",
+        "busca": "televisores y cajas de TV"
+      }
+    ],
+    "salientes": [
+      {
+        "clase": "firma",
+        "clave": "ET MALWARE Ejemplo CnC Checkin",
+        "primera": 1798496400,
+        "ultima": 1798500000,
+        "n": 1,
+        "puntos": [
+          "p002"
+        ],
+        "titulo": "Actividad de botnet",
+        "que": "x"
+      }
+    ],
+    "suben": [
+      {
+        "clave": "ET SCAN Potential SSH Scan",
+        "hoy": 120,
+        "normal": 30,
+        "veces": 4.0,
+        "puntos": [
+          "p001"
+        ],
+        "titulo": "Fuerza bruta de contraseñas",
+        "que": "x"
+      }
+    ]
+  },
+  "bases": {
+    "asn": true,
+    "city": true
+  }
+}

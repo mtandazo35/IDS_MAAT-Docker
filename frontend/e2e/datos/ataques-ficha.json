@@ -1,0 +1,233 @@
+{
+  "ok": true,
+  "ip": "192.0.2.10",
+  "horas": 24,
+  "corte": "",
+  "alertas": 310,
+  "primera_us": 1798420000000000,
+  "ultima_us": 1798500000000000,
+  "total_firmas": 2,
+  "firmas": [
+    {
+      "firma": "ET SCAN Potential SSH Scan",
+      "sid": 2001219,
+      "alertas": 300,
+      "categoria": "Escaneo SSH",
+      "tipo": "fuerza_bruta",
+      "tecnicas": [
+        "Brute_Force"
+      ],
+      "cve": [],
+      "nueva": false
+    },
+    {
+      "firma": "ET EXPLOIT Ejemplo RCE Attempt (CVE-2026-0001)",
+      "sid": 1,
+      "alertas": 10,
+      "categoria": "Exploit",
+      "tipo": "exploit",
+      "tecnicas": [],
+      "cve": [
+        "CVE-2026-0001"
+      ],
+      "nueva": true
+    }
+  ],
+  "tipo": "fuerza_bruta",
+  "severidad": 1,
+  "puertos": [
+    {
+      "puerto": "22/tcp",
+      "alertas": 300,
+      "servicio": "SSH",
+      "busca": "administración remota"
+    },
+    {
+      "puerto": "8080/tcp",
+      "alertas": 10,
+      "servicio": "Web",
+      "busca": "paneles"
+    }
+  ],
+  "total_puertos": 2,
+  "objetivos": [
+    {
+      "ip": "10.0.0.1",
+      "pid": "p001",
+      "alertas": 59
+    },
+    {
+      "ip": "10.0.0.2",
+      "pid": "p001",
+      "alertas": 58
+    },
+    {
+      "ip": "10.0.0.3",
+      "pid": "p001",
+      "alertas": 57
+    },
+    {
+      "ip": "10.0.0.4",
+      "pid": "p001",
+      "alertas": 56
+    },
+    {
+      "ip": "10.0.0.5",
+      "pid": "p001",
+      "alertas": 55
+    },
+    {
+      "ip": "10.0.0.6",
+      "pid": "p001",
+      "alertas": 54
+    }
+  ],
+  "total_objetivos": 24,
+  "salientes": [
+    {
+      "ip": "10.0.0.5",
+      "pid": "p001",
+      "alertas": 4,
+      "firma": "ET MALWARE Ejemplo CnC Checkin",
+      "ultima": 1798500000000000
+    }
+  ],
+  "huella": {
+    "id": "A1B2C3D4E5F6",
+    "herramientas": [
+      "libssh"
+    ],
+    "ssh": [
+      "libssh2_1.10.0"
+    ],
+    "hassh": [
+      "92674389fa1e47a27ddd8d9b63ecd42b"
+    ],
+    "ja3": [],
+    "ja4": [],
+    "navegadores": [
+      "Mozilla/5.0 zgrab/0.x"
+    ],
+    "peticiones": [
+      "GET /login"
+    ]
+  },
+  "conducta": {
+    "clave": "barrido",
+    "titulo": "Recorre tu red buscando el mismo punto débil",
+    "detalle": "Ha tocado 24 equipos en 2 puertos.",
+    "ritmo": "Un intento cada 5 segundos, casi a compás: es un programa automático."
+  },
+  "por_hora": [
+    0,
+    0,
+    3,
+    8,
+    20,
+    41,
+    60,
+    44,
+    30,
+    22,
+    10,
+    8,
+    6,
+    5,
+    4,
+    4,
+    8,
+    10,
+    12,
+    9,
+    4,
+    2,
+    0,
+    0
+  ],
+  "explicacion": {
+    "tipo": "fuerza_bruta",
+    "titulo": "Fuerza bruta de contraseñas",
+    "que": "Prueba usuarios y contraseñas una y otra vez hasta acertar."
+  },
+  "riesgo": {
+    "puntos": 78,
+    "nivel": "alto",
+    "motivos": [
+      {
+        "puntos": 40,
+        "texto": "1 equipo de tu red ha contactado con esta dirección"
+      },
+      {
+        "puntos": 20,
+        "texto": "Fuerza bruta de contraseñas"
+      },
+      {
+        "puntos": 18,
+        "texto": "310 alertas"
+      }
+    ]
+  },
+  "ubicacion": {
+    "pais": "DE",
+    "region": "Región Ejemplo",
+    "ciudad": "Ciudad Ejemplo",
+    "lat": 50.0,
+    "lon": 9.0,
+    "asn": 64500,
+    "red": "Operador Ejemplo",
+    "fecha": 1798500000
+  },
+  "dueno": {
+    "org": "Empresa Ejemplo GmbH",
+    "conocido": false
+  },
+  "historia": {
+    "dias": 4,
+    "primera": 1798154400
+  },
+  "listas": [
+    {
+      "id": "cins",
+      "nombre": "CINS Army",
+      "que": "IPs vistas atacando",
+      "url": "https://example.com/",
+      "contexto": false
+    }
+  ],
+  "lista_negra": {
+    "puntos": 2,
+    "activos": 1,
+    "auto": 1,
+    "en_router": {
+      "estado": "en_router",
+      "en": 1,
+      "va": 1,
+      "ts": 1798500000,
+      "hasta": 1798586400
+    },
+    "lista": "suricata-atacantes",
+    "nunca": false
+  },
+  "parecidos": {
+    "total": 2,
+    "filas": [
+      {
+        "ip": "192.0.2.11",
+        "pais": "DE",
+        "alertas": 90,
+        "por": "red"
+      },
+      {
+        "ip": "198.51.100.4",
+        "pais": "NL",
+        "alertas": 40,
+        "por": "conducta"
+      }
+    ]
+  },
+  "recomendaciones": [
+    "Revisa ya 10.0.0.5: ha contactado con el atacante y puede estar infectado.",
+    "Ya está cortada en el router; no tienes que hacer nada con ella.",
+    "Limita el SSH a tus direcciones y usa claves en vez de contraseña."
+  ]
+}

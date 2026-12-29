@@ -32,6 +32,7 @@ import { Copiar } from '../ui/Copiar'
 import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
+import { DiagnosticoSoporte } from './DiagnosticoSoporte'
 import { formatearFechaHora } from '../../lib/fechas'
 
 const claseHora =
@@ -627,6 +628,8 @@ export function AjusteActualizar() {
               </TarjetaCuerpo>
             </Tarjeta>
           )}
+
+          <DiagnosticoSoporte />
 
           <Tarjeta>
             <TarjetaCabecera>

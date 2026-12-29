@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ChevronLeft, ChevronRight, Code2, Loader2, RotateCcw, Search } from 'lucide-react'
-import { useSearchParams } from 'react-router-dom'
+import { ChevronLeft, ChevronRight, Code2, Fingerprint, Loader2, RotateCcw, Search } from 'lucide-react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   obtenerDetalleEvento,
@@ -20,6 +20,7 @@ import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { esPublica } from '../lib/ip'
 import { formatearFechaHora } from '../lib/fechas'
 
 const TIPOS_EVENTO = [
@@ -149,6 +150,7 @@ const inputCls =
 export function Eventos() {
   const { sesion, nodoActivo } = useSesion()
   const [searchParams, setSearchParams] = useSearchParams()
+  const navigate = useNavigate()
 
   const filtrosUrl = React.useMemo(() => leerFiltrosDeUrl(searchParams), [searchParams])
   const [form, setForm] = React.useState<FiltrosEventos>(filtrosUrl)
@@ -459,6 +461,8 @@ export function Eventos() {
                 const destino = ipPuerto(ev.dest_ip, ev.dest_port)
                 const proto = typeof ev.proto === 'string' ? ev.proto : '—'
                 const tipo = String(ev.event_type ?? '—')
+                // la de fuera: quien ataca o, si sale de un abonado, a quién contacta
+                const ajena = [ev.src_ip, ev.dest_ip].find((x): x is string => typeof x === 'string' && esPublica(x))
                 return (
                   <tr key={`${fila.pid}-${fila.fecha_us}-${fila.ref}`}>
                     <Td className="font-mono text-xs text-ink-2">{formatearFechaEc(fila.fecha)}</Td>
@@ -496,6 +500,18 @@ export function Eventos() {
                             icono: Code2,
                             onSelect: () => setRefSeleccionada(fila),
                           },
+                          ...(ajena
+                            ? [
+                                {
+                                  texto: 'Analizar atacante',
+                                  icono: Fingerprint,
+                                  onSelect: () =>
+                                    navigate(
+                                      `/ataques?ip=${encodeURIComponent(ajena)}${nodoActivo ? `&nodo=${encodeURIComponent(nodoActivo)}` : ''}`,
+                                    ),
+                                },
+                              ]
+                            : []),
                         ]}
                       />
                     </Td>
