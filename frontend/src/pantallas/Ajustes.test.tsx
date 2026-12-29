@@ -605,6 +605,31 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(screen.getAllByText(/^Datos:/)).toHaveLength(1)
   })
 
+  it('Suscripción: avisa del vencimiento, enseña el código y guarda la licencia (issue #28)', async () => {
+    const vencida = {
+      ok: true, aplica: true, estado: 'vencida', instalacion: '0000-1111-2222-3333-4444', cliente: 'Empresa Ejemplo',
+      plan: 'mensual', puntos: 3, puntos_usados: 2, vence: '2026-12-01', dias: 0,
+    }
+    const enviados: unknown[] = []
+    const datosSesion = { ...sesion('admin', ['ajustes.actualizar']), suscripcion: { estado: 'vencida', dias: 0 } }
+    montar('/ajustes/suscripcion', datosSesion, (url, init) => {
+      if (url !== '/api/v1/ajustes/suscripcion') return undefined
+      if (init?.method === 'PUT') {
+        enviados.push(JSON.parse(String(init.body)))
+        return crearRespuesta({ ...vencida, estado: 'activa', dias: 30, vence: '2027-01-28' })
+      }
+      return crearRespuesta(vencida)
+    })
+    expect(await screen.findByText('0000-1111-2222-3333-4444')).toBeInTheDocument()
+    expect(screen.getByText('2 de 3')).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('La protección sigue activa')
+    fireEvent.change(screen.getByLabelText('Licencia'), { target: { value: 'IDSMAAT1.a.b' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar licencia' }))
+    expect(await screen.findByText('Licencia guardada')).toBeInTheDocument()
+    expect(enviados).toEqual([{ licencia: 'IDSMAAT1.a.b' }])
+    expect(screen.getByText('28/01/2027')).toBeInTheDocument()
+  })
+
   it('Feeds: enseña la edición, la licencia de cada fuente y cuáles están bloqueadas (issue #23)', async () => {
     const ficha = { usos: ['panel'], licencia: 'X', atribucion: '', revisado: '2026-12-29', bloqueo: '', autorizada: false }
     montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url) =>

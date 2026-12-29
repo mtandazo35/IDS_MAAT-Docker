@@ -11,6 +11,13 @@ export interface EmpresaResumen {
   tiene_logo: boolean
 }
 
+/** Solo llega si hay algo que avisar y la persona puede renovarla (edición comercial, issue #28). */
+export interface AvisoSuscripcion {
+  estado: 'sin-licencia' | 'invalida' | 'por-vencer' | 'gracia' | 'vencida' | string
+  dias?: number
+  vence?: string
+}
+
 export interface SesionDatos {
   usuario: string
   nombre: string
@@ -23,6 +30,7 @@ export interface SesionDatos {
   inicio: string
   empresa: EmpresaResumen
   version: string
+  suscripcion?: AvisoSuscripcion | null
   /** La IP desde la que entras, tal como la ve el panel («Usar mi IP» en IPs de confianza). */
   ip?: string
 }

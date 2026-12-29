@@ -1170,3 +1170,30 @@ export function useActualizacion(opId: string, habilitado = true) {
     refetchIntervalInBackground: false,
   })
 }
+
+/** Suscripción de este servidor (issue #28). */
+export interface SuscripcionRespuesta {
+  ok: boolean
+  aplica: boolean
+  estado: 'no-aplica' | 'sin-licencia' | 'invalida' | 'activa' | 'por-vencer' | 'gracia' | 'vencida' | string
+  instalacion?: string
+  motivo?: string
+  cliente?: string
+  plan?: string
+  puntos?: number
+  puntos_usados: number
+  vence?: string
+  dias?: number
+}
+
+export function useSuscripcion(habilitado = true) {
+  return useQuery({
+    queryKey: ['ajustes-suscripcion'],
+    queryFn: () => consultarApi<SuscripcionRespuesta>('/api/v1/ajustes/suscripcion'),
+    enabled: habilitado,
+  })
+}
+
+export function guardarSuscripcion(licencia: string) {
+  return enviarApi<SuscripcionRespuesta>('PUT', '/api/v1/ajustes/suscripcion', { licencia })
+}

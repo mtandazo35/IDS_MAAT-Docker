@@ -25,8 +25,9 @@ import {
   User,
   type LucideIcon,
 } from 'lucide-react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { obtenerActualizacion } from '../../api/ajustes'
+import { type AvisoSuscripcion } from '../../api/sesion'
 import { useSesion } from '../../contexto/SesionContexto'
 import { aplicarTema, leerTema } from '../../lib/tema'
 import { cn } from '../../lib/utils'
@@ -315,6 +316,29 @@ export interface PropsMarco {
   children: React.ReactNode
 }
 
+function BandaSuscripcion({ aviso }: { aviso: AvisoSuscripcion }) {
+  const dias = `${aviso.dias} día${aviso.dias === 1 ? '' : 's'}`
+  const texto =
+    aviso.estado === 'por-vencer'
+      ? aviso.dias === 0
+        ? 'La suscripción vence hoy.'
+        : `La suscripción vence en ${dias}.`
+      : aviso.estado === 'gracia'
+        ? `La suscripción venció. Quedan ${dias} de gracia.`
+        : aviso.estado === 'vencida'
+          ? 'La suscripción está vencida: no se pueden agregar puntos ni actualizar. La protección sigue activa.'
+          : 'Este servidor no tiene una licencia válida: no se pueden agregar puntos ni actualizar.'
+  const tono = aviso.estado === 'por-vencer' || aviso.estado === 'gracia' ? 'bg-warn-soft text-warn' : 'bg-bad-soft text-bad'
+  return (
+    <div role="status" className={`mb-4 rounded-[10px] px-3.5 py-2.5 text-xs font-medium ${tono}`}>
+      {texto}{' '}
+      <Link to="/ajustes/suscripcion" className="font-bold underline">
+        Ver la suscripción
+      </Link>
+    </div>
+  )
+}
+
 /** Estructura principal del panel: menú lateral desplegable, cabecera y área de contenido. */
 export function Marco({ children }: PropsMarco) {
   const { sesion, puede } = useSesion()
@@ -448,7 +472,10 @@ export function Marco({ children }: PropsMarco) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] p-4 md:p-6">{children}</main>
+        <main className="mx-auto w-full max-w-[1600px] p-4 md:p-6">
+          {sesion?.suscripcion && <BandaSuscripcion aviso={sesion.suscripcion} />}
+          {children}
+        </main>
         {/* el enlace a DB-IP lo exige su licencia (CC-BY-4.0) donde se usen sus países */}
         <footer className="px-4 pb-4 text-center text-[11px] text-ink-3">
           <a href="https://db-ip.com" target="_blank" rel="noreferrer" className="hover:underline">

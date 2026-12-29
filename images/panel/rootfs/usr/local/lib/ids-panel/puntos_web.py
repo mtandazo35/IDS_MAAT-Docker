@@ -1507,6 +1507,21 @@ def form_nuevo(h, valores=None, mensaje="", codigo=200):
     return h._html(pagina(d, "Agregar punto", cuerpo), codigo)
 
 
+_ALTA_LOCK = threading.Lock()
+
+
+def _alta_bloqueada():
+    """Por qué la suscripción no deja dar de alta otro punto, o "". Cuentan también las altas en marcha."""
+    import suscripcion
+    with nodos.sin_alcance():
+        hay = {p["pid"]: p.get("nombre") for p in nodos.puntos()}
+    limite = time.time() - 3600
+    en_marcha = sum(1 for o in ops().listar().values()
+                    if o.get("orden") == "punto.crear" and not o.get("terminada")
+                    and o.get("creada", 0) > limite and o.get("nombre") not in hay.values())
+    return suscripcion.bloqueo("alta", len(hay) + en_marcha)
+
+
 def datos_crear(d, form):
     """punto.crear con un op_id que viene del formulario: un doble clic o un reintento con el mismo
     formulario no pide un segundo punto, lleva a la misma operacion. Con ajax=1 (el modal de la
@@ -1520,8 +1535,13 @@ def datos_crear(d, form):
         if err:
             return 400, "validacion", err, ""
         # reserva atomica: dos envios a la vez del mismo formulario no piden dos puntos
-        previa = _reservar_op(op_id, usuario, "punto.crear", nombre=params["nombre"],
-                              ros_version=params["ros_version"])
+        with _ALTA_LOCK:                 # y dos altas distintas a la vez no pasan del plan contratado
+            err = _alta_bloqueada() if ops().obtener(op_id) is None else ""
+            if err:
+                _bit(d, "PUNTO-CREAR", objetivo=params["nombre"], resultado="SUSCRIPCION")
+                return 409, "suscripcion", err, ""
+            previa = _reservar_op(op_id, usuario, "punto.crear", nombre=params["nombre"],
+                                  ros_version=params["ros_version"])
     if previa is not None:
         if previa.get("usuario") != usuario or previa.get("orden") != "punto.crear":
             msg = "Ese formulario ya se uso para otra operación. Recarga la página."

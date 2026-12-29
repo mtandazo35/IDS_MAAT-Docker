@@ -5,6 +5,17 @@ import re
 from api_v1 import Binario, ErrorApi, Ruta, _contexto
 
 
+def _suscripcion(d, sesion):
+    """Aviso de la suscripción para quien puede renovarla; None si no hay nada que avisar."""
+    import suscripcion
+    if "ajustes.actualizar" not in (sesion.get("permisos") or ()):
+        return None
+    e = suscripcion.estado()
+    if e["estado"] in ("no-aplica", "activa"):
+        return None
+    return {k: e[k] for k in ("estado", "dias", "vence") if k in e}
+
+
 def datos_sesion(pet):
     d, s = pet.d, pet.sesion
     usuario = d.buscar_usuario(s.get("user")) or {}
@@ -15,7 +26,7 @@ def datos_sesion(pet):
             "puntos": puntos, "puede_todos": d.nodos.todos_visible(), "nodo_inicial": pet.nodo,
             "sin_puntos": bool(d.CTX.sin_puntos), "inicio": d.inicio_permitido(),
             "empresa": {"nombre": empresa["nombre"], "tiene_logo": bool(empresa["logo"])},
-            "version": d.version_panel(),
+            "version": d.version_panel(), "suscripcion": _suscripcion(d, s),
             # la IP desde la que entra (la misma que usa ip_confiable): «Usar mi IP» en IPs de confianza
             "ip": pet.h._client_ip()}
 

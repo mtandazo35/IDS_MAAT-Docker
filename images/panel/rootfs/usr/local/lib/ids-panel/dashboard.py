@@ -23943,6 +23943,9 @@ def accion_pedir_actualizacion(commit):
         return "invalido", None, None
     if actualizaciones.en_curso(act_avance()):
         return "curso", None, None
+    import suscripcion
+    if suscripcion.bloqueo("actualizar"):
+        return "suscripcion", None, None
     op, respuesta = act_pedir(commit)
     if respuesta.get("codigo") not in ("ACEPTADA", "OK"):
         return "fallo", op, respuesta
@@ -25801,6 +25804,9 @@ class H(BaseHTTPRequestHandler):
                 return self._redirect(ajustes_aviso_url("La versión pedida no es válida.", False))
             if _estado == "curso":
                 return self._redirect("/actualizando")
+            if _estado == "suscripcion":
+                import suscripcion
+                return self._redirect(ajustes_aviso_url(suscripcion.bloqueo("actualizar"), False))
             if _estado == "fallo":
                 return self._redirect(ajustes_aviso_url("No se pudo pedir la actualización. " + orq_textos.traducir(
                     _r.get("codigo"), _r.get("mensaje"), _r.get("datos")), False))

@@ -44,8 +44,7 @@ Las fuentes de amenazas tienen condiciones propias. Las que requieran contrato c
 ## 6. Falta de pago y fin del contrato
 
 1. Desde el vencimiento hay [15] días de gracia con todo en marcha.
-2. Después se suspenden las funciones comerciales: altas de puntos, cambios de configuración, actualizaciones y
-   soporte.
+2. Después se suspenden las altas de puntos, las actualizaciones y el soporte.
 3. **La detección, el DNS y el acceso y exportación de los datos del Cliente no se apagan por impago.**
 4. Al terminar el contrato, el Cliente dispone de [30] días para exportar sus datos y después desinstala el software.
 

@@ -690,9 +690,25 @@ def pedir_actualizacion(pet):
         raise ErrorApi(422, "DATOS_INVALIDOS", "La versión pedida no es válida.", {"commit": "Versión no válida."})
     if estado == "curso":
         raise ErrorApi(409, "CONFLICTO", "Ya hay una actualización en curso.")
+    if estado == "suscripcion":
+        import suscripcion as modulo
+        raise ErrorApi(409, "SUSCRIPCION", modulo.bloqueo("actualizar"))
     if estado == "fallo":
         raise ErrorApi(503, "NO_DISPONIBLE", "No se pudo pedir la actualización.")
     return 202, {"ok": True, "op_id": op}
+
+
+def suscripcion(pet):
+    """La licencia de este servidor (issue #28). Nunca se devuelve el texto guardado, solo lo que dice."""
+    import suscripcion as modulo
+    if pet.metodo == "PUT":
+        try:
+            lic = modulo.guardar(_texto(pet, "licencia"))
+        except modulo.Invalida as e:
+            raise ErrorApi(422, "DATOS_INVALIDOS", str(e), {"licencia": str(e)}) from None
+        pet.d.bitacora("SUSCRIPCION", "licencia de %s: %d punto(s), vence %s"
+                       % (lic["cliente"], lic["puntos"], lic["vence"]))
+    return 200, dict(modulo.estado(), ok=True, puntos_usados=len(pet.d.nodos.pids_todos()))
 
 
 RUTAS = [
@@ -763,4 +779,6 @@ RUTAS = [
     Ruta("GET", "/api/v1/actualizacion", "ajustes.actualizar", actualizacion),
     Ruta("POST", "/api/v1/actualizacion/buscar", "ajustes.actualizar", buscar_actualizacion),
     Ruta("POST", "/api/v1/actualizacion/pedir", "ajustes.actualizar", pedir_actualizacion),
+    Ruta("GET", "/api/v1/ajustes/suscripcion", "ajustes.actualizar", suscripcion),
+    Ruta("PUT", "/api/v1/ajustes/suscripcion", "ajustes.actualizar", suscripcion),
 ]

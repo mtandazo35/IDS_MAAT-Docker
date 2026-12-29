@@ -6,6 +6,7 @@ import {
   Clock,
   Download,
   Globe,
+  KeyRound,
   Network,
   Rss,
   ScrollText,
@@ -34,6 +35,7 @@ import {
   AjusteReglas,
   AjusteVentana,
 } from '../componentes/ajustes/AjusteSistema'
+import { AjusteSuscripcion } from '../componentes/ajustes/AjusteSuscripcion'
 import { AjusteUsuarios } from '../componentes/ajustes/AjusteUsuarios'
 import { Tarjeta } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
@@ -151,6 +153,14 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
     titulo: 'Actualizar el panel',
     descripcion: 'Versión instalada, novedades en GitHub y avance en vivo',
     icono: Download,
+    visible: (puede) => puede('ajustes.actualizar'),
+  },
+  {
+    id: 'suscripcion',
+    ruta: '/ajustes/suscripcion',
+    titulo: 'Suscripción',
+    descripcion: 'Licencia de este servidor, puntos incluidos y vencimiento',
+    icono: KeyRound,
     visible: (puede) => puede('ajustes.actualizar'),
   },
   {
@@ -288,6 +298,7 @@ export function Ajustes() {
       <Route path="mikrotik" element={<AjusteMikrotik />} />
       <Route path="reglas" element={<AjusteReglas />} />
       <Route path="actualizar" element={<AjusteActualizar />} />
+      <Route path="suscripcion" element={<AjusteSuscripcion />} />
       <Route path="ventana" element={<AjusteVentana />} />
       <Route path="*" element={<Navigate to="/ajustes" replace />} />
     </Routes>
