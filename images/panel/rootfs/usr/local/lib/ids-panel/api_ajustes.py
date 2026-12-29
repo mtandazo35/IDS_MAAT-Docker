@@ -177,7 +177,7 @@ def feeds(pet):
                  "generado_texto": generado_texto,
                  "corriendo": pet.d.feeds_corriendo(),
                  "abusech": {"tiene_clave": pet.d.feeds_auth_configurada(), **estado("abusech")},
-                 "aidb": {"tiene_clave": pet.d.aidb_configurada(), "reportar": pet.d.aidb_reportar_activo(),
+                 "aidb": {"tiene_clave": bool(pet.d.aidb_key()), "reportar": pet.d.aidb_reportar_activo(),
                           **estado("aidb")},
                  "groq": {"tiene_clave": pet.d.groq_configurada(), "modelo": modelo_guardado,
                           "modelo_estado": {"ok": _ok_modelo(modelo_estado),
@@ -706,6 +706,8 @@ def suscripcion(pet):
             lic = modulo.guardar(_texto(pet, "licencia"))
         except modulo.Invalida as e:
             raise ErrorApi(422, "DATOS_INVALIDOS", str(e), {"licencia": str(e)}) from None
+        except OSError:
+            raise ErrorApi(503, "NO_DISPONIBLE", "No se pudo guardar la licencia: revisa el disco.") from None
         pet.d.bitacora("SUSCRIPCION", "licencia de %s: %d punto(s), vence %s"
                        % (lic["cliente"], lic["puntos"], lic["vence"]))
     return 200, dict(modulo.estado(), ok=True, puntos_usados=len(pet.d.nodos.pids_todos()))

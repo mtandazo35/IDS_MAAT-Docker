@@ -43,7 +43,7 @@ def _json(ruta):
         with open(ruta, encoding="utf-8") as f:
             datos = json.load(f)
         return datos if isinstance(datos, dict) else {}
-    except (OSError, ValueError):
+    except (FileNotFoundError, ValueError):       # otro fallo de disco sube: no se pisa lo que no se pudo leer
         return {}
 
 
@@ -122,6 +122,9 @@ def guardar(texto):
         if actual and nueva["emitida"] < actual["emitida"]:
             raise Invalida("Ya tienes una licencia más reciente que esta.")
         d["licencia"] = "".join(str(texto).split())
+        if not actual or nueva["emitida"] > actual["emitida"]:
+            # una licencia nueva vuelve a poner el reloj: si un día saltó al futuro por error, renovar lo arregla
+            d["visto"] = nueva["emitida"]
         _guardar("suscripcion.json", d)
         return nueva
 
@@ -152,6 +155,13 @@ def estado():
     `dias`: los que faltan para vencer o, en gracia, los que quedan de ella."""
     if not licencias_feeds.comercial():
         return {"aplica": False, "estado": "no-aplica"}
+    try:
+        return _estado()
+    except OSError:              # disco lleno o ilegible: se dice, pero el panel sigue abriendo
+        return {"aplica": True, "estado": "invalida", "motivo": "No se pudo leer o guardar la licencia: revisa el disco."}
+
+
+def _estado():
     with _LOCK:
         base = {"aplica": True, "instalacion": instalacion()}
         d = _leer()

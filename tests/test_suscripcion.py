@@ -101,6 +101,27 @@ class Suscripcion(unittest.TestCase):
             self.assertEqual(self.S.estado()["estado"], "vencida")
         self.assertEqual(self.S.estado()["estado"], "vencida")
 
+    def test_un_salto_del_reloj_se_arregla_al_renovar(self):
+        real = self.S.time.time()
+        self.S.guardar(self.lic(20, emitida=int(real) - 100))
+        with mock.patch.object(self.S.time, "time", return_value=real + 3650 * 86400):
+            self.S.estado()
+        self.assertEqual(self.S.estado()["estado"], "vencida")
+        self.S.guardar(self.lic(20, emitida=int(real) - 100))                 # la misma no lo arregla
+        self.assertEqual(self.S.estado()["estado"], "vencida")
+        self.S.guardar(self.lic(20))
+        self.assertEqual(self.S.estado()["estado"], "activa")
+
+    def test_disco_lleno_no_cierra_el_panel(self):
+        texto = self.lic()
+        for falla in ("_guardar", "_leer"):
+            with mock.patch.object(self.S, falla, side_effect=OSError(28, "sin espacio")):
+                estado, r = self.pedir("GET", "/api/v1/sesion")
+                self.assertEqual((estado, r["suscripcion"]["estado"]),
+                                 (200, "invalida" if falla == "_leer" else "sin-licencia"), falla)
+                self.assertEqual(self.pedir("GET", API)[0], 200)
+                self.assertEqual(self.pedir("PUT", API, {"licencia": texto})[0], 503)
+
     def test_alta_de_puntos(self):
         alta = {"nombre": "nuevo", "perfil": "reducido", "ros_version": "7", "op": str(uuid.uuid4())}
         estado, r = self.pedir("POST", "/api/v1/puntos", alta)
