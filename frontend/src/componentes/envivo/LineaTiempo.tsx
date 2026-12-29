@@ -1,18 +1,14 @@
 import * as React from 'react'
 import { aFecha, formatearHora } from '../../lib/fechas'
-import { COLOR_NIVEL, marcasEje, nivelRelativo } from '../../lib/niveles'
+import { umbralAnormal } from '../../lib/graficos'
+import { marcasEje } from '../../lib/niveles'
+import { AZUL, ROJO, trazoBarra } from '../graficos/comun'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 
 const ALTO = 230
 const ARRIBA = 24
 const ABAJO = 4
 const DERECHA = 8
-
-/** Barra con las esquinas de arriba redondeadas y la base recta. */
-function trazoBarra(x: number, y: number, w: number, h: number): string {
-  const r = Math.min(4, w / 2, h)
-  return `M${x} ${y + h}V${y + r}Q${x} ${y} ${x + r} ${y}H${x + w - r}Q${x + w} ${y} ${x + w} ${y + r}V${y + h}Z`
-}
 
 function Dato({ etiqueta, valor, nota }: { etiqueta: string; valor: string; nota?: string }) {
   return (
@@ -59,15 +55,18 @@ export function LineaTiempo({
 
   const bucket = intervaloS > 0 ? intervaloS : 1800
   const nBarras = Math.max(1, Math.floor((ventanaMin * 60) / bucket))
-  const ultimo =
-    intervalos.length > 0 ? intervalos[intervalos.length - 1][0] : Math.floor(Date.now() / 1000 / bucket)
+  const instante = aFecha(generado)
+  // la ventana acaba cuando se generó el reporte, no en el último intervalo que tuvo alertas
+  const conDatos = intervalos.length > 0 ? intervalos[intervalos.length - 1][0] : 0
+  // el intervalo que empieza justo al generar no tiene nada dentro: no se pinta
+  const fin = instante ? instante.getTime() : conDatos ? 0 : Date.now()
+  const ultimo = Math.max(conDatos, Math.ceil(fin / 1000 / bucket) - 1)
   const inicio = ultimo - (nBarras - 1)
   const valores = React.useMemo(() => {
     const m = new Map(intervalos)
     return Array.from({ length: nBarras }, (_, i) => m.get(inicio + i) ?? 0)
   }, [intervalos, nBarras, inicio])
 
-  const instante = aFecha(generado)
   // el último intervalo aún no ha terminado: su barra va atenuada y no cuenta para el promedio
   const enCurso = nBarras > 1 && instante !== null && (ultimo + 1) * bucket > instante.getTime() / 1000
 
@@ -76,6 +75,16 @@ export function LineaTiempo({
   const cerradas = enCurso ? valores.slice(0, -1) : valores
   const promedio = cerradas.reduce((s, v) => s + v, 0) / cerradas.length
   const pico = maximo > 0 ? valores.indexOf(maximo) : -1
+
+  // rojo solo lo que se sale de lo normal: con el tráfico parejo, antes salía todo en rojo
+  const umbral = umbralAnormal(cerradas)
+  const colorDe = (v: number) => (umbral !== null && v >= umbral ? ROJO : AZUL)
+  const altos = umbral === null ? 0 : valores.filter((v) => v >= umbral).length
+  const comparado = (v: number) => {
+    if (promedio <= 0) return ''
+    const pct = Math.round((v / promedio - 1) * 100)
+    return pct === 0 ? 'igual que el promedio' : `${Math.abs(pct)} % ${pct > 0 ? 'más' : 'menos'} que el promedio`
+  }
 
   const guias = marcasEje(maximo)
   const tope = guias[guias.length - 1]
@@ -169,7 +178,7 @@ export function LineaTiempo({
                   key={i}
                   className="tl-bar"
                   d={trazoBarra(centro(i) - anchoBarra / 2, base - h, anchoBarra, h)}
-                  fill={COLOR_NIVEL[nivelRelativo(v / maximo)]}
+                  fill={colorDe(v)}
                   fillOpacity={enCurso && i === nBarras - 1 ? 0.45 : 1}
                   style={{ animationDelay: `${Math.min(i, 40) * 10}ms` }}
                 />
@@ -226,32 +235,27 @@ export function LineaTiempo({
                   aria-hidden="true"
                   className="size-2 rounded-full"
                   style={{
-                    backgroundColor: COLOR_NIVEL[nivelRelativo(maximo > 0 ? valores[activa] / maximo : 0)],
+                    backgroundColor: colorDe(valores[activa]),
                   }}
                 />
                 <b className="text-sm tabular-nums text-ink">{valores[activa].toLocaleString('es-EC')}</b> alertas
               </p>
-              {enCurso && activa === nBarras - 1 && <p>Intervalo en curso</p>}
+              {enCurso && activa === nBarras - 1 ? <p>Intervalo en curso</p> : <p>{comparado(valores[activa])}</p>}
             </div>
           )}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
-          {(
-            [
-              ['bajo', 'Bajo'],
-              ['medio', 'Medio (desde el 35 % del pico)'],
-              ['alto', 'Alto (desde el 70 %)'],
-            ] as const
-          ).map(([nivel, texto]) => (
-            <span key={nivel} className="inline-flex items-center gap-1.5">
-              <span
-                aria-hidden="true"
-                className="size-2.5 rounded-[3px]"
-                style={{ backgroundColor: COLOR_NIVEL[nivel] }}
-              />
-              {texto}
+          <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden="true" className="size-2.5 rounded-[3px]" style={{ backgroundColor: AZUL }} />
+            Dentro de lo normal
+          </span>
+          {umbral !== null && (
+            <span className="inline-flex items-center gap-1.5">
+              <span aria-hidden="true" className="size-2.5 rounded-[3px]" style={{ backgroundColor: ROJO }} />
+              Fuera de lo normal (desde {Math.ceil(umbral).toLocaleString('es-EC')}):{' '}
+              {altos === 0 ? 'ninguno' : altos === 1 ? '1 intervalo' : `${altos} intervalos`}
             </span>
-          ))}
+          )}
           <span className="inline-flex items-center gap-1.5">
             <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-ink-2" />
             Promedio

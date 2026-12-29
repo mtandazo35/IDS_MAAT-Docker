@@ -70,7 +70,20 @@ async function ejecutarPeticion<T>(
     throw new ErrorApi('API no disponible', undefined, true, 'SIN_SERVICIO')
   }
 
-  if (respuesta.status === 502 || respuesta.status === 503 || respuesta.status === 504) {
+  let detalle: RespuestaErrorJson | null = null
+  if (!respuesta.ok) {
+    try {
+      detalle = (await respuesta.json()) as RespuestaErrorJson
+    } catch {
+      detalle = null
+    }
+  }
+
+  // Con `codigo` propio es un error funcional de la API; sin él (o con el que pone nginx) está caída.
+  if (
+    [502, 503, 504].includes(respuesta.status) &&
+    (!detalle?.codigo || detalle.codigo === 'SIN_SERVICIO')
+  ) {
     informarApi(true)
     throw new ErrorApi('API no disponible', respuesta.status, true, 'SIN_SERVICIO')
   }
@@ -78,12 +91,6 @@ async function ejecutarPeticion<T>(
   informarApi(false)
 
   if (!respuesta.ok) {
-    let detalle: RespuestaErrorJson | null = null
-    try {
-      detalle = (await respuesta.json()) as RespuestaErrorJson
-    } catch {
-      detalle = null
-    }
     if (respuesta.status === 401 && !esLogin) {
       informarNoSesion()
     }

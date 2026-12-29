@@ -1,0 +1,59 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { GraficaPaneles } from './GraficaPaneles'
+import { MapaCalor, pasoCalor } from './MapaCalor'
+
+describe('GraficaPaneles', () => {
+  const pintar = () =>
+    render(
+      <GraficaPaneles
+        etiqueta="Prueba"
+        eje={['01/12', '02/12', '03/12']}
+        marcas={new Set([1])}
+        paneles={[
+          { titulo: 'Ataques', valores: [10, 0, 40], color: 'blue', tipo: 'barras', alto: 120, promedio: 25, pico: true },
+          { titulo: 'Abonados', valores: [1, 0, 4], color: 'blue', tipo: 'linea', alto: 50 },
+        ]}
+        detalle={(i) => `detalle ${i}`}
+      />,
+    )
+
+  it('dibuja barras, promedio, pico y las marcas de los días', () => {
+    const { container } = pintar()
+    expect(container.querySelectorAll('.tl-bar')).toHaveLength(2)
+    expect(container.querySelectorAll('[data-promedio]')).toHaveLength(1)
+    expect(container.querySelectorAll('[data-marca]')).toHaveLength(1)
+    expect(screen.getByText('40 · 03/12')).toBeInTheDocument()
+  })
+
+  it('el detalle se recorre también con el teclado', () => {
+    pintar()
+    const g = screen.getByRole('img', { name: 'Prueba' })
+    fireEvent.keyDown(g, { key: 'ArrowLeft' })
+    expect(screen.getByText('detalle 2')).toBeInTheDocument()
+    fireEvent.keyDown(g, { key: 'ArrowLeft' })
+    expect(screen.getByText('detalle 1')).toBeInTheDocument()
+    fireEvent.keyDown(g, { key: 'Escape' })
+    expect(screen.queryByText(/detalle/)).not.toBeInTheDocument()
+  })
+})
+
+describe('MapaCalor', () => {
+  it('va de 0 a 5 y no deja en blanco lo pequeño', () => {
+    expect([0, 1, 250, 1000].map((v) => pasoCalor(v, 1000))).toEqual([0, 1, 3, 5])
+  })
+  it('enseña la cifra de la casilla', () => {
+    render(
+      <MapaCalor
+        etiqueta="Tipos"
+        filas={[{ nombre: 'Spam', valores: [0, 12] }]}
+        columnas={[
+          { corto: '01/12', largo: '01/12' },
+          { corto: '02/12', largo: '02/12' },
+        ]}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByRole('cell', { name: '02/12: 12' }))
+    expect(document.querySelector('[data-prueba="detalle-calor"]')).toHaveTextContent('Spam · 02/12: 12 alertas')
+  })
+})

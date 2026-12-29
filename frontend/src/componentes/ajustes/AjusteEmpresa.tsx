@@ -102,6 +102,7 @@ export function AjusteEmpresa() {
 
   const alEnviar = (e: React.FormEvent) => {
     e.preventDefault()
+    if (!inicializado) return
     mutGuardar.mutate()
   }
 
@@ -223,8 +224,14 @@ export function AjusteEmpresa() {
                 </div>
               </div>
 
+              {consulta.isError && !inicializado && (
+                <p role="alert" className="text-xs font-medium text-bad">
+                  No se pudo cargar lo guardado; no se puede guardar. Recarga la página para reintentar.
+                </p>
+              )}
+
               <div className="flex justify-end pt-1">
-                <Boton type="submit" disabled={mutGuardar.isPending}>
+                <Boton type="submit" disabled={!inicializado || mutGuardar.isPending}>
                   {mutGuardar.isPending ? 'Guardando…' : 'Guardar'}
                 </Boton>
               </div>

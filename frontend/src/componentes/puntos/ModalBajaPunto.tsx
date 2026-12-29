@@ -23,7 +23,9 @@ export function ModalBajaPunto({ punto, onCerrar, onEncolada }: PropsModalBajaPu
       setLimpiarRouter(true)
       setErrorForm(null)
     }
-  }, [punto])
+    // por id: la ficha pasa un objeto nuevo en cada render y borraría lo que se está escribiendo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [punto?.id])
 
   const mutBorrar = useMutation({
     mutationFn: () => {

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Loader2, Search, X } from 'lucide-react'
 import { ErrorApi } from '../api/cliente'
 import { obtenerDetalle, type DetalleFila } from '../api/lectura'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
@@ -10,17 +11,16 @@ import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
+import { gruposIpv6, ipv4ANumero } from '../lib/ip'
 
-function ipANumero(ip: string): number {
-  const partes = ip.split('.')
-  if (partes.length !== 4) return 0
-  let total = 0
-  for (const p of partes) {
-    const n = Number(p)
-    if (!Number.isInteger(n) || n < 0 || n > 255) return 0
-    total = total * 256 + n
-  }
-  return total
+/** Clave de orden de una IP: número en IPv4; en IPv6, letras a-p (sin cifras, que el orden agruparía). */
+function ipANumero(ip: string): number | string {
+  const v6 = gruposIpv6(ip)
+  if (!v6) return ipv4ANumero(ip) ?? 0
+  return `v6${v6
+    .map((g) => g.toString(16).padStart(4, '0'))
+    .join('')
+    .replace(/./g, (c) => 'abcdefghijklmnop'[parseInt(c, 16)])}`
 }
 
 function formatearHoraCorta(iso: string | null, conFecha: boolean): string {
@@ -109,7 +109,7 @@ export function Detalle() {
             Cargando detalle de flujos…
           </TarjetaCuerpo>
         </Tarjeta>
-      ) : consulta.isError ? (
+      ) : consulta.isError && !data ? (
         <Tarjeta>
           <TarjetaCuerpo>
             <EstadoVacio
@@ -133,6 +133,7 @@ export function Detalle() {
         </Tarjeta>
       ) : (
         <Tarjeta className="overflow-hidden">
+          {consulta.isError && <AvisoSinActualizar error={consulta.error} />}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line-2 px-4 py-3">
             <div className="relative flex w-full max-w-sm items-center">
               <Search

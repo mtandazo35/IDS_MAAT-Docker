@@ -20,6 +20,7 @@ import {
   formatearRetencion,
   generarTokenOp,
   obtenerPuntos,
+  textoContenedor,
   RETENCION_OBJETIVO_DIAS,
   textoSalud,
   tonoEtapa,
@@ -30,6 +31,7 @@ import {
 import { ModalAltaPunto } from '../componentes/puntos/ModalAltaPunto'
 import { ModalBajaPunto } from '../componentes/puntos/ModalBajaPunto'
 import { ModalOperacion } from '../componentes/puntos/ModalOperacion'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { AccionesFila, type AccionFila } from '../componentes/ui/AccionesFila'
 import { Aviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
@@ -127,12 +129,9 @@ export function Puntos() {
 
   const datos = consulta.data
 
-  const edadEstadoSeg = React.useMemo(() => {
-    if (!datos?.estado_actualizado) return null
-    const t = Date.parse(datos.estado_actualizado)
-    if (Number.isNaN(t)) return null
-    return Math.max(0, Math.floor((Date.now() - t) / 1000))
-  }, [datos?.estado_actualizado])
+  // sin memo: la edad crece aunque el orquestador deje de cambiar la fecha
+  const tEstado = Date.parse(datos?.estado_actualizado ?? '')
+  const edadEstadoSeg = Number.isNaN(tEstado) ? null : Math.max(0, Math.floor((Date.now() - tEstado) / 1000))
 
   const colaTexto = React.useMemo(() => {
     if (!datos?.cola) return ''
@@ -302,6 +301,8 @@ export function Puntos() {
         </div>
       </div>
 
+      {consulta.isError && datos && <AvisoSinActualizar error={consulta.error} />}
+
       {datos && (edadEstadoSeg === null || edadEstadoSeg > 60) && (
         <div className="flex items-start gap-2.5 rounded-[12px] border border-[#f2d3ad] bg-warn-soft px-4 py-3 text-xs text-warn dark:border-warn/30">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
@@ -384,7 +385,7 @@ export function Puntos() {
             <Loader2 className="size-5 animate-spin text-brand" aria-hidden="true" />
             <span>Cargando puntos…</span>
           </div>
-        ) : consulta.isError ? (
+        ) : consulta.isError && !datos ? (
           <div className="p-6 text-center text-sm text-bad">
             {consulta.error instanceof ErrorApi
               ? consulta.error.mensaje
@@ -467,7 +468,9 @@ export function Puntos() {
                         {p.espejo_pps !== null ? `${Math.round(p.espejo_pps)} paq/s` : '—'}
                         {edadEspejo && <span className="mt-0.5 block font-sans text-ink-3">hace {edadEspejo}</span>}
                       </Td>
-                      <Td valor={p.suricata}>{p.suricata || '—'}</Td>
+                      <Td valor={p.suricata} title={p.suricata || undefined}>
+                        {textoContenedor(p.suricata)}
+                      </Td>
                       <Td valor={p.alertas_24h} className="font-mono font-semibold">
                         <Link
                           to={`/eventos?nodo=${encodeURIComponent(p.id)}`}

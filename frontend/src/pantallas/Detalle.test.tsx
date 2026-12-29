@@ -99,3 +99,30 @@ describe('Detalle', () => {
     expect(screen.getByText('1 de 2 flujos')).toBeInTheDocument()
   })
 })
+
+describe('Detalle: falla un refresco', () => {
+  it('sigue enseñando los datos con un aviso', async () => {
+    let falla = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/detalle')) {
+        return Promise.resolve(falla ? crearRespuesta({ ok: false, codigo: 'ERROR' }, 500) : crearRespuesta(detalleEjemplo))
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/detalle']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findAllByText('Escaneo Telnet')
+    falla = true
+    await qc.refetchQueries()
+    expect(await screen.findByText(/No se pudo actualizar/)).toBeInTheDocument()
+    expect(screen.getAllByText('Escaneo Telnet').length).toBeGreaterThan(0)
+  })
+})

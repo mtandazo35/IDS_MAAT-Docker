@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Eye, Search } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import {
@@ -26,6 +27,7 @@ import { useSesion } from '../contexto/SesionContexto'
 
 export function Reputacion() {
   const { nodoActivo, puede } = useSesion()
+  const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const ipsQuery = (searchParams.get('ips') || '').trim()
@@ -49,10 +51,20 @@ export function Reputacion() {
   const inicio = useReputacionInicio(nodoActivo)
   const busqueda = useReputacionBusqueda(ipsQuery, refrescarQuery, nodoActivo)
 
+  // cada consulta gasta cupo: se vuelven a pedir las restantes
+  React.useEffect(() => {
+    if (busqueda.dataUpdatedAt) void queryClient.invalidateQueries({ queryKey: ['reputacion-inicio'] })
+  }, [busqueda.dataUpdatedAt, queryClient])
+
   const manejarBuscar = (e: React.FormEvent) => {
     e.preventDefault()
     const val = ipsInput.trim()
     if (!val) return
+    // lo mismo otra vez no cambia la URL: hay que volver a consultar a mano
+    if (val === ipsQuery && sinCache === refrescarQuery) {
+      void busqueda.refetch()
+      return
+    }
     const next = new URLSearchParams(searchParams)
     next.set('ips', val)
     if (sinCache) next.set('refrescar', '1')
@@ -117,7 +129,7 @@ export function Reputacion() {
       </div>
 
       {inicio.data && !inicio.data.configurada && (
-        <Tarjeta className="border-[#f2d3ad] bg-warn-soft">
+        <Tarjeta className="border-[#f2d3ad] bg-warn-soft dark:border-warn/30">
           <TarjetaCuerpo className="text-sm text-warn">
             Falta la <strong>clave de AbuseIPDB</strong>. Configúrala en{' '}
             <strong>Ajustes → Feeds y reputación</strong> para consultar direcciones nuevas.

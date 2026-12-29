@@ -147,3 +147,30 @@ describe('Eventos: retención efectiva', () => {
     expect(await screen.findByText(/Eventos disponibles desde: Punto Norte 01\/12\/2026 08:30/)).toBeInTheDocument()
   })
 })
+
+describe('Eventos: falla un refresco', () => {
+  it('sigue enseñando los datos con un aviso', async () => {
+    let falla = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/eventos')) {
+        return Promise.resolve(falla ? crearRespuesta({ ok: false, codigo: 'ERROR' }, 500) : crearRespuesta(eventosEjemplo))
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/eventos']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findAllByText('ET SCAN Telnet')
+    falla = true
+    await qc.refetchQueries()
+    expect(await screen.findByText(/No se pudo actualizar/)).toBeInTheDocument()
+    expect(screen.getAllByText('ET SCAN Telnet').length).toBeGreaterThan(0)
+  })
+})

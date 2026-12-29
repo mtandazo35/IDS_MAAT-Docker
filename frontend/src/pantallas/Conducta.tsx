@@ -27,11 +27,13 @@ import { TarjetaDnsConducta } from '../componentes/conducta/TarjetaDnsConducta'
 import { AccionesFila } from '../componentes/ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
+import { BarraValor } from '../componentes/graficos/comun'
 import { Chip, type VarianteChip } from '../componentes/ui/Chip'
 import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
 import { Modal } from '../componentes/ui/Modal'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
@@ -230,6 +232,47 @@ function DominiosConsultados({
   )
 }
 
+const COLOR_GRAVEDAD: Partial<Record<VarianteChip, string>> = { bad: 'var(--ids-bad)', warn: 'var(--ids-warn)' }
+
+/** Cuántos abonados tiene cada problema; al pulsar baja a su tabla. */
+function ProblemasAbonados({ categorias, cuantos }: { categorias: string[]; cuantos: Record<string, number> }) {
+  const filas = categorias.filter((c) => (cuantos[c] ?? 0) > 0)
+  if (filas.length === 0) return null
+  const max = Math.max(...filas.map((c) => cuantos[c]))
+  return (
+    <section aria-label="Abonados por tipo de problema" className="border-t border-line-2 pt-3">
+      <h3 className="mb-1.5 text-xs font-semibold text-ink-2">Abonados por tipo de problema, de más a menos grave</h3>
+      <ul className="grid gap-x-8 lg:grid-cols-2">
+        {filas.map((c) => {
+          const info = CATEGORIAS_INFO[c] ?? CATEGORIAS_INFO.otros
+          return (
+            <li key={c}>
+              <a
+                href={`#cat-${c}`}
+                className="flex items-center gap-3 rounded-[8px] px-2 py-1.5 text-xs no-underline hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+              >
+                <span className="w-28 shrink-0 truncate font-medium text-ink">{info.nombre}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className="h-3 shrink-0 rounded-r-[4px]"
+                    style={{
+                      width: `${Math.max(2, (cuantos[c] / max) * 85)}%`,
+                      backgroundColor: COLOR_GRAVEDAD[info.variante] ?? 'var(--ids-ink-3)',
+                    }}
+                  />
+                  <b className="tabular-nums text-ink">{cuantos[c].toLocaleString('es-EC')}</b>
+                </span>
+                <span className="w-20 shrink-0 text-right text-ink-2">{info.nivel}</span>
+              </a>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 /** Pantalla «Conducta / Reporte»: informe por categoría de abuso, búsqueda, CSV, PDF y regeneración. */
 export function Conducta() {
   const { sesion, nodoActivo, puede } = useSesion()
@@ -286,14 +329,24 @@ export function Conducta() {
     },
   })
 
+  const [pedido, setPedido] = React.useState<{ antes?: number; hasta: number } | null>(null)
+
   const consulta = useQuery({
     queryKey: ['conducta', nodoActivo, qUrl, pUrl, nUrl],
     queryFn: () => obtenerConducta({ q: qUrl || undefined, p: pUrl, n: nUrl }, nodoActivo || undefined),
+    // tras «Generar ahora» el informe tarda minutos: se consulta hasta que cambie (15 min como mucho)
+    refetchInterval: (query) => {
+      if (!pedido || Date.now() > pedido.hasta) return false
+      const d = query.state.data
+      return !d || d.pendiente || d.reporte.generado === pedido.antes ? 15_000 : false
+    },
   })
 
   const mutRegenerar = useMutation({
     mutationFn: () => regenerarConducta(nodoActivo || undefined),
     onSuccess: () => {
+      const d = consulta.data
+      setPedido({ antes: d && !d.pendiente ? d.reporte.generado : undefined, hasta: Date.now() + 15 * 60_000 })
       setAviso({
         titulo: 'Generación solicitada',
         mensaje:
@@ -390,6 +443,8 @@ export function Conducta() {
         )}
       </div>
 
+      {consulta.isError && data && <AvisoSinActualizar error={consulta.error} />}
+
       {consulta.isLoading ? (
         <Tarjeta>
           <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
@@ -397,7 +452,7 @@ export function Conducta() {
             Cargando reporte de conducta…
           </TarjetaCuerpo>
         </Tarjeta>
-      ) : consulta.isError ? (
+      ) : consulta.isError && !data ? (
         <Tarjeta>
           <TarjetaCuerpo>
             <EstadoVacio
@@ -462,20 +517,7 @@ export function Conducta() {
                 />
               </div>
 
-              <div className="flex flex-wrap gap-2">
-                {data.categorias
-                  .filter((c) => (data.por_categoria[c] ?? 0) > 0)
-                  .map((c) => {
-                    const info = CATEGORIAS_INFO[c] ?? CATEGORIAS_INFO.otros
-                    return (
-                      <a key={c} href={`#cat-${c}`} className="no-underline">
-                        <Chip variante={info.variante}>
-                          {info.nombre}: {(data.por_categoria[c] ?? 0).toLocaleString('es-EC')}
-                        </Chip>
-                      </a>
-                    )
-                  })}
-              </div>
+              <ProblemasAbonados categorias={data.categorias} cuantos={data.por_categoria} />
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-2 pt-3">
                 <form
@@ -601,7 +643,9 @@ export function Conducta() {
                         {f.nodo ? <Chip variante="nodo">{nombresPuntos.get(f.nodo) ?? f.nodo}</Chip> : '—'}
                       </Td>
                       <Td className="font-mono font-semibold" valor={f.alertas}>
-                        {f.alertas.toLocaleString('es-EC')}
+                        <BarraValor valor={f.alertas} max={Math.max(...data.actividad.slice(0, 10).map((a) => a.alertas))}>
+                          {f.alertas.toLocaleString('es-EC')}
+                        </BarraValor>
                       </Td>
                       <Td className="font-mono" valor={f.dias}>
                         {f.dias}
@@ -677,6 +721,7 @@ export function Conducta() {
               if (grupo.length === 0) return null
               const info = CATEGORIAS_INFO[cat] ?? CATEGORIAS_INFO.otros
               const totalCat = data.por_categoria[cat] ?? grupo.length
+              const maxCat = Math.max(...grupo.map((f) => f.alertas))
 
               return (
                 <Tarjeta key={cat} id={`cat-${cat}`} className="overflow-hidden">
@@ -719,7 +764,9 @@ export function Conducta() {
                             )}
                           </Td>
                           <Td className="font-mono font-semibold" valor={f.alertas}>
-                            {f.alertas.toLocaleString('es-EC')}
+                            <BarraValor valor={f.alertas} max={maxCat}>
+                              {f.alertas.toLocaleString('es-EC')}
+                            </BarraValor>
                           </Td>
                           <Td className="font-mono" valor={f.dias}>
                             {f.dias}

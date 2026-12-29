@@ -32,7 +32,7 @@ import {
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { obtenerActualizacion } from '../../api/ajustes'
 import { type AvisoSuscripcion } from '../../api/sesion'
-import { useSesion } from '../../contexto/SesionContexto'
+import { useSegundosRestantes, useSesion } from '../../contexto/SesionContexto'
 import { aplicarTema, leerTema } from '../../lib/tema'
 import { cn } from '../../lib/utils'
 import { Boton } from './Boton'
@@ -144,6 +144,10 @@ function formatearCuentaAtras(segundos: number): string {
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+function CuentaAtras() {
+  return <>{formatearCuentaAtras(useSegundosRestantes())}</>
+}
+
 function inicialesDe(nombre: string): string {
   const partes = nombre.trim().split(/\s+/).filter(Boolean)
   if (partes.length === 0) return 'U'
@@ -197,7 +201,7 @@ function SelectorPunto() {
 }
 
 function MenuUsuario() {
-  const { sesion, segundosRestantes, salir, puede } = useSesion()
+  const { sesion, salir, puede } = useSesion()
   const navigate = useNavigate()
   const [fotoError, setFotoError] = React.useState(false)
   const [confirmarSalida, setConfirmarSalida] = React.useState(false)
@@ -279,7 +283,7 @@ function MenuUsuario() {
                 className="font-mono text-[11px] text-ink-3"
                 title="Tiempo restante de la sesión"
               >
-                {formatearCuentaAtras(segundosRestantes)}
+                <CuentaAtras />
               </span>
             </div>
           </div>

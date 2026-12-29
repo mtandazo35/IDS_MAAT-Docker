@@ -299,6 +299,27 @@ export const ESTADOS_PUNTO: Record<string, string> = {
   parado: 'Parado',
   error: 'Con error',
   borrando: 'Borrando',
+  pausado: 'Pausado',
+}
+
+/** Estados del contenedor tal como llegan del servidor (los de Docker, en inglés). */
+const ESTADOS_CONTENEDOR: Record<string, string> = {
+  sano: 'Sano',
+  enfermo: 'Enfermo',
+  arrancando: 'Arrancando',
+  'en marcha': 'En marcha',
+  'no existe': 'No existe',
+  created: 'Creado',
+  running: 'En marcha',
+  restarting: 'Reiniciando',
+  removing: 'Eliminando',
+  paused: 'Pausado',
+  exited: 'Detenido',
+  dead: 'Caído',
+}
+
+export function textoContenedor(estado: string | null | undefined): string {
+  return estado ? (ESTADOS_CONTENEDOR[estado] ?? estado) : '—'
 }
 
 export const AVISOS_PUNTO: Record<string, string> = {

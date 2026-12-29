@@ -19,6 +19,8 @@ export function Documentacion() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [busqueda, setBusqueda] = React.useState('')
 
+  const contenidoRef = React.useRef<HTMLDivElement>(null)
+
   const pedido = searchParams.get('p')
   const { esTodo, indice, seccion } = React.useMemo(() => resolverPedidoDoc(pedido), [pedido])
 
@@ -47,7 +49,10 @@ export function Documentacion() {
         siguientes.set('p', destinoSlug)
       }
       setSearchParams(siguientes)
-      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      // en móvil el índice va encima: arriba del todo no se vería el tema elegido
+      if (window.matchMedia?.('(max-width: 1023px)').matches) {
+        contenidoRef.current?.scrollIntoView({ block: 'start' })
+      } else {
         window.scrollTo({ top: 0, behavior: 'auto' })
       }
     },
@@ -176,97 +181,99 @@ export function Documentacion() {
           </nav>
         </Tarjeta>
 
-        <Tarjeta className="min-w-0 p-5 sm:p-6">
-          {esTodo ? (
-            <article className="space-y-8">
-              <header className="border-b border-line pb-3">
-                <div className="text-xs font-semibold tracking-wider text-brand uppercase">
-                  Todo el manual
-                </div>
-                <h2 className="mt-1 text-xl font-semibold text-ink">Guía completa</h2>
-              </header>
-
-              {SECCIONES_DOCUMENTACION.map((tema) => (
-                <section
-                  key={tema.slug}
-                  id={tema.slug}
-                  className="scroll-mt-20 space-y-3 border-b border-line pb-7 last:border-b-0 last:pb-0"
-                >
-                  <div className="text-xs font-semibold tracking-wider text-ink-3 uppercase">
-                    {tema.categoria}
+        <div ref={contenidoRef} className="min-w-0 scroll-mt-20">
+          <Tarjeta className="min-w-0 p-5 sm:p-6">
+            {esTodo ? (
+              <article className="space-y-8">
+                <header className="border-b border-line pb-3">
+                  <div className="text-xs font-semibold tracking-wider text-brand uppercase">
+                    Todo el manual
                   </div>
-                  <h3 className="flex items-baseline gap-2 text-lg font-semibold text-ink">
-                    <span>{tema.titulo}</span>
-                    <a
-                      href={`#${tema.slug}`}
-                      aria-label={`Enlace a ${tema.titulo}`}
-                      className="text-sm font-normal text-ink-3 hover:text-brand"
+                  <h2 className="mt-1 text-xl font-semibold text-ink">Guía completa</h2>
+                </header>
+
+                {SECCIONES_DOCUMENTACION.map((tema) => (
+                  <section
+                    key={tema.slug}
+                    id={tema.slug}
+                    className="scroll-mt-20 space-y-3 border-b border-line pb-7 last:border-b-0 last:pb-0"
+                  >
+                    <div className="text-xs font-semibold tracking-wider text-ink-3 uppercase">
+                      {tema.categoria}
+                    </div>
+                    <h3 className="flex items-baseline gap-2 text-lg font-semibold text-ink">
+                      <span>{tema.titulo}</span>
+                      <a
+                        href={`#${tema.slug}`}
+                        aria-label={`Enlace a ${tema.titulo}`}
+                        className="text-sm font-normal text-ink-3 hover:text-brand"
+                      >
+                        ¶
+                      </a>
+                    </h3>
+                    <CuerpoDoc html={tema.html} />
+                  </section>
+                ))}
+              </article>
+            ) : (
+              <article className="space-y-4">
+                <header id={seccion.slug} className="border-b border-line pb-3">
+                  <div className="text-xs font-semibold tracking-wider text-brand uppercase">
+                    {seccion.categoria}
+                  </div>
+                  <h2 className="mt-1 text-xl font-semibold text-ink">{seccion.titulo}</h2>
+                </header>
+
+                <CuerpoDoc html={seccion.html} />
+
+                <nav
+                  aria-label="Navegación entre temas"
+                  className="mt-6 grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-2"
+                >
+                  {anterior ? (
+                    <button
+                      type="button"
+                      onClick={() => irASeccion(anterior.slug)}
+                      className="group flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-line bg-surface p-3 text-left transition-colors hover:border-brand hover:bg-brand-soft/40"
                     >
-                      ¶
-                    </a>
-                  </h3>
-                  <CuerpoDoc html={tema.html} />
-                </section>
-              ))}
-            </article>
-          ) : (
-            <article className="space-y-4">
-              <header id={seccion.slug} className="border-b border-line pb-3">
-                <div className="text-xs font-semibold tracking-wider text-brand uppercase">
-                  {seccion.categoria}
-                </div>
-                <h2 className="mt-1 text-xl font-semibold text-ink">{seccion.titulo}</h2>
-              </header>
+                      <ChevronLeft className="mt-0.5 size-4 shrink-0 text-ink-3 group-hover:text-brand" />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold tracking-wider text-ink-3 uppercase">
+                          Anterior
+                        </span>
+                        <span className="mt-0.5 block text-sm font-semibold text-ink group-hover:text-brand">
+                          {anterior.titulo}
+                        </span>
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="hidden sm:block" />
+                  )}
 
-              <CuerpoDoc html={seccion.html} />
-
-              <nav
-                aria-label="Navegación entre temas"
-                className="mt-6 grid grid-cols-1 gap-3 border-t border-line pt-4 sm:grid-cols-2"
-              >
-                {anterior ? (
-                  <button
-                    type="button"
-                    onClick={() => irASeccion(anterior.slug)}
-                    className="group flex cursor-pointer items-start gap-2.5 rounded-[10px] border border-line bg-surface p-3 text-left transition-colors hover:border-brand hover:bg-brand-soft/40"
-                  >
-                    <ChevronLeft className="mt-0.5 size-4 shrink-0 text-ink-3 group-hover:text-brand" />
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold tracking-wider text-ink-3 uppercase">
-                        Anterior
+                  {siguiente ? (
+                    <button
+                      type="button"
+                      onClick={() => irASeccion(siguiente.slug)}
+                      className="group flex cursor-pointer items-start justify-end gap-2.5 rounded-[10px] border border-line bg-surface p-3 text-right transition-colors hover:border-brand hover:bg-brand-soft/40"
+                    >
+                      <span className="min-w-0">
+                        <span className="block text-xs font-semibold tracking-wider text-ink-3 uppercase">
+                          Siguiente
+                        </span>
+                        <span className="mt-0.5 block text-sm font-semibold text-ink group-hover:text-brand">
+                          {siguiente.titulo}
+                        </span>
                       </span>
-                      <span className="mt-0.5 block text-sm font-semibold text-ink group-hover:text-brand">
-                        {anterior.titulo}
-                      </span>
-                    </span>
-                  </button>
-                ) : (
-                  <div className="hidden sm:block" />
-                )}
-
-                {siguiente ? (
-                  <button
-                    type="button"
-                    onClick={() => irASeccion(siguiente.slug)}
-                    className="group flex cursor-pointer items-start justify-end gap-2.5 rounded-[10px] border border-line bg-surface p-3 text-right transition-colors hover:border-brand hover:bg-brand-soft/40"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-xs font-semibold tracking-wider text-ink-3 uppercase">
-                        Siguiente
-                      </span>
-                      <span className="mt-0.5 block text-sm font-semibold text-ink group-hover:text-brand">
-                        {siguiente.titulo}
-                      </span>
-                    </span>
-                    <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3 group-hover:text-brand" />
-                  </button>
-                ) : (
-                  <div className="hidden sm:block" />
-                )}
-              </nav>
-            </article>
-          )}
-        </Tarjeta>
+                      <ChevronRight className="mt-0.5 size-4 shrink-0 text-ink-3 group-hover:text-brand" />
+                    </button>
+                  ) : (
+                    <div className="hidden sm:block" />
+                  )}
+                </nav>
+              </article>
+            )}
+          </Tarjeta>
+        </div>
       </div>
     </div>
   )

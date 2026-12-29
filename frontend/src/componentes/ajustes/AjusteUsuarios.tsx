@@ -32,6 +32,7 @@ import {
   type UsuarioAjustes,
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
+import { copiarTexto } from '../../lib/copiar'
 import { useSesion } from '../../contexto/SesionContexto'
 import { AccionesFila, type AccionFila } from '../ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
@@ -294,12 +295,11 @@ export function AjusteUsuarios() {
     const generada = generarClaveSegura(14)
     setFClave(generada)
     setFVerClave(true)
-    try {
-      await navigator.clipboard.writeText(generada)
-      setFNotaClave('Generada y copiada: pásala por un canal seguro; al guardar ya no se vuelve a ver.')
-    } catch {
-      setFNotaClave('Generada: pásala al usuario por un canal seguro; al guardar ya no se vuelve a ver.')
-    }
+    setFNotaClave(
+      (await copiarTexto(generada))
+        ? 'Generada y copiada: pásala por un canal seguro; al guardar ya no se vuelve a ver.'
+        : 'Generada: pásala al usuario por un canal seguro; al guardar ya no se vuelve a ver.',
+    )
   }
 
   const alElegirFoto = async (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -130,6 +130,10 @@ export function AjusteRoles() {
                   (u) => u.role === rol && Array.isArray(u.permisos),
                 ).length
                 const listaPermisos = permisosDeRol[rol]
+                // sin los permisos guardados, editar partiría de la plantilla y los pisaría
+                const sinCargar =
+                  (rol === 'operador' && !consultaOperador.data) ||
+                  (rol === 'lectura' && !consultaLectura.data)
 
                 return (
                   <tr key={rol}>
@@ -162,7 +166,7 @@ export function AjusteRoles() {
                       )}
                     </Td>
                     <Td valor={listaPermisos.length} className="font-mono text-xs font-semibold">
-                      {listaPermisos.length}/{TODOS_PERMISOS.length}
+                      {sinCargar ? 'No se pudo cargar' : `${listaPermisos.length}/${TODOS_PERMISOS.length}`}
                     </Td>
                     <Td>
                       {editable ? (
@@ -172,6 +176,7 @@ export function AjusteRoles() {
                             {
                               texto: 'Editar permisos',
                               icono: Pencil,
+                              deshabilitada: sinCargar,
                               onSelect: () => abrirEdicion(rol),
                             },
                           ]}

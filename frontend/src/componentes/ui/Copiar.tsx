@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Check, Copy } from 'lucide-react'
+import { copiarTexto } from '../../lib/copiar'
 import { cn } from '../../lib/utils'
 
 export interface PropsCopiar {
@@ -18,13 +19,10 @@ export function Copiar({ texto, className, flotante = false, bloque = false, tru
   if (!texto) return <span className={className}>—</span>
 
   const alCopiar = async () => {
-    try {
-      await navigator.clipboard.writeText(texto)
-      setCopiado(true)
-      window.setTimeout(() => setCopiado(false), 1500)
-    } catch {
-      // Sin permiso de portapapeles; el texto sigue seleccionable.
-    }
+    // si no se puede, el texto sigue seleccionable
+    if (!(await copiarTexto(texto))) return
+    setCopiado(true)
+    window.setTimeout(() => setCopiado(false), 1500)
   }
 
   if (bloque) {

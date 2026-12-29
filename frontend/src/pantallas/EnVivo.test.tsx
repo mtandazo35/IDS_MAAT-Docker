@@ -116,3 +116,39 @@ describe('EnVivo', () => {
     })
   })
 })
+
+describe('EnVivo: sin primer resumen', () => {
+  function montar(primera: () => Response) {
+    let veces = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/resumen/estado')) return Promise.resolve(crearRespuesta(resumenEjemplo.estado))
+      if (url.startsWith('/api/v1/resumen')) {
+        veces += 1
+        return Promise.resolve(veces === 1 ? primera() : crearRespuesta(resumenEjemplo))
+      }
+      return Promise.resolve(crearRespuesta({ ok: false }, 404))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+  }
+
+  it('si falla lo dice y deja reintentar', async () => {
+    montar(() => crearRespuesta({ ok: false, codigo: 'ERROR', mensaje: 'Sin reporte.' }, 500))
+    expect(await screen.findByText('No se pudo cargar el resumen')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }))
+    expect(await screen.findByText('Alertas graves')).toBeInTheDocument()
+  })
+
+  it('mientras está pendiente vuelve a preguntar solo', async () => {
+    montar(() => crearRespuesta({ ok: true, pendiente: true }))
+    expect(await screen.findByText('Alertas graves', {}, { timeout: 8000 })).toBeInTheDocument()
+  }, 10_000)
+})

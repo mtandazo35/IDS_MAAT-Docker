@@ -10,6 +10,7 @@ import {
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
+import { gruposIpv6, ipv4ANumero } from '../../lib/ip'
 import { AccionesFila } from '../ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
@@ -25,21 +26,20 @@ const COMANDOS_RESCATE = `ids-orq panel confianza agregar <tu-IP-nueva> --nota C
 ids-orq panel confianza vaciar
 ids-orq panel confianza ver`
 
-function ipv4ANumero(ip: string): number | null {
-  const partes = ip.split('.')
-  if (partes.length !== 4) return null
-  let n = 0
-  for (const p of partes) {
-    if (!/^\d{1,3}$/.test(p) || Number(p) > 255) return null
-    n = n * 256 + Number(p)
-  }
-  return n
-}
-
-/** ¿La IP cae en esa entrada (IP suelta o rango CIDR)? IPv6 solo por coincidencia exacta. */
+/** ¿La IP cae en esa entrada (IP suelta o rango CIDR, IPv4 o IPv6)? */
 export function ipEnRed(ip: string, red: string): boolean {
   const [base, mascaraTxt] = red.split('/')
   if (mascaraTxt === undefined) return ip.toLowerCase() === base.toLowerCase()
+  const g = gruposIpv6(ip)
+  const gBase = gruposIpv6(base)
+  if (g && gBase) {
+    const bits = Number(mascaraTxt)
+    if (!Number.isInteger(bits) || bits < 0 || bits > 128) return ip.toLowerCase() === base.toLowerCase()
+    return g.every((valor, i) => {
+      const resto = 16 - Math.min(16, Math.max(0, bits - i * 16))
+      return valor >> resto === gBase[i] >> resto
+    })
+  }
   const nIp = ipv4ANumero(ip)
   const nBase = ipv4ANumero(base)
   const mascara = Number(mascaraTxt)

@@ -130,30 +130,32 @@ function BloqueSalida({ salida }: { salida: SalidaListas }) {
               </div>
             </div>
           )}
-          <table className="w-full text-left">
-            <thead>
-              <tr className="text-ink-2">
-                <th className="pr-2">#</th>
-                <th className="pr-2">Puerto</th>
-                <th className="pr-2">Qué es</th>
-                <th className="pr-2 text-right">Alertas</th>
-                <th className="pr-2 text-right">Peso</th>
-                <th>Por qué cerrarlo</th>
-              </tr>
-            </thead>
-            <tbody>
-              {plan.filas.map((f) => (
-                <tr key={f.puerto}>
-                  <td className="pr-2 tabular-nums">{f.n}</td>
-                  <td className="pr-2 font-mono">{f.puerto}</td>
-                  <td className="pr-2">{f.que_es || '—'}</td>
-                  <td className="pr-2 text-right tabular-nums">{f.alertas.toLocaleString('es-EC')}</td>
-                  <td className="pr-2 text-right tabular-nums">{f.peso} %</td>
-                  <td>{f.motivo || '—'}</td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead>
+                <tr className="text-ink-2">
+                  <th className="pr-2">#</th>
+                  <th className="pr-2">Puerto</th>
+                  <th className="pr-2">Qué es</th>
+                  <th className="pr-2 text-right">Alertas</th>
+                  <th className="pr-2 text-right">Peso</th>
+                  <th>Por qué cerrarlo</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {plan.filas.map((f) => (
+                  <tr key={f.puerto}>
+                    <td className="pr-2 tabular-nums">{f.n}</td>
+                    <td className="pr-2 font-mono">{f.puerto}</td>
+                    <td className="pr-2">{f.que_es || '—'}</td>
+                    <td className="pr-2 text-right tabular-nums">{f.alertas.toLocaleString('es-EC')}</td>
+                    <td className="pr-2 text-right tabular-nums">{f.peso} %</td>
+                    <td>{f.motivo || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           {plan.reglas && (
             <details>
               <summary className="cursor-pointer font-semibold">Reglas para el MikroTik (los 5 primeros)</summary>

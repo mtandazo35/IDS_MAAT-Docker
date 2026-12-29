@@ -1,10 +1,12 @@
-import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Loader2, Server } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import { obtenerEstadoDns, type MuestraSerieDns, type PuntoDnsEstado, type SondasDns } from '../api/dns'
+import { AZUL, ROJO } from '../componentes/graficos/comun'
+import { GraficaPaneles } from '../componentes/graficos/GraficaPaneles'
 import { Chip, type VarianteChip } from '../componentes/ui/Chip'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
 import { Punto } from '../componentes/ui/Punto'
@@ -12,7 +14,6 @@ import { EstadoVacio } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
-import { marcasEje } from '../lib/niveles'
 
 function estadoPuntoChip(estado: string): { variante: VarianteChip; texto: string; tono: 'ok' | 'warn' | 'bad' | 'muted' } {
   switch (estado) {
@@ -39,40 +40,16 @@ function formatearUptime(seg: number | null): string {
   return horas > 0 ? `${dias} d ${horas} h` : `${dias} d`
 }
 
+function formatearPct(v: number): string {
+  return `${v.toLocaleString('es-EC', { maximumFractionDigits: 1 })} %`
+}
+
 function formatearQps(v: number): string {
   return v.toLocaleString('es-EC', { maximumFractionDigits: v >= 100 ? 0 : 1 })
 }
 
-const ALTO_GRAFICA = 190
-const ARRIBA = 18
-const ABAJO = 4
-const DERECHA = 8
-const COLOR_PETICIONES = '#2a78d6'
-const COLOR_BLOQUEADAS = '#e34948'
-
-/**
- * Gráfica de 24 h para un punto DNS, con el mismo estilo que En vivo: peticiones/s en barras (eje de la
- * izquierda) y bloqueadas/s en una línea roja encima con su propio eje a la derecha (son cientos de veces
- * menos y en el mismo eje no se verían).
- */
+/** Peticiones y bloqueadas de 24 h: cada una con su eje, una debajo de otra (las bloqueadas son muchas menos). */
 function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: string }) {
-  const wrapRef = React.useRef<HTMLDivElement>(null)
-  const [activa, setActiva] = React.useState<number | null>(null)
-  const [ancho, setAncho] = React.useState(680)
-
-  React.useEffect(() => {
-    const el = wrapRef.current
-    if (!el || typeof ResizeObserver === 'undefined') return
-    const medir = () => {
-      const w = el.getBoundingClientRect().width
-      if (w > 0) setAncho(Math.round(w))
-    }
-    medir()
-    const ro = new ResizeObserver(medir)
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-
   if (serie.length === 0) {
     return (
       <div className="rounded-[10px] border border-dashed border-line px-4 py-6 text-center text-xs text-ink-3">
@@ -80,180 +57,104 @@ function GraficaDns({ serie, nombre }: { serie: MuestraSerieDns[]; nombre: strin
       </div>
     )
   }
-
-  const n = serie.length
-  const maximo = Math.max(1, ...serie.map((m) => m[1]))
-  const guias = marcasEje(maximo)
-  const tope = guias[guias.length - 1]
-  const maximoBloq = Math.max(0, ...serie.map((m) => m[2]))
-  const guiasBloq = maximoBloq > 0 ? marcasEje(maximoBloq) : []
-  const topeBloq = guiasBloq.length > 0 ? guiasBloq[guiasBloq.length - 1] : 1
-  const izquierda = Math.max(28, tope.toLocaleString('es-EC').length * 7 + 12)
-  const derecha =
-    guiasBloq.length > 0 ? Math.max(28, topeBloq.toLocaleString('es-EC').length * 7 + 14) : DERECHA
-  const base = ALTO_GRAFICA - ABAJO
-  const y = (v: number) => base - ((base - ARRIBA) * v) / tope
-  const yBloq = (v: number) => base - ((base - ARRIBA) * v) / topeBloq
-  const paso = Math.max(1, ancho - izquierda - derecha) / n
-  const centro = (i: number) => izquierda + i * paso + paso / 2
-  const anchoBarra = Math.max(1, Math.min(10, paso * 0.72))
-
-  const maxMarcas = Math.max(2, Math.min(8, Math.floor((ancho - izquierda) / 72)))
-  const cada = Math.max(1, Math.ceil(n / maxMarcas))
-  const marcas = serie.map((_, i) => i).filter((i) => (n - 1 - i) % cada === 0)
-
-  const alMover = (e: React.MouseEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect()
-    const i = Math.floor((e.clientX - r.left - izquierda) / paso)
-    setActiva(i >= 0 && i < n ? i : null)
-  }
-
+  const media = serie.reduce((s, m) => s + m[1], 0) / serie.length
   return (
     <div className="space-y-2">
-      <div ref={wrapRef} className="relative">
-        <svg
-          width={ancho}
-          height={ALTO_GRAFICA}
-          viewBox={`0 0 ${ancho} ${ALTO_GRAFICA}`}
-          className="block max-w-full touch-pan-y"
-          role="img"
-          aria-label={`Tráfico DNS de 24 h en ${nombre}`}
-          onMouseMove={alMover}
-          onClick={alMover}
-          onMouseLeave={() => setActiva(null)}
-        >
-          {guias.map((g) => (
-            <g key={g}>
-              <line
-                x1={izquierda}
-                x2={ancho - derecha}
-                y1={y(g)}
-                y2={y(g)}
-                className={g === 0 ? 'stroke-ink-3/60' : 'stroke-line'}
-              />
-              <text
-                x={izquierda - 8}
-                y={y(g)}
-                dy={g === 0 ? 0 : 4}
-                textAnchor="end"
-                className="fill-ink-2 text-[11px] tabular-nums"
-              >
-                {g.toLocaleString('es-EC')}
-              </text>
-            </g>
-          ))}
-          {activa !== null && (
-            <rect
-              x={izquierda + activa * paso}
-              y={ARRIBA}
-              width={paso}
-              height={base - ARRIBA}
-              className="fill-ink/[0.06]"
-            />
-          )}
-          {guiasBloq.map((g) => (
-            <text
-              key={`b-${g}`}
-              x={ancho - derecha + 6}
-              y={yBloq(g)}
-              dy={g === 0 ? 0 : 4}
-              textAnchor="start"
-              fill={COLOR_BLOQUEADAS}
-              className="text-[11px] tabular-nums"
-            >
-              {g.toLocaleString('es-EC')}
-            </text>
-          ))}
-          {serie.map((m, i) => {
-            const qps = m[1]
-            const x = centro(i) - anchoBarra / 2
-            const hQps = qps > 0 ? Math.max(1.5, base - y(qps)) : 0
-            return hQps > 0 ? (
-              <rect
-                key={m[0]}
-                x={x}
-                y={base - hQps}
-                width={anchoBarra}
-                height={hQps}
-                rx={1.5}
-                fill={COLOR_PETICIONES}
-                fillOpacity={0.55}
-              />
-            ) : null
-          })}
-          {maximoBloq > 0 && (
-            <g data-serie="bloqueadas">
-              <polyline
-                points={serie.map((m, i) => `${centro(i)},${yBloq(m[2])}`).join(' ')}
-                fill="none"
-                stroke={COLOR_BLOQUEADAS}
-                strokeWidth={2.25}
-                strokeLinejoin="round"
-                strokeLinecap="round"
-              />
-              {n <= 96 &&
-                serie.map((m, i) => (
-                  <circle
-                    key={m[0]}
-                    cx={centro(i)}
-                    cy={yBloq(m[2])}
-                    r={2.5}
-                    fill={COLOR_BLOQUEADAS}
-                    className="stroke-surface"
-                    strokeWidth={1}
-                  />
-                ))}
-            </g>
-          )}
-        </svg>
+      <GraficaPaneles
+        etiqueta={`Tráfico DNS de 24 h en ${nombre}`}
+        eje={serie.map((m) => formatearHora(m[0]))}
+        paneles={[
+          {
+            titulo: 'Peticiones por segundo',
+            valores: serie.map((m) => m[1]),
+            color: AZUL,
+            tipo: 'barras',
+            alto: 130,
+            promedio: media,
+            pico: true,
+          },
+          {
+            titulo: 'Bloqueadas por segundo',
+            valores: serie.map((m) => m[2]),
+            color: ROJO,
+            tipo: 'linea',
+            alto: 56,
+          },
+        ]}
+        detalle={(i) => {
+          const [ts, qps, bloqueadas, nx, cache] = serie[i]
+          return (
+            <>
+              <p className="font-semibold tabular-nums text-ink">{formatearHora(ts)}</p>
+              {(
+                [
+                  ['Peticiones', `${formatearQps(qps)} /s`],
+                  [
+                    'Bloqueadas',
+                    `${formatearQps(bloqueadas)} /s${qps > 0 ? ` (${formatearPct((bloqueadas * 100) / qps)})` : ''}`,
+                  ],
+                  ['No existen', `${formatearQps(nx)} /s`],
+                  ['Caché', formatearPct(cache)],
+                ] as const
+              ).map(([k, v]) => (
+                <p key={k} className="flex justify-between gap-4">
+                  {k} <b className="tabular-nums text-ink">{v}</b>
+                </p>
+              ))}
+            </>
+          )
+        }}
+      />
+      <p className="flex items-center gap-1.5 text-xs text-ink-2">
+        <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-ink-2" />
+        Promedio: {formatearQps(media)} peticiones/s
+      </p>
+    </div>
+  )
+}
 
-        <div className="relative mt-1 h-4 text-[11px] leading-4 text-ink-2" aria-hidden="true">
-          {marcas.map((i) => {
-            const c = centro(i)
-            const enBorde = c > ancho - 20
-            return (
+const NOMBRE_TIPO: Record<string, string> = {
+  A: 'dirección IPv4',
+  AAAA: 'dirección IPv6',
+  HTTPS: 'web segura',
+  PTR: 'nombre de una IP',
+  MX: 'correo',
+  TXT: 'texto',
+  NS: 'servidores del dominio',
+  SRV: 'servicios',
+  ANY: 'todo (usado en ataques)',
+}
+
+/** Qué se pregunta al DNS: los 6 tipos con más consultas, y el resto junto. */
+function TiposDns({ tipos }: { tipos: [string, number][] }) {
+  const orden = [...tipos].sort((a, b) => b[1] - a[1])
+  const total = orden.reduce((s, [, v]) => s + v, 0)
+  const resto = orden.slice(6).reduce((s, [, v]) => s + v, 0)
+  const filas = resto > 0 ? [...orden.slice(0, 6), ['Otros', resto] as [string, number]] : orden
+  const max = Math.max(...filas.map(([, v]) => v))
+  return (
+    <div className="border-t border-line-2 pt-3 text-xs">
+      <p className="mb-2 font-semibold text-ink-2">Tipos de consulta (24 h)</p>
+      <ul className="grid gap-x-8 gap-y-1.5 lg:grid-cols-2">
+        {filas.map(([tipo, v]) => (
+          <li key={tipo} className="flex items-center gap-2">
+            <span className="w-32 shrink-0 truncate sm:w-44" title={NOMBRE_TIPO[tipo]}>
+              <b className="font-mono text-ink">{tipo}</b>
+              {NOMBRE_TIPO[tipo] && <span className="ml-1.5 text-ink-2">{NOMBRE_TIPO[tipo]}</span>}
+            </span>
+            <span className="h-2 min-w-0 flex-1" aria-hidden="true">
               <span
-                key={i}
-                style={{ left: enBorde ? ancho : c }}
-                className={`absolute top-0 whitespace-nowrap tabular-nums ${
-                  enBorde ? '-translate-x-full' : '-translate-x-1/2'
-                }`}
-              >
-                {formatearHora(serie[i][0])}
-              </span>
-            )
-          })}
-        </div>
-
-        {activa !== null && (
-          <div
-            style={{ left: Math.min(ancho - 92, Math.max(92, centro(activa))), top: 0 }}
-            className="pointer-events-none absolute z-10 w-44 -translate-x-1/2 rounded-[10px] border border-line bg-surface px-3 py-2 text-xs text-ink-2 shadow-[var(--ids-shadow-2)]"
-          >
-            <p className="font-semibold tabular-nums text-ink">{formatearHora(serie[activa][0])}</p>
-            <p className="tabular-nums">
-              Peticiones: <b className="text-ink">{formatearQps(serie[activa][1])} /s</b>
-            </p>
-            <p className="tabular-nums">
-              Bloqueadas: <b className="text-bad">{formatearQps(serie[activa][2])} /s</b>
-            </p>
-            <p className="tabular-nums">
-              Caché: <b className="text-ink">{serie[activa][4].toLocaleString('es-EC', { maximumFractionDigits: 1 })} %</b>
-            </p>
-          </div>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-2.5 rounded-[3px] bg-[#2a78d6]" />
-          Peticiones / s (eje izquierdo)
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="h-0.5 w-3.5 rounded-full bg-[#e34948]" />
-          Bloqueadas / s (eje derecho, en rojo)
-        </span>
-      </div>
+                className="block h-full rounded-r-[4px] bg-brand"
+                style={{ width: `${Math.max(1, (v / max) * 100)}%` }}
+              />
+            </span>
+            <span className="w-32 shrink-0 text-right tabular-nums text-ink">
+              {v.toLocaleString('es-EC')}
+              <span className="ml-1.5 inline-block w-12 text-ink-2">{formatearPct((v * 100) / total)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -367,6 +268,11 @@ function TarjetaPuntoDns({ p }: { p: PuntoDnsEstado }) {
             <div className="text-[11px] font-medium text-ink-3">Bloqueadas 24 h</div>
             <div className="mt-0.5 font-mono text-sm font-semibold text-bad">
               {p.bloqueadas_24h.toLocaleString('es-EC')}
+              {p.peticiones_24h > 0 && (
+                <span className="ml-1.5 text-xs font-normal text-ink-2">
+                  {formatearPct((p.bloqueadas_24h * 100) / p.peticiones_24h)}
+                </span>
+              )}
             </div>
           </div>
           <div>
@@ -401,16 +307,7 @@ function TarjetaPuntoDns({ p }: { p: PuntoDnsEstado }) {
 
         {p.sondas && <SondasPuntoDns s={p.sondas} />}
 
-        {p.tipos.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-t border-line-2 pt-3 text-xs">
-            <span className="font-semibold text-ink-2">Tipos de consulta (24 h):</span>
-            {p.tipos.map(([tipo, cantidad]) => (
-              <Chip key={tipo} variante="muted" className="font-mono">
-                {tipo}: {cantidad.toLocaleString('es-EC')}
-              </Chip>
-            ))}
-          </div>
-        )}
+        {p.tipos.some(([, v]) => v > 0) && <TiposDns tipos={p.tipos} />}
       </TarjetaCuerpo>
     </Tarjeta>
   )
@@ -476,6 +373,8 @@ export function Dns() {
         )}
       </div>
 
+      {consulta.isError && datos && <AvisoSinActualizar error={consulta.error} />}
+
       {consulta.isLoading ? (
         <Tarjeta>
           <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
@@ -483,7 +382,7 @@ export function Dns() {
             Cargando estadísticas DNS…
           </TarjetaCuerpo>
         </Tarjeta>
-      ) : consulta.isError ? (
+      ) : consulta.isError && !datos ? (
         <Tarjeta>
           <TarjetaCuerpo className="py-8 text-center text-sm text-bad">
             {consulta.error instanceof ErrorApi

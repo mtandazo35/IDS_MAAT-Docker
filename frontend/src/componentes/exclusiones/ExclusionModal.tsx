@@ -127,7 +127,7 @@ export function ExclusionModal({
     >
       <form id="form-exclusion" onSubmit={guardar} className="space-y-3 text-sm">
         {errorLocal && (
-          <p role="alert" className="rounded-[8px] border border-[#f3c4c4] bg-bad-soft px-3 py-2 text-xs text-bad">
+          <p role="alert" className="rounded-[8px] border border-[#f3c4c4] bg-bad-soft px-3 py-2 text-xs text-bad dark:border-bad/30">
             {errorLocal}
           </p>
         )}

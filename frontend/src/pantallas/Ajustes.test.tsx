@@ -1275,3 +1275,24 @@ describe('Ajustes: Shadowserver (issue #22)', () => {
     expect(await screen.findByText('Clave guardada y válida')).toBeInTheDocument()
   })
 })
+
+describe('Ajustes: sin lo guardado no se puede guardar', () => {
+  const falla = () => crearRespuesta({ ok: false, codigo: 'ERROR', mensaje: 'Falló.' }, 500)
+
+  it('MikroTik', async () => {
+    montar('/ajustes/mikrotik', sesion('admin', ['ajustes.mikrotik']), falla)
+    expect(await screen.findByText(/No se pudo cargar la configuración guardada/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar configuración de MikroTik', hidden: true })).toBeDisabled()
+  })
+
+  it('Empresa', async () => {
+    montar('/ajustes/empresa', sesion('admin', ['ajustes.empresa']), falla)
+    expect(await screen.findByText(/No se pudo cargar lo guardado/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar', hidden: true })).toBeDisabled()
+  })
+
+  it('Roles', async () => {
+    montar('/ajustes/roles', sesion('admin', ['usuarios.editar']), falla)
+    expect((await screen.findAllByText('No se pudo cargar')).length).toBe(2)
+  })
+})

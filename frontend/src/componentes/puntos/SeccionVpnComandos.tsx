@@ -2,6 +2,7 @@ import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Check, Copy, KeyRound, Loader2, RefreshCw } from 'lucide-react'
 import { ErrorApi } from '../../api/cliente'
+import { copiarTexto } from '../../lib/copiar'
 import { obtenerComandosPunto, textoRouterOs } from '../../api/puntos'
 import { Boton } from '../ui/Boton'
 import { Copiar } from '../ui/Copiar'
@@ -62,13 +63,10 @@ export function BloqueComandos({
   const [copiado, setCopiado] = React.useState(false)
 
   const alCopiar = async () => {
-    try {
-      await navigator.clipboard.writeText(texto)
-      setCopiado(true)
-      window.setTimeout(() => setCopiado(false), 1500)
-    } catch {
-      // Sin acceso al portapapeles; el bloque sigue siendo seleccionable.
-    }
+    // si no se puede, el bloque sigue siendo seleccionable
+    if (!(await copiarTexto(texto))) return
+    setCopiado(true)
+    window.setTimeout(() => setCopiado(false), 1500)
   }
 
   return (

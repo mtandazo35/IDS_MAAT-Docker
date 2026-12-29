@@ -202,6 +202,14 @@ export function DenunciarIpModal({
   const [proto, setProto] = React.useState('tcp')
   const [n, setN] = React.useState('1')
 
+  // cada denuncia empieza limpia: sin esto se enviaban los datos escritos para otra IP
+  React.useEffect(() => {
+    setFirma('')
+    setDport('')
+    setProto('tcp')
+    setN('1')
+  }, [ip])
+
   const enviar = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!ip) return

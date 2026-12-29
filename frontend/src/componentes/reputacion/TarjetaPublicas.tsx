@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Eye, Plus, Radar, RefreshCw, Trash2, X } from 'lucide-react'
 import {
   useAgregarEntradaPublica,
@@ -32,6 +33,7 @@ export function TarjetaPublicas({
 }) {
   const { sesion, puede } = useSesion()
   const esAdmin = puede('ajustes.publicas')
+  const queryClient = useQueryClient()
 
   const { data: redesMeta } = useRedesPublicas(esAdmin)
   const [sondearEstado, setSondearEstado] = React.useState(false)
@@ -63,9 +65,22 @@ export function TarjetaPublicas({
     }
   }, [estadoData, sondearEstado])
 
+  // al acabar una revisión hay historial y listas nuevos que pintar
+  const revisandoAntes = React.useRef(0)
+  React.useEffect(() => {
+    const ahora = revisandoSet.size
+    if (ahora < revisandoAntes.current && ahora === 0) {
+      void queryClient.invalidateQueries({ queryKey: ['reputacion-inicio'] })
+    }
+    revisandoAntes.current = ahora
+  }, [revisandoSet, queryClient])
+
   const publicas = inicio.publicas ?? {}
   const origenes = redesMeta?.origen ?? {}
-  const rids = Object.keys(publicas)
+  // quien puede editar ve todos sus puntos: sin eso no habría dónde añadir la primera IP
+  const rids = [
+    ...new Set([...(esAdmin ? (sesion?.puntos ?? []).map((p) => p.id) : []), ...Object.keys(publicas)]),
+  ]
   const nombreNodo = (rid: string) =>
     sesion?.puntos.find((p) => p.id === rid)?.nombre || rid
 
@@ -248,7 +263,7 @@ export function TarjetaPublicas({
                               esDet ? 'border-dashed' : ''
                             } ${
                               checked
-                                ? 'border-[#f0c9c9] bg-bad-soft text-bad'
+                                ? 'border-[#f0c9c9] bg-bad-soft text-bad dark:border-bad/30'
                                 : 'border-line bg-surface text-ink'
                             }`}
                           >
@@ -352,7 +367,7 @@ export function TarjetaPublicas({
 
                         {bl?.ts ? (
                           bl.n_listadas && bl.n_listadas > 0 ? (
-                            <div className="rounded-[8px] border border-[#f3c4c4] bg-bad-soft p-2.5 text-xs text-bad">
+                            <div className="rounded-[8px] border border-[#f3c4c4] bg-bad-soft p-2.5 text-xs text-bad dark:border-bad/30">
                               <strong>
                                 En listas de bloqueo: {bl.n_listadas} dirección(es)
                               </strong>

@@ -88,7 +88,8 @@ describe('Dns', () => {
     expect(screen.getByText(/1\.421 peticiones\/s/)).toBeInTheDocument()
     expect(screen.queryByText(/QPS|>=/)).not.toBeInTheDocument()
     expect(screen.getByRole('img', { name: /Tráfico DNS de 24 h en Punto Norte/ })).toBeInTheDocument()
-    expect(screen.getByText(/A: 2\.410\.200/)).toBeInTheDocument()
+    expect(screen.getByText('2.410.200')).toBeInTheDocument()
+    expect(screen.getByText('dirección IPv4')).toBeInTheDocument()
   })
 
   it('con activo null dice que no se pudo saber el estado (no «apagado») y pondera el % caché', async () => {
@@ -216,5 +217,32 @@ describe('Dns', () => {
     expect(screen.getByText(/A por TCP: falla \(sin conexión/)).toBeInTheDocument()
     expect(screen.getByText(/Bloqueo RPZ: inconcluso/)).toBeInTheDocument()
     expect(screen.getByText('A por UDP: bien')).toBeInTheDocument()
+  })
+})
+
+describe('DNS: falla un refresco', () => {
+  it('sigue enseñando los datos con un aviso', async () => {
+    let falla = false
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionBase))
+      if (url.startsWith('/api/v1/dns/estado')) {
+        return Promise.resolve(falla ? crearRespuesta({ ok: false, codigo: 'ERROR' }, 500) : crearRespuesta(estadoDns))
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/dns']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findAllByText('Punto Norte')
+    falla = true
+    await qc.refetchQueries()
+    expect(await screen.findByText(/No se pudo actualizar/)).toBeInTheDocument()
+    expect(screen.getAllByText('Punto Norte').length).toBeGreaterThan(0)
   })
 })

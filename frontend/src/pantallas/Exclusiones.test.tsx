@@ -140,3 +140,25 @@ describe('Exclusiones', () => {
     })
   })
 })
+
+describe('Exclusiones: «Nunca bloquear» sin cargar', () => {
+  it('no deja guardar (borraría la lista)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url === '/api/v1/exclusiones/nunca') return Promise.resolve(crearRespuesta({ ok: false, codigo: 'ERROR' }, 500))
+      return Promise.resolve(crearRespuesta(exclusionesEjemplo))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/exclusiones']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/No se pudo cargar la lista guardada/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Lista de IPs o redes que nunca se bloquean')).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+  })
+})

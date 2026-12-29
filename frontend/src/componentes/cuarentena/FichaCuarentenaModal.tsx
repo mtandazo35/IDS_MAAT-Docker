@@ -205,8 +205,8 @@ export function FichaCuarentenaModal({
               enLista
                 ? 'border-[#cfe0f6] bg-[#eef4fd] text-[#1c4f8f] dark:border-brand/30 dark:bg-brand-soft dark:text-brand-ink'
                 : conf === 'alta'
-                  ? 'border-[#f3c4c4] bg-bad-soft text-bad'
-                  : 'border-[#f2d3ad] bg-warn-soft text-warn'
+                  ? 'border-[#f3c4c4] bg-bad-soft text-bad dark:border-bad/30'
+                  : 'border-[#f2d3ad] bg-warn-soft text-warn dark:border-warn/30'
             }`}
           >
             {enLista ? (

@@ -15,6 +15,7 @@ import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Modal } from '../componentes/ui/Modal'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
@@ -408,10 +409,22 @@ export function Eventos() {
       )}
 
       <Tarjeta className="overflow-hidden">
+        {consulta.isError && data && <AvisoSinActualizar error={consulta.error} />}
         {consulta.isLoading ? (
           <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             Buscando eventos…
+          </TarjetaCuerpo>
+        ) : consulta.isError && !data ? (
+          <TarjetaCuerpo>
+            <EstadoVacio
+              titulo="No se pudieron consultar los eventos"
+              descripcion={
+                consulta.error instanceof ErrorApi
+                  ? consulta.error.mensaje
+                  : 'Error al consultar la API.'
+              }
+            />
           </TarjetaCuerpo>
         ) : filas.length === 0 ? (
           <TarjetaCuerpo>

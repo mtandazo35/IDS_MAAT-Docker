@@ -2,6 +2,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
+import { ModalBajaPunto } from '../componentes/puntos/ModalBajaPunto'
+import { Copiar } from '../componentes/ui/Copiar'
 import { RutasAplicacion } from '../rutas/Router'
 
 function crearRespuesta(datos: unknown, status = 200) {
@@ -236,5 +238,34 @@ describe('Puntos (lista)', () => {
 
     expect(screen.queryByRole('button', { name: 'Agregar punto' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Eliminar: norte' })).not.toBeInTheDocument()
+  })
+})
+
+describe('Modal de baja', () => {
+  it('no borra lo escrito cuando el padre vuelve a pintar con el mismo punto', () => {
+    const qc = new QueryClient()
+    const modal = () => (
+      <QueryClientProvider client={qc}>
+        <ModalBajaPunto punto={{ id: 'p001', nombre: 'norte' }} onCerrar={() => {}} onEncolada={() => {}} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(modal())
+    fireEvent.change(screen.getByLabelText(/Para confirmar/), { target: { value: 'nor' } })
+    rerender(modal())
+    expect(screen.getByLabelText(/Para confirmar/)).toHaveValue('nor')
+  })
+})
+
+describe('Copiar sin navigator.clipboard (panel por HTTP)', () => {
+  it('usa el respaldo del navegador', async () => {
+    const execCommand = vi.fn(() => true)
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand })
+    expect(navigator.clipboard).toBeUndefined()
+    render(<Copiar texto="192.0.2.10" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar 192.0.2.10' }))
+    expect(await screen.findByRole('button', { name: 'Copiado' })).toBeInTheDocument()
+    expect(execCommand).toHaveBeenCalledWith('copy')
+    expect(document.querySelector('textarea')).toBeNull()
+    Reflect.deleteProperty(document, 'execCommand')
   })
 })

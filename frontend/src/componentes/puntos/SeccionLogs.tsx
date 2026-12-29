@@ -2,6 +2,7 @@ import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Copy, Loader2, RefreshCw } from 'lucide-react'
 import { ErrorApi } from '../../api/cliente'
+import { copiarTexto } from '../../lib/copiar'
 import { obtenerLogsPunto } from '../../api/puntos'
 import { Boton } from '../ui/Boton'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
@@ -25,13 +26,10 @@ export function SeccionLogs({ pid, directo }: PropsSeccionLogs) {
 
   const alCopiar = async () => {
     if (!textoLogs) return
-    try {
-      await navigator.clipboard.writeText(textoLogs)
-      setCopiado(true)
-      window.setTimeout(() => setCopiado(false), 1500)
-    } catch {
-      // Sin acceso al portapapeles; el bloque sigue siendo seleccionable.
-    }
+    // si no se puede, el bloque sigue siendo seleccionable
+    if (!(await copiarTexto(textoLogs))) return
+    setCopiado(true)
+    window.setTimeout(() => setCopiado(false), 1500)
   }
 
   return (

@@ -283,6 +283,7 @@ export function Exclusiones() {
           <form
             onSubmit={async (e) => {
               e.preventDefault()
+              if (!nuncaQuery.data) return
               try {
                 const res = await guardarNuncaMut.mutateAsync(nuncaTexto)
                 setNuncaTexto(res.texto)
@@ -304,6 +305,7 @@ export function Exclusiones() {
             <textarea
               rows={4}
               value={nuncaTexto}
+              disabled={!nuncaQuery.data}
               onChange={(e) => setNuncaTexto(e.target.value)}
               aria-label="Lista de IPs o redes que nunca se bloquean"
               placeholder={'192.0.2.10\n198.51.100.0/24\np001|192.0.2.5'}
@@ -314,7 +316,13 @@ export function Exclusiones() {
               comentarios). Con el punto delante (<span className="font-mono">p001|192.0.2.5</span>)
               vale solo en ese punto.
             </p>
-            <Boton type="submit" disabled={guardarNuncaMut.isPending}>
+            {nuncaQuery.isError && !nuncaQuery.data && (
+              <p role="alert" className="text-xs font-medium text-bad">
+                No se pudo cargar la lista guardada; no se puede editar hasta que cargue. Recarga la
+                página para reintentar.
+              </p>
+            )}
+            <Boton type="submit" disabled={!nuncaQuery.data || guardarNuncaMut.isPending}>
               {guardarNuncaMut.isPending ? 'Guardando…' : 'Guardar'}
             </Boton>
           </form>

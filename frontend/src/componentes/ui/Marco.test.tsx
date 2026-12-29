@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { consultarApi } from '../../api/cliente'
 import { RutasAplicacion } from '../../rutas/Router'
 
 function crearRespuesta(datos: unknown, status = 200) {
@@ -133,5 +134,29 @@ describe('Menú de usuario', () => {
     expect(await screen.findByRole('menuitem', { name: /Actualización disponible/ })).toHaveTextContent(
       '3 cambio(s) nuevo(s): pulsa para ver las mejoras.',
     )
+  })
+})
+
+describe('Sesión caducada', () => {
+  it('vacía lo cacheado para que no lo vea quien entre después', async () => {
+    localStorage.clear()
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url === '/api/v1/puntos') return Promise.resolve(crearRespuesta({ ok: false }, 401))
+      return Promise.resolve(crearRespuesta({ ok: true, pendiente: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    await screen.findByText('Empresa Ejemplo S.A.')
+    qc.setQueryData(['datos-del-anterior'], { secreto: true })
+    await expect(consultarApi('/api/v1/puntos')).rejects.toThrow()
+    await waitFor(() => expect(qc.getQueryData(['datos-del-anterior'])).toBeUndefined())
   })
 })

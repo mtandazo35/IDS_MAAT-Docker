@@ -9,6 +9,7 @@ import {
   type RolUsuario,
 } from '../../api/ajustes'
 import { ErrorApi } from '../../api/cliente'
+import { copiarTexto } from '../../lib/copiar'
 import { useSesion } from '../../contexto/SesionContexto'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
@@ -118,12 +119,11 @@ export function AjustePerfil() {
     setNueva(generada)
     setNueva2(generada)
     setVerClave(true)
-    try {
-      await navigator.clipboard.writeText(generada)
-      setNotaClave('Generada y copiada al portapapeles: guárdala en un lugar seguro.')
-    } catch {
-      setNotaClave('Clave generada: cópiala y guárdala en un lugar seguro.')
-    }
+    setNotaClave(
+      (await copiarTexto(generada))
+        ? 'Generada y copiada al portapapeles: guárdala en un lugar seguro.'
+        : 'Clave generada: cópiala y guárdala en un lugar seguro.',
+    )
   }
 
   const alEnviarClave = (e: React.FormEvent) => {

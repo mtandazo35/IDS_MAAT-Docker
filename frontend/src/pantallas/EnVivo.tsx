@@ -11,6 +11,7 @@ import {
 import { LineaTiempo } from '../componentes/envivo/LineaTiempo'
 import { MapaDestinos } from '../componentes/envivo/MapaDestinos'
 import { Aviso } from '../componentes/ui/Aviso'
+import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
@@ -147,6 +148,11 @@ export function EnVivo() {
   const consultaResumen = useQuery({
     queryKey: ['resumen', nodoActivo],
     queryFn: () => obtenerResumen(nodoActivo || undefined),
+    // sin un primer resumen nada más volvería a pedirlo: se insiste mientras se genera o falla
+    refetchInterval: (q) =>
+      q.state.data?.pendiente || q.state.status === 'error' || (!q.state.data && q.state.errorUpdateCount > 0)
+        ? 5_000
+        : false,
   })
 
   const consultaEstado = useQuery({
@@ -245,7 +251,25 @@ export function EnVivo() {
         )}
       </div>
 
-      {consultaResumen.isLoading ? (
+      {!resumenData && consultaResumen.errorUpdateCount > 0 ? (
+        <Tarjeta>
+          <TarjetaCuerpo className="space-y-3 text-center">
+            <EstadoVacio
+              titulo="No se pudo cargar el resumen"
+              descripcion={
+                consultaResumen.error instanceof ErrorApi
+                  ? consultaResumen.error.mensaje
+                  : 'Error al consultar la API. Se vuelve a intentar solo.'
+              }
+            />
+            <div className="flex justify-center">
+              <Boton variante="contorno" onClick={() => void consultaResumen.refetch()}>
+                Reintentar
+              </Boton>
+            </div>
+          </TarjetaCuerpo>
+        </Tarjeta>
+      ) : consultaResumen.isLoading ? (
         <Tarjeta>
           <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />

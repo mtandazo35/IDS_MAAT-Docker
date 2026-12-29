@@ -13,6 +13,7 @@ import {
   type TopOrigen,
 } from '../api/lectura'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Confirmar } from '../componentes/ui/Confirmar'
@@ -109,6 +110,52 @@ function InsigniaDueno({
   )
 }
 
+/** Los cinco de un vistazo: cuánto ataca cada uno y con qué riesgo; al pulsar baja a su detalle. */
+function ComparaOrigenes({ filas }: { filas: TopOrigen[] }) {
+  const max = Math.max(1, ...filas.map((f) => f.alertas))
+  return (
+    <Tarjeta>
+      <TarjetaCabecera>
+        <div>
+          <TarjetaTitulo>Quién ataca más</TarjetaTitulo>
+          <p className="mt-0.5 text-xs text-ink-2">Alertas de cada IP en la ventana. Pulsa una para ver a quién ataca.</p>
+        </div>
+      </TarjetaCabecera>
+      <TarjetaCuerpo>
+        <ul className="space-y-1">
+          {filas.map((f, i) => (
+            <li key={f.identidad}>
+              <a
+                href={`#top-origen-${i + 1}`}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[8px] px-2 py-1.5 text-xs no-underline hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+              >
+                <span className="w-28 shrink-0 truncate font-mono font-semibold text-ink" title={f.ip}>
+                  {f.ip}
+                </span>
+                <span className="order-last flex min-w-0 basis-full items-center gap-2 sm:order-none sm:flex-1 sm:basis-0">
+                  <span
+                    aria-hidden="true"
+                    className="h-3 shrink-0 rounded-r-[4px] bg-brand"
+                    style={{ width: `${Math.max(1, (f.alertas / max) * 80)}%` }}
+                  />
+                  <b className="tabular-nums text-ink">{f.alertas.toLocaleString('es-EC')}</b>
+                </span>
+                <Chip variante={varianteRiesgo(f.riesgo)} className="ml-auto">
+                  Riesgo {f.riesgo} · {f.banda}
+                </Chip>
+              </a>
+            </li>
+          ))}
+        </ul>
+      </TarjetaCuerpo>
+    </Tarjeta>
+  )
+}
+
+function varianteRiesgo(riesgo: number) {
+  return riesgo >= 70 ? 'bad' : riesgo >= 40 ? 'warn' : 'ok'
+}
+
 function TarjetaOrigen({
   origen,
   puesto,
@@ -124,16 +171,15 @@ function TarjetaOrigen({
   enCuarentenaLocal: boolean
   onCuarentena: (origen: TopOrigen) => void
 }) {
-  const varianteRiesgo = origen.riesgo >= 70 ? 'bad' : origen.riesgo >= 40 ? 'warn' : 'ok'
   const estaEnCuarentena = origen.cuarentena || enCuarentenaLocal
 
   return (
-    <Tarjeta className="overflow-hidden">
+    <Tarjeta id={`top-origen-${puesto}`} className="scroll-mt-20 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2.5 border-b border-line bg-surface-2 px-4 py-3">
         <span className="text-sm font-extrabold text-brand">#{puesto}</span>
         <Copiar texto={origen.ip} className="text-sm font-bold text-ink" />
         {origen.punto && <Chip variante="nodo">{origen.punto}</Chip>}
-        <Chip variante={varianteRiesgo}>
+        <Chip variante={varianteRiesgo(origen.riesgo)}>
           Riesgo {origen.riesgo} · {origen.banda}
         </Chip>
         <Chip variante="bad">{origen.alertas.toLocaleString('es-EC')} alertas</Chip>
@@ -162,7 +208,7 @@ function TarjetaOrigen({
       <Tabla pareja id={`top-origen-${puesto}`}>
         <thead>
           <tr>
-            <Th>Puerto origen</Th>
+            <Th peso={1.2}>Puerto origen</Th>
             <Th peso={1.5}>IP destino (a dónde)</Th>
             <Th peso={2.4}>Dueño / organización</Th>
             <Th peso={1.1}>Puerto destino</Th>
@@ -497,7 +543,7 @@ export function TopOrigenes() {
             Cargando top orígenes…
           </TarjetaCuerpo>
         </Tarjeta>
-      ) : consultaTop.isError ? (
+      ) : consultaTop.isError && !data ? (
         <Tarjeta>
           <TarjetaCuerpo>
             <EstadoVacio
@@ -521,7 +567,9 @@ export function TopOrigenes() {
         </Tarjeta>
       ) : (
         <>
+          {consultaTop.isError && <AvisoSinActualizar error={consultaTop.error} />}
           <section aria-label="Top 5 IPs origen" className="space-y-3">
+            {data.filas.length > 1 && <ComparaOrigenes filas={data.filas.slice(0, 5)} />}
             {data.filas.length === 0 ? (
               <Tarjeta>
                 <TarjetaCuerpo>
@@ -556,7 +604,7 @@ export function TopOrigenes() {
               </div>
 
               {data.resolutores.length > 0 && (
-                <Tarjeta className="border-[#cfe0f6] bg-brand-soft/40">
+                <Tarjeta className="border-[#cfe0f6] bg-brand-soft/40 dark:border-brand/30">
                   <TarjetaCabecera>
                     <div>
                       <TarjetaTitulo className="text-sm">

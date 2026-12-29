@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Send } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
@@ -11,7 +11,11 @@ import {
   type EnRouterAtacante,
   type MetricaDia,
 } from '../api/lectura'
+import { AZUL, BarraValor } from '../componentes/graficos/comun'
+import { GraficaPaneles } from '../componentes/graficos/GraficaPaneles'
+import { MapaCalor } from '../componentes/graficos/MapaCalor'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { ChipsPuntos } from '../componentes/ui/ChipsPuntos'
@@ -21,7 +25,7 @@ import { Kpi } from '../componentes/ui/Kpi'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
-import { cn } from '../lib/utils'
+import { porSemanas, servicioPuerto } from '../lib/graficos'
 import { formatearDiaMes, formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
 
 const PERIODOS: (7 | 30 | 90 | 365)[] = [7, 30, 90, 365]
@@ -125,84 +129,121 @@ function agregarCampo(
     }))
 }
 
-function GraficoSerie({ serie }: { serie: [string, MetricaDia | null][] }) {
-  const [activo, setActivo] = React.useState<{
-    fecha: string
-    sal: number
-    hueco: boolean
-  } | null>(null)
+const PUESTAS = ['ENVIADO', 'POLITICA-ENVIADO', 'POLITICA-RAPIDA']
 
-  const maxVal = React.useMemo(
-    () => Math.max(1, ...serie.map(([, d]) => Number(d?.sal ?? 0))),
-    [serie],
+function cuarentenasDe(acciones: Record<string, Record<string, number>> | undefined, fecha: string): number {
+  return PUESTAS.reduce((s, a) => s + Number(acciones?.[fecha]?.[a] ?? 0), 0)
+}
+
+/** Ataques y abonados de cada día, con el promedio, el día más alto y los días en que se puso gente en cuarentena. */
+function GraficoSerie({
+  serie,
+  acciones,
+  media,
+}: {
+  serie: [string, MetricaDia | null][]
+  acciones?: Record<string, Record<string, number>>
+  media: number
+}) {
+  const conCuarentena = new Set(
+    serie.map(([f], i) => (cuarentenasDe(acciones, f) > 0 ? i : -1)).filter((i) => i >= 0),
   )
-
-  const pasoEtiqueta = Math.max(1, Math.ceil(serie.length / 7))
+  const hayIncompletos = serie.some(([, d]) => d?.hueco)
+  const total = serie.reduce((s, [, d]) => s + Number(d?.sal ?? 0), 0)
 
   return (
     <div className="space-y-3">
-      <div className="flex min-h-[24px] items-center justify-between text-xs text-ink-2">
-        <span>
-          {activo
-            ? `${ddmm(activo.fecha)}: ${activo.sal.toLocaleString('es-EC')} ataques${activo.hueco ? ' (datos incompletos)' : ''}`
-            : 'Pasa el ratón o toca una barra para ver el detalle del día.'}
-        </span>
-        <span className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-sm bg-brand" aria-hidden="true" />
-            Completo
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block size-2.5 rounded-sm bg-ink-3/50" aria-hidden="true" />
-            Incompleto
-          </span>
-        </span>
-      </div>
-
-      <div
-        className="flex h-44 items-end gap-[2px] border-b border-line pb-1"
-        role="img"
-        aria-label="Ataques salientes por día"
-        onMouseLeave={() => setActivo(null)}
-      >
-        {serie.map(([fecha, d]) => {
-          const sal = Number(d?.sal ?? 0)
-          const hueco = Boolean(d?.hueco)
-          const alturaPct = sal > 0 ? Math.max(3, Math.round((sal / maxVal) * 100)) : 0
+      <GraficaPaneles
+        etiqueta={`Ataques salientes y abonados atacando por día: ${total.toLocaleString('es-EC')} ataques en ${serie.length} días`}
+        eje={serie.map(([f]) => ddmm(f))}
+        marcas={conCuarentena}
+        paneles={[
+          {
+            titulo: 'Ataques por día',
+            valores: serie.map(([, d]) => Number(d?.sal ?? 0)),
+            color: AZUL,
+            tipo: 'barras',
+            alto: 170,
+            promedio: media,
+            pico: true,
+            colorDe: (i) => (serie[i][1]?.hueco ? 'color-mix(in srgb, var(--ids-ink-3) 50%, transparent)' : undefined),
+          },
+          {
+            titulo: 'Abonados distintos atacando',
+            valores: serie.map(([, d]) => Number(d?.cpes_n ?? 0)),
+            color: AZUL,
+            tipo: 'linea',
+            alto: 60,
+          },
+        ]}
+        detalle={(i) => {
+          const [fecha, d] = serie[i]
+          const puestas = cuarentenasDe(acciones, fecha)
+          const tipos = Object.entries(d?.cats ?? {})
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 3)
           return (
-            <button
-              key={fecha}
-              type="button"
-              onMouseEnter={() => setActivo({ fecha, sal, hueco })}
-              onFocus={() => setActivo({ fecha, sal, hueco })}
-              onClick={() => setActivo({ fecha, sal, hueco })}
-              title={`${ddmm(fecha)}: ${sal.toLocaleString('es-EC')} ataques${hueco ? ' (incompleto)' : ''}`}
-              className="group flex h-full min-w-0 flex-1 cursor-pointer items-end focus:outline-none"
-            >
-              <span
-                style={{ height: `${alturaPct}%` }}
-                className={cn(
-                  'block w-full rounded-t-[2px] transition-opacity group-hover:opacity-80',
-                  hueco ? 'bg-ink-3/50' : 'bg-brand',
-                  sal === 0 && 'min-h-[2px] bg-line',
-                )}
-              />
-            </button>
+            <>
+              <p className="font-semibold tabular-nums text-ink">{ddmm(fecha)}</p>
+              {d ? (
+                <>
+                  <p>
+                    <b className="tabular-nums text-ink">{Number(d.sal ?? 0).toLocaleString('es-EC')}</b> ataques ·{' '}
+                    <b className="tabular-nums text-ink">{Number(d.cpes_n ?? 0).toLocaleString('es-EC')}</b> abonados
+                  </p>
+                  {tipos.map(([nombre, v]) => (
+                    <p key={nombre} className="flex justify-between gap-4">
+                      <span className="truncate">{nombre}</span>
+                      <span className="tabular-nums text-ink">{Number(v).toLocaleString('es-EC')}</span>
+                    </p>
+                  ))}
+                </>
+              ) : (
+                <p>Sin datos ese día</p>
+              )}
+              {puestas > 0 && <p className="text-ok">{puestas.toLocaleString('es-EC')} a cuarentena</p>}
+              {d?.hueco && <p>Datos incompletos</p>}
+            </>
           )
-        })}
-      </div>
-
-      <div className="flex justify-between text-xs text-ink-2">
-        {serie.map(([fecha], i) => {
-          const mostrar = i === 0 || i === serie.length - 1 || i % pasoEtiqueta === 0
-          return (
-            <span key={fecha} className={mostrar ? 'font-mono' : 'sr-only'}>
-              {ddmm(fecha)}
-            </span>
-          )
-        })}
+        }}
+      />
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-2">
+        <span className="inline-flex items-center gap-1.5">
+          <span aria-hidden="true" className="w-4 border-t-2 border-dashed border-ink-2" />
+          Media diaria: {media.toLocaleString('es-EC')}
+        </span>
+        {hayIncompletos && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2.5 rounded-[3px] bg-ink-3/50" aria-hidden="true" />
+            Día con datos incompletos
+          </span>
+        )}
+        {conCuarentena.size > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block size-2 rotate-45 bg-ok" aria-hidden="true" />
+            Día en que se puso alguien en cuarentena
+          </span>
+        )}
       </div>
     </div>
+  )
+}
+
+/** Qué tipo de ataque hubo cada día (hasta un mes) o cada semana (periodos más largos). */
+function CalorTipos({ serie, tipos }: { serie: [string, MetricaDia | null][]; tipos: string[] }) {
+  const grupos = serie.length > 31 ? porSemanas(serie) : serie.map((d) => [d])
+  return (
+    <MapaCalor
+      etiqueta="Alertas de cada tipo de ataque a lo largo del periodo"
+      columnas={grupos.map((g) => {
+        const [desde, hasta] = [ddmm(g[0][0]), ddmm(g[g.length - 1][0])]
+        return { corto: desde, largo: g.length > 1 ? `del ${desde} al ${hasta}` : desde }
+      })}
+      filas={tipos.map((nombre) => ({
+        nombre,
+        valores: grupos.map((g) => g.reduce((s, [, d]) => s + Number(d?.cats?.[nombre] ?? 0), 0)),
+      }))}
+    />
   )
 }
 
@@ -223,6 +264,7 @@ export function Historico() {
   const nombrePunto = (pid: string) => sesion?.puntos.find((p) => p.id === pid)?.nombre || pid
   const [searchParams, setSearchParams] = useSearchParams()
   const dias = parsearPeriodo(searchParams.get('d'))
+  const queryClient = useQueryClient()
 
   const [paginaAtac, setPaginaAtac] = React.useState(1)
   const [tamanoAtac, setTamanoAtac] = React.useState(10)
@@ -273,6 +315,8 @@ export function Historico() {
     mutationFn: () => enviarAtacantesMikrotik(nodoActivo || undefined),
     onSuccess: (res) => {
       setConfirmarEnviar(false)
+      // cambia la columna «En el router»
+      void queryClient.invalidateQueries({ queryKey: ['historico'] })
       setAviso({
         titulo: 'Atacantes enviados',
         mensaje: res.mensaje || 'Lista de atacantes enviada al MikroTik.',
@@ -358,7 +402,7 @@ export function Historico() {
             Cargando histórico…
           </TarjetaCuerpo>
         </Tarjeta>
-      ) : consulta.isError ? (
+      ) : consulta.isError && !data ? (
         <Tarjeta>
           <TarjetaCuerpo>
             <EstadoVacio
@@ -373,8 +417,9 @@ export function Historico() {
         </Tarjeta>
       ) : !data ? null : (
         <>
+          {consulta.isError && <AvisoSinActualizar error={consulta.error} />}
           {!data.hay && (
-            <Tarjeta className="border-[#f2d3ad] bg-warn-soft/50">
+            <Tarjeta className="border-[#f2d3ad] bg-warn-soft/50 dark:border-warn/30">
               <TarjetaCuerpo className="text-sm text-warn">
                 Todavía no hay histórico. Los contadores empiezan a acumularse con la primera corrida del
                 generador y la tendencia se vuelve útil a partir de los 14 días.
@@ -439,15 +484,31 @@ export function Historico() {
               <div>
                 <TarjetaTitulo>Ataques salientes por día</TarjetaTitulo>
                 <p className="mt-0.5 text-xs text-ink-2">
-                  {data.total.toLocaleString('es-EC')} en los últimos {dias} días. Las barras grises son
-                  días con datos incompletos.
+                  {data.total.toLocaleString('es-EC')} en los últimos {dias} días. Pasa el ratón o toca un
+                  día para ver qué ataques hubo.
                 </p>
               </div>
             </TarjetaCabecera>
             <TarjetaCuerpo>
-              <GraficoSerie serie={data.serie} />
+              <GraficoSerie serie={data.serie} acciones={data.acciones} media={mediaDiaria} />
             </TarjetaCuerpo>
           </Tarjeta>
+
+          {categorias.length > 0 && (
+            <Tarjeta>
+              <TarjetaCabecera>
+                <div>
+                  <TarjetaTitulo>Qué tipo de ataque hubo cada {dias > 31 ? 'semana' : 'día'}</TarjetaTitulo>
+                  <p className="mt-0.5 text-xs text-ink-2">
+                    Una fila que se oscurece es un ataque que está creciendo; una casilla suelta, un brote puntual.
+                  </p>
+                </div>
+              </TarjetaCabecera>
+              <TarjetaCuerpo>
+                <CalorTipos serie={data.serie} tipos={categorias.map((c) => c.nombre)} />
+              </TarjetaCuerpo>
+            </Tarjeta>
+          )}
 
           {(categorias.length > 0 || puertos.length > 0) && (
             <section className="grid gap-4 lg:grid-cols-2">
@@ -471,7 +532,9 @@ export function Historico() {
                             {c.nombre}
                           </Td>
                           <Td className="font-mono" valor={c.alertas}>
-                            {c.alertas.toLocaleString('es-EC')}
+                            <BarraValor valor={c.alertas} max={categorias[0].alertas}>
+                              {c.alertas.toLocaleString('es-EC')}
+                            </BarraValor>
                           </Td>
                           <Td className="font-mono text-ink-2" valor={c.pct}>
                             {c.pct} %
@@ -499,9 +562,16 @@ export function Historico() {
                     <tbody>
                       {puertos.map((p) => (
                         <tr key={p.nombre}>
-                          <Td className="font-mono">{p.nombre}</Td>
+                          <Td valor={p.nombre}>
+                            <span className="font-mono">{p.nombre}</span>
+                            {servicioPuerto(p.nombre) && (
+                              <span className="ml-2 text-xs text-ink-2">{servicioPuerto(p.nombre)}</span>
+                            )}
+                          </Td>
                           <Td className="font-mono" valor={p.alertas}>
-                            {p.alertas.toLocaleString('es-EC')}
+                            <BarraValor valor={p.alertas} max={puertos[0].alertas}>
+                              {p.alertas.toLocaleString('es-EC')}
+                            </BarraValor>
                           </Td>
                           <Td className="font-mono text-ink-2" valor={p.pct}>
                             {p.pct} %

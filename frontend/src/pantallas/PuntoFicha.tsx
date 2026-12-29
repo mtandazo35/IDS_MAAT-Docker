@@ -41,6 +41,7 @@ import { SeccionApi } from '../componentes/puntos/SeccionApi'
 import { SeccionLogs } from '../componentes/puntos/SeccionLogs'
 import { SeccionVpnComandos } from '../componentes/puntos/SeccionVpnComandos'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Confirmar } from '../componentes/ui/Confirmar'
@@ -276,7 +277,7 @@ export function PuntoFicha() {
     )
   }
 
-  if (consulta.isError || !punto) {
+  if (!punto) {
     return (
       <Tarjeta className="space-y-3 p-6">
         <h2 className="text-lg font-bold text-ink">Punto no disponible</h2>
@@ -380,6 +381,8 @@ export function PuntoFicha() {
           Volver a Puntos
         </Link>
       </div>
+
+      {consulta.isError && <AvisoSinActualizar error={consulta.error} />}
 
       <nav aria-label="Apartados de la ficha" className="flex flex-wrap gap-1.5">
         {enlacesSeccion.map((item) => (
@@ -1162,7 +1165,12 @@ export function PuntoFicha() {
         opId={opActiva?.id ?? null}
         titulo={opActiva?.titulo}
         notaInicial={opActiva?.nota}
-        onCerrar={() => setOpActiva(null)}
+        onCerrar={() => {
+          setOpActiva(null)
+          // «Seguir en segundo plano» no pasa por onTerminada
+          void queryClient.invalidateQueries({ queryKey: ['punto-ficha', pid] })
+          void queryClient.invalidateQueries({ queryKey: ['puntos-lista'] })
+        }}
         onTerminada={() => {
           void queryClient.invalidateQueries({ queryKey: ['punto-ficha', pid] })
           void queryClient.invalidateQueries({ queryKey: ['punto-comandos', pid] })

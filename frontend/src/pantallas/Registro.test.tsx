@@ -149,3 +149,23 @@ describe('Registro: direcciones de las pantallas antiguas', () => {
     })
   })
 })
+
+describe('Registro: falla la consulta', () => {
+  it('dice que falló, no que no hay nada registrado', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesion(['ajustes.bitacora'])))
+      return Promise.resolve(crearRespuesta({ ok: false, codigo: 'ERROR', mensaje: 'Disco lleno.' }, 500))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/registro']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('No se pudo consultar el registro')).toBeInTheDocument()
+    expect(screen.queryByText('Todavía no hay nada registrado')).not.toBeInTheDocument()
+  })
+})

@@ -122,6 +122,8 @@ interface ModalReglasEstado {
   tipo: 'ver' | 'verificar' | 'plan' | 'resultado'
   cat: string
   nombreCat: string
+  /** Router con el que se calculó: «Aplicar» va a ese aunque luego se elija otro. */
+  rid: string
   salida: SalidaTextoParseada
 }
 
@@ -272,12 +274,13 @@ export function AjusteMikrotik() {
   })
 
   const mutVer = useMutation({
-    mutationFn: ({ cat }: { cat: string; nombre: string }) => verReglasMikrotik(rid, cat),
+    mutationFn: ({ cat, rid }: { cat: string; nombre: string; rid: string }) => verReglasMikrotik(rid, cat),
     onSuccess: (res, vars) => {
       setModalReglas({
         tipo: 'ver',
         cat: vars.cat,
         nombreCat: vars.nombre,
+        rid: vars.rid,
         salida: parsearTextoMikrotik(res.ok, res.texto),
       })
     },
@@ -291,13 +294,14 @@ export function AjusteMikrotik() {
   })
 
   const mutVerificar = useMutation({
-    mutationFn: ({ cat, texto }: { cat: string; nombre: string; texto: string }) =>
+    mutationFn: ({ cat, texto, rid }: { cat: string; nombre: string; texto: string; rid: string }) =>
       verificarReglasMikrotik(rid, cat, texto),
     onSuccess: (res, vars) => {
       setModalReglas({
         tipo: 'verificar',
         cat: vars.cat,
         nombreCat: vars.nombre,
+        rid: vars.rid,
         salida: parsearTextoMikrotik(res.ok, res.texto),
       })
     },
@@ -311,12 +315,13 @@ export function AjusteMikrotik() {
   })
 
   const mutPlan = useMutation({
-    mutationFn: ({ cat }: { cat: string; nombre: string }) => planReglasMikrotik(rid, cat),
+    mutationFn: ({ cat, rid }: { cat: string; nombre: string; rid: string }) => planReglasMikrotik(rid, cat),
     onSuccess: (res, vars) => {
       setModalReglas({
         tipo: 'plan',
         cat: vars.cat,
         nombreCat: vars.nombre,
+        rid: vars.rid,
         salida: parsearTextoMikrotik(res.ok, res.texto),
       })
     },
@@ -330,13 +335,14 @@ export function AjusteMikrotik() {
   })
 
   const mutAplicar = useMutation({
-    mutationFn: ({ cat }: { cat: string; nombre: string }) => aplicarReglasMikrotik(rid, cat),
+    mutationFn: ({ cat, rid }: { cat: string; nombre: string; rid: string }) => aplicarReglasMikrotik(rid, cat),
     onSuccess: (res, vars) => {
       refrescarEstadoRouter()
       setModalReglas({
         tipo: 'resultado',
         cat: vars.cat,
         nombreCat: vars.nombre,
+        rid: vars.rid,
         salida: parsearTextoMikrotik(res.ok, res.texto),
       })
     },
@@ -359,6 +365,7 @@ export function AjusteMikrotik() {
         tipo: 'resultado',
         cat: vars.id,
         nombreCat: vars.nombre,
+        rid,
         salida: parsearTextoMikrotik(res.ok, res.texto),
       })
     },
@@ -380,6 +387,7 @@ export function AjusteMikrotik() {
         tipo: 'resultado',
         cat: 'listas',
         nombreCat: 'Listas en el router',
+        rid,
         salida: parsearTextoMikrotik(res.ok, res.texto),
       })
     },
@@ -606,6 +614,7 @@ export function AjusteMikrotik() {
           <form
             onSubmit={(e) => {
               e.preventDefault()
+              if (!inicializado) return
               mutGuardar.mutate()
             }}
             className="space-y-5"
@@ -769,6 +778,7 @@ export function AjusteMikrotik() {
                                 mutVerificar.mutate({
                                   cat: cat.id,
                                   nombre: cat.nombre,
+                                  rid,
                                   texto: reglasPropias[cat.id] ?? '',
                                 })
                               }
@@ -785,7 +795,7 @@ export function AjusteMikrotik() {
                             variante="contorno"
                             tamano="sm"
                             disabled={ocupadoAccion}
-                            onClick={() => mutVer.mutate({ cat: cat.id, nombre: cat.nombre })}
+                            onClick={() => mutVer.mutate({ cat: cat.id, nombre: cat.nombre, rid })}
                           >
                             <Eye className="size-3.5" aria-hidden="true" />
                             Ver reglas
@@ -795,7 +805,7 @@ export function AjusteMikrotik() {
                             variante="contorno"
                             tamano="sm"
                             disabled={!rid || ocupadoAccion}
-                            onClick={() => mutPlan.mutate({ cat: cat.id, nombre: cat.nombre })}
+                            onClick={() => mutPlan.mutate({ cat: cat.id, nombre: cat.nombre, rid })}
                           >
                             <Play className="size-3.5" aria-hidden="true" />
                             Plan / Aplicar
@@ -871,7 +881,7 @@ export function AjusteMikrotik() {
                         tamano="sm"
                         disabled={ocupadoAccion}
                         onClick={() =>
-                          mutVer.mutate({ cat: 'atacantes', nombre: 'Atacantes de internet' })
+                          mutVer.mutate({ cat: 'atacantes', nombre: 'Atacantes de internet', rid })
                         }
                       >
                         <Eye className="size-3.5" aria-hidden="true" />
@@ -883,7 +893,7 @@ export function AjusteMikrotik() {
                         tamano="sm"
                         disabled={!rid || ocupadoAccion}
                         onClick={() =>
-                          mutPlan.mutate({ cat: 'atacantes', nombre: 'Atacantes de internet' })
+                          mutPlan.mutate({ cat: 'atacantes', nombre: 'Atacantes de internet', rid })
                         }
                       >
                         <Play className="size-3.5" aria-hidden="true" />
@@ -978,8 +988,15 @@ export function AjusteMikrotik() {
                   </label>
                 </div>
 
+                {consulta.isError && !inicializado && (
+                  <p role="alert" className="text-xs font-medium text-bad">
+                    No se pudo cargar la configuración guardada; no se puede guardar. Recarga la página
+                    para reintentar.
+                  </p>
+                )}
+
                 <div className="flex justify-end pt-1">
-                  <Boton type="submit" disabled={mutGuardar.isPending}>
+                  <Boton type="submit" disabled={!inicializado || mutGuardar.isPending}>
                     {mutGuardar.isPending ? 'Guardando…' : 'Guardar configuración de MikroTik'}
                   </Boton>
                 </div>
@@ -1026,7 +1043,7 @@ export function AjusteMikrotik() {
               <Boton
                 disabled={mutPlan.isPending}
                 onClick={() =>
-                  mutPlan.mutate({ cat: modalReglas.cat, nombre: modalReglas.nombreCat })
+                  mutPlan.mutate({ cat: modalReglas.cat, nombre: modalReglas.nombreCat, rid: modalReglas.rid })
                 }
               >
                 Ver plan para aplicar
@@ -1039,7 +1056,7 @@ export function AjusteMikrotik() {
                 <Boton
                   disabled={mutAplicar.isPending}
                   onClick={() =>
-                    mutAplicar.mutate({ cat: modalReglas.cat, nombre: modalReglas.nombreCat })
+                    mutAplicar.mutate({ cat: modalReglas.cat, nombre: modalReglas.nombreCat, rid: modalReglas.rid })
                   }
                 >
                   {mutAplicar.isPending ? 'Aplicando…' : 'Aplicar en el router'}

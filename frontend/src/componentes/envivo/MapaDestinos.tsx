@@ -238,7 +238,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
   React.useEffect(() => {
     const svg = svgRef.current
     if (!svg) return
-    const alMover = (e: MouseEvent) => {
+    const alMover = (e: { clientX: number; clientY: number }) => {
       const a = arrastreRef.current
       if (!a) return
       const dx = e.clientX - a.x
@@ -264,10 +264,20 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
     }
     window.addEventListener('mousemove', alMover)
     window.addEventListener('mouseup', alSoltar)
+    // con el dedo: el desplazamiento vertical lo sigue haciendo la página (touch-action: pan-y)
+    const alTocar = (e: TouchEvent) => {
+      if (e.touches.length === 1) alMover(e.touches[0])
+    }
+    window.addEventListener('touchmove', alTocar, { passive: true })
+    window.addEventListener('touchend', alSoltar)
+    window.addEventListener('touchcancel', alSoltar)
     svg.addEventListener('wheel', alRodar, { passive: false })
     return () => {
       window.removeEventListener('mousemove', alMover)
       window.removeEventListener('mouseup', alSoltar)
+      window.removeEventListener('touchmove', alTocar)
+      window.removeEventListener('touchend', alSoltar)
+      window.removeEventListener('touchcancel', alSoltar)
       svg.removeEventListener('wheel', alRodar)
     }
   }, [zoomEn, errorMapa])
@@ -444,18 +454,26 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
               preserveAspectRatio="xMidYMid meet"
               role="img"
               aria-label="Mapa de destinos por país"
-              className="block h-auto w-full cursor-grab select-none active:cursor-grabbing"
+              className="block h-auto w-full cursor-grab select-none [touch-action:pan-y_pinch-zoom] active:cursor-grabbing"
               onMouseLeave={() => setHover(null)}
               onMouseDown={(e) => {
                 if (e.button !== 0) return
                 arrastreRef.current = { x: e.clientX, y: e.clientY, vx: vb.x, vy: vb.y }
                 movidoRef.current = false
               }}
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1) {
+                  arrastreRef.current = null
+                  return
+                }
+                const t = e.touches[0]
+                arrastreRef.current = { x: t.clientX, y: t.clientY, vx: vb.x, vy: vb.y }
+                movidoRef.current = false
+              }}
             >
               {paisesSvg.map((pais, idx) => {
                 const count = pais.iso ? datos[pais.iso] || 0 : 0
                 const fill = count > 0 ? COLOR_NIVEL[nivelDe(count)] : undefined
-                const esSel = Boolean(pais.iso && seleccionado === pais.iso)
                 return (
                   <path
                     key={`${pais.iso || 'x'}-${idx}`}
@@ -467,8 +485,7 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                         ? 'cursor-pointer stroke-white/80 transition-opacity hover:opacity-85 dark:stroke-slate-900'
                         : 'fill-[#e4e9f0] stroke-white/80 dark:fill-[#1c283d] dark:stroke-slate-900'
                     }
-                    stroke={esSel ? '#0f1720' : undefined}
-                    strokeWidth={esSel ? 1.4 : 0.45}
+                    strokeWidth={0.45}
                     vectorEffect="non-scaling-stroke"
                     onMouseMove={(e) => {
                       if (arrastreRef.current && movidoRef.current) return
@@ -497,6 +514,21 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                   </path>
                 )
               })}
+
+              {/* Contorno del país abierto, encima de los demás para que los vecinos no lo tapen */}
+              {paisesSvg
+                .filter((p) => p.iso && p.iso === seleccionado)
+                .map((p, i) => (
+                  <path
+                    key={`sel-${i}`}
+                    data-prueba="pais-seleccionado"
+                    d={p.d}
+                    fill="none"
+                    className="pointer-events-none stroke-ink"
+                    strokeWidth={1.4}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
 
               {/* Arcos desde el origen hacia los países con alertas */}
               {paisesSvg

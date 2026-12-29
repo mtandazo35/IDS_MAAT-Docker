@@ -33,3 +33,26 @@ describe('API', () => {
     expect(await screen.findByText('Versión del backend: prueba')).toBeInTheDocument()
   })
 })
+
+describe('API: errores funcionales y caída', () => {
+  const json = (cuerpo: unknown, status: number) => new Response(JSON.stringify(cuerpo), { status })
+
+  it('un 503 con código propio enseña su mensaje y no marca la caída', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      json({ ok: false, codigo: 'NO_DISPONIBLE', mensaje: 'El MikroTik no respondió.' }, 503),
+    )
+    await expect(consultarApi('/api/v1/version')).rejects.toMatchObject({
+      mensaje: 'El MikroTik no respondió.',
+      codigo: 'NO_DISPONIBLE',
+      noDisponible: false,
+    })
+    expect(estadoApi()).toBe(false)
+  })
+
+  it('el SIN_SERVICIO que responde nginx sigue siendo caída', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(json({ ok: false, codigo: 'SIN_SERVICIO' }, 503)).mockResolvedValue(json({}, 200))
+    await expect(consultarApi('/api/v1/version')).rejects.toMatchObject({ noDisponible: true })
+    expect(estadoApi()).toBe(true)
+    await consultarApi('/api/v1/salud')
+  })
+})

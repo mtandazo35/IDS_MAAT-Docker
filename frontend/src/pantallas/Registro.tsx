@@ -12,6 +12,7 @@ import { Aviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip, type VarianteChip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
+import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
@@ -286,10 +287,23 @@ export function Registro() {
           </div>
         </TarjetaCabecera>
 
+        {consulta.isError && consulta.data && <AvisoSinActualizar error={consulta.error} />}
+
         {consulta.isLoading ? (
           <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
             <Loader2 className="size-4 animate-spin" aria-hidden="true" />
             Cargando registro…
+          </TarjetaCuerpo>
+        ) : consulta.isError && !consulta.data ? (
+          <TarjetaCuerpo>
+            <EstadoVacio
+              titulo="No se pudo consultar el registro"
+              descripcion={
+                consulta.error instanceof ErrorApi
+                  ? consulta.error.mensaje
+                  : 'Error al consultar la API.'
+              }
+            />
           </TarjetaCuerpo>
         ) : filasFiltradas.length === 0 ? (
           <TarjetaCuerpo>
