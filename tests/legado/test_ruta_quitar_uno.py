@@ -45,7 +45,7 @@ def correr(sel, operador=True, fallan=(), estado=None, logs=None, hablado=None):
           "_suf_nodo": lambda k: (" nodo=" + k.split("|", 1)[0]) if "|" in k else "",
           "mk_log": (lambda *a: logs.append(a)) if logs is not None else (lambda *a: None),
           "CTX": type("C", (), {"user": "ana"})()}
-    _comun.piezas(ns, ("_router_de_pid", "_destino_ok", "accion_cuarentena_quitar_uno"))
+    _comun.piezas(ns, ("_router_de_pid", "_destino_ok", "_PERMISO_LISTA", "accion_cuarentena_quitar_uno"))
     exec(compile("def _f():\n" + textwrap.indent(CODIGO, "    "), "<r>", "exec"), ns)
     return ns["_f"](), resp, estado
 

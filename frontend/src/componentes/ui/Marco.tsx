@@ -450,7 +450,7 @@ export function Marco({ children }: PropsMarco) {
 
   return (
     <div className="min-h-screen md:flex">
-      <div className={cn('hidden md:block md:w-16 md:shrink-0', menuFijo && 'xl:w-[14.86rem]')} aria-hidden="true" />
+      <div className={cn('hidden md:block md:w-16 md:shrink-0', menuFijo && 'xl:w-[calc(208rem/14)]')} aria-hidden="true" />
 
       {menuMovil && (
         <div aria-hidden="true" onClick={() => setMenuMovilEn(null)} className="fixed inset-0 z-40 bg-black/50 md:hidden" />
@@ -462,8 +462,8 @@ export function Marco({ children }: PropsMarco) {
           'group/barra peer/barra max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:flex max-md:w-[270px] max-md:flex-col max-md:overflow-y-auto max-md:transition-[transform,visibility] max-md:duration-200',
           !menuMovil && 'max-md:invisible max-md:-translate-x-full',
           menuFijo &&
-            'xl:w-[14.86rem] xl:hover:w-[14.86rem] xl:has-[:focus-visible]:w-[14.86rem] xl:hover:shadow-none xl:has-[:focus-visible]:shadow-none',
-          'scrollbar-none bg-[linear-gradient(160deg,#0a1020_0%,#10213d_55%,#0a1020_100%)] text-slate-100 md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-16 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-r md:border-white/10 md:transition-[width,box-shadow] md:delay-100 md:duration-300 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:hover:w-[17.15rem] md:hover:delay-150 md:hover:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] md:has-[:focus-visible]:w-[17.15rem] md:has-[:focus-visible]:delay-0 md:has-[:focus-visible]:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] motion-reduce:transition-none',
+            'xl:w-[calc(208rem/14)] xl:hover:w-[calc(208rem/14)] xl:has-[:focus-visible]:w-[calc(208rem/14)] xl:hover:shadow-none xl:has-[:focus-visible]:shadow-none',
+          'scrollbar-none bg-[linear-gradient(160deg,#0a1020_0%,#10213d_55%,#0a1020_100%)] text-slate-100 md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-16 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-r md:border-white/10 md:transition-[width,box-shadow] md:delay-100 md:duration-300 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:hover:w-[calc(240rem/14)] md:hover:delay-150 md:hover:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] md:has-[:focus-visible]:w-[calc(240rem/14)] md:has-[:focus-visible]:delay-0 md:has-[:focus-visible]:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] motion-reduce:transition-none',
         )}
       >
         <div className="flex items-center gap-3 px-4 max-md:py-3 md:h-[4rem] md:shrink-0 md:border-b md:border-white/10 md:px-[18px]">

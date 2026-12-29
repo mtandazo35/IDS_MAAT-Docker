@@ -150,7 +150,9 @@ def main():
              "notificar_cuarentena": lambda *a, **k: None,
              "mk_log": lambda accion, ip, quien, det="": logs.append((accion, ip, det)),
              # «Nunca bloquear» REAL (nunca_bloquear y su lectura) sobre un archivo de prueba
-             "ipaddress": __import__("ipaddress"), "NUNCA_FILE": nunca}
+             "ipaddress": __import__("ipaddress"), "NUNCA_FILE": nunca,
+             # ninguna IP de esta prueba es una publica declarada
+             "es_publica_declarada": lambda ip: ""}
     ns2 = piezas(BASE + ("aplicar_politicas", "clave_cpe", "ip_de", "rid_de", "_suf_nodo", "mk_listo",
                          "_registrar_enviados", "_ENV_LOCK", "cuarentena_json", "_cargar_cuarentena",
                          # F1 (auditoria A-15): las bajas del registro quedan fechadas
