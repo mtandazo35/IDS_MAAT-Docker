@@ -181,6 +181,7 @@ class ConPanel(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.a = _dash.Arbol(self.tmp.name)
+        self.addCleanup(_dash.restaurar)     # sin esto, la zona horaria de prueba queda para los demás módulos
         self.d = _dash.cargar(self.a)
         self.n = self.d.nodos
         self.n.asegurar_dirs()

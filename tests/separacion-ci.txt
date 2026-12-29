@@ -15,6 +15,7 @@ legado.test_conducta_3dias
 legado.test_cuarentena_identidad
 legado.test_detectar_publicas
 legado.test_publicas_limpiar
+legado.test_publicas_mitigacion
 legado.test_ruta_quitar_uno
 legado.test_usuario_fijo
 legado.test_form_mikrotik
@@ -47,5 +48,6 @@ test_ia_redirecciones
 test_ia_modelos_compatibles
 test_ia_decision
 test_ia_modelos_probados
+test_ia_licencias
 test_conducta_dns
 test_informe_pdf

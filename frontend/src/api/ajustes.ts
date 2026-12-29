@@ -509,6 +509,22 @@ export interface IaFicha extends EstadoClaveFeed {
    * se reintenta sola. null si no hay avería. Opcional: un servidor anterior no lo manda.
    */
   averia?: { motivo: string; codigo: number | null; hasta: string | null } | null
+  /** Condiciones del proveedor y qué hace con él la edición del servidor (issue #32). Un servidor anterior no lo manda. */
+  licencia?: {
+    edicion: string
+    estado: string
+    uso_comercial: string
+    entrenamiento: string
+    conservacion: string
+    ubicacion: string
+    condiciones: string
+    motivo: string
+    revisado: string
+    permitida: boolean
+    bloqueo: string
+    /** Con qué se autoriza en el servidor; vacía si no está bloqueada. */
+    clave: string
+  }
 }
 
 export interface IaAjustes {

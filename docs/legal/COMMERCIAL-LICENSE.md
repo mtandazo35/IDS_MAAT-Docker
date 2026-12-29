@@ -52,14 +52,14 @@ Cualquiera puede no renovar avisando con [30] días.
 
 ## 7. Soporte y actualizaciones
 
-Incluye [canales, horario y tiempos de respuesta] y las actualizaciones publicadas durante la suscripción. No
+Se presta según el [acuerdo de servicio](SERVICIO-SLA.md). Incluye las actualizaciones publicadas durante la suscripción. No
 incluye [visitas, equipos de red, desarrollos a medida].
 
 ## 8. Datos personales
 
 El sistema trata direcciones IP, nombres de abonado y consultas DNS. El Cliente es responsable de esos datos y de
 informar a sus abonados. Si el Titular accede a ellos para dar soporte o los aloja, actúa como encargado, según el
-anexo de tratamiento de datos [por redactar; issue #26].
+[anexo de tratamiento de datos](TRATAMIENTO-DATOS.md).
 
 ## 9. Garantía y responsabilidad
 

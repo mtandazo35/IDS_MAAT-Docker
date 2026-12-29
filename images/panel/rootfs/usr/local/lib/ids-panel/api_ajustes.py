@@ -215,6 +215,7 @@ def _ia_ficha_api(pet, r, estados, est):
             "atendidas": int(est.get("atendidas_" + eid, 0) or 0),
             "activa": bool(r.get("activa", True)), "preferida": bool(r.get("preferida")),
             "util": util, "en_reparto": d.ia_proveedores.en_reparto(r),
+            "licencia": d.ia_licencias.resumen(r["chat"], r["modelo"], eid),     # edición comercial (issue #32)
             "decision": bool(r.get("decision")),        # modelo de decisión: solo revisa dominios
             "pausa_hasta": _fecha(time.time() + pausa, d.TZ_EC) if pausa else None,
             # fallo de cuenta o configuración: fuera del reparto hasta arreglarlo o hasta `hasta`

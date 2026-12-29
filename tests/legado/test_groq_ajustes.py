@@ -84,6 +84,7 @@ def entorno(respuesta=None, conf=None):
         def __init__(self, url, headers=None, **k):
             self.url = url
             self.headers = headers or {}
+            self.data = k.get("data")
     req_mod.Request = _Req
 
     urllib_falso = type("U", (), {

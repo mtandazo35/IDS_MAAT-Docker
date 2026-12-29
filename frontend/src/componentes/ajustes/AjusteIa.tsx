@@ -22,7 +22,7 @@ import { ErrorApi } from '../../api/cliente'
 import { useSesion } from '../../contexto/SesionContexto'
 import { Aviso, type TonoAviso } from '../ui/Aviso'
 import { Boton } from '../ui/Boton'
-import { Chip } from '../ui/Chip'
+import { Chip, type VarianteChip } from '../ui/Chip'
 import { Modal } from '../ui/Modal'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { ChipEstadoClave, EnlaceServicio, GestionClave, ModeloGroq, claseCampo } from './AjusteFeeds'
@@ -118,6 +118,48 @@ function VentanaTopeIa({
         />
       </form>
     </Modal>
+  )
+}
+
+const VARIANTE_USO: Record<string, VarianteChip> = { aprobado: 'ok', condicionado: 'warn', pendiente: 'warn', prohibido: 'bad' }
+
+/** Qué permite el proveedor y qué hace con los datos (issue #32). Informa siempre; en comercial, dice además por qué está bloqueada. */
+function CondicionesIa({ licencia }: { licencia: NonNullable<IaFicha['licencia']> }) {
+  const datos = [
+    ['Uso comercial', licencia.uso_comercial],
+    ['Entrena con los datos', licencia.entrenamiento],
+    ['Conservación', licencia.conservacion],
+    ['Ubicación', licencia.ubicacion],
+  ].filter(([, valor]) => valor)
+  return (
+    <>
+      {!licencia.permitida && (
+        <p className="text-xs font-semibold text-bad">
+          Sin aprobar en la edición comercial: no recibe consultas. Clave para autorizarla en el servidor:{' '}
+          <code className="break-all font-mono font-normal text-ink">{licencia.clave}</code>
+        </p>
+      )}
+      <details className="text-xs text-ink-2">
+        <summary className="cursor-pointer select-none">
+          Condiciones y privacidad{' '}
+          <Chip variante={VARIANTE_USO[licencia.estado] ?? 'muted'}>uso comercial: {licencia.estado}</Chip>
+        </summary>
+        <p className="mt-2">{licencia.motivo}</p>
+        <dl className="mt-1.5 grid gap-1">
+          {datos.map(([nombre, valor]) => (
+            <div key={nombre}>
+              <dt className="inline font-semibold">{nombre}: </dt>
+              <dd className="inline">{valor}</dd>
+            </div>
+          ))}
+        </dl>
+        {licencia.condiciones && (
+          <p className="mt-1.5">
+            <EnlaceServicio href={licencia.condiciones}>Condiciones oficiales</EnlaceServicio>
+          </p>
+        )}
+      </details>
+    </>
   )
 }
 
@@ -283,6 +325,7 @@ function FichaIa({
         </p>
       )}
       {prov?.aviso && <p className="text-xs text-ink-2">{prov.aviso}</p>}
+      {info.licencia && <CondicionesIa licencia={info.licencia} />}
       {(prov?.consola || prov?.claves) && (
         <div className="flex flex-wrap gap-1.5">
           {prov?.consola && <EnlaceServicio href={prov.consola}>Consola</EnlaceServicio>}

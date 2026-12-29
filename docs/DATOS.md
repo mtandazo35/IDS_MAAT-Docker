@@ -200,18 +200,19 @@ trate un CPE recibe `CpeRef(punto_id, ip)`:
 
 | Dato | Retención | Mecanismo |
 |---|---|---|
-| `eve.json`, `dns.json` | **30 días por fecha** (CONTRATO-F2 §9); antes si `/srv/ids` baja del 15 % libre, empezando por los rotados más viejos de cualquier punto, con cada borrado registrado y la retención efectiva publicada por punto | logrotate del host (rotación por tamaño, a los 100 MB, fechada y sin tope de número) + poda del orquestador ([ORQUESTADOR.md](ORQUESTADOR.md) §8.1) |
+| `eve.json` | **30 días por fecha** (CONTRATO-F2 §9), de 1 a 90 por punto (ficha del punto › Retención); antes si `/srv/ids` baja del 15 % libre, empezando por los rotados más viejos de cualquier punto, con cada borrado registrado y la retención efectiva publicada por punto | logrotate del host (rotación por tamaño, a los 100 MB, fechada y sin tope de número) + poda del orquestador ([ORQUESTADOR.md](ORQUESTADOR.md) §8.1) |
 | `stats.json` | el vivo y el anterior (`stats.json.1`, hasta 5 MB) | logrotate del host con `copytruncate` |
-| `alerta` | 90 días | borrado por lotes de 5 000 |
-| `resumen_hora` | 180 días | igual |
-| `detalle_dia`, `espejo_hora` | 30 días | igual |
-| Reportes por punto | 7 días, conservando siempre el último | worker |
-| `cuarentena` cerrada | 400 días | igual |
-| `abonado_hist`, `publica_rep` | 180 días | igual |
-| `bitacora`, `login_intento` | 2 años (nunca menos de 1); no hay botón de borrar | se exporta a `.jsonl.gz` antes de podar |
-| `sesion` | 12 h absolutas y 2 h de inactividad | limpieza cada hora |
-
-`auto_vacuum=INCREMENTAL` en `eventos.db`, con un vacuum incremental cada noche.
+| `dns.json` | 3 días: es el registro crudo de todas las consultas | igual que `eve.json` |
+| `historial.db` de cada punto (alertas, destinos, firmas y resumen DNS por abonado) | 30 días | poda del panel (`HIST_DIAS`) |
+| Informes por punto | 3 días, conservando siempre el último | panel (`REPORTES_RETENCION_DIAS`) |
+| Registro (bitácora, accesos y acciones sobre el router) | 15 días; **365 en la edición comercial**. Se cambia con `RETENCION_REGISTRO_DIAS` (15 a 1825) en `conf/panel.conf` | panel (`podar_logs`) |
+| Historial de reputación y de listas negras de las IP públicas | 180 días | panel |
+| Historial de asignación de abonados | las últimas 40 000 líneas | panel, por tamaño |
+| Lecturas de la IA | las 400 últimas; veredictos de dominios, 7 días | panel |
+| Hallazgos de Shadowserver | 30 días | panel |
+| Métricas diarias (solo totales) | 400 días | generador de informes |
+| Sesión | 12 h | panel (`SESSION_TTL`) |
+| Respaldos en `/root/backups` | los 7 últimos diarios y los 3 últimos de actualización | `ids-respaldo.sh` y `ids-actualizar.sh` |
 
 Estas retenciones rigen **mientras el punto existe**. La baja lo borra todo de inmediato, sin
 retención posterior (§8).
@@ -291,6 +292,7 @@ información de un punto viejo nunca se mezcle con la de uno nuevo. El flujo est
 |---|---|
 | `estado.db` | la fila `punto` y todas las filas con su `punto_id`: `instancia`, `vpn_usuario`, `mikrotik` (clave cifrada incluida), `abonado`, `abonado_hist`, `cuarentena`, `destino_envio`, `exclusion` y `nunca_bloquear` del punto, `publica`, `ajuste_punto` y `operacion`. Las sesiones que lo tenían seleccionado vuelven a «Toda la empresa» (las de un usuario limitado, a su primer punto) |
 | `/srv/ids/panel/conf/usuarios.json` | el pid, de la lista `puntos` de cada usuario que lo tenga (§3.2). Quien se queda con la lista vacía ve «Sin puntos asignados» hasta que el admin le asigne otro; quien no tenía lista sigue viéndolo todo |
+| `estado/` del panel | el historial de reputación y de listas negras de sus IP públicas (salvo las que comparta con otro punto) y **toda** la caché de lecturas de la IA, que no dice de qué punto es cada una |
 | `eventos.db` | `alerta`, `resumen_hora`, `detalle_dia`, `espejo_hora` e `ingesta` del punto, seguido de un vacuum incremental |
 | `bitacora.db` | la cadena entera del punto |
 | `/srv/ids/panel/` | `reportes/<pid>/` y `respaldos/<pid>/` (los `.rsc` de su router) |
@@ -307,6 +309,7 @@ información de un punto viejo nunca se mezcle con la de uno nuevo. El flujo est
 
 **Límites que conviene saber:**
 
-- Los **respaldos ya hechos** en `/root/backups/`, y su copia fuera del VPS, contienen el punto
-  hasta que caducan por su retención (14 días por defecto). No se reescriben.
+- Los **respaldos ya hechos** en `/root/backups/` contienen el punto hasta que caducan: 7 días los
+  diarios. Los manuales, los de instalación y las copias fuera del VPS **no caducan solos**: bórrelos a
+  mano. No se reescriben.
 - Los **avisos de Telegram** ya enviados no se pueden retirar.

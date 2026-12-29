@@ -34,6 +34,15 @@ python scripts/licencia.py clave --privada "D:/seguro/ids-firma.pem"
 Para renovar, repita los pasos 3 y 4 con `--desde` y la fecha del vencimiento anterior. Para ampliar, emita otra con
 más puntos. Se paga por adelantado: una licencia ya entregada no se puede anular a distancia, solo dejar de renovarla.
 
+## Alta y baja de un cliente
+
+**Alta:** contrato firmado con sus anexos → instalación → `ids-orq seguridad` sin faltas → licencia → usuarios con sus
+puntos → prueba: que lleguen eventos, que un aviso llegue a Telegram y que el cliente entre y vea solo lo suyo.
+
+**Baja:** aviso por escrito → el cliente exporta sus informes y datos → plazo acordado → dar de baja sus puntos (borra
+sus datos, [DATOS.md](DATOS.md) §8) → borrar respaldos y copias externas → acta con fecha y responsable. **Nada se borra
+antes de que el cliente confirme que ya tiene su copia.** Los programas libres que recibió los puede conservar.
+
 ## Qué pasa si no paga
 
 | Momento | Qué ocurre |
@@ -56,4 +65,7 @@ más puntos. Se paga por adelantado: una licencia ya entregada no se puede anula
 ## Antes de la primera venta
 
 Resolver [legal/OWNERSHIP.md](legal/OWNERSHIP.md) (titularidad, logo, repositorio público, código fuente GPL de las versiones ya publicadas), aprobar el
-[contrato](legal/COMMERCIAL-LICENSE.md) y las [fuentes de amenazas](legal/THREAT-FEEDS-LICENSES.md).
+[contrato](legal/COMMERCIAL-LICENSE.md), el [tratamiento de datos](legal/TRATAMIENTO-DATOS.md), el
+[acuerdo de servicio](legal/SERVICIO-SLA.md), las [fuentes de amenazas](legal/THREAT-FEEDS-LICENSES.md) y las
+[IA](legal/IA-PROVEEDORES.md). En cada servidor, `ids-orq seguridad` tiene que salir sin ningún «FALTA»
+([SEGURIDAD-PRODUCCION.md](SEGURIDAD-PRODUCCION.md)).

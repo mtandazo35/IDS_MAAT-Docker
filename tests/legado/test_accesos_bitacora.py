@@ -28,7 +28,7 @@ ARBOL = extraer.arbol("DASH")
 
 # (adaptada, 2026-10-14) Accesos y Bitacora son ahora un solo Registro: log_page y bitacora_page
 # lo abren con su filtro, asi que entran sus piezas
-PIEZAS = ("LOG_RETENCION_DIAS", "_cola_lineas", "_ev_ts", "accesos_recientes",
+PIEZAS = ("LOG_RETENCION_DIAS", "LOG_RETENCION_COMERCIAL", "log_retencion_dias", "_cola_lineas", "_ev_ts", "accesos_recientes",
           "_registro_tipo", "_ACCESO_TXT", "registro_eventos", "REGISTRO_TIPOS", "registro_page",
           "log_page", "bitacora_page", "BITACORA_LOG", "LOGIN_LOG", "MK_LOG")
 
@@ -48,6 +48,8 @@ def entorno(tmp):
     # panel portado: LOGIN_LOG/MK_LOG/BITACORA_LOG se definen con nodos.ruta(); se carga el
     # nodos REAL sobre el arbol temporal y luego se apuntan al tmp como antes
     ns["nodos"], ns["secretos"] = _comun.panel(tmp)
+    import licencias_feeds       # la edición decide cuánto dura el Registro
+    ns["licencias_feeds"], ns["conf"] = licencias_feeds, dict
     for n in ARBOL.body:
         nom = getattr(n, "name", None) or (
             getattr(n.targets[0], "id", "") if isinstance(n, ast.Assign) and n.targets else "")

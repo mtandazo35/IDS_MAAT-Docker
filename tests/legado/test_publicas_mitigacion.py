@@ -30,14 +30,14 @@ RAIZ = extraer.RAIZ
 DASH = extraer.fuente("DASH")
 ARBOL = extraer.arbol("DASH")
 
-PIEZAS = ("PUBLICAS_CONF", "PUB_HIST", "PUB_HIST_DIAS", "PUB_UMBRAL_AVISO", "_PUB_LOCK",
+PIEZAS = ("PUBLICAS_CONF", "_dnsbl_conservar", "_DNS_NO_EXISTE", "PUB_HIST", "PUB_HIST_DIAS", "PUB_UMBRAL_AVISO", "_PUB_LOCK",
           "AIDB_SENAL", "AIDB_CATS", "AIDB_CUOTA", "AIDB_CUOTA_BLOQUE", "AIDB_PREFIJO_MIN",
           "AIDB_TTL_LIMPIA", "AIDB_TTL_SUCIA", "AIDB_CACHE", "AIDB_ESTADO", "AIDB_MAX_CACHE",
           "AIDB_RESERVA_MANUAL", "_AIDB_LOCK", "FEEDS_CONF",
           # panel portado: secretos cifrados (§10.3), clave pid|ip y cuarentena.json por nodo
           "FEEDS_SECRETOS", "SECRETOS_AVISO", "_feeds_conf_crudo",
           "clave_cpe", "ip_de", "rid_de", "cuarentena_json", "_cargar_cuarentena",
-          "_feeds_conf_get", "_feeds_conf_set", "aidb_key", "aidb_configurada", "aidb_set",
+          "_feeds_conf_get", "_feeds_conf_set", "aidb_key", "aidb_permitida", "aidb_configurada", "aidb_set",
           "aidb_ip_valida", "aidb_red_valida", "_aidb_cache", "_aidb_guardar_cache",
           "_aidb_sello", "_AIDB_MEM",
           "_aidb_estado", "_aidb_guardar_estado", "_aidb_pedir", "_aidb_resumen",
@@ -261,7 +261,7 @@ def main():
     def _resolver(nombre):
         if nombre in RESPUESTAS:
             return (nombre, [], RESPUESTAS[nombre])
-        raise __import__("socket").gaierror(-2, "Name or service not known")
+        raise __import__("socket").gaierror(__import__("socket").EAI_NONAME, "Name or service not known")
 
     ns["socket"] = types.SimpleNamespace(gethostbyname_ex=_resolver,
                                          gaierror=__import__("socket").gaierror)

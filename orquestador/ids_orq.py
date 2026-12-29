@@ -453,7 +453,7 @@ def _redes(txt, campo):
 
 
 EDICIONES = ("laboratorio", "comercial")
-RE_FEED_AUTORIZADO = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,60}|lista:[0-9a-f]{12})\Z")
+RE_FEED_AUTORIZADO = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,60}|lista:[0-9a-f]{12}|ia:[A-Za-z0-9._:/@+-]{3,200})\Z")
 
 
 def feeds_autorizados(texto):
@@ -6874,6 +6874,7 @@ def construir_parser():
     ed = sub.add_parser("edicion", help="fuentes de inteligencia: laboratorio o comercial (local, como root)")
     ed.add_argument("edicion", nargs="?", choices=EDICIONES, help="sin ella, enseña la actual")
     ed.add_argument("--autorizar", help="fuentes con contrato o permiso, separadas por comas (sustituye la lista)")
+    sub.add_parser("seguridad", help="repasa la configuración segura del servidor, sin cambiar nada (local, como root)")
     tl = sub.add_parser("tls", help="núcleo: SSL propio del panel con Let's Encrypt (local, como root)")
     tls = tl.add_subparsers(dest="sub", required=True)
     tac = tls.add_parser("activar", help="dominio en ids.conf, firewall 443/80, web y certificado")
@@ -7442,6 +7443,69 @@ def cli_edicion(a, cliente=None):
     return rc
 
 
+def seguridad_revisar(cfg, puntos, routers):
+    """[(control, "ok"|"falta"|"aviso", qué pasa y cómo se arregla)] del servidor. Solo lee (issue #31)."""
+    def abierta(redes):
+        return any(ipaddress.ip_network(r).prefixlen == 0 for r in redes)
+
+    salida = []
+
+    def poner(control, bien, detalle, malo="falta"):
+        salida.append((control, "ok" if bien else malo, "" if bien else detalle))
+
+    poner("panel por HTTPS", cfg.dominio and (ruta(TLS_DIR) / "cert.pem").is_file(),
+          "la clave viaja sin cifrar: ids-orq tls activar <dominio>")
+    poner("SSH solo desde gestión", not abierta(cfg.redes_gestion),
+          "abierto a internet: install.sh --gestion <redes>")
+    poner("panel solo desde sus redes", not abierta(cfg.redes_panel),
+          "abierto a internet: install.sh --panel <redes>")
+    try:
+        clave = ruta("/etc/ids-maat/master.key").stat().st_mode & 0o777
+        poner("clave maestra protegida", not clave & 0o037, "permisos %o: tienen que ser 440" % clave)
+    except OSError:
+        poner("clave maestra protegida", False, "no se encuentra /etc/ids-maat/master.key")
+    limite = time.time() - 2 * 86400
+    try:
+        recientes = [f for f in ruta("/root/backups").glob("ids-maat-diario-*.tar.gz") if f.stat().st_mtime > limite]
+    except OSError:
+        recientes = []
+    poner("respaldo de los últimos dos días", recientes, "ninguno en /root/backups: systemctl status ids-respaldo.timer")
+    directos = sorted(p for p, d in puntos.items() if (d.get("modo") or "vpn") == "directo")
+    poner("espejo cifrado", not directos, "sin VPN: %s. Solo dentro de una red propia" % ", ".join(directos), "aviso")
+    # solo los que usan la API (con usuario); sin elegir, el 8728 es la API sin SSL
+    con_api = {p: routers[p] for p in puntos if isinstance(routers.get(p), dict) and routers[p].get("USER")}
+    claros = sorted(p for p, r in con_api.items()
+                    if str(r.get("TLS") or ("0" if puntos[p].get("api_puerto") == 8728 else "1")) == "0")
+    poner("API del router cifrada", not claros, "API sin SSL: %s" % ", ".join(claros), "aviso")
+    dudosos = sorted(p for p, r in con_api.items() if p not in claros and not (r.get("CERT_FP") and r.get("CERT_FP_QUIEN")))
+    poner("certificado del router confirmado", not dudosos,
+          "sin huella confirmada por un administrador: %s" % ", ".join(dudosos), "aviso")
+    poner("edición comercial", cfg.edicion == "comercial",
+          "laboratorio: usa fuentes e IA sin licencia comercial", "aviso")
+    return salida
+
+
+def cli_seguridad():
+    """`ids-orq seguridad`: repasa la configuración del servidor. No cambia nada. 1 si falta algo."""
+    try:
+        cfg = config()
+        puntos = json.loads(ruta("/srv/ids/run/estado.json").read_text(encoding="utf-8")).get("puntos") or {}
+    except ErrorOrden as e:
+        print("%s %s" % (e.codigo, e.mensaje), file=sys.stderr)
+        return CODIGOS_SALIDA.get(e.codigo, 1)
+    except (OSError, ValueError, AttributeError):
+        print("FALLO no se puede leer estado.json: ¿está en marcha ids-orq.service?", file=sys.stderr)
+        return 1
+    try:
+        routers = json.loads(ruta(PANEL_DIR + "/conf/routers.json").read_text(encoding="utf-8")).get("routers")
+    except (OSError, ValueError, AttributeError):
+        routers = {}
+    filas = seguridad_revisar(cfg, puntos, routers if isinstance(routers, dict) else {})
+    for control, estado, detalle in filas:
+        print("%-6s %s%s" % (estado.upper(), control, " · " + detalle if detalle else ""))
+    return 1 if any(e == "falta" for _c, e, _d in filas) else 0
+
+
 def cli_tls(a):
     try:
         if a.sub == "activar":
@@ -7571,6 +7635,8 @@ def main(argv=None, cliente=None):
         return cli_panel(a)
     if a.cmd == "edicion":
         return cli_edicion(a, cliente)
+    if a.cmd == "seguridad":
+        return cli_seguridad()
     if a.cmd == "tls":
         return cli_tls(a)
     if a.cmd == "web":

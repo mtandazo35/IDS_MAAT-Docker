@@ -25,6 +25,7 @@ import nodos, secretos   # noqa: E402  (rutas/nodo del hilo y secretos cifrados:
 from servicios import servicio_de   # noqa: E402  (nombre del servicio del puerto destino en el Top)
 import permisos          # noqa: E402  (permisos a la carta por secciones, 2026-10-22)
 import ataques           # noqa: E402  (analisis de los ataques de internet y novedades)
+import licencias_feeds   # noqa: E402  (edición: laboratorio o comercial, issue #23)
 import geo_base          # noqa: E402  (base GeoIP del mapa: la de la imagen y la que renueva el panel)
 import geo_ciudad        # noqa: E402  (ciudad y operador de una IP: ficha del atacante)
 import descarte_sensor   # noqa: E402  (% de descarte real con deltas de stats, issue #12)
@@ -7434,6 +7435,17 @@ def barrido_alto_rapido(pid=None, maxbytes=4_000_000):
 # El unico dato que solo vive aqui son los intentos FALLIDOS: la bitacora solo anota
 # los logins que entraron, asi que una fuerza bruta contra el panel no se ve ahi.
 LOG_RETENCION_DIAS = 15   # los registros mas viejos que esto se borran solos
+LOG_RETENCION_COMERCIAL = 365   # edición comercial: hace falta poder demostrar quién hizo qué (issue #26)
+
+def log_retencion_dias():
+    """Días que se guarda el Registro. RETENCION_REGISTRO_DIAS de conf/panel.conf (15 a 1825) manda."""
+    try:
+        n = int(conf().get("RETENCION_REGISTRO_DIAS") or 0)
+    except ValueError:
+        n = 0
+    if n:
+        return max(LOG_RETENCION_DIAS, min(1825, n))
+    return LOG_RETENCION_COMERCIAL if licencias_feeds.comercial() else LOG_RETENCION_DIAS
 
 def _ev_ts(s):
     try:
@@ -7460,8 +7472,8 @@ def accesos_recientes(n=800):
     return evs[:n]
 
 def podar_logs():
-    """Borra del log de accesos y del de cuarentena las lineas mas viejas que LOG_RETENCION_DIAS."""
-    corte = time.time() - LOG_RETENCION_DIAS * 86400
+    """Borra del log de accesos y del de cuarentena las lineas mas viejas que log_retencion_dias()."""
+    corte = time.time() - log_retencion_dias() * 86400
     for path, sep in ((LOGIN_LOG, "\t"), (MK_LOG, " "), (BITACORA_LOG, "\t")):
         try:
             if not os.path.exists(path):
@@ -10914,6 +10926,14 @@ def ia_modelos_probados(nombre, url="", clave="", forzar=False):
     prov, nom = r["proveedor"], r["nombre"]
     key = (clave or r["key"] or "").strip()
     base = url.rstrip("/") if (url and nombre in ia_proveedores.URL_LIBRE) else r["chat"]
+    permitidos = [m for m in modelos if ia_licencias.permitida(m.get("chat") or base, m["id"])[0]]
+    if len(permitidos) < len(modelos):         # edición comercial: ni se prueban ni se ofrecen (issue #32)
+        det["ocultos"] += len(modelos) - len(permitidos)
+        det["modelos"] = modelos = permitidos
+        if not permitidos:
+            det["prueba"] = ("Ningún modelo de %s está autorizado en la edición comercial. Se autoriza en el "
+                             "servidor, modelo por modelo." % nom)
+            return det
     huella = _ia_huella_modelos(nombre, key, base)
     registro, ahora = _ia_registro(nombre, huella), time.time()
     # los de decisión no cuentan para el tope: cada prueba cuesta fracciones de céntimo
@@ -11108,6 +11128,8 @@ def ia_probar_modelo_ranura(nombre, modelo=""):
         mensaje = "No hay clave de %s guardada" % r["nombre"]
     elif not r["chat"]:
         mensaje = "Falta la URL de %s" % r["nombre"]
+    elif not ia_licencias.permitida(r["chat"], modelo)[0]:
+        mensaje = "Modelo sin aprobar: " + ia_licencias.permitida(r["chat"], modelo)[1]
     else:
         ok, mensaje, _codigo = _ia_probar_chat(r["nombre"], r["chat"], r["key"], modelo)
         if _codigo == 429 and getattr(_IA_PRUEBA, "espera", None):
@@ -11212,6 +11234,12 @@ def ia_guardar_ranura(nombre, datos):
         base_chat = url
     elif elegido and elegido.get("chat"):
         base_chat = elegido["chat"]            # OpenCode: la base de su catálogo (Go o saldo)
+    if modelo:
+        permitida, motivo = ia_licencias.permitida(base_chat, modelo)
+        if not permitida:
+            bitacora("CONFIG-IA", "%s: modelo %s no guardado (sin aprobar en la edición comercial)" % (titulo, modelo))
+            msg = "%s Para autorizarlo en este servidor: %s" % (motivo, ia_licencias.clave(base_chat, modelo))
+            return False, "No se guardó el modelo: " + msg, {"modelo": msg}
     aviso_prueba = ""
     probado = False
     if modelo and vigente and base_chat:
@@ -13256,6 +13284,7 @@ import ia_dominios  # noqa: E402
 # averías de las IAs (fallo de cuenta o configuración): las ven la pantalla y el refrescador
 ia_dominios.AVERIAS_RUTA = nodos.ruta("estado", "ia-averias.json")
 import ia_proveedores  # noqa: E402
+import ia_licencias  # noqa: E402  (edición comercial: solo modelos aprobados, issue #32)
 import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402
 import ia_cupo  # noqa: E402  (cerrojo de archivo del cupo diario y ids de cuenta fuera de los errores, issue #18)
@@ -14868,9 +14897,25 @@ def purgar_punto(pid, quien=None):
             hecho["abonados-hist"] = _purgar_hist_abonados(pref)
         with _PUB_LOCK:
             pubs = cargar_publicas()
-            if pubs.pop(pid, None) is not None:
+            suyas = pubs.pop(pid, None)
+            if suyas is not None:
                 guardar_publicas(pubs)
                 hecho["publicas"] = 1
+                # y su historial de reputación y de listas negras, si ningún otro punto las declara (issue #26)
+                sobran = set(suyas) - {e for v in pubs.values() for e in v}
+                for path, leer in ((PUB_HIST, _pub_hist), (DNSBL_HIST, _dnsbl_hist)):
+                    h = leer()
+                    quedan = {k: v for k, v in h.items() if k not in sobran}
+                    if len(quedan) < len(h):
+                        tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+                        with open(tmp, "w", encoding="utf-8") as f:
+                            json.dump(quedan, f)
+                        os.replace(tmp, path)
+                        hecho[os.path.basename(path)] = len(h) - len(quedan)
+        with _IA_LOCK:                           # las lecturas de la IA no dicen de qué punto son: fuera todas
+            if _ia_cache():
+                _ia_guardar_cache({})
+                hecho["ia-cache"] = 1
         with _EXCL_LOCK:
             excl = [r for r in cargar_exclusiones(incluir_vencidas=True) if r.get("motivo") != "(conf)"]
             quedan = [r for r in excl if (r.get("nodo") or "") != pid]
@@ -18824,7 +18869,7 @@ y denuncias, con <b>quién, qué, cuándo y desde qué IP</b>. Incluye las accio
 </ul>
 <p>Los botones de arriba filtran por tipo; <b>Fallos</b> junta los intentos fallidos y todo lo que
 salió con error. Tiene buscador y paginación, y se poda a los <b>15 días</b>
-(<code>LOG_RETENCION_DIAS</code>).</p>
+(un año en la edición comercial; <code>RETENCION_REGISTRO_DIAS</code> en <code>panel.conf</code>).</p>
 
 <h2>Reputación / feeds (abuse.ch y AbuseIPDB)</h2>
 <p>El panel enriquece los destinos con <b>feeds de reputación</b> (IPs/CIDR y dominios maliciosos)
@@ -19329,7 +19374,7 @@ def registro_page(embed=False, tipo=""):
             "<p class=sub2>Todo en un sitio: <b>quién intentó entrar</b> al panel (también los intentos "
             "fallidos y las IPs bloqueadas) y <b>qué se hizo dentro</b> (cuarentenas, configuración, "
             "usuarios), con quién, cuándo y desde qué IP. Incluye las acciones automáticas. "
-            f"Lo de más de {LOG_RETENCION_DIAS} días se borra solo.</p>"
+            f"Lo de más de {log_retencion_dias()} días se borra solo.</p>"
             "<section class=card><div class=uhead><div class=rtipos>" + chips + "</div>"
             "<input class=search id=lsearch placeholder='Buscar usuario, IP, acción...' oninput='lfiltrar()'></div>"
             + cuerpo + "</section></main>" + script + "</body></html>")

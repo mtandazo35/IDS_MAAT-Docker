@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "nota": "Condiciones de cada proveedor de IA (issue #32). Lectura técnica, no jurídica. En la edición comercial no sale nada hacia un modelo que no esté en «modelos_aprobados» de una ficha aprobada o autorizado en el servidor.",
+  "proveedores": [
+    {
+      "id": "groq",
+      "nombre": "Groq",
+      "hosts": ["api.groq.com"],
+      "condiciones": "https://console.groq.com/docs/legal/services-agreement",
+      "uso_comercial": "Permitido dentro de una aplicación propia ofrecida a usuarios finales; prohibido revender el servicio o la cuenta",
+      "entrenamiento": "No, sin permiso del cliente",
+      "conservacion": "No guarda las consultas por defecto; registros de abuso y fiabilidad, hasta 30 días. Tiene opción de no conservar nada",
+      "ubicacion": "Estados Unidos (Google Cloud)",
+      "estado": "condicionado",
+      "motivo": "Se puede usar en un producto propio. Falta aceptar la transferencia a Estados Unidos y activar la opción de no conservar datos en la cuenta.",
+      "modelos_aprobados": [],
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {"url": "https://console.groq.com/docs/legal/services-agreement", "cita": "to make the Cloud Services and AI Model Services available to End Users through your Customer Applications."},
+        {"url": "https://console.groq.com/docs/your-data", "cita": "By default, Groq does not retain customer data for inference requests."}
+      ]
+    },
+    {
+      "id": "openrouter",
+      "nombre": "OpenRouter",
+      "hosts": ["openrouter.ai"],
+      "condiciones": "https://openrouter.ai/terms",
+      "uso_comercial": "Permitido dentro de productos propios; prohibido revender el acceso. Hay que cumplir además las condiciones de cada modelo",
+      "entrenamiento": "OpenRouter lo evita donde puede, pero algunos modelos guardan las consultas o entrenan con ellas",
+      "conservacion": "OpenRouter no guarda las consultas salvo que se active; la de cada modelo es distinta. Tiene opción de no conservar nada",
+      "ubicacion": "Depende del modelo",
+      "estado": "condicionado",
+      "motivo": "Depende de cada modelo: algunos entrenan con lo que reciben. Revisar el modelo concreto y activar en la cuenta la opción de no conservar datos.",
+      "modelos_aprobados": [],
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {"url": "https://openrouter.ai/terms", "cita": "Some Models may store or train on your Inputs for improving their own large language models."},
+        {"url": "https://openrouter.ai/docs/guides/privacy/data-collection", "cita": "OpenRouter does not store your prompts or responses, unless you opt in"}
+      ]
+    },
+    {
+      "id": "opencode",
+      "nombre": "OpenCode (saldo y Go)",
+      "hosts": ["opencode.ai"],
+      "condiciones": "https://opencode.ai/legal/terms-of-service",
+      "uso_comercial": "No: solo uso interno propio, nunca en beneficio de terceros",
+      "entrenamiento": "Los modelos gratis y las cuentas sin pago pueden usar los datos para mejorar",
+      "conservacion": "De 0 a 55 días según el modelo",
+      "ubicacion": "Europa y Estados Unidos; algún modelo, en China",
+      "estado": "prohibido",
+      "motivo": "Sus condiciones solo permiten el uso interno, no dar servicio a terceros. Haría falta un acuerdo por escrito.",
+      "modelos_aprobados": [],
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {"url": "https://opencode.ai/legal/terms-of-service", "cita": "You will only use the Services for your own internal use, and not on behalf of or for the benefit of any third party"},
+        {"url": "https://opencode.ai/docs/go/", "cita": "OpenCode Go is designed for OpenCode and other coding agents that produce similar types of requests."}
+      ]
+    },
+    {
+      "id": "ollama",
+      "nombre": "Ollama (red propia)",
+      "hosts": [],
+      "condiciones": "",
+      "uso_comercial": "Depende de la licencia del modelo que se instale",
+      "entrenamiento": "No: los datos no salen de la red",
+      "conservacion": "La de la máquina propia",
+      "ubicacion": "La red del comprador",
+      "estado": "condicionado",
+      "motivo": "Es la opción más privada: los datos no salen de la red. Falta comprobar la licencia del modelo instalado.",
+      "modelos_aprobados": [],
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": []
+    },
+    {
+      "id": "otro",
+      "nombre": "Otro servicio",
+      "hosts": [],
+      "condiciones": "",
+      "uso_comercial": "Sin revisar",
+      "entrenamiento": "Sin revisar",
+      "conservacion": "Sin revisar",
+      "ubicacion": "Sin revisar",
+      "estado": "pendiente",
+      "motivo": "Nadie ha revisado sus condiciones. Que use el mismo formato que OpenAI no da derecho a usarlo.",
+      "modelos_aprobados": [],
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": []
+    }
+  ]
+}

@@ -22,7 +22,7 @@ import urllib.parse
 ARCHIVO = "feeds-licencias.json"
 LABORATORIO, COMERCIAL = "laboratorio", "comercial"
 ESTADOS = ("aprobado", "condicionado", "pendiente", "prohibido")
-RE_AUTORIZADO = re.compile(r"^(?:[a-z0-9][a-z0-9-]{0,60}|lista:[0-9a-f]{12})$")
+RE_AUTORIZADO = re.compile(r"^(?:[a-z0-9][a-z0-9-]{0,60}|lista:[0-9a-f]{12}|ia:[A-Za-z0-9._:/@+-]{3,200})$")
 # listas ya armadas, con la fuente en la segunda columna
 COMPILADAS = ("reputation.lst", "domains.lst", "phishing.lst", "c2ports.lst", "contexto-dominios.lst",
               "asndrop.lst")

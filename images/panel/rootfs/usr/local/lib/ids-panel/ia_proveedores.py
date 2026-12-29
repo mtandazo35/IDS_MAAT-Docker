@@ -14,8 +14,11 @@ la clave (cabecera Authorization) y los datos a otra máquina, sobre todo con Ol
 import ipaddress
 import json
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
+
+import ia_licencias
 
 # Códigos de redirección: con `abrir` llegan como urllib.error.HTTPError y nunca se siguen.
 REDIRECCIONES = (301, 302, 303, 307, 308)
@@ -171,6 +174,25 @@ class _SinRedireccion(urllib.request.HTTPRedirectHandler):
         return None
 
 
+class NoPermitida(urllib.error.URLError):
+    """La edición comercial no deja salir esa consulta (issue #32). Es un URLError: quien llama la trata
+    como una IA que no contesta y sigue con la siguiente."""
+
+
+def _comprobar_licencia(req):
+    """Ninguna consulta (POST) sale hacia un modelo sin aprobar. Un GET solo lleva la clave del usuario
+    (lista de modelos, cuenta): no lleva datos de nadie y hace falta para configurar."""
+    if req.data is None or not ia_licencias.licencias_feeds.comercial():
+        return
+    try:
+        modelo = json.loads(req.data)["model"]
+    except (ValueError, KeyError, TypeError):
+        modelo = ""
+    ok, motivo = ia_licencias.permitida(req.full_url, modelo)
+    if not ok:
+        raise NoPermitida(motivo)
+
+
 _ABRIDOR = urllib.request.build_opener(_SinRedireccion)
 _URLOPEN = urllib.request.urlopen
 
@@ -180,6 +202,7 @@ def abrir(req, timeout, urlopen=None):
     llama (urllib.request.urlopen en su espacio de nombres): si no es el de la biblioteca (una prueba
     lo sustituyó), se usa ese tal cual; en el panel siempre es el real y va por el abridor sin
     redirecciones."""
+    _comprobar_licencia(req)
     if urlopen is not None and urlopen is not _URLOPEN:
         return urlopen(req, timeout=timeout)
     return _ABRIDOR.open(req, timeout=timeout)
@@ -606,9 +629,10 @@ def entrada(eid, conf_get):
 
 
 def en_reparto(r):
-    """¿Entra en el reparto? Útil (clave + modelo), con el interruptor encendido y sin avería vigente
-    (`r["averia"]`, ver es_averia: fallo de cuenta o configuración)."""
-    return util(r) and r.get("activa", True) is not False and not r.get("averia")
+    """¿Entra en el reparto? Útil (clave + modelo), con el interruptor encendido, sin avería vigente
+    (`r["averia"]`, ver es_averia: fallo de cuenta o configuración) y permitida en esta edición."""
+    return (util(r) and r.get("activa", True) is not False and not r.get("averia")
+            and ia_licencias.permitida(r["chat"], r["modelo"])[0])
 
 
 def ordenar_reparto(lista, gastadas, pausada):

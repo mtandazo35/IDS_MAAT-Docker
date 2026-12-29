@@ -786,6 +786,22 @@ describe('Ajustes: lo que traía la página anterior', () => {
   }
   const fichaEn = (id: string) => document.querySelector(`[data-prueba="ia-soportada-${id}"]`) as HTMLElement
 
+  it('IA: en la edición comercial, un modelo sin aprobar lo dice y enseña con qué se autoriza', async () => {
+    const licencia = {
+      edicion: 'comercial', estado: 'condicionado', uso_comercial: 'Permitido en un producto propio', entrenamiento: 'No',
+      conservacion: 'No guarda', ubicacion: 'Estados Unidos', condiciones: 'https://ia.example.net/condiciones',
+      motivo: 'Falta aceptar la transferencia.', revisado: '2026-12-29', permitida: false, bloqueo: 'bloqueada',
+      clave: 'ia:ia.example.net:modelo-ejemplo',
+    }
+    const ia = { ...fichaIa('groq', { ...activaIa, en_reparto: false }), licencia }
+    montar('/ajustes/ia', sesion('admin', ['ajustes.feeds']), (url) =>
+      url === '/api/v1/ajustes/feeds' ? crearRespuesta(feedsConIa([ia], [])) : undefined,
+    )
+    expect(await screen.findByText('ia:ia.example.net:modelo-ejemplo')).toBeInTheDocument()
+    expect(screen.getByText('uso comercial: condicionado')).toBeInTheDocument()
+    expect(screen.getByText('Falta aceptar la transferencia.')).toBeInTheDocument()
+  })
+
   it('IA: «IAs soportadas» enseña cada IA con su estado, el orden del reparto y el cupo recortado', async () => {
     const ias = [
       fichaIa('groq', {

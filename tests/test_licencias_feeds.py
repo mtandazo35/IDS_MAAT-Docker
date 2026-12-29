@@ -325,6 +325,40 @@ class Orquestador(unittest.TestCase):
         e = self.O.entorno_panel(cfg)
         self.assertEqual((e["IDS_EDICION"], e["IDS_FEEDS_AUTORIZADOS"]), ("comercial", "abuseipdb,lista:0123456789ab"))
 
+    def test_revision_de_seguridad(self):
+        """`ids-orq seguridad` (issue #31): señala lo abierto y lo que va sin cifrar, sin cambiar nada."""
+        raiz = Path(tempfile.mkdtemp(prefix="ids-seg-"))
+        self.addCleanup(shutil.rmtree, raiz, True)
+        with mock.patch.object(self.O, "ruta", lambda x: raiz / x.lstrip("/")):
+            abierto = self.O.Config(dict(self.KV, REDES_GESTION="0.0.0.0/0", REDES_PANEL="0.0.0.0/0"))
+            mal = {c: (e, d) for c, e, d in self.O.seguridad_revisar(
+                abierto, {"p001": {"modo": "directo", "api_puerto": 8729}, "p002": {"api_puerto": 8728}, "p003": {}},
+                {"p001": {"USER": "u", "TLS": "1", "CERT_FP": "aa"}, "p002": {"USER": "u"}, "p003": {}})}
+            self.assertEqual({c for c, (e, _d) in mal.items() if e == "ok"}, set())
+            self.assertEqual({c for c, (e, _d) in mal.items() if e == "aviso"},
+                             {"espejo cifrado", "API del router cifrada", "certificado del router confirmado", "edición comercial"})
+            self.assertIn("p002", mal["API del router cifrada"][1])
+            self.assertNotIn("p003", " ".join(d for _e, d in mal.values()))
+            self.assertEqual(list(raiz.iterdir()), [])
+            for f in ("srv/ids/tls/cert.pem", "etc/ids-maat/master.key", "root/backups/ids-maat-diario-x.tar.gz"):
+                (raiz / f).parent.mkdir(parents=True, exist_ok=True)
+                (raiz / f).write_text("x", encoding="utf-8")
+            os.chmod(raiz / "etc/ids-maat/master.key", 0o440)
+            bien = self.O.seguridad_revisar(
+                self.O.Config(dict(self.KV, DOMINIO_PANEL="ids.example.test", EDICION="comercial")), {"p001": {}},
+                {"p001": {"USER": "u", "CERT_FP": "aa", "CERT_FP_QUIEN": "admin"}})
+            esperado = {"clave maestra protegida"} if os.name == "nt" else set()     # Windows no tiene esos permisos
+            self.assertEqual({c for c, e, _d in bien if e != "ok"}, esperado)
+            # la orden entera, con los archivos como los deja el servidor
+            for f, texto in (("srv/ids/run/estado.json", {"puntos": {"p009": {}}}),
+                             ("srv/ids/panel/conf/routers.json", {"routers": {"p009": {"USER": "u", "TLS": "0"}}})):
+                (raiz / f).parent.mkdir(parents=True, exist_ok=True)
+                (raiz / f).write_text(json.dumps(texto), encoding="utf-8")
+            salida = io.StringIO()
+            with mock.patch.object(self.O, "config", return_value=abierto), contextlib.redirect_stdout(salida):
+                self.assertEqual(self.O.main(["seguridad"]), 1)
+            self.assertIn("API sin SSL: p009", salida.getvalue())
+
     def test_valores_malos(self):
         for k in ({"EDICION": "otra"}, {"FEEDS_AUTORIZADOS": 'a"\n b'}, {"FEEDS_AUTORIZADOS": "A B"}):
             with self.assertRaises(self.O.ErrorOrden):
