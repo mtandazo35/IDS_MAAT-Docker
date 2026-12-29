@@ -315,6 +315,9 @@ export interface DnsblInfo {
   n_ips?: number
   truncado?: boolean
   rechazadas?: string[]
+  /** Listas que la edición comercial no consulta por licencia; con todas, `sin_consultar`. */
+  omitidas?: string[]
+  sin_consultar?: boolean
   ips?: Record<string, { listas?: string[]; solo_pbl?: boolean }>
   /** Movimientos en listas negras (el más viejo primero): entró o salió, en qué lista, cuánto estuvo. */
   eventos?: MovimientoDnsbl[]

@@ -605,6 +605,33 @@ describe('Ajustes: lo que traía la página anterior', () => {
     expect(screen.getAllByText(/^Datos:/)).toHaveLength(1)
   })
 
+  it('Feeds: enseña la edición, la licencia de cada fuente y cuáles están bloqueadas (issue #23)', async () => {
+    const ficha = { usos: ['panel'], licencia: 'X', atribucion: '', revisado: '2026-12-29', bloqueo: '', autorizada: false }
+    montar('/ajustes/feeds', sesion('admin', ['ajustes.feeds']), (url) =>
+      url === '/api/v1/ajustes/feeds'
+        ? crearRespuesta({
+            ok: true,
+            tabla: '',
+            generado: null,
+            generado_texto: 'nunca',
+            corriendo: false,
+            abusech: { tiene_clave: false, estado: null, comprobada: null },
+            aidb: { tiene_clave: false, reportar: false, estado: null, comprobada: null },
+            licencias: {
+              edicion: 'comercial',
+              fuentes: [
+                { ...ficha, id: 'feodo', nombre: 'Feodo Tracker', estado: 'aprobado', motivo: 'CC0', permitida: true },
+                { ...ficha, id: 'openphish', nombre: 'OpenPhish', estado: 'prohibido', motivo: 'Veta el uso', permitida: false },
+              ],
+            },
+          })
+        : undefined,
+    )
+    expect(await screen.findByText('Edición comercial')).toBeInTheDocument()
+    expect(screen.getByText('Veta el uso')).toBeInTheDocument()
+    expect(screen.getAllByText('bloqueada')).toHaveLength(1)
+  })
+
   it('IA: Groq muestra estado del modelo y permite comprobarlo en modal', async () => {
     const feedsBase = {
       ok: true,

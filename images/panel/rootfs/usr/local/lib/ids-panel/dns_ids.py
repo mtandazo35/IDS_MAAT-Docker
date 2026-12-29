@@ -14,6 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import licencias_feeds
 import nodos
 
 ARCHIVO = "dns-ids.json"
@@ -340,6 +341,28 @@ def poner_propio(valor):
         guardar(st)
 
 
+def _permitida(lista):
+    """(permitida, motivo) de una lista en esta edición: la de serie por su ficha; las del operador, por su URL."""
+    if lista.get("de_serie"):
+        return licencias_feeds.permitida(lista["id"], lista.get("url"))
+    return licencias_feeds.lista_permitida(lista.get("url"))
+
+
+def purgar():
+    """En comercial borra la copia de las listas no permitidas (se vuelven a bajar si se autorizan)."""
+    if not licencias_feeds.comercial():
+        return
+    buenas = {os.path.basename(_ruta_lista(x["id"])) for x in cargar()["listas"] if _permitida(x)[0]}
+    carpeta = os.path.join(nodos.FEEDS, "src")
+    try:
+        nombres = os.listdir(carpeta)
+    except OSError:
+        return
+    for n in nombres:
+        if n.startswith("rpz-") and n.endswith(".lst") and n not in buenas:
+            os.unlink(os.path.join(carpeta, n))
+
+
 def _ruta_lista(identificador):
     return os.path.join(nodos.FEEDS, "src", "rpz-" + identificador + ".lst")
 
@@ -566,7 +589,7 @@ def descargar_listas(forzar=False, abrir=None):
     try:
         abrir = abrir or _abridor()
         for lista in cargar()["listas"]:
-            if not lista.get("activa"):
+            if not lista.get("activa") or not _permitida(lista)[0]:
                 continue
             ahora = int(time.time())
             if not forzar and not _toca(lista, ahora):
@@ -658,6 +681,10 @@ def _dominios_de(ruta_archivo):
 def _fuente_lista(lista):
     campos = ("id", "nombre", "url", "activa", "dominios", "invalidos", "actualizada", "estado", "error",
               "de_serie", "agregada_por", "agregada")
+    ok, motivo = _permitida(lista)
+    if not ok:
+        return {"tipo": "lista", **{k: lista.get(k) for k in campos}, "dominios": 0, "estado": "bloqueada",
+                "error": "", "aviso": motivo}
     return {"tipo": "lista", **{k: lista.get(k) for k in campos}, "aviso": lista.get("aviso") or ""}
 
 
@@ -677,6 +704,8 @@ def fuentes(st=None):
             "detalle": "urlhaus, threatfox", "activa": st["feeds_activa"], "dominios": len(doms),
             "actualizada": meta.get("generated") or None, "estado": estado,
             "error": "Error en: " + ", ".join(fallidas) if fallidas else ""}
+    if fuente_meta and estados == {"bloqueada"}:
+        feed.update(estado="bloqueada", aviso="sin licencia para la edición comercial")
     ph_meta = {k: v for k, v in meta.get("sources", {}).items()
                if k in ("openphish", "phishing-army", "phishing-database")}
     ph_doms = _leer(os.path.join(nodos.FEEDS, "phishing.lst"))
@@ -686,6 +715,8 @@ def fuentes(st=None):
                 "dominios": len(ph_doms), "actualizada": meta.get("generated") or None,
                 "estado": "error" if ph_fallidas else "ok" if ph_doms else "vacia",
                 "error": "Error en: " + ", ".join(ph_fallidas) if ph_fallidas else ""}
+    if ph_meta and {x.get("estado") for x in ph_meta.values()} == {"bloqueada"}:
+        phishing.update(estado="bloqueada", aviso="sin licencia para la edición comercial")
     agregados = [x["agregado"] for x in st["bloqueados_ia"]]
     ia = {"id": "ia", "tipo": "ia", "nombre": NOMBRE_IA, "detalle": "revisión automática con la IA",
           "activa": st["ia_activa"], "dominios": len(agregados),
@@ -714,7 +745,7 @@ def ya_bloqueados(dominios):
         ficheros.append(os.path.join(nodos.FEEDS, "domains.lst"))
     if st["phishing_activa"]:
         ficheros.append(os.path.join(nodos.FEEDS, "phishing.lst"))
-    ficheros += [_ruta_lista(x["id"]) for x in st["listas"] if x.get("activa")]
+    ficheros += [_ruta_lista(x["id"]) for x in st["listas"] if x.get("activa") and _permitida(x)[0]]
     for archivo in ficheros:
         hallados.update(d for d in _dominios_de(archivo) if d in buscados)
     return {original for original, sufijos in pedidos.items() if any(s in hallados for s in sufijos)}
@@ -751,7 +782,7 @@ def regenerar(ruta_zona=None):
         for lista in st["listas"]:
             if recortada:
                 break
-            if not lista.get("activa"):
+            if not lista.get("activa") or not _permitida(lista)[0]:
                 continue
             for d in _dominios_de(_ruta_lista(lista["id"])):
                 if d in de_feeds or d in de_listas or excluido(d):

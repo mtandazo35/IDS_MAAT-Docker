@@ -452,6 +452,22 @@ def _redes(txt, campo):
     return out
 
 
+EDICIONES = ("laboratorio", "comercial")
+RE_FEED_AUTORIZADO = re.compile(r"(?:[a-z0-9][a-z0-9-]{0,60}|lista:[0-9a-f]{12})\Z")
+
+
+def feeds_autorizados(texto):
+    """«a,b» → [a, b] sin repetir; error si alguna no tiene forma de fuente."""
+    salida = []
+    for x in (y.strip() for y in (texto or "").split(",")):
+        if not x or x in salida:
+            continue
+        if not RE_FEED_AUTORIZADO.match(x):
+            raise ErrorOrden("INVALIDO", "fuente autorizada no válida: %s" % x[:80])
+        salida.append(x)
+    return salida
+
+
 class Config:
     def __init__(self, kv):
         faltan = [k for k in ("VERSION", "NOMBRE_DNS", "TUN_BASE", "REDES_GESTION",
@@ -486,6 +502,19 @@ class Config:
         self.correo_acme = (kv.get("CORREO_ACME") or "").strip()
         if self.correo_acme and not RE_CORREO.match(self.correo_acme):
             raise ErrorOrden("FALLO", "ids.conf: CORREO_ACME inválido")
+        # Edición (issue #23): «comercial» solo usa fuentes de inteligencia con licencia aprobada, más las
+        # autorizadas aquí por contrato. Sin la clave, laboratorio: todo como siempre.
+        self.edicion = (kv.get("EDICION") or EDICIONES[0]).strip().lower()
+        if self.edicion not in EDICIONES:
+            raise ErrorOrden("FALLO", "ids.conf: EDICION debe ser %s" % " o ".join(EDICIONES))
+        self.feeds_autorizados = feeds_autorizados(kv.get("FEEDS_AUTORIZADOS"))
+
+    def entorno_edicion(self):
+        """Variables de la política de licencias, iguales para el panel y para ids-reglas. En laboratorio,
+        ninguna: el compose no cambia."""
+        if self.edicion == EDICIONES[0]:
+            return {}
+        return {"IDS_EDICION": self.edicion, "IDS_FEEDS_AUTORIZADOS": ",".join(self.feeds_autorizados)}
 
     @property
     def red_tuneles(self):
@@ -983,6 +1012,7 @@ def entorno_panel(cfg):
         "IDS_RUN": "/srv/ids/run",
         # CONTRATO-F2 §10.3: secretos del panel cifrados con la clave maestra (montada ro)
         "IDS_MASTER_KEY": "/run/secrets/master_key",
+        **cfg.entorno_edicion(),
     }
 
 
@@ -6264,6 +6294,13 @@ class Orquestador:
         ctx.mensaje = "threshold aplicado (%s)" % recarga
         return {"aplicado": True, "recarga": recarga, "sha256": sha256_txt(contenido)}
 
+    @staticmethod
+    def _release_comercial(carpeta):
+        try:
+            return json.loads((carpeta / "MANIFEST.json").read_text(encoding="utf-8")).get("edicion") == EDICIONES[1]
+        except (OSError, ValueError, AttributeError):
+            return False
+
     def o_reglas(self, ctx, prm):
         imgs = imagenes()
         imagen = imgs["suricata"]
@@ -6271,11 +6308,14 @@ class Orquestador:
         asegurar_dir(base, 0o755)
         asegurar_dir(base / "releases", 0o755)
         asegurar_dir(base / "cache", 0o755)
+        edicion = config().entorno_edicion()
         creada = None
         if prm.get("sin_descarga"):
             ts = leer_reglas()["current"]
             if not ts:
                 raise ErrorOrden("FALLO", "no hay release actual que revalidar")
+            if edicion and not self._release_comercial(base / "releases" / ts):
+                raise ErrorOrden("FALLO", "la release actual no es de la edición comercial: actualiza con descarga")
         else:
             ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
             with ctx.paso("descargar"):
@@ -6287,6 +6327,7 @@ class Orquestador:
                               "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
                               "--memory", "1g", "--memory-swap", "1g",
                               "-v", "%s:/reglas" % host_str("/srv/ids/reglas"),
+                              *[x for k, v in edicion.items() for x in ("-e", "%s=%s" % (k, v))],
                               "--entrypoint", "/usr/local/bin/ids-reglas", imagen,
                               "descargar", "--ts", ts, "--imagen", imagen], timeout=3600)
                 if r.rc == 124:
@@ -6818,6 +6859,9 @@ def construir_parser():
     wbs = wb.add_subparsers(dest="sub", required=True)
     wa = wbs.add_parser("aplicar", help="recrea la web y espera a que esté sana")
     wa.add_argument("--sin-esperar", action="store_true")
+    ed = sub.add_parser("edicion", help="fuentes de inteligencia: laboratorio o comercial (local, como root)")
+    ed.add_argument("edicion", nargs="?", choices=EDICIONES, help="sin ella, enseña la actual")
+    ed.add_argument("--autorizar", help="fuentes con contrato o permiso, separadas por comas (sustituye la lista)")
     tl = sub.add_parser("tls", help="núcleo: SSL propio del panel con Let's Encrypt (local, como root)")
     tls = tl.add_subparsers(dest="sub", required=True)
     tac = tls.add_parser("activar", help="dominio en ids.conf, firewall 443/80, web y certificado")
@@ -7345,6 +7389,47 @@ def tls_desactivar():
     web_aplicar()
 
 
+def edicion_cambiar(nueva, autorizar=None):
+    """Escribe EDICION (y, si se da, FEEDS_AUTORIZADOS) en ids.conf y aplica el panel; si el panel no queda
+    sano, deja ids.conf y el panel como estaban."""
+    if nueva not in EDICIONES:
+        raise ErrorOrden("INVALIDO", "edición desconocida: %s" % " o ".join(EDICIONES))
+    cambios = {"EDICION": nueva}
+    if autorizar is not None:
+        cambios["FEEDS_AUTORIZADOS"] = ",".join(feeds_autorizados(autorizar)) or None
+    anterior = ids_conf_cambiar(cambios)
+    try:
+        panel_aplicar()
+    except Exception:
+        escribir_atomico(ruta("/etc/ids-maat/ids.conf"), anterior, modo=0o644)
+        try:
+            panel_aplicar()
+        except Exception:
+            pass
+        raise
+
+
+def cli_edicion(a, cliente=None):
+    """`ids-orq edicion [laboratorio|comercial] [--autorizar a,b]`: sin edición, la enseña."""
+    try:
+        if a.edicion is None:
+            if a.autorizar is not None:
+                raise ErrorOrden("INVALIDO", "--autorizar va con la edición: ids-orq edicion comercial --autorizar …")
+            cfg = config()
+            print("edición %s\nfuentes autorizadas %s" % (cfg.edicion, ", ".join(cfg.feeds_autorizados) or "ninguna"))
+            return 0
+        edicion_cambiar(a.edicion, a.autorizar)
+    except ErrorOrden as e:
+        print("%s %s" % (e.codigo, e.mensaje), file=sys.stderr)
+        return CODIGOS_SALIDA.get(e.codigo, 1)
+    print("OK edición %s: se rehacen las reglas" % a.edicion, flush=True)
+    rc = main(["reglas", "actualizar"], cliente)
+    if rc != 0:
+        print("FALLO las reglas no se rehicieron: siguen las de antes, con las fuentes de la edición anterior. "
+              "Repite: ids-orq reglas actualizar", file=sys.stderr)
+    return rc
+
+
 def cli_tls(a):
     try:
         if a.sub == "activar":
@@ -7472,6 +7557,8 @@ def main(argv=None, cliente=None):
             return 1
     if a.cmd == "panel":
         return cli_panel(a)
+    if a.cmd == "edicion":
+        return cli_edicion(a, cliente)
     if a.cmd == "tls":
         return cli_tls(a)
     if a.cmd == "web":

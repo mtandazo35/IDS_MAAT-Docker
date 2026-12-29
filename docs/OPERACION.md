@@ -692,6 +692,12 @@ usuario viejo, detrás de la misma IP pública que otro punto):
 4. Si la IP es fija y del dueño, puede ir en `--dueno-ip` (es el `ignoreip` de fail2ban). Las redes
    de gestión nunca van en `ignoreip`.
 
+### Edición y licencias de las fuentes
+
+Por defecto el servidor es de `laboratorio` y usa todas las fuentes. Con `ids-orq edicion comercial` solo usa las
+que tienen licencia aprobada o contrato: qué se pierde, cómo se autoriza una fuente y cómo se vuelve atrás está
+en [legal/THREAT-FEEDS-LICENSES.md](legal/THREAT-FEEDS-LICENSES.md).
+
 ## 6. Usuarios por punto
 
 Un VPS puede dar servicio a varios clientes: el admin asigna a cada usuario los puntos que ve, y cada

@@ -1,0 +1,789 @@
+{
+  "v": 1,
+  "aviso": "Lectura técnica de las condiciones publicadas; no es un dictamen jurídico. aprobado_por lo rellena el responsable de MAAT.",
+  "fuentes": [
+    {
+      "id": "et-open",
+      "nombre": "ET Open (reglas de Suricata)",
+      "proveedor": "Proofpoint Emerging Threats",
+      "urls": [
+        "https://rules.emergingthreats.net/open/"
+      ],
+      "usos": [
+        "reglas"
+      ],
+      "licencia": "BSD (sids 2000000-2799999) y GPLv2 (sids 1-3464 y 100000000-100000908)",
+      "uso_comercial": "si",
+      "redistribucion": "permitida conservando los avisos",
+      "atribucion": "Aviso de copyright de Emerging Threats y texto de la GPLv2",
+      "plan": "abierto",
+      "limites": "no más de una descarga por hora",
+      "estado": "aprobado",
+      "motivo": "Licencia abierta. Trae grupos derivados de otras listas (CINS, Dshield, Spamhaus, Tor): confirmarlo en la revisión jurídica.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://community.emergingthreats.net/t/frequently-asked-questions/56",
+          "cita": "Free, as in BSD licensed, which allows you to do what you like with them."
+        },
+        {
+          "url": "https://rules.emergingthreats.net/open/suricata-7.0.3/LICENSE",
+          "cita": "This distribution may contain rules under three different licenses."
+        }
+      ]
+    },
+    {
+      "id": "feodo",
+      "nombre": "Feodo Tracker",
+      "proveedor": "abuse.ch",
+      "urls": [
+        "https://feodotracker.abuse.ch/downloads/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "CC0",
+      "uso_comercial": "si",
+      "redistribucion": "permitida",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "actualizar cada 5-15 minutos",
+      "estado": "aprobado",
+      "motivo": "CC0 para uso comercial y no comercial. A la fecha de revisión la lista está casi vacía.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://abuse.ch/terms-of-use/",
+          "cita": "free to use without limitations according to Creative Commons principles (CC0) for both commercial and non-commercial purposes"
+        }
+      ]
+    },
+    {
+      "id": "openphish",
+      "nombre": "OpenPhish",
+      "proveedor": "OpenPhish",
+      "urls": [
+        "https://openphish.com/feed.txt"
+      ],
+      "usos": [
+        "panel",
+        "reglas"
+      ],
+      "licencia": "Condiciones propias",
+      "uso_comercial": "no",
+      "redistribucion": "prohibida sin permiso escrito",
+      "atribucion": "",
+      "plan": "comunidad (gratis); los de pago, por contacto",
+      "limites": "actualización cada 12 horas",
+      "estado": "prohibido",
+      "motivo": "Sus condiciones vetan el uso comercial, incluida la protección de clientes, sin consentimiento escrito.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.openphish.com/terms.html",
+          "cita": "You agree not to use any part of the Services for any commercial purposes"
+        }
+      ]
+    },
+    {
+      "id": "abuseipdb",
+      "nombre": "AbuseIPDB (lista, consultas y denuncias)",
+      "proveedor": "AbuseIPDB",
+      "urls": [
+        "https://api.abuseipdb.com/api/v2/"
+      ],
+      "usos": [
+        "panel",
+        "consulta"
+      ],
+      "licencia": "Condiciones propias",
+      "uso_comercial": "solo con plan de pago",
+      "redistribucion": "prohibida la reventa de datos",
+      "atribucion": "",
+      "plan": "Basic o superior para uso comercial",
+      "limites": "gratis: 1 000 consultas y 5 listas al día",
+      "estado": "prohibido",
+      "motivo": "El plan gratuito no permite uso comercial. Con plan de pago hay que confirmar que cubre dar servicio a terceros.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.abuseipdb.com/legal",
+          "cita": "You may not use Free plans for commercial purposes."
+        }
+      ]
+    },
+    {
+      "id": "urlhaus",
+      "nombre": "URLhaus",
+      "proveedor": "abuse.ch",
+      "urls": [
+        "https://urlhaus-api.abuse.ch/v1/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Condiciones de abuse.ch",
+      "uso_comercial": "puede exigir suscripción",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "comunidad (gratis, sin ánimo de lucro) o de pago con Spamhaus",
+      "limites": "uso razonable; sin cifras publicadas",
+      "estado": "pendiente",
+      "motivo": "El uso comercial puede exigir una suscripción de pago con Spamhaus.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://abuse.ch/terms-of-use/",
+          "cita": "may require a paid subscription, which will be managed by Spamhaus"
+        }
+      ]
+    },
+    {
+      "id": "threatfox",
+      "nombre": "ThreatFox (dominios)",
+      "proveedor": "abuse.ch",
+      "urls": [
+        "https://threatfox-api.abuse.ch/api/v1/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Condiciones de abuse.ch",
+      "uso_comercial": "puede exigir suscripción",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "comunidad (gratis, sin ánimo de lucro) o de pago con Spamhaus",
+      "limites": "uso razonable; sin cifras publicadas",
+      "estado": "pendiente",
+      "motivo": "El uso comercial puede exigir una suscripción de pago con Spamhaus.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://abuse.ch/terms-of-use/",
+          "cita": "may require a paid subscription, which will be managed by Spamhaus"
+        }
+      ]
+    },
+    {
+      "id": "threatfox-c2",
+      "nombre": "ThreatFox (IP y puerto de C2)",
+      "proveedor": "abuse.ch",
+      "urls": [
+        "https://threatfox-api.abuse.ch/api/v1/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Condiciones de abuse.ch",
+      "uso_comercial": "puede exigir suscripción",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "comunidad (gratis, sin ánimo de lucro) o de pago con Spamhaus",
+      "limites": "uso razonable; sin cifras publicadas",
+      "estado": "pendiente",
+      "motivo": "El uso comercial puede exigir una suscripción de pago con Spamhaus.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://abuse.ch/terms-of-use/",
+          "cita": "may require a paid subscription, which will be managed by Spamhaus"
+        }
+      ]
+    },
+    {
+      "id": "urlhaus-filter",
+      "nombre": "urlhaus-filter",
+      "proveedor": "malware-filter",
+      "urls": [
+        "https://malware-filter.gitlab.io/malware-filter/"
+      ],
+      "usos": [
+        "reglas"
+      ],
+      "licencia": "CC0-1.0 y MIT",
+      "uso_comercial": "la lista, sí; los datos de origen, dudoso",
+      "redistribucion": "permitida por la lista",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "se regenera dos veces al día",
+      "estado": "pendiente",
+      "motivo": "Declara URLhaus como CC0, pero las condiciones actuales de abuse.ch dicen que su uso comercial puede exigir suscripción.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://gitlab.com/malware-filter/urlhaus-filter/-/raw/main/README.md",
+          "cita": "[URLhaus](https://urlhaus.abuse.ch/): [CC0]"
+        },
+        {
+          "url": "https://abuse.ch/terms-of-use/",
+          "cita": "may require a paid subscription, which will be managed by Spamhaus"
+        }
+      ]
+    },
+    {
+      "id": "phishing-army",
+      "nombre": "Phishing Army",
+      "proveedor": "Phishing Army",
+      "urls": [
+        "https://phishing.army/download/"
+      ],
+      "usos": [
+        "panel",
+        "reglas"
+      ],
+      "licencia": "Sin licencia de datos",
+      "uso_comercial": "no lo restringe, pero no cubre a sus fuentes",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "sin cifras",
+      "estado": "pendiente",
+      "motivo": "Agrega datos de OpenPhish, que veta el uso comercial, y deja a cada empresa revisar todas sus fuentes.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://phishing.army/license/",
+          "cita": "Phishing Army cannot grant rights over third-party data"
+        },
+        {
+          "url": "https://www.openphish.com/terms.html",
+          "cita": "You agree not to use any part of the Services for any commercial purposes"
+        }
+      ]
+    },
+    {
+      "id": "phishing-database",
+      "nombre": "Phishing.Database",
+      "proveedor": "Phishing-Database",
+      "urls": [
+        "https://phish.co.za/latest/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "MIT",
+      "uso_comercial": "si, salvo datos de terceros",
+      "redistribucion": "permitida con el aviso MIT",
+      "atribucion": "Phishing.Database (MIT)",
+      "plan": "abierto",
+      "limites": "unas 6 peticiones por minuto",
+      "estado": "condicionado",
+      "motivo": "MIT, pero no garantizan que ninguna entrada esté sujeta a condiciones de terceros.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://github.com/Phishing-Database/Phishing.Database",
+          "cita": "We don't keep origin records for every entry, so we can't guarantee that none of them are subject to third-party terms."
+        }
+      ]
+    },
+    {
+      "id": "ipsum",
+      "nombre": "IPsum",
+      "proveedor": "stamparm",
+      "urls": [
+        "https://raw.githubusercontent.com/stamparm/ipsum/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Unlicense",
+      "uso_comercial": "si, salvo datos de terceros",
+      "redistribucion": "permitida",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "una vez al día",
+      "estado": "condicionado",
+      "motivo": "Dominio público, pero agrega más de 30 listas cuyas licencias no declara.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://github.com/stamparm/ipsum/blob/master/LICENSE",
+          "cita": "for any purpose, commercial or non-commercial, and by any means"
+        },
+        {
+          "url": "https://github.com/stamparm/ipsum",
+          "cita": "based on 30+ different publicly available blacklists"
+        }
+      ]
+    },
+    {
+      "id": "cins",
+      "nombre": "CINS Army",
+      "proveedor": "Sentinel IPS",
+      "urls": [
+        "https://cinsscore.com/list/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "No consta",
+      "uso_comercial": "no consta",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "sin cifras",
+      "estado": "pendiente",
+      "motivo": "Su web dice que se use como se quiera, sin licencia. El acuerdo enlazado en cinsarmy.com es del producto Sentinel y no aclara la lista.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://cinsscore.com/",
+          "cita": "with which you can parse and use in any way you see fit"
+        }
+      ]
+    },
+    {
+      "id": "spamhaus-drop",
+      "nombre": "Spamhaus DROP",
+      "proveedor": "The Spamhaus Project",
+      "urls": [
+        "https://www.spamhaus.org/drop/drop_v4.json"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Condiciones propias de DROP",
+      "uso_comercial": "gratis para cualquier empresa, sin licencia de propiedad intelectual",
+      "redistribucion": "no autorizada",
+      "atribucion": "The Spamhaus Project",
+      "plan": "gratis",
+      "limites": "una descarga al día",
+      "estado": "pendiente",
+      "motivo": "Gratis para cualquier empresa, pero no concede licencia y prohíbe usar su nombre en material comercial. Pedir confirmación por escrito.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.spamhaus.org/blocklists/do-not-route-or-peer/",
+          "cita": "regardless of size or business type"
+        },
+        {
+          "url": "https://www.spamhaus.org/blocklists/drop-fair-use-policy/",
+          "cita": "Nothing in these Terms shall be construed as granting an assignment or licence of any intellectual property rights in the DROP Lists."
+        },
+        {
+          "url": "https://www.spamhaus.org/faqs/do-not-route-or-peer-drop/",
+          "cita": "credit must be given to Spamhaus Project, and the date and © text should remain with the file and data."
+        }
+      ]
+    },
+    {
+      "id": "spamhaus-drop-v6",
+      "nombre": "Spamhaus DROP (IPv6)",
+      "proveedor": "The Spamhaus Project",
+      "urls": [
+        "https://www.spamhaus.org/drop/drop_v6.json"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Condiciones propias de DROP",
+      "uso_comercial": "gratis para cualquier empresa, sin licencia de propiedad intelectual",
+      "redistribucion": "no autorizada",
+      "atribucion": "The Spamhaus Project",
+      "plan": "gratis",
+      "limites": "una descarga al día",
+      "estado": "pendiente",
+      "motivo": "Gratis para cualquier empresa, pero no concede licencia y prohíbe usar su nombre en material comercial. Pedir confirmación por escrito.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.spamhaus.org/blocklists/do-not-route-or-peer/",
+          "cita": "regardless of size or business type"
+        },
+        {
+          "url": "https://www.spamhaus.org/blocklists/drop-fair-use-policy/",
+          "cita": "Nothing in these Terms shall be construed as granting an assignment or licence of any intellectual property rights in the DROP Lists."
+        },
+        {
+          "url": "https://www.spamhaus.org/faqs/do-not-route-or-peer-drop/",
+          "cita": "credit must be given to Spamhaus Project, and the date and © text should remain with the file and data."
+        }
+      ]
+    },
+    {
+      "id": "spamhaus-asndrop",
+      "nombre": "Spamhaus ASN-DROP",
+      "proveedor": "The Spamhaus Project",
+      "urls": [
+        "https://www.spamhaus.org/drop/asndrop.json"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Condiciones propias de DROP",
+      "uso_comercial": "gratis para cualquier empresa, sin licencia de propiedad intelectual",
+      "redistribucion": "no autorizada",
+      "atribucion": "The Spamhaus Project",
+      "plan": "gratis",
+      "limites": "una descarga al día",
+      "estado": "pendiente",
+      "motivo": "Gratis para cualquier empresa, pero no concede licencia y prohíbe usar su nombre en material comercial. Pedir confirmación por escrito.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.spamhaus.org/blocklists/do-not-route-or-peer/",
+          "cita": "regardless of size or business type"
+        },
+        {
+          "url": "https://www.spamhaus.org/blocklists/drop-fair-use-policy/",
+          "cita": "Nothing in these Terms shall be construed as granting an assignment or licence of any intellectual property rights in the DROP Lists."
+        },
+        {
+          "url": "https://www.spamhaus.org/faqs/do-not-route-or-peer-drop/",
+          "cita": "credit must be given to Spamhaus Project, and the date and © text should remain with the file and data."
+        }
+      ]
+    },
+    {
+      "id": "et-compromised",
+      "nombre": "ET Compromised IPs",
+      "proveedor": "Proofpoint Emerging Threats",
+      "urls": [
+        "https://rules.emergingthreats.net/blockrules/compromised-ips.txt"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "No consta",
+      "uso_comercial": "no consta",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "no más de una descarga por hora",
+      "estado": "pendiente",
+      "motivo": "La lista no lleva licencia y el LICENSE de ET solo habla de las reglas.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://rules.emergingthreats.net/blockrules/compromised-ips.txt",
+          "cita": "(solo direcciones IP: sin aviso de licencia)"
+        }
+      ]
+    },
+    {
+      "id": "tor-exit",
+      "nombre": "Salidas de Tor",
+      "proveedor": "The Tor Project",
+      "urls": [
+        "https://check.torproject.org/torbulkexitlist"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "No consta para esta lista",
+      "uso_comercial": "no consta",
+      "redistribucion": "no consta",
+      "atribucion": "",
+      "plan": "abierto",
+      "limites": "sin cifras",
+      "estado": "pendiente",
+      "motivo": "La declaración CC0 del proyecto es de metrics.torproject.org; esta lista no dice nada.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://metrics.torproject.org/",
+          "cita": "Data on this site is freely available under a CC0 no copyright declaration"
+        }
+      ]
+    },
+    {
+      "id": "circl-osint",
+      "nombre": "CIRCL OSINT",
+      "proveedor": "CIRCL",
+      "urls": [
+        "https://www.circl.lu/doc/misp/feed-osint/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "No consta en su web (el código anota CC-BY 4.0)",
+      "uso_comercial": "no consta",
+      "redistribucion": "no consta",
+      "atribucion": "CIRCL (CC-BY 4.0)",
+      "plan": "abierto",
+      "limites": "una vez al día",
+      "estado": "pendiente",
+      "motivo": "No se encontró la licencia en la web del feed ni en la de MISP. Pedir confirmación a CIRCL.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.misp-project.org/feeds/",
+          "cita": "Providers may require a licence, authentication or impose rate limits."
+        }
+      ]
+    },
+    {
+      "id": "shadowserver",
+      "nombre": "Shadowserver",
+      "proveedor": "The Shadowserver Foundation",
+      "urls": [
+        "https://transform.shadowserver.org/api2/"
+      ],
+      "usos": [
+        "panel"
+      ],
+      "licencia": "Contenido restringido",
+      "uso_comercial": "no lo aclara para servicio a terceros",
+      "redistribucion": "prohibida a terceros",
+      "atribucion": "The Shadowserver Foundation",
+      "plan": "gratis con cuenta",
+      "limites": "sin cifras",
+      "estado": "pendiente",
+      "motivo": "Permite defender la propia organización; no aclara mostrar los informes a clientes de un servicio de pago.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.shadowserver.org/privacy-and-terms/",
+          "cita": "You may use Restricted Content about your company or organization within your company or organization"
+        }
+      ]
+    },
+    {
+      "id": "hagezi-tif-mini",
+      "nombre": "HaGeZi TIF mini",
+      "proveedor": "HaGeZi",
+      "urls": [
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/"
+      ],
+      "usos": [
+        "reglas"
+      ],
+      "licencia": "GPL-3.0",
+      "uso_comercial": "si, salvo datos de terceros",
+      "redistribucion": "permitida con la licencia y su texto",
+      "atribucion": "HaGeZi DNS Blocklists (GPL-3.0)",
+      "plan": "abierto",
+      "limites": "sin cifras",
+      "estado": "condicionado",
+      "motivo": "La GPL-3.0 permite el uso comercial, pero el autor avisa de que no puede ceder derechos sobre los datos de terceros.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://github.com/hagezi/dns-blocklists/blob/main/sources.md",
+          "cita": "I can't grant rights to third-party data."
+        }
+      ]
+    },
+    {
+      "id": "hagezi-tif-medium",
+      "nombre": "HaGeZi TIF medium",
+      "proveedor": "HaGeZi",
+      "urls": [
+        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/"
+      ],
+      "usos": [
+        "dns"
+      ],
+      "licencia": "GPL-3.0",
+      "uso_comercial": "si, salvo datos de terceros",
+      "redistribucion": "permitida con la licencia y su texto",
+      "atribucion": "HaGeZi DNS Blocklists (GPL-3.0)",
+      "plan": "abierto",
+      "limites": "sin cifras",
+      "estado": "condicionado",
+      "motivo": "La GPL-3.0 permite el uso comercial, pero el autor avisa de que no puede ceder derechos sobre los datos de terceros.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://github.com/hagezi/dns-blocklists/blob/main/sources.md",
+          "cita": "I can't grant rights to third-party data."
+        }
+      ]
+    },
+    {
+      "id": "dnsbl-spamhaus-zen",
+      "nombre": "Spamhaus ZEN (DNSBL)",
+      "proveedor": "The Spamhaus Project",
+      "urls": [],
+      "usos": [
+        "dnsbl"
+      ],
+      "licencia": "Condiciones propias",
+      "uso_comercial": "no por los servidores públicos",
+      "redistribucion": "no aplica",
+      "atribucion": "",
+      "plan": "público no comercial o de pago",
+      "limites": "volumen bajo",
+      "estado": "prohibido",
+      "motivo": "Los servidores públicos son solo para uso no comercial; hace falta el servicio de pago.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.spamhaus.org/blocklists/dnsbl-fair-use-policy/",
+          "cita": "The DNSBL Public Mirror is provided free of charge for non-commercial use by small and medium sized organisations."
+        }
+      ],
+      "zona": "zen.spamhaus.org"
+    },
+    {
+      "id": "dnsbl-spamcop",
+      "nombre": "SpamCop (DNSBL)",
+      "proveedor": "SpamCop",
+      "urls": [],
+      "usos": [
+        "dnsbl"
+      ],
+      "licencia": "No consta",
+      "uso_comercial": "no consta",
+      "redistribucion": "no aplica",
+      "atribucion": "",
+      "plan": "",
+      "limites": "",
+      "estado": "pendiente",
+      "motivo": "Sus páginas de uso no hablan de uso comercial ni de límites, y piden un donativo. Falta leer su página de políticas.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://www.spamcop.net/bl.shtml",
+          "cita": "There is no warranty associated with using this system. It is provided as is."
+        }
+      ],
+      "zona": "bl.spamcop.net"
+    },
+    {
+      "id": "dnsbl-sorbs",
+      "nombre": "SORBS (DNSBL)",
+      "proveedor": "SORBS",
+      "urls": [],
+      "usos": [
+        "dnsbl"
+      ],
+      "licencia": "No aplica (servicio cerrado)",
+      "uso_comercial": "no aplica",
+      "redistribucion": "no aplica",
+      "atribucion": "",
+      "plan": "",
+      "limites": "",
+      "estado": "pendiente",
+      "motivo": "Servicio cerrado el 5 de junio de 2024: no hay nada que consultar.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://en.wikipedia.org/wiki/SORBS",
+          "cita": "On June 5, 2024 SORBS was shut down and no longer available."
+        }
+      ],
+      "zona": "dnsbl.sorbs.net"
+    },
+    {
+      "id": "dnsbl-barracuda",
+      "nombre": "Barracuda (DNSBL)",
+      "proveedor": "Barracuda",
+      "urls": [],
+      "usos": [
+        "dnsbl"
+      ],
+      "licencia": "No revisada",
+      "uso_comercial": "no revisado",
+      "redistribucion": "no aplica",
+      "atribucion": "",
+      "plan": "",
+      "limites": "",
+      "estado": "pendiente",
+      "motivo": "No se pudieron leer sus condiciones: barracudacentral.org rechaza la consulta automática (403). Revisarlas a mano.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [],
+      "zona": "b.barracudacentral.org"
+    },
+    {
+      "id": "dnsbl-psbl",
+      "nombre": "PSBL (DNSBL)",
+      "proveedor": "PSBL",
+      "urls": [],
+      "usos": [
+        "dnsbl"
+      ],
+      "licencia": "Sin licencia formal: «Anybody is free to use PSBL»",
+      "uso_comercial": "no lo menciona",
+      "redistribucion": "no aplica",
+      "atribucion": "",
+      "plan": "",
+      "limites": "",
+      "estado": "condicionado",
+      "motivo": "Su web dice que cualquiera puede usarla, sin mencionar el uso comercial. Confirmarlo con el operador.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [
+        {
+          "url": "https://psbl.org/howto/",
+          "cita": "Anybody is free to use PSBL."
+        }
+      ],
+      "zona": "psbl.surriel.com"
+    },
+    {
+      "id": "dnsbl-uceprotect-1",
+      "nombre": "UCEPROTECT-1 (DNSBL)",
+      "proveedor": "UCEPROTECT-1",
+      "urls": [],
+      "usos": [
+        "dnsbl"
+      ],
+      "licencia": "No revisada",
+      "uso_comercial": "no revisado",
+      "redistribucion": "no aplica",
+      "atribucion": "",
+      "plan": "",
+      "limites": "",
+      "estado": "pendiente",
+      "motivo": "No se pudieron leer sus condiciones: la página de licencia de uceprotect.net no respondió. Revisarlas a mano.",
+      "revisado": "2026-12-29",
+      "revisado_por": "revisión técnica (no jurídica)",
+      "aprobado_por": null,
+      "evidencia": [],
+      "zona": "dnsbl-1.uceprotect.net"
+    }
+  ]
+}

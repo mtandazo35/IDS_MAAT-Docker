@@ -694,6 +694,12 @@ EOF
     echo "DOMINIO_PANEL=$dom" >> "$tmp"
     if [ -n "$corr" ]; then echo "CORREO_ACME=$corr" >> "$tmp"; fi
   fi
+  # edición y fuentes autorizadas (`ids-orq edicion`): una reinstalación no devuelve a laboratorio
+  local clave val_ed
+  for clave in EDICION FEEDS_AUTORIZADOS; do
+    val_ed=$(valor_conf "$clave")
+    if [ -n "$val_ed" ]; then echo "$clave=$val_ed" >> "$tmp"; fi
+  done
   chmod 0644 "$tmp"
   mv "$tmp" "${R}/etc/ids-maat/ids.conf"
 }

@@ -171,7 +171,9 @@ def feeds(pet):
     modelo_guardado = pet.d.groq_modelo()
     if modelo_guardado and any(x in modelo_guardado.lower() for x in ("guard", "whisper", "tts", "playai", "orpheus", "embed")):
         modelo_estado = {"estado": "invalida", "msg": "Ese modelo no es de chat", "ts": modelo_estado.get("ts")}
+    import licencias_feeds
     return 200, {"ok": True, "tabla": filas, "generado": _fecha(generado, pet.d.TZ_EC),
+                 "licencias": licencias_feeds.resumen(),
                  "generado_texto": generado_texto,
                  "corriendo": pet.d.feeds_corriendo(),
                  "abusech": {"tiene_clave": pet.d.feeds_auth_configurada(), **estado("abusech")},

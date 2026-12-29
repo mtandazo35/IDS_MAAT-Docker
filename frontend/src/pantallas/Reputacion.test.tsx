@@ -205,6 +205,40 @@ describe('Reputacion: Tus IPs públicas como en la página anterior', () => {
   })
 })
 
+describe('Reputacion: edición comercial (issue #23)', () => {
+  it('sin listas negras que consultar no dice que la red esté limpia', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/redes-publicas/estado')) {
+        return Promise.resolve(crearRespuesta({ ok: true, revisando: [] }))
+      }
+      if (url.startsWith('/api/v1/redes-publicas')) {
+        return Promise.resolve(crearRespuesta({ ok: true, redes: {}, origen: {} }))
+      }
+      if (url.startsWith('/api/v1/reputacion')) {
+        return Promise.resolve(
+          crearRespuesta({
+            ...inicioEjemplo,
+            dnsbl: { '198.51.100.10': { ts: 1734960000, n_listadas: 0, omitidas: ['Lista X'], sin_consultar: true } },
+          }),
+        )
+      }
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/reputacion']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/Sin consultar por licencia.*Lista X/)).toBeInTheDocument()
+    expect(screen.queryByText(/Ninguna dirección en listas de bloqueo/)).not.toBeInTheDocument()
+  })
+})
+
 describe('Reputacion: Hallazgos en mi red (Shadowserver, issue #22)', () => {
   function montar(hallazgos: unknown) {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {

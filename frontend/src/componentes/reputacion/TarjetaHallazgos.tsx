@@ -14,6 +14,7 @@ const ESTADOS: Record<string, { texto: string; variante: 'ok' | 'warn' | 'bad' |
   valido: { texto: 'al día', variante: 'ok' },
   error: { texto: 'error al bajar', variante: 'bad' },
   'sin-clave': { texto: 'clave rechazada', variante: 'bad' },
+  bloqueada: { texto: 'bloqueada por licencia', variante: 'warn' },
   caducado: { texto: 'sin bajar hace días', variante: 'warn' },
 }
 

@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nodos  # noqa: E402
 import secretos  # noqa: E402
 import feed_circl  # noqa: E402  (feed OSINT de CIRCL, MISP, issue #21)
+import licencias_feeds  # noqa: E402  (edición comercial: solo fuentes con licencia, issue #23)
 
 DIR = nodos.FEEDS
 SRCDIR = os.path.join(DIR, "src")
@@ -585,7 +586,18 @@ class _NoCambio(Exception):
     """La fuente condicional contestó 304."""
 
 
+def _bloqueada(url, tipo, cat, ttl_h, auth, motivo):
+    """Fila de reputation.meta de una fuente que la edición comercial no puede usar: ni se pide ni entra
+    en ninguna lista (vigente False). Al volver a permitirse se baja de cero."""
+    return {"estado": "bloqueada", "count": 0, "url": url, "tipo": tipo, "categoria": cat, "ttl_horas": ttl_h,
+            "fetched_valid": 0, "expira": 0, "vigente": False, "requiere_auth": bool(auth), "auth": auth,
+            "reintento": 0, "intentado": 0, "last_modified": "", "atribucion": "", "bloqueo": motivo}
+
 def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
+    _ok, _motivo = licencias_feeds.permitida(name, url)
+    if not _ok:
+        sources[name] = _bloqueada(url, tipo, cat, ttl_h, auth, _motivo)
+        return
     prev = src_prev.get(name, {})
     intentado = int(prev.get("intentado") or 0)
     estado = "error"; n = prev.get("count", 0); fv = prev.get("fetched_valid", 0)
@@ -689,6 +701,7 @@ def procesar(name, url, ttl_h, tipo, cat, auth, min_min, post=None):
     if name in CONDICIONAL_ETAG:
         sources[name].update(validadores)
 
+licencias_feeds.purgar(DIR)           # comercial: fuera las copias de lo no permitido, antes de nada
 for f in IPF + DOMF + MISPF:
     procesar(*f)
 
@@ -700,9 +713,14 @@ try:
     _forzar_ss = os.path.exists(_marca_ss)
     if _forzar_ss:
         os.remove(_marca_ss)
-    sources["shadowserver"] = shadowserver.actualizar(
-        os.path.join(DIR, "shadowserver.json"), _secreto("SHADOWSERVER_API_KEY"),
-        _secreto("SHADOWSERVER_SECRET"), now, src_prev.get("shadowserver", {}), forzar=_forzar_ss)
+    _ok_ss, _motivo_ss = licencias_feeds.permitida("shadowserver", shadowserver.API)
+    if _ok_ss:
+        sources["shadowserver"] = shadowserver.actualizar(
+            os.path.join(DIR, "shadowserver.json"), _secreto("SHADOWSERVER_API_KEY"),
+            _secreto("SHADOWSERVER_SECRET"), now, src_prev.get("shadowserver", {}), forzar=_forzar_ss)
+    else:
+        sources["shadowserver"] = _bloqueada(shadowserver.API, "hallazgos", "hallazgos-red",
+                                             shadowserver.TTL_HORAS, "shadowserver", _motivo_ss)
 except Exception as e:  # nunca tumba la descarga de las listas
     sys.stderr.write("shadowserver: %s\n" % type(e).__name__)
 
@@ -778,5 +796,7 @@ vig = sum(1 for s in sources.values() if s["vigente"])
 print(f"reputation.lst: {n_ip} IPs; domains.lst: {n_dom} dominios; {vig}/{len(sources)} fuentes vigentes")
 for name, s in sources.items():
     print(f"  {name}: {s['estado']} ({s['count']}) vigente={s['vigente']}")
-if not rep_lines and not dom_lines and not phishing_lines:
+# todo bloqueado por licencia (edición comercial) no es un fallo de descarga
+if not rep_lines and not dom_lines and not phishing_lines and any(
+        s["estado"] != "bloqueada" for s in sources.values()):
     sys.exit(1)

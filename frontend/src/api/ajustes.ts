@@ -429,7 +429,24 @@ export interface ModeloEstadoGroq {
   comprobado: string | null
 }
 
+/** Ficha de licencia de una fuente de inteligencia y lo que decide la edición del servidor (issue #23). */
+export interface LicenciaFuente {
+  id: string
+  nombre: string
+  usos: string[]
+  licencia: string
+  estado: 'aprobado' | 'condicionado' | 'pendiente' | 'prohibido' | string
+  atribucion: string
+  revisado: string
+  motivo: string
+  permitida: boolean
+  bloqueo: string
+  autorizada: boolean
+}
+
 export interface FeedsRespuesta {
+  /** Ausente en paneles viejos. */
+  licencias?: { edicion: 'laboratorio' | 'comercial' | string; fuentes: LicenciaFuente[] }
   ok: true
   tabla: string
   generado: string | null

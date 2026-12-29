@@ -236,6 +236,11 @@ export function AnalisisPublica({
           los públicos tipo 8.8.8.8). Usa un resolutor propio para que el dato sea fiable.
         </p>
       )}
+      {dnsbl?.ts && (dnsbl.omitidas ?? []).length > 0 && (
+        <p className="text-xs text-warn">
+          Sin consultar por licencia (edición comercial): {(dnsbl.omitidas ?? []).join(', ')}.
+        </p>
+      )}
       {dnsbl?.ts && dnsbl.truncado && (
         <p className="text-xs text-ink-2">
           Se revisaron las primeras {(dnsbl.n_ips ?? 0).toLocaleString('es-EC')} direcciones de la red.

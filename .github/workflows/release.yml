@@ -50,6 +50,11 @@ jobs:
         img: [panel, vpn, suricata, dns, web]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # La edición comercial no se publica con fuentes sin evidencia, firma o revisión vigente (issue #23).
+      # Solo con la variable IDS_EDICION=comercial del repositorio: las releases de siempre no cambian.
+      - name: licencias de las fuentes (edición comercial)
+        if: vars.IDS_EDICION == 'comercial'
+        run: python3 scripts/licencias_feeds.py comercial
       - name: base fijada y serie de Suricata
         id: base
         run: |

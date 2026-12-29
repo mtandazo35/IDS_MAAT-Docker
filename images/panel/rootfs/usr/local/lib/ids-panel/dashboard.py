@@ -7949,6 +7949,12 @@ def probar_clave(serv, clave="", chat=""):
                 msg += "; " + (mc if ec else "el chat no se pudo comprobar (%s)" % mc)
     return _estado_de(e), msg, guardada
 
+def fuente_bloqueada(ident):
+    """Motivo por el que la edición comercial no puede usar esta fuente, o "" si puede (issue #23)."""
+    import licencias_feeds
+    ok, motivo = licencias_feeds.permitida(ident)
+    return "" if ok else "bloqueada en la edición comercial (%s)" % motivo
+
 def feeds_auth_probar(key):
     """Valida una Auth-Key contra la API de ThreatFox (abuse.ch). Devuelve (estado, msg):
     True=valida, False=invalida, None=no se pudo comprobar (sin red).
@@ -7960,6 +7966,8 @@ def feeds_auth_probar(key):
     key = (key or "").strip()
     if not key:
         return False, "vacia"
+    if fuente_bloqueada("threatfox"):
+        return None, fuente_bloqueada("threatfox")
     req = urllib.request.Request(
         ABUSECH_PRUEBA_URL, data=json.dumps({"query": "search_ioc", "search_term": "192.0.2.1"}).encode(),
         headers={"Auth-Key": key, "Content-Type": "application/json", "User-Agent": "suricata-feeds/2.0"})
@@ -8060,6 +8068,11 @@ SHADOWSERVER_DATOS = os.path.join(nodos.FEEDS, "shadowserver.json")
 def shadowserver_configurada():
     return bool(_feeds_conf_get("SHADOWSERVER_API_KEY") and _feeds_conf_get("SHADOWSERVER_SECRET"))
 
+def _shadowserver_comprobar(key, secreto):
+    """shadowserver.probar, sin salir a la red si la edición comercial no puede usarlo."""
+    motivo = fuente_bloqueada("shadowserver")
+    return (None, motivo) if motivo else shadowserver.probar(key, secreto)
+
 def shadowserver_probar(key="", secreto=""):
     """(valida|invalida|sin_comprobar|sin_clave, mensaje, de_la_guardada). Sin datos: la GUARDADA,
     y entonces su resultado queda como estado de la clave; lo pegado sin guardar no lo cambia."""
@@ -8069,7 +8082,7 @@ def shadowserver_probar(key="", secreto=""):
         key, secreto = _feeds_conf_get("SHADOWSERVER_API_KEY"), _feeds_conf_get("SHADOWSERVER_SECRET")
         if not key or not secreto:
             return "sin_clave", "no hay ninguna guardada", True
-    e, msg = shadowserver.probar(key, secreto)
+    e, msg = _shadowserver_comprobar(key, secreto)
     est = _estado_de(e)
     if guardada:
         claves_estado_set("shadowserver", est, msg)
@@ -8083,7 +8096,7 @@ def shadowserver_guardar(key, secreto):
     key, secreto = (key or "").strip(), (secreto or "").strip()
     if not key or not secreto:
         return False, "Hacen falta la clave y el secreto."
-    e, msg = shadowserver.probar(key, secreto)
+    e, msg = _shadowserver_comprobar(key, secreto)
     if e is False:
         return False, "Shadowserver no acepta esa clave: " + msg
     if not (_feeds_conf_set("SHADOWSERVER_API_KEY", key) and _feeds_conf_set("SHADOWSERVER_SECRET", secreto)):
@@ -8101,6 +8114,9 @@ def shadowserver_quitar():
 
 def hallazgos_red():
     """Hallazgos de Shadowserver en las IPs públicas de los puntos que ve el usuario."""
+    if fuente_bloqueada("shadowserver"):       # lo guardado se conserva, pero no se enseña
+        return {"configurada": shadowserver_configurada(), "estado": "bloqueada", "reintento": 0,
+                "actualizado": None, "hallazgos": [], "alta": shadowserver.ALTA}
     pub = cargar_publicas()
     lista, actualizado = shadowserver.lista(SHADOWSERVER_DATOS, pub, nodos.puede_ver)
     nombres = {}
@@ -8203,8 +8219,13 @@ AIDB_REMEDIO = {
 def aidb_key():
     return _feeds_conf_get("ABUSEIPDB_KEY")
 
+def aidb_permitida():
+    """AbuseIPDB entero (lista, consultas, denuncias y caché) según la edición (issue #23)."""
+    import licencias_feeds
+    return licencias_feeds.permitida("abuseipdb")[0]
+
 def aidb_configurada():
-    return bool(aidb_key())
+    return bool(aidb_key()) and aidb_permitida()
 
 def aidb_set(val):
     return _feeds_conf_set("ABUSEIPDB_KEY", val)
@@ -8260,7 +8281,7 @@ def _aidb_cache():
     Devuelve el MISMO diccionario, no una copia: quien escribe en el ya lo hacia asi y
     luego guarda. Copiarlo seria pagar otra vez casi todo lo que se acaba de ahorrar."""
     sello = _aidb_sello()
-    if sello is None:
+    if sello is None or not aidb_permitida():
         return {}
     if _AIDB_MEM["sello"] == sello and _AIDB_MEM["datos"] is not None:
         return _AIDB_MEM["datos"]
@@ -8319,6 +8340,8 @@ def _aidb_pedir_red(cidr, dias=30):
     key = aidb_key()
     if not key:
         return None, "sin clave", False
+    if not aidb_permitida():
+        return None, "bloqueada en la edición comercial", False
     url = ("https://api.abuseipdb.com/api/v2/check-block?network=" + urllib.parse.quote(cidr)
            + "&maxAgeInDays=%d" % dias)
     req = urllib.request.Request(url, headers={"Key": key, "Accept": "application/json",
@@ -8457,6 +8480,8 @@ def _aidb_pedir(ip, dias=90):
     key = aidb_key()
     if not key:
         return None, "sin clave", False
+    if not aidb_permitida():
+        return None, "bloqueada en la edición comercial", False
     url = ("https://api.abuseipdb.com/api/v2/check?ipAddress=" + urllib.parse.quote(ip)
            + "&maxAgeInDays=%d&verbose" % dias)
     req = urllib.request.Request(url, headers={"Key": key, "Accept": "application/json",
@@ -9284,7 +9309,11 @@ def dnsbl_revisar(entrada, tope=DNSBL_MAX_IPS):
             return None
         ips, truncado = [entrada], False
 
-    tareas = [(ip, z, nom) for ip in ips for z, nom in DNSBL]
+    # edición comercial: las listas sin licencia no se consultan, y se dice cuáles (issue #23)
+    import licencias_feeds
+    fichas = {x.get("zona"): i for i, x in licencias_feeds.registro().items() if x.get("zona")}
+    omitidas = {nom for z, nom in DNSBL if not licencias_feeds.permitida(fichas.get(z, z))[0]}
+    tareas = [(ip, z, nom) for ip in ips for z, nom in DNSBL if nom not in omitidas]
     porip = {}
     rechazadas = set()
     inciertas = set()          # no se pudo consultar: ni listada ni limpia
@@ -9314,7 +9343,8 @@ def dnsbl_revisar(entrada, tope=DNSBL_MAX_IPS):
                 e["solo_pbl"] = False
     graves = {k: v for k, v in porip.items() if not v["solo_pbl"]}
     return {"ts": int(time.time()), "n_ips": len(ips), "truncado": truncado,
-            "rechazadas": sorted(rechazadas), "ips": porip,
+            "rechazadas": sorted(rechazadas), "omitidas": sorted(omitidas),
+            "sin_consultar": len(omitidas) == len(DNSBL), "ips": porip,
             "inciertas": sorted(inciertas),
             "n_listadas": len(graves), "n_pbl": len(porip) - len(graves)}
 
@@ -9357,6 +9387,8 @@ def dnsbl_cambios(h, nuevo, ahora=None):
     # estado, y sin esto el historial diria que SALIO de la lista. Una buena noticia
     # inventada es peor que no dar noticia.
     inciertas = set((nuevo or {}).get("inciertas") or ())
+    # igual con las listas que esta edición no consulta: dejar de mirar no es haber salido
+    omitidas = tuple((nuevo or {}).get("omitidas") or ())
 
     def _desde(ip, lista):
         """Cuando entro: el ultimo movimiento de ese par. Si lo ultimo fue una salida, la
@@ -9372,6 +9404,8 @@ def dnsbl_cambios(h, nuevo, ahora=None):
         for lista in sorted(nuevas.get(ip, set()) - antes.get(ip, set())):
             evs.append({"ts": ahora, "ip": ip, "lista": lista, "ev": "entra"})
         for lista in sorted(antes.get(ip, set()) - nuevas.get(ip, set())):
+            if omitidas and lista.startswith(omitidas):
+                continue
             e = {"ts": ahora, "ip": ip, "lista": lista, "ev": "sale"}
             t0 = _desde(ip, lista)
             if t0:
@@ -9819,6 +9853,10 @@ def dnsbl_salida(bl, limpio):
       pedir   ya estas limpio y hay alguna que exige pedirlo
     """
     listas = dnsbl_listas_afectadas(bl)
+    if (bl or {}).get("sin_consultar"):
+        return {"estado": "limpio", "listas": [], "limpio": limpio,
+                "titulo": "Listas negras sin consultar",
+                "detalle": "La edición comercial no tiene licencia para ninguna: no se sabe si estás en alguna."}
     if not int((bl or {}).get("n_listadas", 0)) or not listas:
         return {"estado": "limpio", "listas": [], "limpio": limpio,
                 "titulo": "No estás en ninguna lista de bloqueo",
@@ -11716,6 +11754,8 @@ def aidb_probar(key):
     key = (key or "").strip()
     if not key:
         return False, "vacia"
+    if fuente_bloqueada("abuseipdb"):
+        return None, fuente_bloqueada("abuseipdb")
     # 1.1.1.1 es el resolutor publico de Cloudflare: sirve de sonda y no es de nadie tuyo
     req = urllib.request.Request(
         "https://api.abuseipdb.com/api/v2/check?ipAddress=1.1.1.1&maxAgeInDays=1",
@@ -12669,7 +12709,7 @@ def avisar_sondas_dns():
 def avisar_shadowserver():
     """Resumen diario por Telegram de los hallazgos NUEVOS de Shadowserver en nuestras IPs (issue
     #22). El enfriamiento (uno al día, reintento a los 5 min si no llegó) vive en shadowserver.avisar."""
-    if not shadowserver_configurada():
+    if not shadowserver_configurada() or fuente_bloqueada("shadowserver"):
         return None
     return shadowserver.avisar(nodos.ruta("estado", "shadowserver-avisos.json"), SHADOWSERVER_DATOS,
                                cargar_publicas(), enviar_telegram, nodos.nombre, _hostname())
@@ -19527,7 +19567,7 @@ def reputacion_page(res=None, texto="", msg="", ok=False, es_admin=False, volver
                                " <span class=hint>esto si corta correo y servicios</span>"
                                "<ul style='margin:6px 0 0;padding-left:18px;font-size:12.5px'>"
                                + _li_listas + "</ul></div>")
-                else:
+                elif not bl.get("sin_consultar"):
                     bl_html = ("<div class=hint style='margin-top:8px;color:#1a7f37'>"
                                "&#10003; Ninguna dirección en listas de bloqueo</div>")
                 if n_pbl:
@@ -19535,6 +19575,9 @@ def reputacion_page(res=None, texto="", msg="", ok=False, es_admin=False, volver
                                 f"{n_pbl} en la PBL de Spamhaus, que es <b>lo normal</b> en un rango "
                                 "residencial: dice que por ahí no debería salir correo directo. "
                                 "Solo importa si tu servidor de correo sale por esa IP.</div>")
+                if bl.get("omitidas"):
+                    bl_html += ("<div class=hint style='margin-top:4px;color:#a15c12'>Sin consultar por "
+                                "licencia (edición comercial): " + esc(", ".join(bl["omitidas"])) + ".</div>")
                 if bl.get("rechazadas"):
                     bl_html += ("<div class=hint style='margin-top:4px;color:#a15c12'>"
                                 + esc(", ".join(bl["rechazadas"]))
@@ -26448,6 +26491,16 @@ def main():
         sys.stderr.write("panel: AVISO: no se puede leer la clave maestra (%s): las claves de "
                          "la API, feeds, IA y Telegram guardadas no se pueden usar (no se borran)\n"
                          % secretos.ruta_clave())
+    try:
+        # edición comercial: antes de servir nada, fuera lo descargado de fuentes no permitidas (issue #23)
+        import licencias_feeds
+        quitadas = licencias_feeds.purgar(nodos.FEEDS)
+        dns_ids.purgar()
+        if quitadas:
+            sys.stderr.write("panel: edición comercial: se quitan datos de %s\n" % ", ".join(quitadas))
+            bitacora("FEEDS-LICENCIA", "edición comercial: se quitan datos de " + ", ".join(quitadas), quien="panel")
+    except Exception as _e:
+        sys.stderr.write("panel: licencias de feeds: %s\n" % _e)
     httpd = crear_servidor()
 
     def _fin(*_):

@@ -39,6 +39,8 @@ jobs:
           mapfile -t sh < <(python .github/scripts/lint.py shell)
           for f in "${sh[@]}"; do bash -n "$f"; done
           shellcheck --severity=warning "${sh[@]}"
+      - name: licencias de las fuentes de inteligencia (fichas, copias y tabla al día; issue #23)
+        run: python scripts/licencias_feeds.py comprobar
       - name: finales LF y sin BOM
         run: python -m unittest discover -s tests -p "test_ci_eol.py"
       - name: tailwind.css del panel al día (CLI fijado por versión y SHA-256; images/panel/tailwind)

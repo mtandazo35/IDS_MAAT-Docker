@@ -357,7 +357,7 @@ export function TarjetaPublicas({
                                 En listas de bloqueo: {bl.n_listadas} dirección(es)
                               </strong>
                             </div>
-                          ) : (
+                          ) : bl.sin_consultar ? null : (
                             <div className="text-xs font-medium text-ok">
                               ✓ Ninguna dirección en listas de bloqueo
                             </div>

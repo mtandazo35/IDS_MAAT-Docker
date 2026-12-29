@@ -40,6 +40,10 @@ import urllib.error
 import urllib.request
 import urllib.parse
 
+# política de licencias por edición (issue #23): la misma del panel, copiada en /usr/share/ids-maat
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "share", "ids-maat"))
+import licencias_feeds  # noqa: E402
+
 RAIZ = "/reglas"
 SHARE = "/usr/share/ids-maat"
 CLASIFICACION_SISTEMA = "/etc/suricata/classification.config"
@@ -269,6 +273,17 @@ def generar_feeds(cfg, dir_feeds, dir_cache, bajar, ahora):
     for fu in cfg["fuentes"]:
         categoria = "phishing" if fu.get("categoria") == "phishing" else "domains"
         elegidos, tope = conjuntos[categoria], topes[categoria]
+        permitida, motivo = licencias_feeds.permitida(fu["nombre"], fu["url"])
+        if not permitida:
+            # edición comercial: ni se pide ni vale la copia que hubiera
+            log("feed %s: bloqueado en la edición comercial (%s)" % (fu["nombre"], motivo))
+            for ext in (".txt", ".intento"):
+                try:
+                    os.unlink(os.path.join(dir_cache, fu["nombre"] + ext))
+                except FileNotFoundError:
+                    pass
+            fuentes.append({"nombre": fu["nombre"], "url": fu["url"], "sha256": None, "bloqueada": motivo})
+            continue
         datos, sha, _origen = obtener_feed(fu, dir_cache, bajar, ahora)
         fuentes.append({"nombre": fu["nombre"], "url": fu["url"], "sha256": sha})
         if datos is None:
@@ -461,6 +476,9 @@ def descargar(ts, raiz=RAIZ, share=SHARE, ejecutar=subprocess.run, bajar=bajar_u
         if not RE_TS.fullmatch(ts or ""):
             raise ErrorReglas("ts inválido: %r (UTC %%Y%%m%%dT%%H%%M%%SZ)" % ts)
         time.strptime(ts, "%Y%m%dT%H%M%SZ")
+        permitida, motivo = licencias_feeds.permitida("et-open")
+        if not permitida:
+            raise ErrorReglas("ET Open bloqueado en la edición comercial (%s): sin él no hay reglas" % motivo)
         releases = os.path.join(raiz, "releases")
         os.makedirs(releases, exist_ok=True)
         os.makedirs(os.path.join(raiz, "cache"), exist_ok=True)
@@ -486,6 +504,8 @@ def descargar(ts, raiz=RAIZ, share=SHARE, ejecutar=subprocess.run, bajar=bajar_u
         manifest = {"v": 1, "ts": ts, "suricata_version": version, "imagen": imagen,
                     "fuentes": [{"nombre": "et-open", "url": url_et, "sha256": sha_et}] + fuentes,
                     "reglas": conteo, "dominios": n_dom, "phishing": n_phishing}
+        if licencias_feeds.comercial():
+            manifest["edicion"] = licencias_feeds.COMERCIAL
         escribir(os.path.join(rel, "MANIFEST.json"), json.dumps(manifest, indent=2) + "\n")
         for d in (rel, dir_feeds):
             fsync_dir(d)

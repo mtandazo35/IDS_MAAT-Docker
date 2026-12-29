@@ -47,6 +47,8 @@ function estadoListaChip(estado: string): { variante: VarianteChip; texto: strin
       return { variante: 'warn', texto: 'Sin clave' }
     case 'vacia':
       return { variante: 'muted', texto: 'Vacía' }
+    case 'bloqueada':
+      return { variante: 'warn', texto: 'Bloqueada por licencia' }
     case 'error':
       return { variante: 'bad', texto: 'Error' }
     default:

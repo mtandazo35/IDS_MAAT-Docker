@@ -26,6 +26,7 @@ import { EstadoVacio, Tabla, Td, Th } from '../ui/Tabla'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
 import { formatearFechaHoraCorta } from '../../lib/fechas'
 import { CabeceraAjuste, SinPermisoAjuste, formatearFechaAjuste } from './CabeceraAjuste'
+import { TarjetaLicencias } from './TarjetaLicencias'
 import { TarjetaShadowserver } from './TarjetaShadowserver'
 
 interface FilaFeedTabla {
@@ -158,7 +159,7 @@ function ChipEstadoModelo({ estado }: { estado?: ModeloEstadoGroq | null }) {
 
 function varianteEstadoFuente(estado: string): VarianteChip {
   if (estado === 'valido') return 'ok'
-  if (estado === 'vacio' || estado === 'sin-clave' || estado === 'cuota') return 'warn'
+  if (estado === 'vacio' || estado === 'sin-clave' || estado === 'cuota' || estado === 'bloqueada') return 'warn'
   if (estado === 'error' || estado === 'caducado') return 'bad'
   return 'muted'
 }
@@ -965,6 +966,8 @@ export function AjusteFeeds() {
               </Tabla>
             )}
           </Tarjeta>
+
+          {datos?.licencias && <TarjetaLicencias licencias={datos.licencias} />}
         </>
       )}
 
