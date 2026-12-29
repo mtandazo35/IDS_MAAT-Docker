@@ -12,7 +12,10 @@ import {
   KeyRound,
   ListFilter,
   LogOut,
+  Menu,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Network,
   Radio,
   ScrollText,
@@ -23,6 +26,7 @@ import {
   Sun,
   TrendingUp,
   User,
+  X,
   type LucideIcon,
 } from 'lucide-react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
@@ -36,8 +40,13 @@ import { Chip } from './Chip'
 import { Confirmar } from './Confirmar'
 import { Punto, type TonoPunto } from './Punto'
 
+export type GrupoNav = 'Vigilancia' | 'Respuesta' | 'Informes' | 'Sistema'
+
+const GRUPOS_NAV: GrupoNav[] = ['Vigilancia', 'Respuesta', 'Informes', 'Sistema']
+
 export interface SeccionNav {
   ruta: string
+  grupo: GrupoNav
   texto: string
   icono: LucideIcon
   permiso?: string | string[]
@@ -45,30 +54,33 @@ export interface SeccionNav {
 }
 
 export const SECCIONES_NAV: SeccionNav[] = [
-  { ruta: '/', texto: 'En vivo', icono: Activity, permiso: 'resumen.ver' },
-  { ruta: '/top', texto: 'Top orígenes', icono: TrendingUp, permiso: 'resumen.ver' },
-  { ruta: '/detalle', texto: 'Detalle', icono: ListFilter, permiso: 'resumen.ver' },
-  { ruta: '/cuarentena', texto: 'Cuarentena', icono: ShieldAlert, permiso: 'cuarentena.ver' },
+  { ruta: '/', grupo: 'Vigilancia', texto: 'En vivo', icono: Activity, permiso: 'resumen.ver' },
+  { ruta: '/top', grupo: 'Vigilancia', texto: 'Top orígenes', icono: TrendingUp, permiso: 'resumen.ver' },
+  { ruta: '/detalle', grupo: 'Vigilancia', texto: 'Detalle', icono: ListFilter, permiso: 'resumen.ver' },
+  { ruta: '/cuarentena', grupo: 'Respuesta', texto: 'Cuarentena', icono: ShieldAlert, permiso: 'cuarentena.ver' },
   {
     ruta: '/reputacion',
+    grupo: 'Respuesta',
     texto: 'Consultar IP',
     icono: Search,
     permiso: ['reputacion.consultar', 'reputacion.ver'],
   },
-  { ruta: '/historico', texto: 'Histórico', icono: History, permiso: 'resumen.historico' },
-  { ruta: '/conducta', texto: 'Reporte', icono: FileBarChart2, permiso: 'resumen.conducta' },
-  { ruta: '/eventos', texto: 'Eventos', icono: Radio, permiso: 'resumen.eventos' },
+  { ruta: '/historico', grupo: 'Informes', texto: 'Histórico', icono: History, permiso: 'resumen.historico' },
+  { ruta: '/conducta', grupo: 'Informes', texto: 'Reporte', icono: FileBarChart2, permiso: 'resumen.conducta' },
+  { ruta: '/eventos', grupo: 'Vigilancia', texto: 'Eventos', icono: Radio, permiso: 'resumen.eventos' },
   {
     ruta: '/exclusiones',
+    grupo: 'Respuesta',
     texto: 'Exclusiones',
     icono: FilterX,
     permiso: 'ajustes.exclusiones',
     sinSelectorPunto: true,
   },
-  { ruta: '/puntos', texto: 'Puntos', icono: Network, permiso: 'puntos.ver', sinSelectorPunto: true },
-  { ruta: '/dns', texto: 'DNS', icono: Server, permiso: 'dns.ver' },
+  { ruta: '/puntos', grupo: 'Sistema', texto: 'Puntos', icono: Network, permiso: 'puntos.ver', sinSelectorPunto: true },
+  { ruta: '/dns', grupo: 'Vigilancia', texto: 'DNS', icono: Server, permiso: 'dns.ver' },
   {
     ruta: '/registro',
+    grupo: 'Sistema',
     texto: 'Registro',
     icono: ScrollText,
     permiso: 'ajustes.bitacora',
@@ -76,6 +88,7 @@ export const SECCIONES_NAV: SeccionNav[] = [
   },
   {
     ruta: '/ajustes',
+    grupo: 'Sistema',
     texto: 'Ajustes',
     icono: Settings,
     permiso: [
@@ -96,7 +109,7 @@ export const SECCIONES_NAV: SeccionNav[] = [
     ],
     sinSelectorPunto: true,
   },
-  { ruta: '/documentacion', texto: 'Documentación', icono: BookOpen, sinSelectorPunto: true },
+  { ruta: '/documentacion', grupo: 'Sistema', texto: 'Documentación', icono: BookOpen, sinSelectorPunto: true },
 ]
 
 // Textos que solo se ven con el menú desplegado. Plegado quedan `invisible` (ocultos de verdad, no solo
@@ -110,6 +123,19 @@ const soloDesplegada =
 const soloFranja =
   'hidden md:block md:group-hover/barra:hidden md:group-has-[:focus-visible]/barra:hidden'
 const sinFranja = 'md:hidden md:group-hover/barra:block md:group-has-[:focus-visible]/barra:block'
+
+// Con el menú fijado (pantallas de 1280 px o más) los nombres se ven siempre; más estrecho, vale lo de arriba.
+const textoFijo = 'xl:visible xl:translate-x-0 xl:opacity-100'
+
+const CLAVE_MENU = 'ids-menu-fijo'
+
+function leerMenuFijo(): boolean {
+  try {
+    return localStorage.getItem(CLAVE_MENU) !== '0'
+  } catch {
+    return true
+  }
+}
 
 function formatearCuentaAtras(segundos: number): string {
   const h = Math.floor(segundos / 3600)
@@ -345,6 +371,36 @@ export function Marco({ children }: PropsMarco) {
   const { pathname } = useLocation()
   const [oscuro, setOscuro] = React.useState(() => leerTema() === 'dark')
   const [logoError, setLogoError] = React.useState(false)
+  const [menuFijo, setMenuFijo] = React.useState(leerMenuFijo)
+  // el cajón del teléfono guarda la dirección en la que se abrió: al ir a otra sección se cierra solo
+  const [menuMovilEn, setMenuMovilEn] = React.useState<string | null>(null)
+  const menuMovil = menuMovilEn === pathname
+  const botonMenu = React.useRef<HTMLButtonElement>(null)
+  const cerrarMenu = React.useRef<HTMLButtonElement>(null)
+
+  React.useEffect(() => {
+    if (!menuMovil) return
+    const boton = botonMenu.current
+    cerrarMenu.current?.focus()
+    const alPulsar = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuMovilEn(null)
+    }
+    document.addEventListener('keydown', alPulsar)
+    return () => {
+      document.removeEventListener('keydown', alPulsar)
+      boton?.focus()
+    }
+  }, [menuMovil])
+
+  const alternarMenuFijo = () => {
+    const nuevo = !menuFijo
+    setMenuFijo(nuevo)
+    try {
+      localStorage.setItem(CLAVE_MENU, nuevo ? '1' : '0')
+    } catch {
+      // Sin almacenamiento disponible: vale hasta recargar.
+    }
+  }
 
   const seccionesVisibles = React.useMemo(
     () =>
@@ -371,57 +427,111 @@ export function Marco({ children }: PropsMarco) {
 
   return (
     <div className="min-h-screen md:flex">
-      <div className="hidden md:block md:w-16 md:shrink-0" aria-hidden="true" />
+      <div className={cn('hidden md:block md:w-16 md:shrink-0', menuFijo && 'xl:w-[208px]')} aria-hidden="true" />
+
+      {menuMovil && (
+        <div aria-hidden="true" onClick={() => setMenuMovilEn(null)} className="fixed inset-0 z-40 bg-black/50 md:hidden" />
+      )}
 
       <aside
         aria-label="Navegación principal"
-        className="group/barra peer/barra border-b border-white/10 bg-[linear-gradient(160deg,#0a1020_0%,#10213d_55%,#0a1020_100%)] text-slate-100 md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-16 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-b-0 md:border-r md:border-white/10 md:transition-[width,box-shadow] md:delay-100 md:duration-300 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:hover:w-[240px] md:hover:delay-150 md:hover:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] md:has-[:focus-visible]:w-[240px] md:has-[:focus-visible]:delay-0 md:has-[:focus-visible]:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] motion-reduce:transition-none"
+        className={cn(
+          'group/barra peer/barra max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:flex max-md:w-[270px] max-md:flex-col max-md:overflow-y-auto max-md:transition-[transform,visibility] max-md:duration-200',
+          !menuMovil && 'max-md:invisible max-md:-translate-x-full',
+          menuFijo &&
+            'xl:w-[208px] xl:hover:w-[208px] xl:has-[:focus-visible]:w-[208px] xl:hover:shadow-none xl:has-[:focus-visible]:shadow-none',
+          'scrollbar-none bg-[linear-gradient(160deg,#0a1020_0%,#10213d_55%,#0a1020_100%)] text-slate-100 md:fixed md:inset-y-0 md:left-0 md:z-30 md:flex md:w-16 md:flex-col md:overflow-y-auto md:overflow-x-hidden md:border-r md:border-white/10 md:transition-[width,box-shadow] md:delay-100 md:duration-300 md:ease-[cubic-bezier(0.22,1,0.36,1)] md:hover:w-[240px] md:hover:delay-150 md:hover:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] md:has-[:focus-visible]:w-[240px] md:has-[:focus-visible]:delay-0 md:has-[:focus-visible]:shadow-[12px_0_40px_-8px_rgb(0_0_0/0.55)] motion-reduce:transition-none',
+        )}
       >
         <div className="flex items-center gap-3 px-4 max-md:py-3 md:h-[56px] md:shrink-0 md:border-b md:border-white/10 md:px-[18px]">
           <img
             src={`${import.meta.env.BASE_URL}favicon.png`}
             alt="IDS MAAT"
             data-logo="franja"
-            className={cn('size-7 shrink-0 object-contain', soloFranja)}
+            className={cn('size-7 shrink-0 object-contain', soloFranja, menuFijo && 'xl:hidden')}
           />
           <img
             src={`${import.meta.env.BASE_URL}logo.png`}
             alt="IDS MAAT"
             data-logo="completo"
-            className={cn('h-9 w-auto max-w-none shrink-0 object-contain', sinFranja)}
+            className={cn('h-9 w-auto max-w-none shrink-0 object-contain', sinFranja, menuFijo && 'xl:block')}
           />
-          <div className={cn('whitespace-nowrap leading-tight', soloDesplegada)}>
+          <div className={cn('whitespace-nowrap leading-tight', soloDesplegada, menuFijo && textoFijo)}>
             <p className="text-sm font-bold tracking-tight text-white">IDS MAAT</p>
             <p className="text-[11px] text-slate-400">Detección de ataques</p>
           </div>
+          <button
+            ref={cerrarMenu}
+            type="button"
+            onClick={() => setMenuMovilEn(null)}
+            aria-label="Cerrar el menú"
+            className="ml-auto grid size-10 shrink-0 cursor-pointer place-items-center rounded-[9px] text-slate-300 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 md:hidden"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
         </div>
 
-        <nav className="scrollbar-none flex gap-1 overflow-x-auto px-3 pb-2 [mask-image:linear-gradient(to_right,black_88%,transparent_100%)] md:flex-col md:gap-1 md:overflow-visible md:px-2.5 md:py-3 md:[mask-image:none]">
-          {seccionesVisibles.map(({ ruta, texto, icono: Icono }) => (
-            <NavLink
-              key={ruta}
-              to={ruta}
-              end={ruta === '/'}
-              aria-label={texto}
-              title={texto}
-              className={({ isActive }) =>
-                cn(
-                  'group relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-semibold transition-all duration-200 ease-out',
-                  'hover:-translate-y-px hover:bg-[#2a78d6] hover:text-white active:scale-[0.99] motion-reduce:transition-none motion-reduce:hover:transform-none',
-                  isActive
-                    ? 'bg-[#2a78d6]/25 text-[#7ab5ff] ring-1 ring-[#3a8af0]/40'
-                    : 'text-slate-300',
-                )
-              }
-            >
-              <Icono className="size-4 shrink-0" aria-hidden="true" />
-              <span className={soloDesplegada}>{texto}</span>
-            </NavLink>
-          ))}
+        <nav className="flex flex-col gap-1 px-2.5 py-2 md:pb-3">
+          {GRUPOS_NAV.map((grupo) => {
+            const secciones = seccionesVisibles.filter((s) => s.grupo === grupo)
+            if (secciones.length === 0) return null
+            return (
+              <div key={grupo} role="group" aria-label={grupo} className="flex flex-col gap-0.5">
+                <p
+                  aria-hidden="true"
+                  className={cn(
+                    'whitespace-nowrap px-3 pb-0.5 pt-2 text-[11px] font-semibold text-slate-400',
+                    soloDesplegada,
+                    menuFijo && textoFijo,
+                  )}
+                >
+                  {grupo}
+                </p>
+                {secciones.map(({ ruta, texto, icono: Icono }) => (
+                  <NavLink
+                    key={ruta}
+                    to={ruta}
+                    end={ruta === '/'}
+                    onClick={() => setMenuMovilEn(null)}
+                    aria-label={texto}
+                    title={texto}
+                    className={({ isActive }) =>
+                      cn(
+                        'relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-medium transition-colors max-md:py-2.5',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
+                        isActive
+                          ? 'bg-[#2a78d6] font-semibold text-white'
+                          : 'text-slate-300 hover:bg-white/10 hover:text-white',
+                      )
+                    }
+                  >
+                    <Icono className="size-4 shrink-0" aria-hidden="true" />
+                    <span className={cn(soloDesplegada, menuFijo && textoFijo)}>{texto}</span>
+                  </NavLink>
+                ))}
+              </div>
+            )
+          })}
         </nav>
 
+        <button
+          type="button"
+          onClick={alternarMenuFijo}
+          aria-pressed={menuFijo}
+          title={menuFijo ? 'Contraer el menú' : 'Dejar el menú abierto'}
+          className="mx-2.5 mt-auto hidden cursor-pointer items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-xs font-medium text-slate-400 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60 xl:flex"
+        >
+          {menuFijo ? (
+            <PanelLeftClose className="size-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <PanelLeftOpen className="size-4 shrink-0" aria-hidden="true" />
+          )}
+          <span className={cn(soloDesplegada, menuFijo && textoFijo)}>
+            {menuFijo ? 'Contraer el menú' : 'Dejar el menú abierto'}
+          </span>
+        </button>
         {sesion?.version && (
-          <div className={cn('mt-auto hidden w-[240px] border-t border-white/10 px-4 py-3 text-xs text-slate-400 md:block', soloDesplegada)}>
+          <div className={cn('px-[22px] pb-3 pt-1 text-xs text-slate-400 whitespace-nowrap', soloDesplegada, menuFijo && textoFijo)}>
             <p>Versión {sesion.version}</p>
           </div>
         )}
@@ -429,15 +539,33 @@ export function Marco({ children }: PropsMarco) {
 
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-[25] hidden bg-black/25 opacity-0 backdrop-blur-0 transition-[opacity,backdrop-filter] delay-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-black/50 md:block md:peer-hover/barra:opacity-100 md:peer-hover/barra:backdrop-blur-[2px] md:peer-hover/barra:delay-150 md:peer-has-[:focus-visible]/barra:opacity-100 md:peer-has-[:focus-visible]/barra:backdrop-blur-[2px] md:peer-has-[:focus-visible]/barra:delay-0 motion-reduce:transition-none"
+        className={cn(
+          'pointer-events-none fixed inset-0 z-[25] hidden bg-black/25 opacity-0 backdrop-blur-0 transition-[opacity,backdrop-filter] delay-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-black/50 md:block md:peer-hover/barra:opacity-100 md:peer-hover/barra:backdrop-blur-[2px] md:peer-hover/barra:delay-150 md:peer-has-[:focus-visible]/barra:opacity-100 md:peer-has-[:focus-visible]/barra:backdrop-blur-[2px] md:peer-has-[:focus-visible]/barra:delay-0 motion-reduce:transition-none',
+          menuFijo && 'xl:hidden',
+        )}
       />
 
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1" inert={menuMovil}>
         <header className="sticky top-0 z-20 flex min-h-[56px] items-center gap-2 border-b border-line bg-surface/95 px-3 py-2 backdrop-blur-sm sm:gap-3 sm:px-4 md:px-6">
-          <div className="flex min-w-0 items-center gap-3">
-            <h1 className="truncate text-base font-bold tracking-tight text-ink sm:text-lg">
-              {seccionActual.texto}
-            </h1>
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button
+              ref={botonMenu}
+              type="button"
+              onClick={() => setMenuMovilEn(pathname)}
+              aria-label="Abrir el menú"
+              aria-expanded={menuMovil}
+              className="-ml-1 grid size-10 shrink-0 cursor-pointer place-items-center rounded-[9px] text-ink-2 hover:bg-surface-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50 md:hidden"
+            >
+              <Menu className="size-5" aria-hidden="true" />
+            </button>
+            {/* dónde estás, en pequeño: el título grande lo pone cada pantalla y así no sale dos veces */}
+            <p className="hidden shrink-0 text-sm text-ink-3 sm:block">
+              {seccionActual.grupo}
+              <span aria-hidden="true" className="ml-2 sm:ml-3">
+                /
+              </span>
+            </p>
+            <h1 className="truncate text-sm font-semibold text-ink max-sm:sr-only">{seccionActual.texto}</h1>
             {sesion?.empresa && (sesion.empresa.tiene_logo || sesion.empresa.nombre) && (
               <div className="hidden items-center gap-2 border-l border-line pl-3 lg:flex">
                 {sesion.empresa.tiene_logo && !logoError && (

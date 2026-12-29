@@ -129,6 +129,8 @@ const TEMA_FORZADO = process.env.IDS_TEMA === 'dark' ? 'dark' : null
 export async function ponerTema(page: Page, tema: 'light' | 'dark') {
   await page.addInitScript((t) => {
     localStorage.setItem('ids-theme', t)
+    // las capturas y plegarMenu trabajan con la franja plegada
+    localStorage.setItem('ids-menu-fijo', '0')
   }, TEMA_FORZADO ?? tema)
 }
 

@@ -71,7 +71,7 @@ export function Reputacion() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Reputación de IPs</h1>
+          <h2 className="text-[22px] font-extrabold tracking-tight text-ink">Reputación de IPs</h2>
           <p className="mt-1 text-sm text-ink-2">
             Qué ataques se le denuncian a una IP pública, en qué listas de bloqueo está y qué
             abonado la está ensuciando.

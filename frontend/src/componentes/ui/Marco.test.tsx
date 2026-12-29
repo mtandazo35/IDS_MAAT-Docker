@@ -67,6 +67,22 @@ describe('Marco y barra de navegación', () => {
     fireEvent.change(selectorPunto, { target: { value: 'p002' } })
     expect(localStorage.getItem('ids-nodo')).toBe('p002')
 
+    // el menú va por grupos y solo salen los que tienen alguna sección permitida
+    expect(screen.getByRole('group', { name: 'Vigilancia' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: 'Respuesta' })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Contraer el menú' }))
+    expect(localStorage.getItem('ids-menu-fijo')).toBe('0')
+    expect(screen.getByRole('button', { name: 'Dejar el menú abierto' })).toHaveAttribute('aria-pressed', 'false')
+
+    // cajón del teléfono: abre, enfoca su botón de cerrar y Escape lo cierra
+    const abrir = screen.getByRole('button', { name: 'Abrir el menú' })
+    fireEvent.click(abrir)
+    expect(abrir).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Cerrar el menú' })).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(abrir).toHaveAttribute('aria-expanded', 'false')
+
     const btnTema = screen.getByRole('button', { name: /Cambiar a tema/i })
     fireEvent.click(btnTema)
     expect(localStorage.getItem('ids-theme')).toBe('dark')

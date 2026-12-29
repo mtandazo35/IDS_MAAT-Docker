@@ -40,8 +40,13 @@ import { AjusteUsuarios } from '../componentes/ajustes/AjusteUsuarios'
 import { Tarjeta } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 
+type GrupoAjustes = 'Cuenta y acceso' | 'Detección y respuesta' | 'DNS' | 'Sistema'
+
+const GRUPOS_AJUSTES: GrupoAjustes[] = ['Cuenta y acceso', 'Detección y respuesta', 'DNS', 'Sistema']
+
 export interface TarjetaIndiceAjustes {
   id: string
+  grupo?: GrupoAjustes
   ruta: string
   titulo: string
   descripcion: string
@@ -52,6 +57,7 @@ export interface TarjetaIndiceAjustes {
 const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   {
     id: 'perfil',
+    grupo: 'Cuenta y acceso',
     ruta: '/ajustes/perfil',
     titulo: 'Mi cuenta',
     descripcion: 'Tu foto de perfil y cambio de contraseña',
@@ -60,6 +66,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'empresa',
+    grupo: 'Cuenta y acceso',
     ruta: '/ajustes/empresa',
     titulo: 'Empresa',
     descripcion: 'Nombre y logo de la empresa en la barra',
@@ -68,6 +75,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'usuarios',
+    grupo: 'Cuenta y acceso',
     ruta: '/ajustes/usuarios',
     titulo: 'Usuarios',
     descripcion: 'Altas, edición, rol, puntos y permisos de cada cuenta',
@@ -77,6 +85,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'roles',
+    grupo: 'Cuenta y acceso',
     ruta: '/ajustes/roles',
     titulo: 'Roles y permisos',
     descripcion: 'Permisos por sección del catálogo para cada rol',
@@ -85,6 +94,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'confianza',
+    grupo: 'Cuenta y acceso',
     ruta: '/ajustes/confianza',
     titulo: 'IPs de confianza',
     descripcion: 'Desde dónde se puede entrar al panel y bloqueos por fallos',
@@ -93,6 +103,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'feeds',
+    grupo: 'Detección y respuesta',
     ruta: '/ajustes/feeds',
     titulo: 'Feeds y reputación',
     descripcion: 'Claves de abuse.ch y AbuseIPDB, estado y actualización',
@@ -101,6 +112,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'ia',
+    grupo: 'Detección y respuesta',
     ruta: '/ajustes/ia',
     titulo: 'IA',
     descripcion: 'Proveedores, dominios bloqueados por la IA y revisar un dominio',
@@ -109,6 +121,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'dns',
+    grupo: 'DNS',
     ruta: '/ajustes/dns',
     titulo: 'DNS resolutores',
     descripcion: 'Servidores DNS conocidos usados por los abonados',
@@ -117,6 +130,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'telegram',
+    grupo: 'Sistema',
     ruta: '/ajustes/telegram',
     titulo: 'Telegram',
     descripcion: 'Bot, detección de Chat ID, prueba y avisos diarios',
@@ -125,6 +139,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'dns-ids',
+    grupo: 'DNS',
     ruta: '/ajustes/dns-ids',
     titulo: 'DNS del IDS',
     descripcion: 'Listas RPZ que bloquea el DNS y DNS del IDS por cliente',
@@ -133,6 +148,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'mikrotik',
+    grupo: 'Detección y respuesta',
     ruta: '/ajustes/mikrotik',
     titulo: 'MikroTik',
     descripcion: 'Políticas, address-lists, reglas RouterOS y descargas .rsc',
@@ -141,6 +157,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'reglas',
+    grupo: 'Detección y respuesta',
     ruta: '/ajustes/reglas',
     titulo: 'Reglas de Suricata',
     descripcion: 'Actualizar ahora la base de firmas ET Open y reglas propias',
@@ -149,6 +166,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'actualizar',
+    grupo: 'Sistema',
     ruta: '/ajustes/actualizar',
     titulo: 'Actualizar el panel',
     descripcion: 'Versión instalada, novedades en GitHub y avance en vivo',
@@ -157,6 +175,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'suscripcion',
+    grupo: 'Sistema',
     ruta: '/ajustes/suscripcion',
     titulo: 'Suscripción',
     descripcion: 'Licencia de este servidor, puntos incluidos y vencimiento',
@@ -165,6 +184,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
   },
   {
     id: 'ventana',
+    grupo: 'Detección y respuesta',
     ruta: '/ajustes/ventana',
     titulo: 'Ventana',
     descripcion: 'Amplitud temporal del resumen en vivo (30 min a 24 h)',
@@ -224,11 +244,15 @@ function IndiceAjustes() {
         </p>
       </div>
 
-      <section
-        aria-label="Tarjetas de configuración"
-        className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3"
-      >
-        {tarjetasVisibles.map(({ id, ruta, titulo, descripcion, icono: Icono }) => (
+      <section aria-label="Tarjetas de configuración" className="space-y-6">
+        {GRUPOS_AJUSTES.map((grupo) => {
+          const tarjetas = tarjetasVisibles.filter((t) => t.grupo === grupo)
+          if (tarjetas.length === 0) return null
+          return (
+            <div key={grupo} role="group" aria-label={grupo} className="space-y-2.5">
+              <p className="text-sm font-bold text-ink-2">{grupo}</p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {tarjetas.map(({ id, ruta, titulo, descripcion, icono: Icono }) => (
           <Link key={id} to={ruta} className="group block focus:outline-none">
             <Tarjeta className="flex h-full items-start gap-3.5 p-4 transition-all duration-150 group-hover:-translate-y-0.5 group-hover:border-brand group-hover:shadow-[var(--ids-shadow-2)] group-focus-visible:ring-2 group-focus-visible:ring-brand/50">
               <span className="grid size-11 shrink-0 place-items-center rounded-[11px] bg-brand-soft text-brand transition-colors group-hover:bg-brand group-hover:text-white">
@@ -249,11 +273,15 @@ function IndiceAjustes() {
             </Tarjeta>
           </Link>
         ))}
+              </div>
+            </div>
+          )
+        })}
       </section>
 
       {relacionadosVisibles.length > 0 && (
         <section aria-label="Apartados relacionados" className="space-y-2.5 pt-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-ink-3">
+          <h3 className="text-sm font-bold text-ink-2">
             Apartados relacionados
           </h3>
           <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-3">

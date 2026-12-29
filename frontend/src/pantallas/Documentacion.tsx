@@ -64,10 +64,10 @@ export function Documentacion() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-lg font-semibold text-ink">
+          <h2 className="flex items-center gap-2 text-[22px] font-extrabold tracking-tight text-ink">
             <BookOpen className="size-5 text-brand" />
             <span>Documentación</span>
-          </h1>
+          </h2>
           <p className="text-xs text-ink-2">
             Guía operativa de detección, cuarentena, MikroTik, puntos y mantenimiento.
           </p>

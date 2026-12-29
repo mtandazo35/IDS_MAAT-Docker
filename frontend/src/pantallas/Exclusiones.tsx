@@ -130,7 +130,7 @@ export function Exclusiones() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold tracking-tight text-ink">Exclusiones</h1>
+          <h2 className="text-[22px] font-extrabold tracking-tight text-ink">Exclusiones</h2>
           <p className="mt-1 text-sm text-ink-2">
             Reglas que silencian tráfico conocido en el panel y en los reportes (p.ej. tu DNS o
             monitoreo SNMP).

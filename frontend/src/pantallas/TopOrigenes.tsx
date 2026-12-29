@@ -156,7 +156,7 @@ function TarjetaOrigen({
         )}
         <span className="ml-auto text-xs text-ink-2">
           → {origen.destinos.toLocaleString('es-EC')} IP destino ·{' '}
-          {origen.puertos.toLocaleString('es-EC')} puertos destino
+          {origen.puertos.toLocaleString('es-EC')} {origen.puertos === 1 ? 'puerto' : 'puertos'} destino
         </span>
       </div>
       <Tabla pareja id={`top-origen-${puesto}`}>

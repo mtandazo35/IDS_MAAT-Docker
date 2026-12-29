@@ -33,7 +33,8 @@
   --ids-surface-2: #f8f9fb;
   --ids-ink: #0f1720;
   --ids-ink-2: #4b5563;
-  --ids-ink-3: #8a93a0;
+  /* #8a93a0 daba 3,1:1 sobre blanco; #636d7c da 5,2:1 (4,8 sobre el fondo de la página) */
+  --ids-ink-3: #636d7c;
   --ids-line: #e5e8ec;
   --ids-line-2: #eef0f3;
   --ids-brand: #2a78d6;

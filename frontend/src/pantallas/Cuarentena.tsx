@@ -32,6 +32,13 @@ import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../compo
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta } from '../lib/fechas'
 
+function textoVentana(min?: number): string {
+  if (!min) return 'Sin datos todavía'
+  if (min < 60) return `Últimos ${min} min`
+  const horas = min / 60
+  return horas === 1 ? 'Última hora' : `Últimas ${horas.toLocaleString('es-EC', { maximumFractionDigits: 1 })} h`
+}
+
 function ipDe(clave: string): string {
   const idx = clave.indexOf('|')
   return idx >= 0 ? clave.slice(idx + 1) : clave
@@ -530,11 +537,11 @@ export function Cuarentena() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-extrabold tracking-tight text-ink">
+        <h2 className="text-[22px] font-extrabold tracking-tight text-ink">
           Cuarentena y control de CPEs
-        </h1>
+        </h2>
         <p className="mt-1 text-sm text-ink-2">
-          Ventana {datos?.ventana_min ?? 0} min
+          {textoVentana(datos?.ventana_min)}
           {edadMin !== null ? ` · lista de hace ${edadMin} min` : ''}. Infectados (malware/CnC) y
           DNS sospechoso, cada uno a su address-list del MikroTik.
         </p>
@@ -606,7 +613,7 @@ export function Cuarentena() {
                   ? 'Se envía al MikroTik'
                   : estadoEnvio === 'falta_conexion'
                     ? 'Falta usuario o clave de la API'
-                    : 'Modo dry-run'
+                    : 'Modo de prueba: no se envía nada'
               }
               tono={estadoEnvio === 'activo' ? 'ok' : estadoEnvio === 'falta_conexion' ? 'bad' : 'warn'}
             />
