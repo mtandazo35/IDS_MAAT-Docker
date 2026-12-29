@@ -72,6 +72,9 @@ describe('Marco y barra de navegación', () => {
     expect(screen.getByRole('group', { name: 'Vigilancia' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Respuesta' })).not.toBeInTheDocument()
 
+    // de entrada se esconde solo al quitar el cursor; quien quiera lo deja abierto
+    fireEvent.click(screen.getByRole('button', { name: 'Dejar el menú abierto' }))
+    expect(localStorage.getItem('ids-menu-fijo')).toBe('1')
     fireEvent.click(screen.getByRole('button', { name: 'Contraer el menú' }))
     expect(localStorage.getItem('ids-menu-fijo')).toBe('0')
     expect(screen.getByRole('button', { name: 'Dejar el menú abierto' })).toHaveAttribute('aria-pressed', 'false')

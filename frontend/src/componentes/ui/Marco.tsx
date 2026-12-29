@@ -136,9 +136,9 @@ const CLAVE_MENU = 'ids-menu-fijo'
 
 function leerMenuFijo(): boolean {
   try {
-    return localStorage.getItem(CLAVE_MENU) !== '0'
+    return localStorage.getItem(CLAVE_MENU) === '1'
   } catch {
-    return true
+    return false
   }
 }
 
