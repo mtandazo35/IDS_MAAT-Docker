@@ -23,6 +23,7 @@ import {
   type VeredictoIa,
   type VictimaPhishing,
 } from '../api/lectura'
+import { Cargando } from '../componentes/ui/Cargando'
 import { TarjetaDnsConducta } from '../componentes/conducta/TarjetaDnsConducta'
 import { AccionesFila } from '../componentes/ui/AccionesFila'
 import { Aviso, type TonoAviso } from '../componentes/ui/Aviso'
@@ -454,10 +455,7 @@ export function Conducta() {
 
       {consulta.isLoading ? (
         <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando reporte de conducta…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando reporte de conducta…" />
         </Tarjeta>
       ) : consulta.isError && !data ? (
         <Tarjeta>

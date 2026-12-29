@@ -27,7 +27,7 @@ export function Punto({ tono = 'muted', late = false, children, className, title
         {late && (
           <span
             className={cn(
-              'absolute inline-flex size-full rounded-full opacity-65 motion-safe:animate-ping',
+              'absolute inline-flex size-full rounded-full late opacity-65',
               colorPunto[tono],
             )}
           />

@@ -2,23 +2,27 @@ import * as React from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { Marco } from '../componentes/ui/Marco'
 import { ProveedorSesion, useSesion } from '../contexto/SesionContexto'
-import { Cuarentena } from '../pantallas/Cuarentena'
-import { Ajustes } from '../pantallas/Ajustes'
-import { Documentacion } from '../pantallas/Documentacion'
-import { EnVivo } from '../pantallas/EnVivo'
-import { Exclusiones } from '../pantallas/Exclusiones'
+import { Cargando } from '../componentes/ui/Cargando'
+import { Tarjeta } from '../componentes/ui/Tarjeta'
 import { Login } from '../pantallas/Login'
-import { OperacionPunto } from '../pantallas/OperacionPunto'
-import { PuntoFicha } from '../pantallas/PuntoFicha'
-import { Puntos } from '../pantallas/Puntos'
-import { Reputacion } from '../pantallas/Reputacion'
-import { Conducta } from '../pantallas/Conducta'
-import { Detalle } from '../pantallas/Detalle'
-import { Dns } from '../pantallas/Dns'
-import { Eventos } from '../pantallas/Eventos'
-import { Historico } from '../pantallas/Historico'
-import { TopOrigenes } from '../pantallas/TopOrigenes'
-import { Registro } from '../pantallas/Registro'
+import {
+  Ajustes,
+  Conducta,
+  Cuarentena,
+  Detalle,
+  Dns,
+  Documentacion,
+  EnVivo,
+  Eventos,
+  Exclusiones,
+  Historico,
+  OperacionPunto,
+  PuntoFicha,
+  Puntos,
+  Registro,
+  Reputacion,
+  TopOrigenes,
+} from './pantallas'
 
 function RutaProtegida({ children }: { children: React.ReactNode }) {
   const { sesion, cargando } = useSesion()
@@ -38,7 +42,19 @@ function RutaProtegida({ children }: { children: React.ReactNode }) {
     return <Navigate to={`/login${volver}`} replace />
   }
 
-  return <Marco>{children}</Marco>
+  return (
+    <Marco>
+      <React.Suspense
+        fallback={
+          <Tarjeta>
+            <Cargando texto="Abriendo…" />
+          </Tarjeta>
+        }
+      >
+        {children}
+      </React.Suspense>
+    </Marco>
+  )
 }
 
 export function RutasAplicacion() {

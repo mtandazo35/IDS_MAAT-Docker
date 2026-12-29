@@ -136,7 +136,7 @@ pre {
   animation: tl-grow 0.55s cubic-bezier(0.2, 0.75, 0.3, 1) both;
 }
 
-/* la barra del intervalo en curso late: es lo que está pasando ahora */
+/* la barra del intervalo en curso late tres veces al llegar datos: es lo que está pasando ahora */
 @keyframes latido {
   50% {
     opacity: 0.45;
@@ -146,7 +146,7 @@ pre {
 .tl-viva {
   animation:
     tl-grow 0.55s cubic-bezier(0.2, 0.75, 0.3, 1) both,
-    latido 1.8s ease-in-out 1s infinite;
+    latido 1.6s ease-in-out 1s 3;
 }
 
 @keyframes barra-crece {
@@ -187,49 +187,119 @@ pre {
   animation: trazo 1.1s ease-out both;
 }
 
-/* Mapa: destello que viaja por el arco (el trazo mide 100) y onda al llegar al país */
-@keyframes cometa {
+/* Movimiento del panel: solo opacidad y desplazamiento, una vez y corto. Se usa «backwards» y no «both» para que al
+   terminar no quede nada aplicado (un transform fijo rompería lo que va anclado a la pantalla). */
+@keyframes entra {
   from {
-    stroke-dashoffset: 10;
-  }
-  to {
-    stroke-dashoffset: -100;
+    opacity: 0;
+    transform: translateY(10px);
   }
 }
 
-.cometa {
-  stroke-dasharray: 10 110;
-  stroke-dashoffset: 10;
-  animation: cometa var(--dura, 3s) linear var(--espera, 0s) infinite;
+@keyframes aparece {
+  from {
+    opacity: 0;
+  }
 }
 
-@keyframes onda {
-  from {
-    opacity: 0.75;
-    transform: scale(1);
-  }
+@keyframes desaparece {
   to {
     opacity: 0;
-    transform: scale(4);
   }
 }
 
-.onda {
-  opacity: 0;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: onda var(--dura, 3s) ease-out var(--espera, 0s) infinite;
+@keyframes asoma {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* al abrir una pantalla sus bloques entran uno detrás de otro */
+.pantalla > * > * {
+  animation: entra 0.38s cubic-bezier(0.2, 0.75, 0.3, 1) backwards;
+}
+.pantalla > * > :nth-child(2) {
+  animation-delay: 50ms;
+}
+.pantalla > * > :nth-child(3) {
+  animation-delay: 100ms;
+}
+.pantalla > * > :nth-child(n + 4) {
+  animation-delay: 150ms;
+}
+
+/* solo las primeras filas: son las que se ven, y así una tabla larga no cuesta más */
+.pantalla tbody > tr:nth-child(-n + 12) {
+  animation: aparece 0.35s ease-out backwards;
+}
+.pantalla tbody > tr:nth-child(-n + 12):nth-child(n + 4) {
+  animation-delay: 60ms;
+}
+.pantalla tbody > tr:nth-child(-n + 12):nth-child(n + 8) {
+  animation-delay: 120ms;
+}
+
+.velo {
+  animation: aparece 0.18s ease-out;
+}
+.ventana {
+  animation: asoma 0.22s cubic-bezier(0.2, 0.75, 0.3, 1);
+}
+.velo[data-state='closed'],
+.ventana[data-state='closed'] {
+  animation: desaparece 0.12s ease-in forwards;
+}
+[data-radix-popper-content-wrapper] > * {
+  transform-origin: top;
+  animation: asoma 0.15s ease-out;
+}
+
+/* los destellos salen cuando las líneas del mapa ya están dibujadas */
+.capa-mapa {
+  animation: aparece 0.4s ease-out 1s backwards;
+}
+
+.silueta {
+  animation: latido 1.6s ease-in-out infinite;
+}
+
+/* franja bajo la cabecera mientras una pantalla pide sus datos por primera vez */
+@keyframes franja {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(400%);
+  }
+}
+
+.franja {
+  animation: franja 1.1s ease-in-out infinite;
+}
+
+/* punto que late: a saltos (12 por ciclo), para no obligar a repintar en cada fotograma */
+@keyframes late {
+  to {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+.late {
+  animation: late 2s steps(12) infinite;
+}
+
+/* Sin movimiento: porque lo pide el equipo o porque se quitó en el menú del usuario. El giro de «cargando» se queda:
+   parado parecería que el panel se colgó. */
+:root[data-quieto] *:not(.animate-spin) {
+  animation: none !important;
+  transition: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tl-bar,
-  .tl-viva,
-  .barra-crece,
-  .casilla,
-  .trazo,
-  .cometa,
-  .onda {
-    animation: none;
-    transition: none;
+  *:not(.animate-spin) {
+    animation: none !important;
+    transition: none !important;
   }
 }

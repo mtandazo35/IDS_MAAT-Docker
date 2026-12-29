@@ -11,6 +11,7 @@ import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
 import { Punto } from '../componentes/ui/Punto'
 import { EstadoVacio } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
@@ -377,10 +378,7 @@ export function Dns() {
 
       {consulta.isLoading ? (
         <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando estadísticas DNS…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando estadísticas DNS…" />
         </Tarjeta>
       ) : consulta.isError && !datos ? (
         <Tarjeta>

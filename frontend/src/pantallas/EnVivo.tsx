@@ -17,6 +17,7 @@ import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
 import { Punto } from '../componentes/ui/Punto'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHora, paraFiltro } from '../lib/fechas'
@@ -271,10 +272,7 @@ export function EnVivo() {
         </Tarjeta>
       ) : consultaResumen.isLoading ? (
         <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando resumen…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando resumen…" />
         </Tarjeta>
       ) : !resumenData || resumenData.pendiente ? (
         <Tarjeta>

@@ -1,6 +1,6 @@
 import * as React from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { useQuery } from '@tanstack/react-query'
+import { useIsFetching, useQuery } from '@tanstack/react-query'
 import {
   Activity,
   BookOpen,
@@ -23,6 +23,7 @@ import {
   Server,
   Settings,
   ShieldAlert,
+  Sparkles,
   Sun,
   TrendingUp,
   User,
@@ -33,8 +34,10 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { obtenerActualizacion } from '../../api/ajustes'
 import { type AvisoSuscripcion } from '../../api/sesion'
 import { useSegundosRestantes, useSesion } from '../../contexto/SesionContexto'
+import { hayMovimiento, ponerAnimaciones, useAnimacionesPuestas } from '../../lib/movimiento'
 import { aplicarTema, leerTema } from '../../lib/tema'
 import { cn } from '../../lib/utils'
+import { precargar } from '../../rutas/pantallas'
 import { Boton } from './Boton'
 import { Chip } from './Chip'
 import { Confirmar } from './Confirmar'
@@ -206,6 +209,7 @@ function MenuUsuario() {
   const [fotoError, setFotoError] = React.useState(false)
   const [confirmarSalida, setConfirmarSalida] = React.useState(false)
   const [saliendo, setSaliendo] = React.useState(false)
+  const animaciones = useAnimacionesPuestas()
   // el aviso de versión nueva, como la notificación de una app: solo al administrador
   const esAdmin = sesion?.rol === 'admin' && puede('ajustes.actualizar')
   const actualizacion = useQuery({
@@ -317,6 +321,17 @@ function MenuUsuario() {
             <KeyRound className="size-4 text-ink-2" aria-hidden="true" />
             Cambiar contraseña
           </DropdownMenu.Item>
+          <DropdownMenu.CheckboxItem
+            checked={animaciones}
+            onCheckedChange={ponerAnimaciones}
+            onSelect={(e) => e.preventDefault()}
+            title="Quítalas si este equipo va lento. Se recuerda en este navegador."
+            className="flex cursor-pointer select-none items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-ink outline-none data-[highlighted]:bg-surface-2"
+          >
+            <Sparkles className="size-4 text-ink-2" aria-hidden="true" />
+            Animaciones
+            <span className="ml-auto text-xs font-semibold text-ink-2">{animaciones ? 'Sí' : 'No'}</span>
+          </DropdownMenu.CheckboxItem>
           <DropdownMenu.Separator className="my-1 h-px bg-line-2" />
           <DropdownMenu.Item
             onSelect={() => setConfirmarSalida(true)}
@@ -379,6 +394,8 @@ export function Marco({ children }: PropsMarco) {
   // el cajón del teléfono guarda la dirección en la que se abrió: al ir a otra sección se cierra solo
   const [menuMovilEn, setMenuMovilEn] = React.useState<string | null>(null)
   const menuMovil = menuMovilEn === pathname
+  // solo la primera carga: los refrescos automáticos no encienden la franja
+  const cargandoDatos = useIsFetching({ predicate: (q) => q.state.status === 'pending' }) > 0
   const botonMenu = React.useRef<HTMLButtonElement>(null)
   const cerrarMenu = React.useRef<HTMLButtonElement>(null)
 
@@ -425,7 +442,9 @@ export function Marco({ children }: PropsMarco) {
 
   const alternarTema = () => {
     const nuevo = oscuro ? 'light' : 'dark'
-    aplicarTema(nuevo)
+    // los dos temas se funden en vez de saltar, donde el navegador sabe hacerlo
+    if (document.startViewTransition && hayMovimiento()) document.startViewTransition(() => aplicarTema(nuevo))
+    else aplicarTema(nuevo)
     setOscuro(nuevo === 'dark')
   }
 
@@ -497,11 +516,13 @@ export function Marco({ children }: PropsMarco) {
                     to={ruta}
                     end={ruta === '/'}
                     onClick={() => setMenuMovilEn(null)}
+                    onMouseEnter={() => precargar(ruta)}
+                    onFocus={() => precargar(ruta)}
                     aria-label={texto}
                     title={texto}
                     className={({ isActive }) =>
                       cn(
-                        'relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-medium transition-colors max-md:py-2.5',
+                        'group/enlace relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-medium transition-colors max-md:py-2.5',
                         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
                         isActive
                           ? 'bg-[#2a78d6] font-semibold text-white'
@@ -509,7 +530,10 @@ export function Marco({ children }: PropsMarco) {
                       )
                     }
                   >
-                    <Icono className="size-4 shrink-0" aria-hidden="true" />
+                    <Icono
+                      className="size-4 shrink-0 transition-[scale] duration-200 group-hover/enlace:scale-[1.2]"
+                      aria-hidden="true"
+                    />
                     <span className={cn(soloDesplegada, menuFijo && textoFijo)}>{texto}</span>
                   </NavLink>
                 ))}
@@ -544,13 +568,13 @@ export function Marco({ children }: PropsMarco) {
       <div
         aria-hidden="true"
         className={cn(
-          'pointer-events-none fixed inset-0 z-[25] hidden bg-black/25 opacity-0 backdrop-blur-0 transition-[opacity,backdrop-filter] delay-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-black/50 md:block md:peer-hover/barra:opacity-100 md:peer-hover/barra:backdrop-blur-[2px] md:peer-hover/barra:delay-150 md:peer-has-[:focus-visible]/barra:opacity-100 md:peer-has-[:focus-visible]/barra:backdrop-blur-[2px] md:peer-has-[:focus-visible]/barra:delay-0 motion-reduce:transition-none',
+          'pointer-events-none fixed inset-0 z-[25] hidden bg-black/25 opacity-0 transition-opacity delay-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-black/50 md:block md:peer-hover/barra:opacity-100 md:peer-hover/barra:delay-150 md:peer-has-[:focus-visible]/barra:opacity-100 md:peer-has-[:focus-visible]/barra:delay-0 motion-reduce:transition-none',
           menuFijo && 'xl:hidden',
         )}
       />
 
       <div className="min-w-0 flex-1" inert={menuMovil}>
-        <header className="sticky top-0 z-20 flex min-h-[56px] items-center gap-2 border-b border-line bg-surface/95 px-3 py-2 backdrop-blur-sm sm:gap-3 sm:px-4 md:px-6">
+        <header className="sticky top-0 z-20 flex min-h-[56px] items-center gap-2 border-b border-line bg-surface px-3 py-2 sm:gap-3 sm:px-4 md:px-6">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               ref={botonMenu}
@@ -602,9 +626,14 @@ export function Marco({ children }: PropsMarco) {
             </Boton>
             <MenuUsuario />
           </div>
+          {cargandoDatos && (
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 overflow-hidden">
+              <div className="franja h-full w-1/4 rounded-full bg-brand" />
+            </div>
+          )}
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] p-4 md:p-6">
+        <main className="pantalla mx-auto w-full max-w-[1600px] p-4 md:p-6">
           {sesion?.suscripcion && <BandaSuscripcion aviso={sesion.suscripcion} />}
           {children}
         </main>

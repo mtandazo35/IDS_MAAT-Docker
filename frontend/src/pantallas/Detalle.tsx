@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Loader2, Search, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { ErrorApi } from '../api/cliente'
 import { obtenerDetalle, type DetalleFila } from '../api/lectura'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
@@ -8,6 +8,7 @@ import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHoraCorta, formatearHora } from '../lib/fechas'
@@ -104,10 +105,7 @@ export function Detalle() {
 
       {consulta.isLoading ? (
         <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando detalle de flujos…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando detalle de flujos…" />
         </Tarjeta>
       ) : consulta.isError && !data ? (
         <Tarjeta>

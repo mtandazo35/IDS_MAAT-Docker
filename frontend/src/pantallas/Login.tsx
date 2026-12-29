@@ -61,7 +61,7 @@ export function Login() {
         backgroundSize: '100% 100%, 100% 100%, 24px 24px, 100% 100%',
       }}
     >
-      <div className="w-[360px] max-w-[94vw]">
+      <div className="ventana w-[360px] max-w-[94vw]">
         <div className="mb-5 flex justify-center">
           <img
             src={`${import.meta.env.BASE_URL}logo.png`}

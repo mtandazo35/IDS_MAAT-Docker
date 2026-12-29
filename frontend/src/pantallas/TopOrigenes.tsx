@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Flag, Globe, Loader2, ShieldAlert } from 'lucide-react'
+import { Flag, Globe, ShieldAlert } from 'lucide-react'
 import { ErrorApi } from '../api/cliente'
 import {
   denunciarAtacanteDesdeTop,
@@ -19,6 +19,7 @@ import { Chip } from '../componentes/ui/Chip'
 import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { COLOR_NIVEL } from '../lib/niveles'
 import { useSesion } from '../contexto/SesionContexto'
@@ -545,10 +546,7 @@ export function TopOrigenes() {
 
       {consultaTop.isLoading ? (
         <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando top orígenes…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando top orígenes…" />
         </Tarjeta>
       ) : consultaTop.isError && !data ? (
         <Tarjeta>

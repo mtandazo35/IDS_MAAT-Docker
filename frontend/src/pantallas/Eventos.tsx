@@ -17,6 +17,7 @@ import { Copiar } from '../componentes/ui/Copiar'
 import { Modal } from '../componentes/ui/Modal'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { formatearFechaHora } from '../lib/fechas'
@@ -411,10 +412,7 @@ export function Eventos() {
       <Tarjeta className="overflow-hidden">
         {consulta.isError && data && <AvisoSinActualizar error={consulta.error} />}
         {consulta.isLoading ? (
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Buscando eventos…
-          </TarjetaCuerpo>
+          <Cargando texto="Buscando eventos…" />
         ) : consulta.isError && !data ? (
           <TarjetaCuerpo>
             <EstadoVacio

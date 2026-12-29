@@ -2,6 +2,7 @@ import * as React from 'react'
 import { HelpCircle } from 'lucide-react'
 import * as Popover from '@radix-ui/react-popover'
 import { cn } from '../../lib/utils'
+import { NumeroAnimado } from './NumeroAnimado'
 import type { TonoPunto } from './Punto'
 
 export interface PropsKpi {
@@ -25,7 +26,7 @@ export function Kpi({ valor, etiqueta, tono, ayuda, className }: PropsKpi) {
   return (
     <div
       className={cn(
-        'relative rounded-[14px] border border-line bg-surface p-4 shadow-[var(--ids-shadow-1)] transition-shadow hover:shadow-[var(--ids-shadow-2)]',
+        'relative rounded-[14px] border border-line bg-surface p-4 shadow-[var(--ids-shadow-1)] transition-[box-shadow,translate] duration-200 hover:-translate-y-0.5 hover:shadow-[var(--ids-shadow-2)]',
         className,
       )}
     >
@@ -54,7 +55,7 @@ export function Kpi({ valor, etiqueta, tono, ayuda, className }: PropsKpi) {
         </Popover.Root>
       )}
       <div className="text-[28px] font-extrabold leading-none tracking-tight text-ink tabular-nums">
-        {valor}
+        {typeof valor === 'string' || typeof valor === 'number' ? <NumeroAnimado valor={valor} /> : valor}
       </div>
       <div className="mt-2 flex items-center gap-2 text-xs font-medium text-ink-2">
         {tono && <span aria-hidden="true" className={cn('inline-block size-2.5 shrink-0 rounded-[3px]', colorMarcador[tono])} />}

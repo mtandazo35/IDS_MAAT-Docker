@@ -7,6 +7,7 @@ import { useMovimiento } from '../../lib/movimiento'
 import { useAncho } from '../graficos/comun'
 import { Boton } from '../ui/Boton'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../ui/Tarjeta'
+import { CapaMovimiento } from './CapaMovimiento'
 
 const NUM2ISO: Record<number, string> = {
   4: 'AF', 8: 'AL', 10: 'AQ', 12: 'DZ', 24: 'AO', 31: 'AZ', 32: 'AR', 36: 'AU', 40: 'AT', 44: 'BS',
@@ -444,6 +445,25 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
   const arcos = paisesSvg
     .filter((p) => p.iso && datos[p.iso] > 0 && p.centroide)
     .sort((a, b) => datos[a.iso] - datos[b.iso])
+    .map((p, i) => {
+      const hasta = p.centroide!
+      const nivel = nivelDe(datos[p.iso])
+      return {
+        iso: p.iso,
+        nivel,
+        desde: home,
+        control: [
+          (home[0] + hasta[0]) / 2 - (hasta[1] - home[1]) * 0.18,
+          (home[1] + hasta[1]) / 2 + (hasta[0] - home[0]) * 0.18,
+        ] as [number, number],
+        hasta,
+        color: COLOR_NIVEL[nivel],
+        grosor: nivel === 'alto' ? 2 : nivel === 'medio' ? 1.4 : 0.9,
+        dura: DURA_NIVEL[nivel],
+        // proporción áurea: los destellos salen repartidos y no todos a la vez
+        fase: (i * 0.618) % 1,
+      }
+    })
   // al señalar un país (en el mapa o en la lista) se apagan los demás arcos
   const senalado = hover?.iso || resaltado
   const foco = senalado && datos[senalado] > 0 ? senalado : ''
@@ -600,23 +620,9 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 ))}
 
               {/* Arcos desde el origen hacia los países con alertas */}
-              {arcos.map((p, i) => {
-                const ce = p.centroide!
-                const dx = ce[0] - home[0]
-                const dy = ce[1] - home[1]
-                const midX = (home[0] + ce[0]) / 2 - dy * 0.18
-                const midY = (home[1] + ce[1]) / 2 + dx * 0.18
-                const d = `M${home[0].toFixed(1)} ${home[1].toFixed(1)} Q${midX.toFixed(1)} ${midY.toFixed(1)} ${ce[0].toFixed(1)} ${ce[1].toFixed(1)}`
-                const nivel = nivelDe(datos[p.iso])
-                const color = COLOR_NIVEL[nivel]
-                const w = nivel === 'alto' ? 2 : nivel === 'medio' ? 1.4 : 0.9
-                const r = (nivel === 'alto' ? 4 : nivel === 'medio' ? 3 : 2.2) * px
-                const dura = DURA_NIVEL[nivel]
-                // repartidos (proporción áurea) para que no salgan todos a la vez
-                const espera = 1 + ((i * 0.618) % 1) * dura
-                const conCometa = animado && arcos.length - i <= MAX_COMETAS
-                const ritmo = (desfase: number) =>
-                  ({ '--dura': `${dura}s`, '--espera': `${(espera + desfase).toFixed(2)}s` }) as React.CSSProperties
+              {arcos.map((p) => {
+                const { desde, control, hasta, color, grosor, nivel } = p
+                const d = `M${desde[0].toFixed(1)} ${desde[1].toFixed(1)} Q${control[0].toFixed(1)} ${control[1].toFixed(1)} ${hasta[0].toFixed(1)} ${hasta[1].toFixed(1)}`
                 return (
                   <g
                     key={`arco-${p.iso}`}
@@ -631,47 +637,12 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                       className="trazo"
                       stroke={color}
                       strokeOpacity={nivel === 'bajo' ? 0.4 : 0.5}
-                      strokeWidth={(foco === p.iso ? w + 1 : w) * px}
+                      strokeWidth={(foco === p.iso ? grosor + 1 : grosor) * px}
                     />
-                    {conCometa && (
-                      <>
-                        <path
-                          d={d}
-                          fill="none"
-                          pathLength={100}
-                          className="cometa"
-                          style={ritmo(0)}
-                          stroke={color}
-                          strokeWidth={(w + 2) * px}
-                          strokeLinecap="round"
-                        />
-                        <path
-                          d={d}
-                          fill="none"
-                          pathLength={100}
-                          className="cometa hidden stroke-white dark:inline"
-                          style={ritmo(0)}
-                          strokeOpacity={0.85}
-                          strokeWidth={w * 0.7 * px}
-                          strokeLinecap="round"
-                        />
-                        {/* la onda sale cuando llega el destello */}
-                        <circle
-                          cx={ce[0]}
-                          cy={ce[1]}
-                          r={r}
-                          className="onda"
-                          style={ritmo(dura * 0.92)}
-                          fill="none"
-                          stroke={color}
-                          strokeWidth={1.5 * px}
-                        />
-                      </>
-                    )}
                     <circle
-                      cx={ce[0]}
-                      cy={ce[1]}
-                      r={r}
+                      cx={hasta[0]}
+                      cy={hasta[1]}
+                      r={(nivel === 'alto' ? 4 : nivel === 'medio' ? 3 : 2.2) * px}
                       fill={color}
                       className="stroke-white dark:stroke-slate-900"
                       strokeWidth={1.2 * px}
@@ -680,15 +651,6 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 )
               })}
 
-              {totalPaises > 0 && animado && (
-                <circle
-                  cx={home[0]}
-                  cy={home[1]}
-                  r={3.5 * px}
-                  className="onda pointer-events-none fill-ink dark:fill-white"
-                  style={{ '--dura': '2.4s' } as React.CSSProperties}
-                />
-              )}
               {totalPaises > 0 && (
                 <circle
                   cx={home[0]}
@@ -698,6 +660,10 @@ export function MapaDestinos({ mapa }: PropsMapaDestinos) {
                 />
               )}
             </svg>
+
+            {animado && arcos.length > 0 && (
+              <CapaMovimiento trayectos={arcos.slice(-MAX_COMETAS)} origen={home} vista={vb} foco={foco} />
+            )}
 
             {hover && (
               <div

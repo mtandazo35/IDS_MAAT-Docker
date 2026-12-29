@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { AlertTriangle, Loader2, Search, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, Search, ShieldAlert } from 'lucide-react'
 import { useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
@@ -14,6 +14,7 @@ import { Chip, type VarianteChip } from '../componentes/ui/Chip'
 import { Copiar } from '../componentes/ui/Copiar'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
 import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { cn } from '../lib/utils'
@@ -290,10 +291,7 @@ export function Registro() {
         {consulta.isError && consulta.data && <AvisoSinActualizar error={consulta.error} />}
 
         {consulta.isLoading ? (
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando registro…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando registro…" />
         ) : consulta.isError && !consulta.data ? (
           <TarjetaCuerpo>
             <EstadoVacio

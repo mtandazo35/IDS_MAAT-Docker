@@ -1,6 +1,6 @@
 import * as React from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Send } from 'lucide-react'
+import { Send } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
@@ -24,6 +24,7 @@ import { Confirmar } from '../componentes/ui/Confirmar'
 import { Copiar } from '../componentes/ui/Copiar'
 import { Kpi } from '../componentes/ui/Kpi'
 import { EstadoVacio, Paginacion, Tabla, Td, Th } from '../componentes/ui/Tabla'
+import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
 import { COLOR_NIVEL, nivelRelativo } from '../lib/niveles'
@@ -419,10 +420,7 @@ export function Historico() {
 
       {consulta.isLoading ? (
         <Tarjeta>
-          <TarjetaCuerpo className="flex items-center justify-center gap-2 py-12 text-sm text-ink-2">
-            <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-            Cargando histórico…
-          </TarjetaCuerpo>
+          <Cargando texto="Cargando histórico…" />
         </Tarjeta>
       ) : consulta.isError && !data ? (
         <Tarjeta>

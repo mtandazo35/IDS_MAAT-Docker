@@ -67,11 +67,12 @@ describe('Mapa de destinos', () => {
         }),
       )
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => Promise.resolve(conPais()))
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
     vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }))
     const { container, unmount } = render(<MapaDestinos mapa={mapa} />)
-    await waitFor(() => expect(container.querySelectorAll('.cometa')).toHaveLength(2))
+    await waitFor(() => expect(container.querySelector('[data-prueba="mapa-movimiento"]')).toBeInTheDocument())
     fireEvent.click(screen.getByRole('button', { name: 'Parar la animación del mapa' }))
-    expect(container.querySelectorAll('.cometa, .onda')).toHaveLength(0)
+    expect(container.querySelector('[data-prueba="mapa-movimiento"]')).not.toBeInTheDocument()
     expect(container.querySelector('[data-arco="US"]')).toBeInTheDocument()
     unmount()
     localStorage.clear()
@@ -79,7 +80,7 @@ describe('Mapa de destinos', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }))
     const quieto = render(<MapaDestinos mapa={mapa} />)
     await waitFor(() => expect(quieto.container.querySelector('[data-arco="US"]')).toBeInTheDocument())
-    expect(quieto.container.querySelectorAll('.cometa')).toHaveLength(0)
+    expect(quieto.container.querySelector('[data-prueba="mapa-movimiento"]')).not.toBeInTheDocument()
     vi.unstubAllGlobals()
   })
 
