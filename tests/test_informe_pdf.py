@@ -106,63 +106,83 @@ class Documento(unittest.TestCase):
         self.assertIn("alertas reales en el per", t)
 
 
-class Ejecutivo(unittest.TestCase):
-    def datos(self, cuantos, clave="botnet", cliente="Cliente Uno", todos=False):
+def plano(pdf):
+    """texto() con los acentos deshechos (el PDF los escribe como \\351) y sin escapes."""
+    return re.sub(r"\\([0-7]{3})|\\([()\\])",
+                  lambda m: chr(int(m.group(1), 8)) if m.group(1) else m.group(2), texto(pdf))
+
+
+class ParaElCliente(unittest.TestCase):
+    def datos(self, cuantos, clave="botnet", amenazas=(("katana", 30, 900),), cliente="Cliente Uno",
+              todos=False, dias=7):
         d = Documento.datos(Documento())
         base = d["categorias"][0]["abonados"][0]
+        inicio = time.strftime("%Y-%m-%d", time.localtime(d["hasta"] - 29 * 86400))
         d["categorias"][0]["clave"] = clave
-        d["categorias"][0]["abonados"] = [dict(base, ip="10.3.0.%d" % (k + 1), cliente=cliente,
-                                               alertas=100 + k) for k in range(cuantos)]
-        d["todos"] = todos
+        d["categorias"][0]["abonados"] = [
+            dict(base, ip="192.0.2.%d" % (k + 1), cliente=cliente, alertas=100 + k, inicio=inicio,
+                 amenazas=[{"clave": c, "desde": inicio, "dias": n, "veces": v} for c, n, v in amenazas])
+            for k in range(cuantos)]
+        d["totales"] = {"abonados": cuantos, "alertas": 5 * cuantos, "cortar": cuantos}
+        d.update(todos=todos, dias=dias)
         return d
 
-    def paginas(self, pdf):
-        return len(re.findall(rb"/Type /Page\b(?!s)", pdf))
+    def pdf(self, d):
+        return plano(informe_pdf.generar_ejecutivo(d, comprimir=False))
 
-    def test_el_por_defecto_es_el_ejecutivo(self):
+    def test_el_por_defecto_es_el_del_cliente(self):
         self.assertEqual([informe_pdf.tipo_valido(x) for x in ("", "otro", "detallado")],
                          ["ejecutivo", "ejecutivo", "detallado"])
-        t = texto(informe_pdf.segun("", self.datos(1), comprimir=False))
-        for esperado in ("Informe de seguridad de su red", "Casos urgentes", "10.3.0.1", "Cliente Uno",
-                         "Confidencial"):
+        t = plano(informe_pdf.segun("", self.datos(1), comprimir=False))
+        for esperado in ("Informe semanal de seguridad de su red", "ISP Ejemplo", "192.0.2.1", "Cliente Uno",
+                         "Botnet Katana", "o antes", "30 de 30", "900", "Veces en la semana",
+                         "Anexo. Guía de atención al abonado", "Confidencial"):
             self.assertIn(esperado, t)
-        for sobra in ("Ficha de cada abonado", "Uso interno", "Nodo Norte"):
-            self.assertNotIn(sobra, t)
+        self.assertNotIn("Ficha de cada abonado", t)
 
-    def test_diez_casos_como_mucho_los_de_mas_alertas(self):
-        t = texto(informe_pdf.generar_ejecutivo(self.datos(25), comprimir=False))
-        self.assertIn("Los 10 casos", t)
-        self.assertEqual(len(re.findall(r"10\.3\.0\.\d+", t)), 10)
-        self.assertIn("10.3.0.25", t)
+    def test_el_titulo_y_las_veces_siguen_al_periodo(self):
+        t = self.pdf(self.datos(1, dias=30))
+        self.assertIn("Veces en 30 días", t)
+        self.assertNotIn("semanal", t)
 
-    def test_sin_urgentes_salen_los_de_mas_alertas(self):
-        t = texto(informe_pdf.generar_ejecutivo(self.datos(3, clave="spam"), comprimir=False))
-        self.assertIn("Clientes con", t)
-        self.assertNotIn("urgentes", t)
+    def test_detectado_es_urgente_aunque_su_categoria_no_lo_sea(self):
+        t = self.pdf(self.datos(1, clave="dns", amenazas=(("proxy", 5, 9),)))
+        self.assertIn("Equipos que requieren su atención", t)
+        self.assertIn("1 equipo de su red tiene una amenaza detectada.", t)
 
-    def test_sin_nombres_no_hay_columna_de_cliente_y_en_todos_dice_el_punto(self):
-        t = texto(informe_pdf.generar_ejecutivo(self.datos(2, cliente="", todos=True), comprimir=False))
-        self.assertIn("EQUIPO", t)
-        self.assertNotIn("CLIENTE", t)
-        self.assertIn("Nodo Norte", t)
+    def test_sin_urgentes_no_hay_fichas(self):
+        t = self.pdf(self.datos(3, clave="dns", amenazas=(("tld", 4, 8), ("reput", 2, 3))))
+        self.assertNotIn("Equipos que requieren su atención", t)
+        self.assertIn("No hay equipos que requieran atención", t)
+        self.assertIn("Otros equipos que conviene seguir", t)
 
-    def test_una_hoja_en_el_peor_caso(self):
-        d = self.datos(12, cliente="Nombre Muy Largo De Un Cliente Cualquiera " * 4, todos=True)
-        d["nodo"] = "Punto con un nombre larguísimo " * 5
-        base = d["categorias"][0]
-        for a in base["abonados"]:
-            a["nodo"] = "Punto de la zona norte y sur " * 3
-        d["categorias"] = [dict(base, clave=k, nombre="Categoría de nombre largo " + k)
-                           for k in ("botnet", "escaneo", "fuerza", "spam", "dnsmal", "minado", "p2p",
-                                     "otros")]
-        self.assertEqual(self.paginas(informe_pdf.generar_ejecutivo(d)), 1)
+    def test_urgente_sin_firma_conocida_tiene_ficha_generica(self):
+        t = self.pdf(self.datos(1, clave="escaneo", amenazas=()))
+        self.assertIn("192.0.2.1", t)
+        self.assertIn("Escaneo de otros equipos", t)
+
+    def test_pasado_el_tope_los_urgentes_van_en_tabla(self):
+        self.addCleanup(setattr, informe_pdf, "TOPE_URGENTES", informe_pdf.TOPE_URGENTES)
+        informe_pdf.TOPE_URGENTES = 2
+        t = self.pdf(self.datos(5))
+        self.assertEqual(t.count("Qué se vio"), 2)
+        self.assertIn("Los demás equipos que requieren atención", t)
+        for k in range(1, 6):
+            self.assertIn("192.0.2.%d" % k, t)
+
+    def test_en_todos_dice_el_punto(self):
+        self.assertIn("Nodo Norte", self.pdf(self.datos(1, todos=True)))
+
+    def test_un_logo_roto_no_tumba_el_informe(self):
+        d = self.datos(1)
+        d["logo"] = "data:image/png;base64,AAAA"
+        self.assertTrue(informe_pdf.generar_ejecutivo(d).startswith(b"%PDF-"))
 
     def test_sin_alertas_lo_dice(self):
         d = self.datos(0)
-        d["totales"] = {"abonados": 0, "alertas": 0, "cortar": 0}
-        pdf = informe_pdf.generar_ejecutivo(d, comprimir=False)
-        self.assertIn("No se registraron alertas", texto(pdf))
-        self.assertEqual(self.paginas(pdf), 1)
+        t = self.pdf(d)
+        self.assertIn("No se registraron alertas", t)
+        self.assertIn("Anexo", t)
 
     def test_nombre_de_archivo_distinto_por_tipo(self):
         self.assertRegex(informe_pdf.nombre_archivo("ejecutivo", "todos", 7), r"^informe-todos-7d-")
@@ -204,6 +224,10 @@ class Datos(unittest.TestCase):
         self.assertNotIn(LIMPIO, [x["ip"] for c in d["categorias"] for x in c["abonados"]])
         self.assertEqual(d["totales"], {"abonados": 1, "alertas": 5, "cortar": 1})
         self.assertEqual((d["dias"], d["usuario"]), (3, "ana"))
+        # la historia por amenaza sale de la base: dia de hoy, un solo dia y las cinco alertas
+        hoy = time.strftime("%Y-%m-%d")
+        self.assertEqual((a["inicio"], a["amenazas"]),
+                         (hoy, [{"clave": "mirai", "desde": hoy, "dias": 1, "veces": 5}]))
 
     def test_periodo_fuera_de_lo_permitido_vuelve_al_de_defecto(self):
         with self.n.contexto("p001"):

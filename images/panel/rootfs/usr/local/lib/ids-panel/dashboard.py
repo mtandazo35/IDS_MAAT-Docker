@@ -13289,6 +13289,7 @@ import ia_privacidad  # noqa: E402
 import ia_esquema  # noqa: E402
 import ia_cupo  # noqa: E402  (cerrojo de archivo del cupo diario y ids de cuenta fuera de los errores, issue #18)
 import conducta_dns  # noqa: E402  (DNS en el informe de conducta: consultas a dominios que bloquea la zona)
+import informe_amenazas
 import dns_sondas    # noqa: E402  (sondas activas al DNS de cada punto, issue #15)
 import shadowserver  # noqa: E402  (hallazgos de Shadowserver sobre nuestras IPs, issue #22)
 import duenos       # noqa: E402  (dueño de las IP del Top: PTR/RDAP bajo demanda, con cache)
@@ -21567,6 +21568,18 @@ def _cd_por(n):
 
 INFORME_DIAS = (1, 3, 7, 30)        # periodos que se pueden pedir (el historial guarda 30 dias)
 
+def informe_amenazas_punto(pid, dias):
+    """(inicio, {cpe: amenazas}) del historial de UN punto, con el mismo corte de periodo que
+    hist_conducta: ver informe_amenazas.historial."""
+    c = _hist_con(pid)
+    try:
+        filas = c.execute("SELECT cpe, clave, dia, n FROM detalle WHERE tipo='firma' AND dia >= ?",
+                          (time.strftime("%Y-%m-%d", time.localtime(hist_desde(HIST_DIAS))),))
+        return informe_amenazas.historial(
+            filas, time.strftime("%Y-%m-%d", time.localtime(hist_desde(dias))), traducir, cd_es_ruido)
+    finally:
+        c.close()
+
 def informe_datos(dias, usuario=""):
     """Lo que dibuja informe_pdf.generar: quien esta en cada categoria, cuando cayo en ella
     (primera y ultima alerta real de esa categoria en el periodo) y que hizo. Del nodo que se
@@ -21575,6 +21588,8 @@ def informe_datos(dias, usuario=""):
     ahora = time.time()
     filas = hist_conducta(dias).get("filas", [])
     mapa = cargar_abonados().get("mapa") or {}
+    # desde cuando tiene cada amenaza: punto a punto (la misma IP en dos puntos son dos abonados)
+    historia = {p: informe_amenazas_punto(p, dias) for p in {f["nodo"] for f in filas if f.get("nodo")}}
     orden = [c for c, _n, _cs, _l in CAT_CPE] + [CAT_OTROS[0]]
     cats = []
     for cat in orden:
@@ -21602,12 +21617,15 @@ def informe_datos(dias, usuario=""):
                          "alertas": f["alertas"], "dias": f.get("dias", 0),
                          "repetido": acts[0][0] if acts else "", "firmas": firmas,
                          "destinos": f.get("destinos") or [], "puertos": f.get("puertos") or [],
-                         "malos": f.get("malos") or []})
+                         "malos": f.get("malos") or [],
+                         "amenazas": historia.get(f.get("nodo"), ("", {}))[1].get(f["ip"], []),
+                         "inicio": historia.get(f.get("nodo"), ("", {}))[0]})
         g = CONDUCTA_GUIA.get(cat, ("", "", "#5b6675", ""))
         cats.append({"clave": cat, "nombre": nombre_categoria(cat), "que_es": g[0],
                      "que_hacer": g[1], "color": g[2], "gravedad": g[3], "abonados": abon})
     cortar = sum(len(c["abonados"]) for c in cats if c["clave"] in ("botnet", "escaneo", "fuerza"))
-    return {"empresa": cargar_empresa().get("nombre", ""),
+    empresa = cargar_empresa()
+    return {"empresa": empresa.get("nombre", ""), "logo": empresa.get("logo", ""),
             "nodo": nombre_vista() if nodos.hay_nodo() else "",
             "todos": nodos.hay_nodo() and nodos.nodo_actual() == nodos.TODOS,
             "desde": hist_desde(dias, ahora), "hasta": ahora, "dias": dias, "generado": ahora,
@@ -21809,7 +21827,7 @@ def conducta_page(q="", msg="", pag=1, por=None, es_operador=True):
                 "<form class=busca method=get action='/informe.pdf'>%s"
                 "<select name=dias title='Periodo del informe'>%s</select>"
                 "<select name=tipo title='Tipo de informe'>"
-                "<option value=ejecutivo>Ejecutivo (1 hoja)</option>"
+                "<option value=ejecutivo>Para el cliente</option>"
                 "<option value=detallado>Detallado</option></select>"
                 "<button class='b pri'>Generar informe PDF</button></form>"
                 "</div>" % (por, _nodo_oculto(), esc(q), _nodo_oculto(),

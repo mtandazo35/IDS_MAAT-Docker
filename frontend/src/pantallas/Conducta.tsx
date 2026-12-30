@@ -571,7 +571,7 @@ export function Conducta() {
                         onChange={(e) => setTipoPdf(e.target.value as TipoInforme)}
                         className="h-8 rounded-[8px] border border-line bg-surface px-2 text-xs font-medium text-ink focus:outline-none focus:ring-2 focus:ring-brand/40"
                       >
-                        <option value="ejecutivo">Ejecutivo (1 hoja)</option>
+                        <option value="ejecutivo">Para el cliente</option>
                         <option value="detallado">Detallado</option>
                       </select>
                       <select

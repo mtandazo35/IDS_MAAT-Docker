@@ -5,8 +5,9 @@ Lo pidio el user (2026-10-13): «Generar reporte» solo mandaba a imprimir la pa
 SOLO dibuja: recibe los datos ya calculados por el panel (`dashboard.informe_datos`) y devuelve
 los bytes del PDF. Asi se prueba aislado y no sabe nada de la base ni de los nodos.
 
-Hay dos tipos (TIPOS): «ejecutivo», el de por defecto, una sola hoja para entregar al cliente
-(el user eligio ese estilo, 2026-12-28), y «detallado», el de uso interno con todo.
+Hay dos tipos (TIPOS): «ejecutivo», el de por defecto («Para el cliente»: que tiene cada equipo,
+desde cuando, que puede causar, que hacer y la guia para atender al abonado; el user aprobo ese
+diseño, 2026-12-30), y «detallado», el de uso interno con todo.
 
 En el detallado, la ficha sale solo para los TOPE_FICHAS abonados mas graves: con miles de fichas el PDF
 tardaba mas de lo que la web espera y no llegaba a descargarse (2026-12-28). Las tablas por
@@ -15,17 +16,20 @@ categoria listan a TODOS.
 Usa reportlab (python3-reportlab de Debian en la imagen, como python3-cryptography).
 """
 
+import base64
 import io
 import time
 
-from reportlab.graphics.shapes import Drawing, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.platypus import (KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer,
-                                Table, TableStyle)
+from reportlab.lib.utils import ImageReader
+from reportlab.platypus import (CondPageBreak, Image, KeepTogether, PageBreak, Paragraph,
+                                SimpleDocTemplate, Spacer, Table, TableStyle)
+
+import informe_amenazas as amz
 
 TINTA = colors.HexColor("#141b24")
 SUAVE = colors.HexColor("#5b6675")
@@ -36,7 +40,8 @@ AZUL = colors.HexColor("#2a78d6")
 TOPE_FICHAS = 200       # fichas detalladas como maximo en un informe
 TIPOS = ("ejecutivo", "detallado")
 URGENTES = ("botnet", "escaneo", "fuerza")    # las categorias que piden actuar ya
-TOPE_URGENTES = 10      # filas de la tabla del ejecutivo: cabe en una hoja
+TOPE_URGENTES = 40      # equipos con ficha en el informe para el cliente; el resto, en tabla
+TOPE_LISTA = 8          # equipos que se nombran por amenaza entre los no urgentes
 
 _E = {
     "titulo": ParagraphStyle("titulo", fontName="Helvetica-Bold", fontSize=19, leading=23, textColor=TINTA),
@@ -275,100 +280,352 @@ def segun(tipo, datos, comprimir=True):
     return hacer(datos, comprimir)
 
 
-# --- ejecutivo: una hoja para el cliente del ISP ---------------------------------------------
+
+
+# --- para el cliente: que tiene cada equipo, desde cuando, que causa y como atenderlo -----------
+
+NAVY = colors.HexColor("#14284b")
+ROJO = colors.HexColor("#c0392b")
+NARANJA = colors.HexColor("#d9822b")
+_COLOR_CERTEZA = {amz.DETECTADO: ROJO, amz.POSIBLE: NARANJA}
+
 
 def _miles(n):
-    return "{:,}".format(n).replace(",", ".")
+    return "{:,}".format(int(n)).replace(",", ".")
 
 
 def _corto(t, tope):
-    """Recorta lo que venga de fuera (nombres): el ejecutivo no puede pasar de una hoja."""
+    """Recorta lo que venga de fuera (nombres, dominios)."""
     t = str(t or "")
     return t if len(t) <= tope else t[:tope - 1].rstrip() + "\u2026"
 
 
-def _barras(cats, ancho):
-    alto = 17 * len(cats)
-    dib = Drawing(ancho, alto)
-    mayor = max(len(c["abonados"]) for c in cats)
-    for i, c in enumerate(cats):
-        y = alto - 17 * (i + 1) + 4
-        n = len(c["abonados"])
-        largo = max(2, (ancho - 190) * n / mayor)
-        dib.add(String(0, y + 2, _corto(c["nombre"], 30), fontName="Helvetica", fontSize=8.5, fillColor=TINTA))
-        dib.add(Rect(140, y, largo, 11, fillColor=colors.HexColor(c.get("color") or "#2a78d6"),
-                     strokeColor=None))
-        dib.add(String(145 + largo, y + 2, _miles(n), fontName="Helvetica-Bold", fontSize=8.5,
-                       fillColor=TINTA))
-    return dib
+def _st(nombre, size=9, color=TINTA, negrita=False, leading=None, **k):
+    return ParagraphStyle(nombre, fontName="Helvetica-Bold" if negrita else "Helvetica", fontSize=size,
+                          leading=leading or size * 1.33,
+                          textColor=colors.HexColor(color) if isinstance(color, str) else color, **k)
 
 
-def _urgentes(cats):
-    """(titulo, [(categoria, abonado)]): los urgentes por gravedad y alertas; si no hay ninguno,
-    los de mas alertas."""
-    pares = [(c, a) for c in cats for a in sorted(c["abonados"], key=lambda a: -(a.get("alertas") or 0))]
-    urg = [p for p in pares if p[0]["clave"] in URGENTES]
-    if urg:
-        titulo = ("Los %d casos más urgentes" % TOPE_URGENTES if len(urg) >= TOPE_URGENTES
-                  else "Casos urgentes")
-        return titulo, urg[:TOPE_URGENTES]
-    pares.sort(key=lambda p: -(p[1].get("alertas") or 0))
-    return "Clientes con más alertas", pares[:TOPE_URGENTES]
+_T = _st("c-t")
+_P = _st("c-p", spaceAfter=3)
+_S = _st("c-s", 7.8, SUAVE, leading=10)
+_W = _st("c-w", 9, colors.white, True)
+_H = _st("c-h", 13, NAVY, True, 16, spaceBefore=8, spaceAfter=5)
+_H2 = _st("c-h2", 10, NAVY, True, 13, spaceBefore=6, spaceAfter=2)
 
 
-def _tabla_casos(pares, todos, ancho, zona):
-    nombres = any(a.get("cliente") for _c, a in pares)
-    cab = (["Cliente", "IP"] if nombres else ["Equipo (IP)"]) + (["Punto"] if todos else []) \
-        + ["Problema", "Alertas", "Última vez"]
-    if nombres:
-        anchos = [.25, .15, .17, .17, .09, .17] if todos else [.32, .16, .24, .10, .18]
+def _p(t, estilo=_T):
+    return Paragraph(t, estilo)
+
+
+def _marca(certeza):
+    return "<font color='#%s'><b>%s</b></font>" % (_COLOR_CERTEZA.get(certeza, SUAVE).hexval()[2:], certeza)
+
+
+def _rejilla(filas, anchos, cabecera=True, extra=()):
+    t = Table(filas, colWidths=anchos, repeatRows=1 if cabecera else 0)
+    est = [("VALIGN", (0, 0), (-1, -1), "TOP"), ("LINEBELOW", (0, 0), (-1, -1), .5, LINEA),
+           ("TOPPADDING", (0, 0), (-1, -1), 4), ("BOTTOMPADDING", (0, 0), (-1, -1), 4)]
+    if cabecera:
+        est.append(("BACKGROUND", (0, 0), (-1, 0), NAVY))
+    t.setStyle(TableStyle(est + list(extra)))
+    return t
+
+
+def _logo(uri):
+    """El logo de la empresa (data URI de Ajustes -> Empresa) sobre fondo blanco, o None: sin logo,
+    SVG o cualquier cosa que reportlab no sepa leer."""
+    try:
+        cabecera, datos = str(uri or "").split(",", 1)
+        if not cabecera.startswith("data:image/") or "svg" in cabecera or "base64" not in cabecera:
+            return None
+        crudo = base64.b64decode(datos)
+        lector = ImageReader(io.BytesIO(crudo))
+        ancho, alto = lector.getSize()
+        lector.getRGBData()             # decodifica ya: una imagen rota no puede tumbar el informe
+        k = min(34 * mm / ancho, 17 * mm / alto)
+        caja = Table([[Image(io.BytesIO(crudo), ancho * k, alto * k)]], colWidths=[ancho * k + 8])
+    except Exception:                   # el logo es adorno: el informe sale sin el
+        return None
+    caja.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.white),
+                              ("ALIGN", (0, 0), (-1, -1), "CENTER")]))
+    return caja
+
+
+def _banda(datos, ancho, inicio):
+    """Cabecera oscura: empresa, titulo, periodo y logo."""
+    z = datos.get("zona")
+    texto = []
+    if datos.get("empresa"):
+        texto.append(_p(_x(_corto(datos["empresa"], 60)), _st("c-marca", 12, "#ffffff", True)))
+    titulo = ("Informe semanal de seguridad de su red" if datos.get("dias") == 7
+              else "Informe de seguridad de su red")
+    texto.append(_p(titulo, _st("c-titulo", 18, "#ffffff", True, 23)))
+    periodo = "Período: %s al %s." % (fecha(datos.get("desde"), False, z), fecha(datos.get("hasta"), False, z))
+    if inicio:
+        periodo += " Historial revisado: desde el %s." % _dm(inicio)
+    texto.append(_p(periodo, _st("c-fechas", 9.5, "#c9d6e8")))
+    logo = _logo(datos.get("logo"))
+    t = Table([[texto, logo] if logo else [texto]],
+              colWidths=[ancho - 45 * mm, 45 * mm] if logo else [ancho])
+    est = [("BACKGROUND", (0, 0), (-1, -1), NAVY), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+           ("LEFTPADDING", (0, 0), (-1, -1), 14), ("TOPPADDING", (0, 0), (-1, -1), 11),
+           ("BOTTOMPADDING", (0, 0), (-1, -1), 11)]
+    if logo:
+        est.append(("ALIGN", (1, 0), (1, 0), "RIGHT"))
+    t.setStyle(TableStyle(est))
+    return t
+
+
+def _dm(dia):
+    return dia[8:10] + "/" + dia[5:7] if dia else "-"
+
+
+def _desde(e, inicio):
+    """«dd/mm», o «dd/mm o antes» si ya estaba cuando empieza el historial."""
+    return _dm(e.get("desde")) + (" o antes" if inicio and e.get("desde") == inicio else "")
+
+
+def _dias_historial(inicio, hasta, zona):
+    from datetime import date, datetime
+    if not inicio or not hasta:
+        return 0
+    fin = (datetime.fromtimestamp(hasta, zona) if zona else datetime.fromtimestamp(hasta)).date()
+    return (fin - date.fromisoformat(inicio)).days + 1
+
+
+def _en_periodo(dias):
+    return {1: "Veces desde ayer", 7: "Veces en la semana"}.get(dias, "Veces en %s días" % dias)
+
+
+def _equipos(cats):
+    """(urgentes, resto): cada uno con su categoria y sus amenazas. Urgente = categoria que pide
+    cortar (URGENTES) o alguna amenaza «Detectado», venga de la categoria que venga."""
+    urg, resto = [], []
+    for c in cats:
+        for a in c["abonados"]:
+            e = {"a": a, "cat": c["clave"], "amz": amz.del_abonado(a, c["clave"])}
+            (urg if e["amz"] and (c["clave"] in URGENTES or amz.detectado(e["amz"])) else resto).append(e)
+    urg.sort(key=lambda e: (amz._peso(e["amz"][0]["clave"]), amz.ORDEN[e["amz"][0]["clave"]],
+                            -(e["a"].get("alertas") or 0)))
+    return urg, resto
+
+
+def _quien(a, todos, separador=" · "):
+    partes = [_x(a["ip"])]
+    if a.get("cliente"):
+        partes.append(_x(_corto(a["cliente"], 34)))
+    if todos and a.get("nodo"):
+        partes.append(_x(_corto(a["nodo"], 30)))
+    return separador.join(partes)
+
+
+def _conclusion(urg, resto, ancho, dias):
+    graves = sum(1 for e in urg if amz.detectado(e["amz"]))
+    revisar = len(urg) - graves
+    if graves:
+        frase = "<b>%s %s de su red %s una amenaza detectada.</b>" % (
+            _miles(graves), "equipo" if graves == 1 else "equipos", "tiene" if graves == 1 else "tienen")
+        if revisar:
+            frase += " %s %s %s revisión." % ("Otro" if revisar == 1 else "Otros", _miles(revisar),
+                                             "requiere" if revisar == 1 else "requieren")
+    elif revisar:
+        frase = "<b>%s %s de su red %s revisión.</b>" % (
+            _miles(revisar), "equipo" if revisar == 1 else "equipos",
+            "requiere" if revisar == 1 else "requieren")
+    elif resto:
+        frase = "<b>No hay equipos que requieran atención inmediata %s.</b>" % (
+            "esta semana" if dias == 7 else "en este período")
     else:
-        anchos = [.22, .25, .26, .10, .17] if todos else [.30, .34, .14, .22]
-    filas = []
-    for c, a in pares:
-        fila = [_corto(a.get("cliente"), 40) or "-", a["ip"]] if nombres else [a["ip"]]
-        if todos:
-            fila.append(_corto(a.get("nodo"), 28))
-        filas.append(fila + [c["nombre"], _miles(a["alertas"]), fecha(a.get("hasta"), zona=zona)])
-    return _tabla(cab, filas, [ancho * w for w in anchos])
+        frase = "<b>No se registraron alertas en su red durante el período.</b>"
+    if resto:
+        frase += " Además, %s %s señales menores (visitas sospechosas, programas a confirmar o descargas)." % (
+            _miles(len(resto)), "equipo muestra" if len(resto) == 1 else "equipos muestran")
+    fondo, borde = (("#fdeceb", ROJO) if graves else ("#fdf3e7", NARANJA) if revisar
+                    else ("#e8f6ee", colors.HexColor("#1f8f55")))
+    t = Table([[_p(frase, _st("c-frase", 12, TINTA, leading=16))]], colWidths=[ancho])
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor(fondo)),
+                           ("LINEBEFORE", (0, 0), (0, -1), 4, borde),
+                           ("TOPPADDING", (0, 0), (-1, -1), 8), ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 12)]))
+    return t
+
+
+def _ficha(n, e, datos, ancho):
+    a, todos = e["a"], datos.get("todos")
+    inicio = a.get("inicio") or ""
+    total = _dias_historial(inicio, datos.get("hasta"), datos.get("zona"))
+    principal = amz.CATALOGO[e["amz"][0]["clave"]]
+    color = _COLOR_CERTEZA.get(principal["certeza"], SUAVE)
+    filas = [[_p("%d. %s — %s: %s" % (n, _quien(a, todos), principal["certeza"], _x(principal["nombre"])), _W),
+              "", "", ""],
+             [_p("<b>Qué se vio</b>"), _p("<b>Desde</b>"), _p("<b>Días con actividad</b>"),
+              _p("<b>%s</b>" % _en_periodo(datos.get("dias")))]]
+    for x in e["amz"]:
+        info = amz.CATALOGO[x["clave"]]
+        dias = "%d de %d" % (min(x["dias"], total), total) if total else str(x["dias"])
+        filas.append([_p("%s <font size=7>%s</font>" % (_x(info["nombre"]), _marca(info["certeza"]))),
+                      _p(_desde(x, inicio)), _p(dias), _p(_miles(x["veces"]))])
+    extra = [("SPAN", (0, 0), (-1, 0)), ("BACKGROUND", (0, 0), (-1, 0), color),
+             ("BACKGROUND", (0, 1), (-1, 1), FONDO), ("BOX", (0, 0), (-1, -1), .8, color)]
+    malos = ", ".join(_x(_corto(m[0], 60)) for m in (a.get("malos") or [])[:3])
+    if malos:
+        extra.append(("SPAN", (0, len(filas)), (-1, len(filas))))
+        filas.append([_p("<b>Direcciones que contactó:</b> " + malos, _S), "", "", ""])
+    extra.append(("SPAN", (0, len(filas)), (-1, len(filas))))
+    filas.append([_p("<b>Qué hacer:</b> " + _x(principal["hacer"])), "", "", ""])
+    return KeepTogether([_rejilla(filas, [ancho * w for w in (.52, .16, .16, .16)], False, extra), Spacer(1, 7)])
+
+
+def _resto_urgentes(urg, datos, ancho):
+    """Los urgentes que no caben como ficha, uno por fila. En tablas de 200: reportlab tarda
+    muchisimo en partir una tabla enorme."""
+    todos = datos.get("todos")
+    salida = [_p("Los demás equipos que requieren atención", _H2)]
+    for i in range(0, len(urg), 200):
+        filas = [[_p("Equipo", _W), _p("Qué tiene", _W), _p("Certeza", _W), _p("Desde", _W)]]
+        for e in urg[i:i + 200]:
+            x = e["amz"][0]
+            info = amz.CATALOGO[x["clave"]]
+            filas.append([_p(_quien(e["a"], todos, "<br/>")), _p(_x(info["nombre"])), _p(_marca(info["certeza"])),
+                          _p(_desde(x, e["a"].get("inicio")))])
+        salida.append(_rejilla(filas, [ancho * w for w in (.30, .40, .14, .16)]))
+    return salida
+
+
+# Guia para quien atiende al abonado (el ISP): (titulo, [parrafos]). Sin IPs ni datos de nadie.
+GUIA = [
+    ("Antes de llamar", [
+        "• Confirme que la dirección pertenecía a ese abonado en la fecha del hallazgo. Si la comparten "
+        "varios (traducción de direcciones), use también el puerto y la hora.",
+        "• Verifique la cuenta y los datos de contacto."]),
+    ("Informar sin alarmar ni acusar", [
+        "• Diga qué se observó, desde qué fecha y con qué frecuencia.",
+        "• El análisis identifica una conexión, no siempre el aparato ni quién lo usa.",
+        "• Si el informe dice «Posible», «Señal» o «Uso a confirmar», no afirme que tiene un virus."]),
+    ("Qué pedirle al abonado", [
+        "1. Que identifique los aparatos conectados a su red.",
+        "2. Que revise primero los que no reconoce, las cajas de televisión, las cámaras y los teléfonos Android.",
+        "3. Que actualice el aparato y cambie su contraseña.",
+        "4. Que desinstale las aplicaciones desconocidas.",
+        "5. Que no entregue códigos de verificación ni deje que otra persona controle su teléfono o computadora.",
+        "6. Que se comunique con usted si necesita ayuda para identificar el equipo."]),
+    ("Mensaje sugerido", [
+        "<i>«Buenos días/tardes. En el monitoreo de su servicio observamos actividad inusual asociada a "
+        "un equipo conectado a su red. No sabemos por sí solos qué aparato es ni quién lo usa. La "
+        "actividad aparece desde [fecha] y se observó [días o veces]. Le recomendamos revisar sus "
+        "teléfonos, computadoras, cámaras, router y cajas de televisión, en especial lo que no "
+        "reconozca. Podemos orientarle para identificar el aparato.»</i>"]),
+    ("Si continúa", [
+        "• Coordine una revisión técnica. Puede aplicar medidas temporales y proporcionales para proteger "
+        "la red, dejando anotado el motivo, la duración y el resultado, y avisando al abonado."]),
+    ("Registrar y cerrar", [
+        "• Anote fecha y medio del contacto, resultado, aparatos identificados, recomendaciones dadas, "
+        "acciones confirmadas y fecha de la siguiente revisión.",
+        "• Marque cada caso como «resuelto», «la actividad continúa», «pendiente de revisión» o «señal "
+        "no confirmada».",
+        "• Ciérrelo cuando el abonado corrija el aparato, la señal deje de aparecer en el seguimiento o "
+        "se confirme que era un uso legítimo."]),
+]
 
 
 def generar_ejecutivo(datos, comprimir=True):
-    """Bytes del PDF de una hoja: tres cifras, un grafico por categoria y los casos urgentes.
-    Los mismos `datos` que generar(); `todos` anade la columna del punto."""
+    """Bytes del PDF para el cliente del IDS (el proveedor): resumen, una ficha por equipo urgente,
+    las amenazas explicadas, el resto y la guia para atender al abonado. Los mismos `datos` que
+    generar(), mas `logo` y, por abonado, `amenazas` e `inicio`."""
+    empresa = datos.get("empresa") or ""
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=15 * mm, rightMargin=15 * mm,
-                            topMargin=15 * mm, bottomMargin=18 * mm,
-                            title="Informe de seguridad de su red", author=datos.get("empresa") or "",
-                            subject="Resumen de seguridad", pageCompression=1 if comprimir else 0)
+                            topMargin=14 * mm, bottomMargin=16 * mm,
+                            title="Informe de seguridad de su red", author=empresa,
+                            subject="Informe para el cliente", pageCompression=1 if comprimir else 0)
     ancho = A4[0] - 30 * mm
-    z = datos.get("zona")
-    tot = datos.get("totales", {})
+    dias, todos = datos.get("dias"), datos.get("todos")
     cats = [c for c in datos.get("categorias", []) if c.get("abonados")]
-    h = [Paragraph("Informe de seguridad de su red", _E["titulo"]), Spacer(1, 3),
-         Paragraph("<b>%s</b> · %s al %s" % (_x(_corto(datos.get("nodo"), 60)),
-                                             fecha(datos.get("desde"), False, z),
-                                             fecha(datos.get("hasta"), False, z)), _E["sub"]),
-         Spacer(1, 10),
-         _kpis([(_miles(tot.get("abonados", 0)), "clientes con alertas"),
-                (_miles(tot.get("cortar", 0)), "requieren acción"),
-                (_miles(tot.get("alertas", 0)), "alertas en el período")], ancho),
-         Spacer(1, 12)]
-    if cats:
-        titulo, pares = _urgentes(cats)
-        h += [Paragraph("Qué está pasando en su red", _E["h1"]), _barras(cats, ancho), Spacer(1, 8),
-              Paragraph(titulo, _E["h1"]), _tabla_casos(pares, datos.get("todos"), ancho, z)]
-    else:
-        h.append(Paragraph("No se registraron alertas en su red durante el período.", _E["txt"]))
+    urg, resto = _equipos(cats)
+    inicio = min((a["inicio"] for c in cats for a in c["abonados"] if a.get("inicio")), default="")
+    cuantos = {}
+    for e in urg + resto:
+        for x in e["amz"]:
+            cuantos.setdefault(x["clave"], []).append((e, x))
+    presentes = sorted(cuantos, key=amz.ORDEN.get)
+
+    h = [_banda(datos, ancho, inicio), Spacer(1, 10), _conclusion(urg, resto, ancho, dias)]
+    if presentes:
+        filas = [[_p("Amenaza o actividad", _W), _p("Certeza", _W), _p("Equipos", _W),
+                  _p("Qué puede causar en su red", _W)]]
+        for k in presentes:
+            info = amz.CATALOGO[k]
+            filas.append([_p("<b>%s</b>" % _x(info["nombre"])), _p(_marca(info["certeza"])),
+                          _p("<b>%s</b>" % _miles(len(cuantos[k]))), _p(_x(info["causa"]), _S)])
+        h += [_p("Qué se encontró", _H), _rejilla(filas, [ancho * w for w in (.27, .13, .11, .49)]), Spacer(1, 4),
+              _p("<b>Detectado</b>: el equipo contactó direcciones propias de esa amenaza o hizo la acción. "
+                 "<b>Posible</b>: hay un parecido que conviene comprobar. <b>Señal</b> y <b>uso</b>: no son "
+                 "virus por sí mismos. Un equipo puede aparecer en varias filas.", _S),
+              _p("Qué le recomendamos, en orden", _H)]
+        pasos = []
+        if urg:
+            pasos.append("<b>Primero:</b> atender los equipos marcados como «Detectado» y contactar a esos abonados.")
+            pasos.append("<b>Después:</b> revisar los marcados como «Posible».")
+        pasos += ["<b>Preventivo:</b> cambiar la clave de fábrica de los routers que entrega, desactivar su "
+                  "administración desde internet y desaconsejar las cajas de TV genéricas.",
+                  "<b>Seguimiento:</b> en el próximo informe, comprobar que los equipos atendidos ya no aparecen."]
+        h += [_p("%d. %s" % (i, t), _P) for i, t in enumerate(pasos, 1)]
+
+    if urg:
+        h += [CondPageBreak(120 * mm), _p("Equipos que requieren su atención", _H),
+              _p("Cada dirección es la conexión de un abonado: el aparato puede ser el router, un teléfono, "
+                 "una computadora, una cámara o una caja de TV de ese domicilio. «Desde» y «días con "
+                 "actividad» salen del historial; «o antes» significa que ya estaba así cuando empieza. "
+                 "Las «veces» son solo del período informado.", _P)]
+        h += [_ficha(i, e, datos, ancho) for i, e in enumerate(urg[:TOPE_URGENTES], 1)]
+        if urg[TOPE_URGENTES:]:
+            h += _resto_urgentes(urg[TOPE_URGENTES:], datos, ancho)
+
+    if presentes:
+        h += [CondPageBreak(60 * mm), _p("Las amenazas, explicadas", _H)]
+        for k in presentes:
+            info = amz.CATALOGO[k]
+            h.append(KeepTogether([_p("%s &nbsp; %s" % (_x(info["nombre"]), _marca(info["certeza"])), _H2),
+                                   _p("<b>Qué es:</b> " + _x(info["que"])),
+                                   _p("<b>Qué puede causar:</b> " + _x(info["causa"])),
+                                   _p("<b>Qué hacer:</b> " + _x(info["hacer"]))]))
+
+    urgentes = {id(e) for e in urg}
+    filas = [[_p("Tipo", _W), _p("Equipos", _W), _p("Los que llevan más tiempo (desde · días)", _W)]]
+    for k in presentes:
+        if k in ("tld", "remoto", "archivos"):      # no son amenazas: basta con la cuenta de arriba
+            continue
+        suyos = sorted(((e, x) for e, x in cuantos[k] if id(e) not in urgentes),
+                       key=lambda p: (-p[1]["dias"], -p[1]["veces"]))
+        if not suyos:
+            continue
+        lista = "<br/>".join("%s &nbsp; %s · %d %s" % (_quien(e["a"], todos), _desde(x, e["a"].get("inicio")),
+                                                      x["dias"], "día" if x["dias"] == 1 else "días")
+                             for e, x in suyos[:TOPE_LISTA])
+        info = amz.CATALOGO[k]
+        filas.append([_p("<b>%s</b><br/>%s" % (_x(info["nombre"]), _marca(info["certeza"]))),
+                      _p(_miles(len(suyos))), _p(lista)])
+    if len(filas) > 1:
+        h += [CondPageBreak(60 * mm), _p("Otros equipos que conviene seguir", _H),
+              _p("No son urgentes como los anteriores. De cada tipo se nombran los que llevan más días.", _P),
+              _rejilla(filas, [ancho * w for w in (.32, .11, .57)])]
+
+    h += [PageBreak(), _p("Anexo. Guía de atención al abonado", _H),
+          _p("Este informe completo es para usted, como proveedor: contiene datos de varios abonados. "
+             "A cada abonado comuníquele únicamente su propio caso.", _P)]
+    for titulo, parrafos in GUIA:
+        h.append(KeepTogether([_p(titulo, _H2)] + [_p(t, _P) for t in parrafos]))
 
     def pie(canvas, d):
         canvas.saveState()
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(SUAVE)
-        canvas.drawString(d.leftMargin, 10 * mm, "%s · Informe de seguridad · Confidencial"
-                          % (datos.get("empresa") or "IDS"))
-        canvas.setStrokeColor(LINEA)
-        canvas.line(d.leftMargin, 13 * mm, A4[0] - d.rightMargin, 13 * mm)
+        partes = [_corto(empresa, 40)] if empresa else []
+        partes += ["Confidencial", "Los datos salen del análisis automático del tráfico de su red."]
+        canvas.drawString(d.leftMargin, 9 * mm, " · ".join(partes))
+        canvas.drawRightString(A4[0] - d.rightMargin, 9 * mm, "Página %d" % d.page)
         canvas.restoreState()
+
     doc.build(h, onFirstPage=pie, onLaterPages=pie)
     return buf.getvalue()

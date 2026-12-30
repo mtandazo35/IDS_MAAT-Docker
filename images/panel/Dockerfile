@@ -69,7 +69,7 @@ RUN set -eux; \
     test -s /usr/local/share/ids-panel/mapa/topojson-client.min.js; \
     test -s /usr/local/share/ids-panel/geo/ipv4.bin; \
     cd /usr/local/lib/ids-panel; \
-    python3 -c 'import nodos, secretos, mikrotik_init, informe_diario, informe_pdf; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; AESGCM(bytes(32))'; \
+    python3 -c 'import nodos, secretos, mikrotik_init, informe_diario, informe_amenazas, informe_pdf; from cryptography.hazmat.primitives.ciphers.aead import AESGCM; AESGCM(bytes(32))'; \
     e=$(mktemp -d); mkdir -p "$e/panel" "$e/datos" "$e/run"; \
     env IDS_PANEL_DIR="$e/panel" IDS_DATOS="$e/datos" IDS_RUN="$e/run" IDS_MASTER_KEY="$e/master_key" \
         IDS_ORQ_SOCK="$e/orq.sock" IDS_ORQ_TOKEN="$e/orq_token" IDS_TZ=UTC \
