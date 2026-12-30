@@ -186,7 +186,7 @@ def historial(filas, desde_periodo, traducir, es_ruido):
     for cpe, suyas in vistos.items():
         out[cpe] = sorted(({"clave": k, "desde": min(d), "dias": len(d), "veces": v}
                            for k, (d, v) in suyas.items() if v), key=lambda e: ORDEN[e["clave"]])
-    return inicio, out
+    return inicio, {cpe: v for cpe, v in out.items() if v}
 
 
 def del_abonado(abonado, categoria, traducir=None):
