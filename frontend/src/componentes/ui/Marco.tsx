@@ -535,18 +535,14 @@ export function Marco({ children }: PropsMarco) {
                     title={texto}
                     className={({ isActive }) =>
                       cn(
-                        'group/enlace relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-medium transition-colors max-md:py-2.5',
+                        'group relative flex items-center gap-3 whitespace-nowrap rounded-[9px] px-3 py-2 text-sm font-semibold transition-all duration-200 ease-out max-md:py-2.5',
+                        'hover:-translate-y-px hover:bg-[#2a78d6] hover:text-white active:scale-[0.99] motion-reduce:transition-none motion-reduce:hover:transform-none',
                         'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60',
-                        isActive
-                          ? 'bg-[#2a78d6] font-semibold text-white'
-                          : 'text-slate-300 hover:bg-white/10 hover:text-white',
+                        isActive ? 'bg-[#2a78d6]/25 text-[#7ab5ff] ring-1 ring-[#3a8af0]/40' : 'text-slate-300',
                       )
                     }
                   >
-                    <Icono
-                      className="size-4 shrink-0 transition-[scale] duration-200 group-hover/enlace:scale-[1.2]"
-                      aria-hidden="true"
-                    />
+                    <Icono className="size-4 shrink-0" aria-hidden="true" />
                     <span className={cn(soloDesplegada, menuFijo && textoFijo)}>{texto}</span>
                   </NavLink>
                 ))}
@@ -581,7 +577,7 @@ export function Marco({ children }: PropsMarco) {
       <div
         aria-hidden="true"
         className={cn(
-          'pointer-events-none fixed inset-0 z-[25] hidden bg-black/25 opacity-0 transition-opacity delay-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-black/50 md:block md:peer-hover/barra:opacity-100 md:peer-hover/barra:delay-150 md:peer-has-[:focus-visible]/barra:opacity-100 md:peer-has-[:focus-visible]/barra:delay-0 motion-reduce:transition-none',
+          'pointer-events-none fixed inset-0 z-[25] hidden bg-black/25 opacity-0 backdrop-blur-0 transition-[opacity,backdrop-filter] delay-100 duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] dark:bg-black/50 md:block md:peer-hover/barra:opacity-100 md:peer-hover/barra:backdrop-blur-[2px] md:peer-hover/barra:delay-150 md:peer-has-[:focus-visible]/barra:opacity-100 md:peer-has-[:focus-visible]/barra:backdrop-blur-[2px] md:peer-has-[:focus-visible]/barra:delay-0 motion-reduce:transition-none',
           menuFijo && 'xl:hidden',
         )}
       />
