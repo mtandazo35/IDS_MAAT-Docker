@@ -28,13 +28,6 @@ class DnsIds(unittest.TestCase):
         import dns_ids
         self.n = importlib.reload(nodos)
         self.d = importlib.reload(dns_ids)
-
-    def test_direccion_guardada_de_la_lista_de_serie_no_manda(self):
-        os.makedirs(os.path.dirname(self.d.ruta()), exist_ok=True)
-        with open(self.d.ruta(), "w", encoding="utf-8") as f:
-            json.dump({"listas": [dict(self.d._serie(), url="https://example.net/vieja.txt", dominios=7)]}, f)
-        lista = self.d.cargar()["listas"][0]
-        self.assertEqual((lista["url"], lista["dominios"]), (self.d.URL_CONOCIDOS, 7))
         os.makedirs(self.n.CONF, exist_ok=True)
         os.makedirs(os.path.join(self.n.FEEDS, "src"), exist_ok=True)
         # ninguna prueba resuelve nombres de verdad: todo nombre es una IP pública de ejemplo,
@@ -53,6 +46,13 @@ class DnsIds(unittest.TestCase):
             ips = self.resuelve.get(host, ["93.184.215.14"])
         return [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, puerto))
                 for ip in ips]
+
+    def test_direccion_guardada_de_la_lista_de_serie_no_manda(self):
+        os.makedirs(os.path.dirname(self.d.ruta()), exist_ok=True)
+        with open(self.d.ruta(), "w", encoding="utf-8") as f:
+            json.dump({"listas": [dict(self.d._serie(), url="https://example.net/vieja.txt", dominios=7)]}, f)
+        lista = self.d.cargar()["listas"][0]
+        self.assertEqual((lista["url"], lista["dominios"]), (self.d.URL_CONOCIDOS, 7))
 
     def escribir(self, ruta, contenido):
         with open(ruta, "w", encoding="utf-8") as f:
