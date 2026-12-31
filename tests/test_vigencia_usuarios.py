@@ -34,9 +34,9 @@ class Vigencia(unittest.TestCase):
     def post(self, cookie=None, **form):
         return self.p.pedir("POST", "/perfil", form, cookie=cookie or self.ana).texto
 
-    def editar(self, nombre, cookie=None, **form):
-        r = self.usuario(nombre)
-        return self.post(cookie=cookie, accion="edit_user", user=nombre, role=r["role"], **form)
+    def editar(self, quien, cookie=None, **form):
+        r = self.usuario(quien)
+        return self.post(cookie=cookie, accion="edit_user", user=quien, role=r["role"], **form)
 
     def test_dias_cuentan_desde_hoy_y_se_quitan(self):
         self.editar("olga", vigencia_dias="1")
