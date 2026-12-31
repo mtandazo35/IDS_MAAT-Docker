@@ -3515,6 +3515,8 @@ def reconciliar_cuarentena(pid=None):
             lst = (env[k] or {}).get("lista") or m.get(list_key, "")
             if lst:
                 pendientes.append((sent_path, k, lst))
+    if ventana_corta(data):
+        pendientes = []          # 5 o 15 min sin alertas no es «dejo de atacar»
     # Lo que ya estaba en el router CON caducidad (de cuando la cuarentena caducaba por TTL) se
     # pasa a permanente una vez por punto: si no, el router lo soltaria a su hora aunque el
     # abonado siga infectado. Las que se van a liberar ahora no se tocan.
@@ -7077,6 +7079,8 @@ def aplicar_politicas(pid=None):
             lst = env[k].get("lista") or m.get("LIST", "")
             if lst:
                 a_quitar.append((MK_SENT, k, lst))
+    if ventana_corta(cq):
+        a_quitar = []          # con 5 o 15 min a la vista no se libera a nadie
     # --- la lista DNS heredada: la accion 'dns' ya no existe (la clase DNS tiene su propia
     # lista), asi que lo que entro por politica ahi se libera y no vuelve a entrar ---
     envd = cargar_enviados(MK_SENT_DNS)
@@ -7187,7 +7191,7 @@ def evidencia_max_s(cq=None):
     except (TypeError, ValueError):
         vmin = 0
     if vmin > 0:
-        lim = min(lim, vmin * 60)
+        lim = min(lim, max(vmin, VENTANA_MIN_ACCIONES) * 60)
     return int(lim)
 
 def _ultimas_alertas(pid):
@@ -7557,7 +7561,19 @@ def sesion_renovar(token):
     _guardar_sesiones()
     return True
 
-VENTANAS = [(30, "30 min"), (60, "1 hora"), (180, "3 horas"),
+# Por debajo de 30 min la ventana solo cambia lo que se VE: nadie sale de cuarentena porque lleve
+# 5 o 15 minutos callado, ni la evidencia para enviar caduca antes que con la de 30.
+VENTANA_MIN_ACCIONES = 30
+
+def ventana_corta(cq):
+    """El resumen `cq` se genero con una ventana demasiado corta para decidir que alguien dejo de atacar."""
+    try:
+        v = int((cq or {}).get("ventana_min") or 0)
+    except (TypeError, ValueError):
+        return False
+    return 0 < v < VENTANA_MIN_ACCIONES
+
+VENTANAS = [(5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 hora"), (180, "3 horas"),
             (360, "6 horas"), (720, "12 horas"), (1440, "24 horas")]
 
 def ventana_generada(nodo=None):

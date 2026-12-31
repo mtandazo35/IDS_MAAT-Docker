@@ -2,7 +2,7 @@ import * as React from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Loader2 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   cambiarVentanaResumen,
@@ -11,8 +11,11 @@ import {
   type AtacantesDestino,
   type ParBarra,
 } from '../api/resumen'
+import { HistorialRango } from '../componentes/envivo/HistorialRango'
 import { LineaTiempo } from '../componentes/envivo/LineaTiempo'
 import { MapaDestinos } from '../componentes/envivo/MapaDestinos'
+import { etiquetaRango, RANGOS_LARGOS, RANGOS_VIVOS, type Rango } from '../componentes/envivo/rangos'
+import { SelectorRango } from '../componentes/envivo/SelectorRango'
 import { Aviso } from '../componentes/ui/Aviso'
 import { Boton } from '../componentes/ui/Boton'
 import { Chip } from '../componentes/ui/Chip'
@@ -26,21 +29,6 @@ import { useSesion } from '../contexto/SesionContexto'
 import { copiarTexto } from '../lib/copiar'
 import { formatearFechaHora, paraFiltro } from '../lib/fechas'
 import { COLOR_NIVEL, nivelRelativo } from '../lib/niveles'
-
-const VENTANAS_OPCIONES = [
-  { min: 30, etiqueta: '30 min' },
-  { min: 60, etiqueta: '1 h' },
-  { min: 180, etiqueta: '3 h' },
-  { min: 360, etiqueta: '6 h' },
-  { min: 720, etiqueta: '12 h' },
-  { min: 1440, etiqueta: '24 h' },
-]
-
-function etiquetaVentana(min: number): string {
-  const encontrada = VENTANAS_OPCIONES.find((v) => v.min === min)
-  if (encontrada) return encontrada.etiqueta
-  return min < 60 ? `${min} min` : `${Math.round(min / 60)} h`
-}
 
 interface FilaRanking {
   principal: string
@@ -257,6 +245,10 @@ export function EnVivo() {
   const queryClient = useQueryClient()
   const [avisoError, setAvisoError] = React.useState<string | null>(null)
   const versionVistaRef = React.useRef<string | null>(null)
+  // el rango largo vive en la dirección (?dias=7): es de quien mira, no de todo el panel
+  const [parametros, setParametros] = useSearchParams()
+  const diasUrl = Number(parametros.get('dias'))
+  const dias = puede('resumen.historico') && RANGOS_LARGOS.some((r) => r.dias === diasUrl) ? diasUrl : null
 
   const consultaResumen = useQuery({
     queryKey: ['resumen', nodoActivo],
@@ -312,6 +304,24 @@ export function EnVivo() {
     estado?.elegida !== undefined &&
     estado.generada !== estado.elegida
 
+  const puedeVentana = puede('ajustes.ventana')
+  const actual: Rango = { min: ventanaActual, etiqueta: etiquetaRango(ventanaActual) }
+  const opciones = [
+    ...(puedeVentana ? RANGOS_VIVOS : [actual]),
+    ...(puede('resumen.historico') ? RANGOS_LARGOS : []),
+  ]
+  const rangoLargo = RANGOS_LARGOS.find((r) => r.dias === dias)
+
+  function elegirRango(r: Rango) {
+    setParametros((previos) => {
+      const q = new URLSearchParams(previos)
+      if (r.dias) q.set('dias', String(r.dias))
+      else q.delete('dias')
+      return q
+    })
+    if (r.min && r.min !== ventanaActual && puedeVentana) mutVentana.mutate(r.min)
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -320,20 +330,24 @@ export function EnVivo() {
             <h2 className="text-[22px] font-extrabold tracking-tight text-ink">
               {resumenData && !resumenData.pendiente ? resumenData.nombre : 'Resumen en vivo'}
             </h2>
-            <Chip variante="envivo">
-              <Punto tono="bad" late />
-              EN VIVO
-            </Chip>
-            {estado?.pendiente && (
+            {dias ? (
+              <Chip variante="warn">HISTORIAL</Chip>
+            ) : (
+              <Chip variante="envivo">
+                <Punto tono="bad" late />
+                EN VIVO
+              </Chip>
+            )}
+            {!dias && estado?.pendiente && (
               <Chip variante="warn">
                 <Loader2 className="size-3 animate-spin" aria-hidden="true" />
                 {mostrandoOtro
-                  ? `Generando… (mostrando ${etiquetaVentana(estado.generada!)}) · ${estado.listos ?? 0} de ${estado.total ?? 0}`
+                  ? `Generando… (mostrando ${etiquetaRango(estado.generada!).toLowerCase()}) · ${estado.listos ?? 0} de ${estado.total ?? 0}`
                   : 'Generando…'}
               </Chip>
             )}
           </div>
-          {resumenData && !resumenData.pendiente && (
+          {!dias && resumenData && !resumenData.pendiente && (
             <p className="mt-0.5 text-xs text-ink-2">
               {resumenData.cobertura} · {resumenData.resumen.alertas.toLocaleString('es-EC')} alertas graves · generado{' '}
               {formatearFechaHora(resumenData.generado)}
@@ -341,30 +355,28 @@ export function EnVivo() {
           )}
         </div>
 
-        {puede('ajustes.ventana') && (
+        {(puedeVentana || puede('resumen.historico')) && (
           <div className="flex items-center gap-2">
-            <label htmlFor="selector-ventana" className="text-xs font-semibold text-ink-2">
-              Ventana
-            </label>
-            <select
-              id="selector-ventana"
-              aria-label="Ventana de tiempo"
-              value={ventanaActual}
-              disabled={mutVentana.isPending}
-              onChange={(e) => mutVentana.mutate(Number(e.target.value))}
-              className="h-9 cursor-pointer rounded-[8px] border border-line bg-surface px-2.5 text-sm font-medium text-ink focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:opacity-50"
-            >
-              {VENTANAS_OPCIONES.map((v) => (
-                <option key={v.min} value={v.min}>
-                  {v.etiqueta}
-                </option>
-              ))}
-            </select>
+            <span className="text-xs font-semibold text-ink-2">Ventana</span>
+            <SelectorRango
+              opciones={opciones}
+              activa={(r) => (dias ? r.dias === dias : r.min === ventanaActual)}
+              etiqueta={rangoLargo?.etiqueta ?? actual.etiqueta}
+              nota={
+                puedeVentana
+                  ? 'Hasta 24 horas cambia la ventana del panel para todos; con menos de 30 minutos se ve menos y nadie sale de cuarentena. Los rangos en días son solo de consulta.'
+                  : 'Los rangos en días son solo de consulta.'
+              }
+              deshabilitado={mutVentana.isPending}
+              onElegir={elegirRango}
+            />
           </div>
         )}
       </div>
 
-      {!resumenData && consultaResumen.errorUpdateCount > 0 ? (
+      {dias ? (
+        <HistorialRango dias={dias} nodo={nodoActivo} />
+      ) : !resumenData && consultaResumen.errorUpdateCount > 0 ? (
         <Tarjeta>
           <TarjetaCuerpo className="space-y-3 text-center">
             <EstadoVacio

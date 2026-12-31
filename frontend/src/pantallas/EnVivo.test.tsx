@@ -15,7 +15,7 @@ const sesionEjemplo = {
   usuario: 'admin',
   nombre: 'Administrador',
   rol: 'admin',
-  permisos: ['resumen.ver', 'ajustes.ventana'],
+  permisos: ['resumen.ver', 'ajustes.ventana', 'resumen.historico'],
   puntos: [{ id: 'p001', nombre: 'Punto Norte' }],
   puede_todos: true,
   nodo_inicial: 'p001',
@@ -126,8 +126,10 @@ describe('EnVivo', () => {
     expect(screen.queryByText(/Top 5 IPs origen/)).not.toBeInTheDocument()
     expect(fetchSpy.mock.calls.some(([u]) => String(u).startsWith('/api/v1/top'))).toBe(false)
 
-    const selectorVentana = screen.getByLabelText('Ventana de tiempo')
-    fireEvent.change(selectorVentana, { target: { value: '60' } })
+    fireEvent.click(screen.getByRole('button', { name: /^Ventana de tiempo/ }))
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Buscar rango' }), { target: { value: 'ultima hora' } })
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Última hora'])
+    fireEvent.click(screen.getByRole('option', { name: 'Última hora' }))
 
     await waitFor(() => {
       expect(fetchSpy).toHaveBeenCalledWith(
@@ -172,4 +174,53 @@ describe('EnVivo: sin primer resumen', () => {
     montar(() => crearRespuesta({ ok: true, pendiente: true }))
     expect(await screen.findByText('Alertas graves', {}, { timeout: 8000 })).toBeInTheDocument()
   }, 10_000)
+})
+
+describe('EnVivo: rango en días (solo consulta)', () => {
+  const rango = {
+    ok: true,
+    dias: 7,
+    desde: '2026-03-03',
+    hasta: '2026-03-09',
+    datos_desde: '2026-03-05',
+    generado: 1,
+    serie: [
+      { dia: '2026-03-04', alertas: null },
+      { dia: '2026-03-05', alertas: 4 },
+    ],
+    total: 4,
+    equipos: 1,
+    firmas_distintas: 1,
+    firmas: [{ firma: 'ET SCAN x', nombre: 'Escaneo', alertas: 4 }],
+    origenes: [{ ip: '192.0.2.10', punto: 'Norte', alertas: 4 }],
+    dominios: [],
+    entrantes: [],
+    puertos_entrantes: [],
+    sin_historial: [],
+  }
+
+  it('lee el historial sin cambiar la ventana y dice desde cuándo hay datos', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/resumen/rango')) return Promise.resolve(crearRespuesta(rango))
+      if (url.startsWith('/api/v1/resumen/estado')) return Promise.resolve(crearRespuesta(resumenEjemplo.estado))
+      if (url.startsWith('/api/v1/resumen')) return Promise.resolve(crearRespuesta(resumenEjemplo))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/?dias=7']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/Solo hay datos desde el 05\/03/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ventana de tiempo: Últimos 7 días' })).toBeInTheDocument()
+    expect(screen.getByLabelText('04/03: sin datos')).toBeInTheDocument()
+    expect(screen.queryByText('EN VIVO')).not.toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).startsWith('/api/v1/resumen/ventana'))).toBe(false)
+  })
 })

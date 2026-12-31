@@ -739,6 +739,8 @@ export function AjusteActualizar() {
 }
 
 const OPCIONES_VENTANA = [
+  { min: 5, etiqueta: '5 minutos', nota: 'Solo lo que pasa ahora mismo; nadie sale de cuarentena con esta ventana' },
+  { min: 15, etiqueta: '15 minutos', nota: 'Comprobar si algo se acaba de cortar; nadie sale de cuarentena' },
   { min: 30, etiqueta: '30 minutos', nota: 'Solo actividad inmediata (reduce visibilidad de persistencia)' },
   { min: 60, etiqueta: '1 hora', nota: 'Seguimiento tras limpiar un abonado' },
   { min: 180, etiqueta: '3 horas', nota: 'Tramo corto de operación' },
@@ -784,8 +786,8 @@ export function AjusteVentana() {
       setAviso({
         titulo: 'Ventana actualizada',
         mensaje:
-          minutos === 30
-            ? 'Ventana cambiada a 30 minutos. Ten en cuenta que una ventana tan corta reduce la detección de persistencia; el resumen se está regenerando en segundo plano.'
+          minutos <= 30
+            ? `Ventana cambiada a ${minutos} minutos. Ten en cuenta que una ventana tan corta reduce la detección de persistencia; el resumen se está regenerando en segundo plano.`
             : 'La nueva ventana se guardó y el resumen se regenerará en segundo plano.',
         tono: 'ok',
       })
@@ -853,11 +855,11 @@ export function AjusteVentana() {
             })}
           </div>
 
-          {elegida === 30 && (
+          {elegida <= 30 && (
             <div className="flex items-start gap-2 rounded-[10px] border border-warn/30 bg-warn-soft p-3 text-xs text-ink">
               <AlertTriangle className="mt-0.5 size-4 shrink-0 text-warn" aria-hidden="true" />
               <span>
-                Una ventana de <strong>30 minutos</strong> deja casi ciego al detector frente a
+                Una ventana de <strong>30 minutos o menos</strong> deja casi ciego al detector frente a
                 botnets con balizas espaciadas. Vuelve a 24 horas para la vigilancia habitual.
               </span>
             </div>
