@@ -376,6 +376,9 @@ class ResolverDelIds(Entorno):
         self.assertEqual(resumen["destinos"], 2)
         destinos = {fila[0][0]: fila[1] for fila in resumen["destinos_top"]}
         self.assertEqual(destinos, {"192.0.2.10": 1, "100.64.1.1": 1})
+        # «Atacado por»: sale del mismo recuento, sin punto cuando se mira uno solo
+        self.assertEqual(resumen["atacantes_destino"]["192.0.2.10"],
+                         {"total": 1, "top": [["10.0.0.5", "", 1]]})
         # la alerta sigue contando para el dominio (y por él, para el abonado)
         dominios = {d["dominio"]: d["ips"] for d in self.salida("p001", "dominios-malos.json")["dominios"]}
         self.assertEqual(dominios.get("malo.example.net"), [["10.0.0.5", 3]])

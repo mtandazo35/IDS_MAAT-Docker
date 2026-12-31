@@ -1,4 +1,5 @@
 import * as React from 'react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { ErrorApi } from '../api/cliente'
@@ -6,6 +7,7 @@ import {
   cambiarVentanaResumen,
   obtenerEstadoResumen,
   obtenerResumen,
+  type AtacantesDestino,
   type ParBarra,
 } from '../api/resumen'
 import { LineaTiempo } from '../componentes/envivo/LineaTiempo'
@@ -20,6 +22,7 @@ import { EstadoVacio, Tabla, Td, Th } from '../componentes/ui/Tabla'
 import { Cargando } from '../componentes/ui/Cargando'
 import { Tarjeta, TarjetaCabecera, TarjetaCuerpo, TarjetaTitulo } from '../componentes/ui/Tarjeta'
 import { useSesion } from '../contexto/SesionContexto'
+import { copiarTexto } from '../lib/copiar'
 import { formatearFechaHora, paraFiltro } from '../lib/fechas'
 import { COLOR_NIVEL, nivelRelativo } from '../lib/niveles'
 
@@ -53,6 +56,58 @@ function filaRanking([etq, valor]: ParBarra): FilaRanking {
   return { principal: ip, punto, puerto, otros: otros ?? '', valor }
 }
 
+/** El atacante principal de un destino y, en «+N», los demás con sus alertas. */
+function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDestino }) {
+  const principal = datos?.top[0]
+  if (!datos || !principal) return <>—</>
+  const [ip, punto, alertas] = principal
+  const otros = datos.total - 1
+  return (
+    <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5">
+      <span title={`${punto ? `${punto} · ` : ''}${alertas.toLocaleString('es-EC')} alertas`}>
+        <Copiar texto={ip} className="text-xs text-brand-ink" />
+      </span>
+      {otros > 0 && (
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger
+            aria-label={`Ver quién ataca a ${destino}: ${otros} más`}
+            className="toque relative cursor-pointer rounded px-0.5 font-mono text-xs text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+          >
+            +{otros}
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Portal>
+            <DropdownMenu.Content
+              align="end"
+              sideOffset={4}
+              className="z-[60] max-h-72 min-w-[15rem] overflow-y-auto rounded-[12px] border border-line bg-surface p-1 text-xs text-ink shadow-[var(--ids-shadow-2)]"
+            >
+              <DropdownMenu.Label className="px-2.5 py-1.5 font-semibold text-ink-2">
+                Atacan a {destino} · tocar para copiar
+              </DropdownMenu.Label>
+              {datos.top.map(([otraIp, otroPunto, n]) => (
+                <DropdownMenu.Item
+                  key={`${otroPunto}-${otraIp}`}
+                  onSelect={() => void copiarTexto(otraIp)}
+                  className="flex cursor-pointer items-center gap-3 rounded-[8px] px-2.5 py-1.5 outline-none data-[highlighted]:bg-surface-2"
+                >
+                  <span className="font-mono text-brand-ink">{otraIp}</span>
+                  {otroPunto && <span className="text-ink-2">{otroPunto}</span>}
+                  <span className="ml-auto font-mono font-semibold">{n.toLocaleString('es-EC')}</span>
+                </DropdownMenu.Item>
+              ))}
+              {datos.total > datos.top.length && (
+                <DropdownMenu.Label className="px-2.5 py-1.5 text-ink-2">
+                  y {datos.total - datos.top.length} más: ver en Detalle
+                </DropdownMenu.Label>
+              )}
+            </DropdownMenu.Content>
+          </DropdownMenu.Portal>
+        </DropdownMenu.Root>
+      )}
+    </span>
+  )
+}
+
 /** Los 10 primeros de un ranking en tabla. Punto y Puerto solo salen si el ranking los trae. */
 function TablaRanking({
   id,
@@ -60,12 +115,15 @@ function TablaRanking({
   columna,
   datos,
   esIp = true,
+  atacantes,
 }: {
   id: string
   titulo: string
   columna: string
   datos: ParBarra[]
   esIp?: boolean
+  /** Solo en destinos: añade la columna «Atacado por». */
+  atacantes?: Record<string, AtacantesDestino>
 }) {
   const filas = datos.slice(0, 10).map(filaRanking)
   const maxVal = filas.reduce((m, f) => Math.max(m, f.valor), 0) || 1
@@ -84,7 +142,7 @@ function TablaRanking({
       ) : (
         // las preferencias de columnas se guardan por número de columna: con y sin Punto son tablas distintas
         <Tabla
-          id={`envivo-${id}${conPunto ? '-punto' : ''}-v2`}
+          id={`envivo-${id}${conPunto ? '-punto' : ''}-${atacantes ? 'v3' : 'v2'}`}
           pareja
           aria-label={titulo}
           className="text-[13px]"
@@ -92,7 +150,8 @@ function TablaRanking({
           <thead>
             <tr>
               {/* los pesos suman 6,25 en los cuatro cuadros: «Alertas» y «Nivel» caen en la misma vertical */}
-              <Th peso={4.35 - (conPunto ? (conPuerto ? 1.9 : 2.35) : 0) - (conPuerto ? 0.95 : 0)}>{columna}</Th>
+              <Th peso={4.35 - (conPunto ? (conPuerto ? 1.9 : 2.35) : 0) - (conPuerto ? 0.95 : 0) - (atacantes ? 1.8 : 0)}>{columna}</Th>
+              {atacantes && <Th peso={1.8}>Atacado por</Th>}
               {conPunto && <Th peso={conPuerto ? 1.9 : 2.35}>Punto</Th>}
               {conPuerto && <Th peso={0.95}>Puerto</Th>}
               <Th>Alertas</Th>
@@ -105,6 +164,11 @@ function TablaRanking({
                 <Td title={f.principal}>
                   {esIp ? <Copiar texto={f.principal} flotante className="text-xs text-brand-ink" /> : f.principal}
                 </Td>
+                {atacantes && (
+                  <Td valor={atacantes[f.principal]?.top[0]?.[0] ?? ''}>
+                    <AtacadoPor destino={f.principal} datos={atacantes[f.principal]} />
+                  </Td>
+                )}
                 {conPunto && <Td title={f.punto || undefined}>{f.punto || '—'}</Td>}
                 {conPuerto && (
                   <Td className="font-mono text-xs">
@@ -355,6 +419,7 @@ export function EnVivo() {
               titulo="IPs destino (objetivos)"
               columna="IP destino"
               datos={resumenData.resumen.destinos_top}
+              atacantes={resumenData.resumen.atacantes_destino}
             />
             <TablaRanking
               id="firmas"

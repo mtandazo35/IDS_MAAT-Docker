@@ -48,6 +48,9 @@ const resumenEjemplo = {
     atacantes_puerto: [[['192.0.2.10', '', '23/TCP'], 45]],
     origenes_top: [[['192.0.2.10', '', ''], 45]],
     destinos_top: [[['198.51.100.20', '', '443/TCP', '+1', ''], 30]],
+    atacantes_destino: {
+      '198.51.100.20': { total: 3, top: [['192.0.2.55', '', 20], ['192.0.2.56', '', 7], ['192.0.2.57', '', 3]] },
+    },
     firmas_top: [['ET SCAN Potential SSH Scan', 40]],
     mapa: {
       paises: { US: 30, DE: 12 },
@@ -99,6 +102,15 @@ describe('EnVivo', () => {
     const puertos = screen.getByRole('table', { name: 'Atacantes por puerto' })
     expect(puertos).toHaveTextContent('23/TCP')
     expect(puertos).toHaveTextContent('45')
+    const destinos = screen.getByRole('table', { name: 'IPs destino (objetivos)' })
+    expect(destinos).toHaveTextContent('Atacado por')
+    expect(destinos).toHaveTextContent('192.0.2.55')
+    // los demás salen al abrir «+N», con sus alertas
+    expect(destinos).not.toHaveTextContent('192.0.2.56')
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Ver quién ataca a 198.51.100.20: 2 más' }), { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: /192\.0\.2\.56.*7/ })).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
     // sin punto en los datos (un solo punto elegido) no hay columna vacía
     expect(puertos).not.toHaveTextContent('Punto')
     // el desglose por origen vive solo en «Top orígenes»

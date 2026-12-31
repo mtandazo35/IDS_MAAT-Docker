@@ -63,6 +63,11 @@
       [["203.0.113.20", "", "443/TCP", "+1", ""], 88],
       [["198.51.100.35", "", "80/TCP", "", ""], 62]
     ],
+    "atacantes_destino": {
+      "198.51.100.10": {"total": 14, "top": [["192.0.2.15", "Punto Norte", 82], ["192.0.2.31", "Punto Norte", 30], ["192.0.2.42", "Punto Sur", 9]]},
+      "203.0.113.20": {"total": 2, "top": [["192.0.2.24", "empresaconnombrelargo2", 60], ["192.0.2.42", "Punto Sur", 28]]},
+      "198.51.100.35": {"total": 1, "top": [["192.0.2.31", "Punto Norte", 62]]}
+    },
     "firmas_top": [
       ["Escaneo de puertos Telnet (TCP 23)", 128],
       ["Tráfico SMB sospechoso (puerto 445)", 92],

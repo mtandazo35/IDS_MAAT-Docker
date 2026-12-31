@@ -4,6 +4,12 @@ export type EtiquetaBarra = string | [string, string, string, string?, string?]
 
 export type ParBarra = [EtiquetaBarra, number]
 
+export interface AtacantesDestino {
+  /** Orígenes distintos; `top` trae como mucho 10, de más a menos alertas. */
+  total: number
+  top: [ip: string, punto: string, alertas: number][]
+}
+
 export interface DetallePaisMapa {
   ips: [string, number][]
   ports: [string, number][]
@@ -65,6 +71,8 @@ export interface ResumenDatos {
   atacantes_puerto: ParBarra[]
   origenes_top: ParBarra[]
   destinos_top: ParBarra[]
+  /** Quién ataca a cada destino del ranking. Ausente en reportes anteriores. */
+  atacantes_destino?: Record<string, AtacantesDestino>
   firmas_top: ParBarra[]
   mapa: MapaResumen
 }

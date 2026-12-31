@@ -163,6 +163,18 @@ class PorNodo(Entorno):
         self.assertNotIn("class='nodochip'", self.html("p001"))
         self.assertFalse(os.path.exists(os.path.join(self.panel, "nodos", "p002")))
 
+    def test_atacado_por_no_mezcla_puntos(self):
+        """Capacidad nueva («Atacado por», el user 2026-12-30): la misma IP origen en dos puntos
+        son dos atacantes del destino, cada uno con sus alertas y el nombre de su punto."""
+        self.tres_cnc("p001")
+        self.eventos("p002", "eve.json", [alerta("10.0.0.5", "192.0.2.10", hace_s=90)])
+        self.ok("60", "--todos")
+        (js,) = glob.glob(os.path.join(self.panel, "nodos", "_todos", "report-*.json"))
+        with open(js, encoding="utf-8") as f:
+            atacan = json.load(f)["resumen"]["atacantes_destino"]
+        self.assertEqual(atacan["192.0.2.10"],
+                         {"total": 2, "top": [["10.0.0.5", "Nodo A", 3], ["10.0.0.5", "Nodo B", 1]]})
+
     def test_detalle_con_columna_nodo(self):
         """Correccion de defecto: en --todos la tabla Detalle lleva el nodo en su propia columna,
         detras de la IP origen (antes iba pegado a la IP como etiqueta y descuadraba la tabla;

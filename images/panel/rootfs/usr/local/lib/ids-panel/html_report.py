@@ -1585,9 +1585,12 @@ src_dport_top = [(_cols_cpe(_s, _p), n) for (_s, _p), n in by_src_dport.most_com
 # Los puertos salen de los flujos (acotados) y solo para el top, no se guarda nada por destino.
 _dst_top = by_dst.most_common(12)
 _dst_pto = {_d: Counter() for _d, _ in _dst_top}
+_dst_src = {_d: Counter() for _d, _ in _dst_top}      # y quien los ataca, en la misma pasada
 for (_s, _sp, _d, _dp, _pr, _sig), _v in flujos.items():
-    if _d in _dst_pto and _dp:
-        _dst_pto[_d][f"{_dp}/{(_pr or '').upper()}"] += _v[0]
+    if _d in _dst_pto:
+        _dst_src[_d][_s] += _v[0]
+        if _dp:
+            _dst_pto[_d][f"{_dp}/{(_pr or '').upper()}"] += _v[0]
 
 def _etq_dst(d):
     """(ip, "", puerto mas usado, «+N» otros puertos, sin flecha) para las columnas de hbar."""
@@ -1598,6 +1601,11 @@ def _etq_dst(d):
     return (d, "", p, f"+{len(c) - 1}" if len(c) > 1 else "", "")
 
 dst_top = [(_etq_dst(_d), n) for _d, n in _dst_top]
+
+# «Atacado por»: {destino: {total, top: [[ip, punto, alertas]]}}. El punto es el del atacante (solo
+# en «Todos»): la misma IP privada en dos puntos son dos atacantes, no uno.
+atacantes_dst = {_d: {"total": len(_c), "top": [[*_cols_cpe(_s, "")[:2], _n] for _s, _n in _c.most_common(10)]}
+                 for _d, _c in _dst_src.items() if _c}
 
 # ---- Dueno de cada IP destino: SOLO de la cache (duenos.py). La red (PTR/RDAP) se consulta bajo
 # demanda, cuando se abre Top origenes (GET /duenos del panel), nunca al generar: generar con
@@ -3023,6 +3031,7 @@ try:
                     "intervalo_s": BUCKET, "atacantes_puerto": src_dport_top,
                     "origenes_top": top(by_src, fmt=lambda k: _cols_cpe(k, "")),
                     "destinos_top": dst_top, "firmas_top": firmas_top,
+                    "atacantes_destino": atacantes_dst,
                     # total = alertas con pais + las de DNS anycast: ninguna se pierde (issue #17)
                     "mapa": {"paises": _mapa, "total": _mapa_total + _mapa_anycast["total"],
                              "detalle": _mapa_detalle, "origen": _mapa_origen(),
