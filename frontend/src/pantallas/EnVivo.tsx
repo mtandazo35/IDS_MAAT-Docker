@@ -105,7 +105,7 @@ function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDest
         </DropdownMenu.Root>
       )}
       {/* en «Todos» la misma IP privada existe en varios puntos: sin el nombre no se sabe cuál es */}
-      {punto && <span className="col-span-2 truncate text-[11px] text-ink-3">{punto}</span>}
+      {punto && <span className="col-span-2 truncate font-sans text-[11px] text-ink-3">{punto}</span>}
     </span>
   )
 }
