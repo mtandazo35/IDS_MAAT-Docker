@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import { obtenerDetalle, type DetalleFila } from '../api/lectura'
 import { AvisoSinActualizar } from '../componentes/ui/AvisoSinActualizar'
@@ -59,9 +60,21 @@ export function Detalle() {
   const [pagina, setPagina] = React.useState(1)
   const [tamano, setTamano] = React.useState(20)
 
+  // filtro por IP que llega en la URL desde En vivo («Ver todo en Detalle»)
+  const [params, setParams] = useSearchParams()
+  const destino = params.get('destino') ?? ''
+  const origen = params.get('origen') ?? ''
+  const punto = params.get('punto') ?? ''
+  const porIp = Boolean(destino || origen)
+  const quitarFiltroIp = () => {
+    const siguientes = new URLSearchParams(params)
+    for (const k of ['destino', 'origen', 'punto']) siguientes.delete(k)
+    setParams(siguientes, { replace: true })
+  }
+
   const consulta = useQuery({
-    queryKey: ['detalle', nodoActivo],
-    queryFn: () => obtenerDetalle(nodoActivo || undefined),
+    queryKey: ['detalle', nodoActivo, destino, origen, punto],
+    queryFn: () => obtenerDetalle(nodoActivo || undefined, { destino, origen, punto }),
     refetchInterval: 120_000,
     refetchIntervalInBackground: false,
   })
@@ -90,7 +103,7 @@ export function Detalle() {
 
   React.useEffect(() => {
     setPagina(1)
-  }, [filtroLimpio, nodoActivo])
+  }, [filtroLimpio, nodoActivo, destino, origen, punto])
 
   return (
     <div className="space-y-5">
@@ -99,9 +112,46 @@ export function Detalle() {
           Detalle: quién ataca, a dónde, por qué puerto y cuánto tiempo
         </h2>
         <p className="mt-1 text-xs text-ink-2">
-          Top 500 flujos por número de alertas en la ventana actual. Se excluye ruido informativo (ET INFO).
+          {porIp
+            ? 'Flujos de esa IP en la ventana actual. Se excluye ruido informativo (ET INFO).'
+            : 'Top 500 flujos por número de alertas en la ventana actual. Se excluye ruido informativo (ET INFO).'}
         </p>
       </div>
+
+      {porIp && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[10px] border border-brand/30 bg-brand/5 px-4 py-2.5 text-sm text-ink"
+        >
+          <span>
+            Filtro puesto:{' '}
+            {destino && (
+              <>
+                IP destino <b className="font-mono">{destino}</b>
+              </>
+            )}
+            {origen && (
+              <>
+                {destino && ' · '}IP origen <b className="font-mono">{origen}</b>
+              </>
+            )}
+            {punto && <> · punto {punto}</>}
+          </span>
+          {data && !data.pendiente && data.cobertura && (
+            <span className="text-xs text-ink-2">{data.cobertura}</span>
+          )}
+          {data && !data.pendiente && (data.total ?? 0) > data.filas.length && (
+            <span className="text-xs text-ink-2">
+              Se muestran {data.filas.length.toLocaleString('es-EC')} de{' '}
+              {(data.total ?? 0).toLocaleString('es-EC')} flujos, los de más alertas
+            </span>
+          )}
+          <Boton tamano="sm" variante="secundario" onClick={quitarFiltroIp} className="ml-auto">
+            <X className="size-3.5" aria-hidden="true" />
+            Quitar filtro
+          </Boton>
+        </div>
+      )}
 
       {consulta.isLoading ? (
         <Tarjeta>
@@ -168,7 +218,13 @@ export function Detalle() {
           {filtradas.length === 0 ? (
             <TarjetaCuerpo>
               <EstadoVacio
-                titulo={filtroLimpio ? 'Sin coincidencias' : 'Sin ataques en la ventana'}
+                titulo={
+                  filtroLimpio
+                    ? 'Sin coincidencias'
+                    : porIp
+                      ? 'Sin flujos de esa IP en la ventana'
+                      : 'Sin ataques en la ventana'
+                }
                 descripcion={
                   filtroLimpio
                     ? 'Prueba con otra IP, puerto, protocolo o palabra de la firma.'

@@ -68,6 +68,15 @@ test('capturas de Top orígenes, Detalle, Eventos, Histórico y Conducta', async
   await expect(page.getByText('Escaneo Telnet')).toBeVisible()
   await capturar(page, 'lectura-detalle-movil')
 
+  // Detalle filtrado por IP, como llega desde «Ver todo en Detalle»
+  await page.goto('/detalle?destino=198.51.100.10')
+  await expect(page.getByText('Filtro puesto')).toBeVisible()
+  await capturar(page, 'lectura-detalle-por-ip-movil')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/detalle?destino=198.51.100.10')
+  await expect(page.getByText('Filtro puesto')).toBeVisible()
+  await capturar(page, 'lectura-detalle-por-ip-escritorio')
+
   // 3. Eventos (escritorio, móvil y modal de detalle JSON)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/eventos')

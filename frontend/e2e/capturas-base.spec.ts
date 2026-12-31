@@ -61,6 +61,12 @@ test('capturas de menú desplegado, modal de confirmación y tabla con columnas'
   await page.goto('/')
   await expect(page.getByText('342').first()).toBeVisible()
 
+  // menú «Atacado por» con muchos atacantes: al final, «Ver todo en Detalle»
+  await page.getByRole('button', { name: /^Ver quién ataca a 198\.51\.100\.10/ }).click()
+  await expect(page.getByRole('menuitem', { name: 'Ver todo en Detalle' })).toBeVisible()
+  await page.screenshot({ path: 'capturas/menu-atacado-por.png' })
+  await page.keyboard.press('Escape')
+
   await page.locator('aside').hover()
   await expect(page.locator('aside')).toHaveCSS('width', '240px')
   await page.screenshot({ path: 'capturas/menu-desplegado.png' })

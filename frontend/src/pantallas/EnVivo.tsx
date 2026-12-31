@@ -1,7 +1,8 @@
 import * as React from 'react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2 } from 'lucide-react'
+import { ArrowRight, Loader2 } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import { ErrorApi } from '../api/cliente'
 import {
   cambiarVentanaResumen,
@@ -56,8 +57,17 @@ function filaRanking([etq, valor]: ParBarra): FilaRanking {
   return { principal: ip, punto, puerto, otros: otros ?? '', valor }
 }
 
+/** Ruta de Detalle filtrada por una IP; la ventana es la del punto, así que se respeta sola. */
+function rutaDetalle(campo: 'destino' | 'origen', ip: string, nodo: string, punto = '') {
+  const q = new URLSearchParams({ [campo]: ip })
+  if (punto) q.set('punto', punto)
+  if (nodo) q.set('nodo', nodo)
+  return `/detalle?${q.toString()}`
+}
+
 /** El atacante principal de un destino y, en «+N», los demás con sus alertas. */
 function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDestino }) {
+  const { nodoActivo } = useSesion()
   const principal = datos?.top[0]
   if (!datos || !principal) return <>—</>
   const [ip, punto, alertas] = principal
@@ -67,13 +77,13 @@ function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDest
       <span title={`${punto ? `${punto} · ` : ''}${alertas.toLocaleString('es-EC')} alertas`}>
         <Copiar texto={ip} flotante className="text-xs text-brand-ink" />
       </span>
-      {otros > 0 && (
+      {/* también con un solo atacante: el menú lleva «Ver todo en Detalle» */}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger
-            aria-label={`Ver quién ataca a ${destino}: ${otros} más`}
+            aria-label={`Ver quién ataca a ${destino}${otros > 0 ? `: ${otros} más` : ''}`}
             className="toque relative cursor-pointer justify-self-start rounded px-0.5 font-mono text-xs text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
           >
-            +{otros}
+            {otros > 0 ? `+${otros}` : '⋯'}
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content
@@ -97,13 +107,22 @@ function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDest
               ))}
               {datos.total > datos.top.length && (
                 <DropdownMenu.Label className="px-2.5 py-1.5 text-ink-2">
-                  y {datos.total - datos.top.length} más: ver en Detalle
+                  y {datos.total - datos.top.length} más
                 </DropdownMenu.Label>
               )}
+              <DropdownMenu.Separator className="my-1 h-px bg-line-2" />
+              <DropdownMenu.Item asChild>
+                <Link
+                  to={rutaDetalle('destino', destino, nodoActivo)}
+                  className="flex cursor-pointer items-center justify-center gap-2 rounded-[8px] px-2.5 py-2 font-semibold text-brand-ink outline-none data-[highlighted]:bg-surface-2"
+                >
+                  Ver todo en Detalle
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </Link>
+              </DropdownMenu.Item>
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>
-      )}
       {/* en «Todos» la misma IP privada existe en varios puntos: sin el nombre no se sabe cuál es */}
       {punto && <span className="col-span-2 truncate font-sans text-[11px] text-ink-3">{punto}</span>}
     </span>
@@ -127,6 +146,9 @@ function TablaRanking({
   /** Solo en destinos: añade la columna «Atacado por». */
   atacantes?: Record<string, AtacantesDestino>
 }) {
+  const { nodoActivo } = useSesion()
+  // en las tablas de atacantes, cada IP origen lleva el acceso a sus flujos
+  const enlaceOrigen = id === 'origenes' || id === 'puertos'
   const filas = datos.slice(0, 10).map(filaRanking)
   const maxVal = filas.reduce((m, f) => Math.max(m, f.valor), 0) || 1
   const conPunto = filas.some((f) => f.punto)
@@ -169,8 +191,20 @@ function TablaRanking({
               <tr key={`${f.principal}-${f.punto}-${f.puerto}-${i}`}>
                 <Td title={f.principal}>
                   {esIp ? (
-                    <span className="inline-block w-[15ch] text-left font-mono text-xs">
-                      <Copiar texto={f.principal} flotante className="text-xs text-brand-ink" />
+                    <span className="inline-flex items-center gap-1">
+                      <span className="inline-block w-[15ch] text-left font-mono text-xs">
+                        <Copiar texto={f.principal} flotante className="text-xs text-brand-ink" />
+                      </span>
+                      {enlaceOrigen && (
+                        <Link
+                          to={rutaDetalle('origen', f.principal, nodoActivo, f.punto)}
+                          aria-label={`Ver en Detalle los flujos de ${f.principal}`}
+                          title="Ver en Detalle"
+                          className="toque relative rounded text-ink-3 hover:text-brand-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+                        >
+                          <ArrowRight className="size-3" aria-hidden="true" />
+                        </Link>
+                      )}
                     </span>
                   ) : (
                     f.principal

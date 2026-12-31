@@ -1523,17 +1523,22 @@ def ipnum(s):
 top_flujos = sorted(flujos.items(), key=lambda kv: kv[1][0], reverse=True)[:500]
 filas = []
 detalle_datos = []
+
+def _fila_detalle(clave, valor):
+    (src, sport, dst, dport, proto, sig), (cnt, first, last) = clave, valor
+    return {"origen": ip_de(src), "punto": rid_de(src), "nombre_punto": nombre_router(rid_de(src)),
+            "puerto_origen": sport, "destino": dst, "puerto_destino": dport,
+            "protocolo": proto, "firma": sig, "firma_es": traducir(sig), "alertas": cnt,
+            "primera": datetime.fromtimestamp(first, TZ_EC).isoformat() if first else None,
+            "ultima": datetime.fromtimestamp(last, TZ_EC).isoformat() if last else None,
+            "duracion_s": int((last - first)) if (first and last) else 0}
+
 for (src, sport, dst, dport, proto, sig), (cnt, first, last) in top_flujos:
     hp = datetime.fromtimestamp(first, TZ_EC).strftime("%d/%m %H:%M") if first else "-"
     hu = datetime.fromtimestamp(last, TZ_EC).strftime("%H:%M") if last else "-"
     dursec = int((last - first)) if (first and last) else 0
     sig_es = traducir(sig)
-    detalle_datos.append({"origen": ip_de(src), "punto": rid_de(src), "nombre_punto": nombre_router(rid_de(src)),
-                          "puerto_origen": sport, "destino": dst, "puerto_destino": dport,
-                          "protocolo": proto, "firma": sig, "firma_es": sig_es, "alertas": cnt,
-                          "primera": datetime.fromtimestamp(first, TZ_EC).isoformat() if first else None,
-                          "ultima": datetime.fromtimestamp(last, TZ_EC).isoformat() if last else None,
-                          "duracion_s": dursec})
+    detalle_datos.append(_fila_detalle((src, sport, dst, dport, proto, sig), (cnt, first, last)))
     filas.append(
         f"<tr><td class='mono' data-s='{ipnum(ip_de(src))}'>{esc(ip_de(src))}</td>"
         # el nodo en su columna (en «Todos»): pegado a la IP como etiqueta descuadraba la tabla
@@ -1606,6 +1611,41 @@ dst_top = [(_etq_dst(_d), n) for _d, n in _dst_top]
 # en «Todos»): la misma IP privada en dos puntos son dos atacantes, no uno.
 atacantes_dst = {_d: {"total": len(_c), "top": [[*_cols_cpe(_s, "")[:2], _n] for _s, _n in _c.most_common(10)]}
                  for _d, _c in _dst_src.items() if _c}
+
+# «Ver todo en Detalle»: el top 500 no basta para filtrar por una IP (sus atacantes de 1 alerta quedan
+# fuera). Para las IPs que salen en las tablas de En vivo se guardan ademas sus flujos, con tope.
+MAX_FLUJOS_IP = 200
+
+def _detalle_por_ip():
+    """(filas que no estan en el top 500, totales de flujos por IP) para las IPs de los rankings."""
+    por_dst = {_d: [] for _d, _ in _dst_top}
+    por_src = {_s: [] for _s, _ in by_src.most_common(12)}
+    por_src.update({_s: [] for (_s, _p), _n in by_src_dport.most_common(12)})
+    for par in flujos.items():
+        k = par[0]
+        if k[2] in por_dst:
+            por_dst[k[2]].append(par)
+        if k[0] in por_src:
+            por_src[k[0]].append(par)
+    en_top = {k for k, _ in top_flujos}
+    extra, totales = {}, {"destino": {}, "origen": {}}
+    for tipo, grupos, otro in (("destino", por_dst, 0), ("origen", por_src, 2)):
+        for ident, lista in grupos.items():
+            clave_total = ident if tipo == "destino" else "%s|%s" % (
+                ip_de(ident), nombre_router(rid_de(ident)))
+            totales[tipo][clave_total] = len(lista)
+            lista.sort(key=lambda kv: kv[1][0], reverse=True)
+            # primero el flujo mayor de cada contraparte (que no falte ningun atacante), luego el resto
+            vistos, primeros, resto = set(), [], []
+            for par in lista:
+                (resto if par[0][otro] in vistos else primeros).append(par)
+                vistos.add(par[0][otro])
+            for k, v in (primeros + resto)[:MAX_FLUJOS_IP]:
+                if k not in en_top:
+                    extra[k] = v
+    return [_fila_detalle(k, v) for k, v in extra.items()], totales
+
+detalle_extra, detalle_totales = _detalle_por_ip()
 
 # ---- Dueno de cada IP destino: SOLO de la cache (duenos.py). La red (PTR/RDAP) se consulta bajo
 # demanda, cuando se abre Top origenes (GET /duenos del panel), nunca al generar: generar con
@@ -3041,6 +3081,7 @@ try:
         "resolutores": [{"ip": d, "consultas": n, "cpes": len(via_dns_src.get(d, ()))}
                          for d, n in via_dns.most_common(5)],
         "detalle": detalle_datos,
+        "detalle_extra": detalle_extra, "detalle_totales": detalle_totales,
     }
     with open(_json_out + ".tmp", "w", encoding="utf-8") as _fo:
         json.dump(_reporte, _fo, ensure_ascii=False)

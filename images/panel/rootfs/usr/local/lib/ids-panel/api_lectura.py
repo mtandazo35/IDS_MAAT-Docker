@@ -47,7 +47,22 @@ def detalle(pet):
     datos = _reporte(pet)
     if datos is None:
         return 200, {"ok": True, "pendiente": True}
-    return 200, {"ok": True, "pendiente": False, "filas": datos["detalle"]}
+    destino, origen, punto = pet.q("destino", ""), pet.q("origen", ""), pet.q("punto", "")
+    if not destino and not origen:
+        return 200, {"ok": True, "pendiente": False, "filas": datos["detalle"]}
+    # filtro exacto por IP sobre el top 500 mas los flujos guardados de las IPs de los rankings
+    filas = [f for f in datos["detalle"] + datos.get("detalle_extra", [])
+             if (not destino or f["destino"] == destino) and (not origen or f["origen"] == origen)
+             and (not punto or f["nombre_punto"] == punto)]
+    filas.sort(key=lambda f: f["alertas"], reverse=True)
+    totales = datos.get("detalle_totales", {})
+    if destino:
+        total = totales.get("destino", {}).get(destino, 0)
+    else:
+        total = sum(n for clave, n in totales.get("origen", {}).items()
+                    if clave.split("|", 1)[0] == origen and (not punto or clave == f"{origen}|{punto}"))
+    return 200, {"ok": True, "pendiente": False, "filas": filas, "total": max(total, len(filas)),
+                 "cobertura": datos.get("cobertura", "")}
 
 
 def duenos(pet):

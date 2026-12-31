@@ -25,6 +25,7 @@ legado.test_groq_ajustes
 legado.test_politicas_clase
 legado.test_resolutores_dns
 test_dns_ids
+test_detalle_por_ip
 test_ia_dominios
 test_ia_esquema
 test_ia_privacidad

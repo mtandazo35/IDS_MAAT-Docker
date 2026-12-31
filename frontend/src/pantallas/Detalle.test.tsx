@@ -125,4 +125,32 @@ describe('Detalle: falla un refresco', () => {
     expect(await screen.findByText(/No se pudo actualizar/)).toBeInTheDocument()
     expect(screen.getAllByText('Escaneo Telnet').length).toBeGreaterThan(0)
   })
+
+  it('toma de la URL el filtro por IP, lo pide a la API, lo avisa y deja quitarlo', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
+      if (url.startsWith('/api/v1/detalle?')) {
+        return Promise.resolve(crearRespuesta({ ...detalleEjemplo, filas: [detalleEjemplo.filas[0]], total: 250 }))
+      }
+      if (url.startsWith('/api/v1/detalle')) return Promise.resolve(crearRespuesta(detalleEjemplo))
+      return Promise.resolve(crearRespuesta({ ok: true }))
+    })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/detalle?destino=198.51.100.10']}>
+          <RutasAplicacion />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/Se muestran 1 de 250 flujos/)).toBeInTheDocument()
+    expect(fetchSpy.mock.calls.some(([u]) => String(u).includes('destino=198.51.100.10'))).toBe(true)
+    expect(screen.queryByText('192.0.2.25')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quitar filtro' }))
+    expect(await screen.findByText('192.0.2.25')).toBeInTheDocument()
+    expect(screen.queryByText(/Filtro puesto/)).not.toBeInTheDocument()
+  })
 })

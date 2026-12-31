@@ -140,10 +140,18 @@ export interface DetalleFila {
 
 export type DetalleRespuesta =
   | { ok: true; pendiente: true }
-  | { ok: true; pendiente: false; filas: DetalleFila[] }
+  // total y cobertura solo vienen al filtrar por IP
+  | { ok: true; pendiente: false; filas: DetalleFila[]; total?: number; cobertura?: string }
 
-export function obtenerDetalle(nodo?: string | null) {
-  return consultarApi<DetalleRespuesta>(`/api/v1/detalle${sufijoNodo(nodo)}`)
+export interface FiltroDetalle {
+  destino?: string
+  origen?: string
+  /** Nombre del punto del origen (en «Todos» la misma IP privada se repite). */
+  punto?: string
+}
+
+export function obtenerDetalle(nodo?: string | null, filtro: FiltroDetalle = {}) {
+  return consultarApi<DetalleRespuesta>(`/api/v1/detalle${unirQuery({ nodo, ...filtro })}`)
 }
 
 // --- Eventos ---

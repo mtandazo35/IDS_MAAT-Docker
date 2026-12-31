@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import { RutasAplicacion } from '../rutas/Router'
@@ -109,8 +109,17 @@ describe('EnVivo', () => {
     expect(destinos).not.toHaveTextContent('192.0.2.56')
     fireEvent.keyDown(screen.getByRole('button', { name: 'Ver quién ataca a 198.51.100.20: 2 más' }), { key: 'Enter' })
     expect(await screen.findByRole('menuitem', { name: /192\.0\.2\.56.*7/ })).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Ver todo en Detalle' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/detalle?destino=198.51.100.20'),
+    )
     fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+    const origenes = screen.getByRole('table', { name: 'IPs origen (atacantes)' })
+    expect(within(origenes).getByRole('link', { name: 'Ver en Detalle los flujos de 192.0.2.10' })).toHaveAttribute(
+      'href',
+      expect.stringContaining('/detalle?origen=192.0.2.10'),
+    )
     // sin punto en los datos (un solo punto elegido) no hay columna vacía
     expect(puertos).not.toHaveTextContent('Punto')
     // el desglose por origen vive solo en «Top orígenes»
