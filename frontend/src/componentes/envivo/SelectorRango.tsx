@@ -39,7 +39,10 @@ export function SelectorRango({
   }
 
   React.useEffect(() => {
-    if (abierto) listaRef.current?.children[marcada]?.scrollIntoView?.({ block: 'nearest' })
+    if (!abierto) return
+    // al abrir, la lista aún no está en la página (va en un portal): se espera un fotograma
+    const f = requestAnimationFrame(() => listaRef.current?.children[marcada]?.scrollIntoView?.({ block: 'nearest' }))
+    return () => cancelAnimationFrame(f)
   }, [abierto, marcada])
 
   function elegir(r: Rango) {
@@ -76,7 +79,7 @@ export function SelectorRango({
           sideOffset={6}
           collisionPadding={8}
           aria-label="Elegir periodo"
-          className="z-[60] flex max-h-[min(26rem,var(--radix-popover-content-available-height))] w-[17rem] max-w-[calc(100vw-1rem)] flex-col rounded-[12px] border border-line bg-surface p-1.5 text-ink shadow-[var(--ids-shadow-2)]"
+          className="z-[60] flex max-h-[min(34rem,var(--radix-popover-content-available-height))] w-[17rem] max-w-[calc(100vw-1rem)] flex-col rounded-[12px] border border-line bg-surface p-1.5 text-ink shadow-[var(--ids-shadow-2)]"
         >
           <div className="relative">
             <Search className="pointer-events-none absolute top-2.5 left-2.5 size-4 text-ink-3" aria-hidden="true" />
@@ -107,7 +110,7 @@ export function SelectorRango({
                 onClick={() => elegir(r)}
                 onMouseMove={() => setMarcada(i)}
                 className={cn(
-                  'relative cursor-pointer rounded-[8px] py-2 pr-2.5 pl-4 text-sm',
+                  'relative cursor-pointer rounded-[8px] py-1.5 pr-2.5 pl-4 text-sm',
                   i === marcada && 'bg-surface-2',
                   activa(r) &&
                     'bg-surface-2 font-semibold before:absolute before:inset-y-1.5 before:left-1 before:w-1 before:rounded-full before:bg-brand',

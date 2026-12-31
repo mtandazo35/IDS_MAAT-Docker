@@ -364,7 +364,7 @@ export function EnVivo() {
               etiqueta={rangoLargo?.etiqueta ?? actual.etiqueta}
               nota={
                 puedeVentana
-                  ? 'Hasta 24 horas cambia la ventana del panel para todos; con menos de 30 minutos se ve menos y nadie sale de cuarentena. Los rangos en días son solo de consulta.'
+                  ? 'Hasta 24 horas cambia la ventana para todos. Los rangos en días son solo de consulta.'
                   : 'Los rangos en días son solo de consulta.'
               }
               deshabilitado={mutVentana.isPending}
