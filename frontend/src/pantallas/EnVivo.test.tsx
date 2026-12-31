@@ -128,7 +128,7 @@ describe('EnVivo', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Ventana de tiempo/ }))
     fireEvent.change(await screen.findByRole('combobox', { name: 'Buscar rango' }), { target: { value: 'ultima hora' } })
-    expect(within(screen.getByRole('listbox', { name: 'Rangos' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Última hora'])
+    expect(within(screen.getByRole('listbox', { name: 'Rangos' })).getAllByRole('option').map((o) => o.textContent)).toEqual(['Última hora', 'Últimas 3 horas', 'Últimas 6 horas', 'Últimas 12 horas', 'Últimas 24 horas'])
     fireEvent.click(screen.getByRole('option', { name: 'Última hora' }))
 
     await waitFor(() => {
