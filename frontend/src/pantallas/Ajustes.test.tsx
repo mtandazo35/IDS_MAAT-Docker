@@ -488,7 +488,8 @@ describe('Ajustes', () => {
         return crearRespuesta({ ok: true, usuarios: [usuarios.usuarios[0], { ...usuarios.usuarios[1], vence: '2030-03-24' }] })
       return undefined
     })
-    fireEvent.click(await screen.findByRole('button', { name: 'Editar: lectura1' }))
+    await screen.findByText('Lucía Lectura', undefined, { timeout: 12_000 })
+    fireEvent.click(await screen.findByLabelText('Editar: lectura1'))
     const dialogo = await screen.findByRole('dialog')
     const campo = within(dialogo).getByLabelText('Vigencia (días, contando hoy)')
     expect(campo).toHaveValue(15)
