@@ -98,6 +98,7 @@ class Modulo(unittest.TestCase):
         self.assertEqual((d["n"], d["mejoras"], d["error"]), (0, [], ""))
         self.assertEqual(len(p.pedidas), 2)                  # sin consultar commit por commit
         self.assertFalse(any(c["nuevo"] for c in d["historial"]))
+        self.assertEqual([c["sin_efecto"] for c in d["historial"]], [True, True, False])
 
     def test_cada_mejora_con_su_lado_y_sin_las_que_no_instalan(self):
         compara = dict(COMPARA, **archivos("docs/A.md", "frontend/src/a.tsx"))

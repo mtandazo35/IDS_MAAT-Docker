@@ -21,6 +21,13 @@
     ],
     "historial": [
       {
+        "sha": "f5a6b7c",
+        "asunto": "Guía de actualizaciones",
+        "fecha": "2026-12-23T09:00:00-05:00",
+        "nuevo": false,
+        "sin_efecto": true
+      },
+      {
         "sha": "e4f5a6b",
         "asunto": "Documentación en el panel nuevo",
         "fecha": "2026-12-22T18:00:00-05:00",

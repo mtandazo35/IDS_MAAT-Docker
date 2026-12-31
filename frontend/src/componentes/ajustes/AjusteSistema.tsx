@@ -688,11 +688,13 @@ export function AjusteActualizar() {
                 <tbody>
                   {historial.map((c) => (
                     <tr key={c.sha}>
-                      <Td valor={c.nuevo ? 'Nuevo' : 'Instalado'}>
+                      <Td valor={c.nuevo ? 'Nuevo' : c.sin_efecto ? 'No instala' : 'Instalado'}>
                         {c.nuevo ? (
                           <Chip variante="ok">Nuevo</Chip>
                         ) : (
-                          <span className="text-xs text-ink-3">Instalado</span>
+                          <span className="text-xs text-ink-3">
+                            {c.sin_efecto ? 'No instala' : 'Instalado'}
+                          </span>
                         )}
                       </Td>
                       <Td valor={c.sha}>

@@ -166,7 +166,7 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
 
   Si entre lo instalado y lo último no cambia nada instalable, el panel queda «al día». El aviso, las
   novedades y **Ajustes → Versión** dicen «Backend», «Frontend» o ambos, y solo se listan los commits que
-  instalan algo. Los archivos de cada commit se piden una vez (como mucho 20 por búsqueda) y se guardan con
+  instalan algo; en el historial, los posteriores que no instalan salen como «No instala». Los archivos de cada commit se piden una vez (como mucho 20 por búsqueda) y se guardan con
   la búsqueda. Si GitHub no contesta o corta la lista (300 archivos), se avisa como antes, sin etiqueta.
 - Lo instalado se sabe por el primero de estos que exista:
   1. el `commit` de `estado.json`;

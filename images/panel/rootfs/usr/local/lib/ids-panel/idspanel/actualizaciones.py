@@ -272,7 +272,7 @@ def buscar(estado, version_imagen="", pedir=None, ahora=None, previa=None):
         return out
     cabeza = lista[0]["sha"]
     out.update(objetivo=cabeza, ultimo=_asunto(lista[0]), fecha=_fecha(lista[0]))
-    nuevos = set()
+    nuevos, sin_efecto = set(), set()    # commits posteriores a lo instalado: con y sin algo que instalar
     if not ref:
         out["error"] = "no se sabe qué versión hay instalada: se puede actualizar igual a la última de main"
         out["disponible"] = True
@@ -295,8 +295,9 @@ def buscar(estado, version_imagen="", pedir=None, ahora=None, previa=None):
             delante = cmp.get("ahead_by") if isinstance(cmp.get("ahead_by"), int) else len(commits)
             if cmp.get("status") in ("ahead", "diverged") and delante > 0:
                 nuevos = _novedades(out, cmp, commits, delante, pedir)
+                sin_efecto = {c.get("sha") for c in commits} - nuevos
     out["historial"] = [{"sha": str(c.get("sha", ""))[:7], "asunto": _asunto(c), "fecha": _fecha(c),
-                         "nuevo": c.get("sha") in nuevos}
+                         "nuevo": c.get("sha") in nuevos, "sin_efecto": c.get("sha") in sin_efecto}
                         for c in lista if isinstance(c, dict) and not _es_merge(c) and _asunto(c)]
     return out
 
