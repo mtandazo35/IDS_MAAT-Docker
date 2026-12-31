@@ -1,7 +1,7 @@
 {
   "ok": true,
   "directo": false,
-  "comandos": "# Punto p001 (norte) · puerto 11941/tcp · túnel 10.99.1.0/24\n/interface ovpn-client add name=ids-vpn connect-to=198.51.100.50 port=11941 mode=ip protocol=tcp user=p001-norte password=clave-ejemplo-norte-2026 auth=sha256 cipher=aes256-cbc verify-server-certificate=yes disabled=no\n",
+  "comandos": "# ids-maat p001 (norte) · N=0 · puerto 11941 · túnel 10.99.1.0/24 · RouterOS 6.49+ o 7 (AES-256-CBC)\n# Conectan los dos bloques: pega el de la versión de tu MikroTik.\n#\n# --- RouterOS v7 ---\n/file print file=ids-maat-ca-p001\n:delay 2s\n/file set [find name=\"ids-maat-ca-p001.txt\"] contents=\"-----BEGIN CERTIFICATE-----\\nEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLOEJEMPLO\\n-----END CERTIFICATE-----\\n\"\n/interface ovpn-client add name=ids-vpn connect-to=198.51.100.50 port=11941 protocol=tcp mode=ip \\\n    user=p001-norte password=clave-ejemplo-norte-2026 cipher=aes256-cbc auth=sha1 verify-server-certificate=yes \\\n    add-default-route=no use-peer-dns=no disabled=no\n#\n# --- RouterOS v6 (6.49 o superior) ---\n/file print file=ids-maat-ca-p001\n/interface ovpn-client add name=ids-vpn connect-to=198.51.100.50 port=11941 mode=ip \\\n    user=p001-norte password=clave-ejemplo-norte-2026 cipher=aes256 auth=sha1 verify-server-certificate=yes \\\n    add-default-route=no disabled=no\n",
   "clave_puesta": true,
   "usuario": "p001-norte",
   "clave": "clave-ejemplo-norte-2026",
