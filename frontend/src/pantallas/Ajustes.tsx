@@ -187,7 +187,7 @@ const TARJETAS_AJUSTES: readonly TarjetaIndiceAjustes[] = [
     grupo: 'Detección y respuesta',
     ruta: '/ajustes/ventana',
     titulo: 'Ventana',
-    descripcion: 'Amplitud temporal del resumen en vivo (30 min a 24 h)',
+    descripcion: 'Amplitud temporal del resumen en vivo (5 min a 24 h)',
     icono: Clock,
     visible: (puede) => puede('ajustes.ventana'),
   },

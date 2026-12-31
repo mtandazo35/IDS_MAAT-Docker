@@ -9,6 +9,7 @@ test_imagen_web
 test_n_web
 test_ataques
 test_informe_amenazas
+test_ventana_rangos
 test_ajustes_confianza
 test_vigencia_usuarios
 legado.test_abuso_saliente

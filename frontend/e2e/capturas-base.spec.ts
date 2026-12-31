@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { capturar, mockApi, plegarMenu, ponerTema } from './ayudas'
+import { capturar, esperarAnimaciones, mockApi, plegarMenu, ponerTema } from './ayudas'
 
 test('capturas de login (claro, oscuro y con error)', async ({ page }) => {
   await mockApi(page, { autenticado: false })
@@ -81,4 +81,53 @@ test('capturas de menú desplegado, modal de confirmación y tabla con columnas'
   await page.getByRole('menuitem', { name: 'Cerrar sesión' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await page.screenshot({ path: 'capturas/modal-confirmacion.png' })
+})
+
+const rangoEjemplo = {
+  ok: true,
+  dias: 30,
+  desde: '2026-02-08',
+  hasta: '2026-03-09',
+  datos_desde: '2026-02-20',
+  generado: 1,
+  serie: Array.from({ length: 30 }, (_, i) => ({
+    dia: new Date(Date.UTC(2026, 1, 8 + i)).toISOString().slice(0, 10),
+    alertas: i < 12 ? null : 40 + ((i * 37) % 160),
+  })),
+  total: 2140,
+  equipos: 14,
+  firmas_distintas: 9,
+  firmas: [{ firma: 'ET SCAN ejemplo', nombre: 'Escaneo de puertos', alertas: 900 }],
+  origenes: [
+    { ip: '192.0.2.10', punto: 'Punto Norte', alertas: 700 },
+    { ip: '192.0.2.25', punto: 'Punto Sur', alertas: 310 },
+  ],
+  dominios: [{ dominio: 'malo.example.net', veces: 120 }],
+  entrantes: [{ ip: '198.51.100.7', alertas: 88 }],
+  puertos_entrantes: [{ puerto: '23/tcp', alertas: 60 }],
+  sin_historial: [],
+}
+
+test('capturas del selector de periodo y de un rango en días', async ({ page }) => {
+  await mockApi(page, { autenticado: true, rutas: [{ patron: '/api/v1/resumen/rango', cuerpo: rangoEjemplo }] })
+
+  for (const tema of ['light', 'dark'] as const) {
+    const sufijo = tema === 'light' ? 'claro' : 'oscuro'
+    await ponerTema(page, tema)
+    for (const [ancho, alto, equipo] of [
+      [1440, 900, 'escritorio'],
+      [390, 844, 'movil'],
+    ] as const) {
+      await page.setViewportSize({ width: ancho, height: alto })
+      await page.goto('/')
+      await page.getByRole('button', { name: /^Ventana de tiempo/ }).click()
+      // el último rango y la opción activa se ven sin desplazar la lista
+      await expect(page.getByRole('option', { name: 'Últimos 30 días' })).toBeInViewport({ ratio: 1 })
+      await esperarAnimaciones(page)
+      await page.screenshot({ path: `capturas/selector-periodo-${equipo}-${sufijo}.png` })
+      await page.getByRole('option', { name: 'Últimos 30 días' }).click()
+      await expect(page.getByText('Solo hay datos desde el 20/02')).toBeVisible()
+      await capturar(page, `rango-30-dias-${equipo}-${sufijo}`)
+    }
+  }
 })

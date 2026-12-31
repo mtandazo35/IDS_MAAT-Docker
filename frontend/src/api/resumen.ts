@@ -143,6 +143,33 @@ export function obtenerEstadoResumen(nodo?: string | null) {
   return consultarApi<EstadoVentana>(`/api/v1/resumen/estado${sufijoNodo(nodo)}`)
 }
 
+/** Rango largo de «En vivo» (solo consulta): sale del historial de cada punto. */
+export interface RangoResumen {
+  ok: boolean
+  dias: number
+  desde: string
+  hasta: string
+  datos_desde: string | null
+  generado: number
+  /** `alertas: null` = día sin datos, no un cero. */
+  serie: { dia: string; alertas: number | null }[]
+  total: number
+  equipos: number
+  firmas_distintas: number
+  firmas: { firma: string; nombre: string; alertas: number }[]
+  origenes: { ip: string; punto: string; alertas: number }[]
+  dominios: { dominio: string; veces: number }[]
+  entrantes: { ip: string; alertas: number }[]
+  puertos_entrantes: { puerto: string; alertas: number }[]
+  sin_historial: string[]
+}
+
+export function obtenerRango(dias: number, nodo?: string | null) {
+  const q = new URLSearchParams({ dias: String(dias) })
+  if (nodo) q.set('nodo', nodo)
+  return consultarApi<RangoResumen>(`/api/v1/resumen/rango?${q.toString()}`)
+}
+
 /** `nodo`: lo que se está mirando; el servidor lo genera antes que los demás puntos. */
 export function cambiarVentanaResumen(min: number, nodo?: string | null) {
   return enviarApi<{ ok: boolean }>('PUT', '/api/v1/resumen/ventana', nodo ? { min, nodo } : { min })

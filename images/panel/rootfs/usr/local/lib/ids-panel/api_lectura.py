@@ -3,7 +3,10 @@
 import base64
 import binascii
 import json
+import os
 import re
+import sqlite3
+import threading
 import time
 from datetime import datetime
 from urllib.parse import parse_qs, urlencode
@@ -86,6 +89,107 @@ def conducta(pet):
                  "firmas_ruidosas": datos["firmas_ruidosas"], "actividad": datos["actividad"],
                  "total": datos["total_n"], "pagina": datos["pag"],
                  "paginas": datos["paginas"], "por_pagina": datos["por"]}
+
+
+# --- Rangos largos (2, 7 y 30 días): SOLO CONSULTA ---------------------------------------------
+# Salen del historial de cada punto (historial.db), nunca de los eve.json: no cambian la ventana del
+# panel ni nada de lo que actúa con ella (cuarentena, envíos, avisos, informes).
+RANGOS_DIAS = (2, 7, 30)
+RANGO_CACHE_S = 300
+_RANGO_CACHE = {}                 # (puntos, días) -> (cuándo, respuesta)
+_RANGO_LOCK = threading.Lock()    # una sola lectura grande a la vez
+
+
+def _dia(ts):
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def _mayores(acum, n=10):
+    return sorted(acum.items(), key=lambda kv: (-kv[1], str(kv[0])))[:n]
+
+
+def datos_rango(d, pids, dias_n):
+    """Lo que el historial guarda de los últimos `dias_n` días (hoy incluido) de esos puntos."""
+    ahora = time.time()
+    # mediodía de cada día: un cambio de hora no repite ni salta ninguno
+    hoy = time.localtime(ahora)
+    mediodia = time.mktime((hoy.tm_year, hoy.tm_mon, hoy.tm_mday, 12, 0, 0, 0, 0, -1))
+    pedidos = [_dia(mediodia - i * 86400) for i in range(dias_n - 1, -1, -1)]
+    corte = d.hist_desde(dias_n - 1, ahora)
+    medidos, serie, firmas, origenes, dominios, entrantes, puertos = set(), {}, {}, {}, {}, {}, {}
+    equipos, sin_historial, primeros = set(), [], []
+    for pid in pids:
+        nombre = (d.nodos.punto(pid) or {}).get("nombre") or pid
+        ruta = d.nodos.salida(d.HIST_DB, pid)
+        if not os.path.isfile(ruta):
+            sin_historial.append(nombre)
+            continue
+        c = sqlite3.connect(ruta, timeout=20)
+        try:
+            c.execute("PRAGMA query_only=ON")
+            primero = c.execute("SELECT MIN(hora) FROM resumen").fetchone()[0]
+            if primero is None:
+                sin_historial.append(nombre)
+                continue
+            primeros.append(_dia(primero))
+            medidos.update(f[0] for f in c.execute(
+                "SELECT DISTINCT date(hora,'unixepoch','localtime') FROM resumen WHERE hora >= ?", (corte,)))
+            for dia, cpe, firma, n in c.execute(
+                    "SELECT dia, cpe, clave, n FROM detalle WHERE dia >= ? AND tipo = 'firma'", (pedidos[0],)):
+                if d.cd_es_ruido(firma):
+                    continue
+                serie[dia] = serie.get(dia, 0) + n
+                firmas[firma] = firmas.get(firma, 0) + n
+                origenes[(cpe, nombre)] = origenes.get((cpe, nombre), 0) + n
+                equipos.add((pid, cpe))
+            for dominio, n in c.execute(
+                    "SELECT clave, SUM(n) FROM detalle WHERE dia >= ? AND tipo = 'malo' GROUP BY clave",
+                    (pedidos[0],)):
+                dominios[dominio] = dominios.get(dominio, 0) + n
+            try:
+                for tipo, clave, n in c.execute(
+                        "SELECT tipo, clave, SUM(n) FROM entrante WHERE dia >= ? AND tipo IN ('ip','puerto') "
+                        "GROUP BY tipo, clave", (pedidos[0],)):
+                    destino = entrantes if tipo == "ip" else puertos
+                    destino[clave] = destino.get(clave, 0) + n
+            except sqlite3.OperationalError:
+                pass                      # base de antes de anotar lo que llega de internet
+        finally:
+            c.close()
+    datos_desde = min(primeros) if primeros else None
+    return {"dias": dias_n, "desde": pedidos[0], "hasta": pedidos[-1], "datos_desde": datos_desde,
+            "generado": int(ahora),
+            # None = ese día no se midió (antes de instalar o sin tráfico): no es un cero
+            "serie": [{"dia": x, "alertas": serie.get(x, 0) if x in medidos or x in serie else None}
+                      for x in pedidos],
+            "total": sum(serie.values()), "equipos": len(equipos), "firmas_distintas": len(firmas),
+            "firmas": [{"firma": k, "nombre": d.traducir(k), "alertas": n} for k, n in _mayores(firmas)],
+            "origenes": [{"ip": ip, "punto": punto, "alertas": n} for (ip, punto), n in _mayores(origenes)],
+            "dominios": [{"dominio": k, "veces": n} for k, n in _mayores(dominios)],
+            "entrantes": [{"ip": k, "alertas": n} for k, n in _mayores(entrantes)],
+            "puertos_entrantes": [{"puerto": k, "alertas": n} for k, n in _mayores(puertos)],
+            "sin_historial": sin_historial}
+
+
+def rango(pet):
+    try:
+        dias = int(pet.q("dias", "7"))
+    except (ValueError, TypeError):
+        dias = 0
+    if dias not in RANGOS_DIAS:
+        raise ErrorApi(400, "PETICION_INVALIDA", "El rango debe ser de 2, 7 o 30 días.")
+    d = pet.d
+    nodo = d.nodos.nodo_actual()
+    pids = list(d.nodos.pids()) if d.nodos.es_todos(nodo) else [d.nodos.exigir_pid(nodo)]
+    clave = (tuple(pids), dias)
+    with _RANGO_LOCK:
+        hecho = _RANGO_CACHE.get(clave)
+        if not hecho or time.time() - hecho[0] >= RANGO_CACHE_S:
+            for vieja in [k for k, v in _RANGO_CACHE.items() if time.time() - v[0] >= RANGO_CACHE_S]:
+                del _RANGO_CACHE[vieja]
+            hecho = (time.time(), datos_rango(d, pids, dias))
+            _RANGO_CACHE[clave] = hecho
+    return 200, {"ok": True, **hecho[1]}
 
 
 def puntos_atacados(d, nodo):
@@ -272,6 +376,7 @@ RUTAS = [
     Ruta("GET", "/api/v1/resumen", "resumen.ver", resumen),
     Ruta("GET", "/api/v1/resumen/estado", "resumen.ver", estado),
     Ruta("PUT", "/api/v1/resumen/ventana", "ajustes.ventana", ventana),
+    Ruta("GET", "/api/v1/resumen/rango", "resumen.historico", rango),
     Ruta("GET", "/api/v1/top", "resumen.ver", top),
     Ruta("GET", "/api/v1/detalle", "resumen.ver", detalle),
     Ruta("GET", "/api/v1/duenos", "resumen.ver", duenos),
