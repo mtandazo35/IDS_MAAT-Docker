@@ -434,6 +434,7 @@ export function AjusteActualizar() {
   const instalada = busqueda.instalada || sesion?.version || '—'
   const historial = busqueda.historial ?? []
   const mejoras = busqueda.mejoras ?? []
+  const etiquetas = busqueda.etiquetas ?? []
 
   const enCurso =
     avance.estado === 'en_curso' ||
@@ -497,7 +498,7 @@ export function AjusteActualizar() {
                   {!tieneBusqueda
                     ? 'Aún no se ha buscado: pulsa «Buscar actualizaciones».'
                     : disponible
-                      ? `Hay actualizaciones disponibles${busqueda.n ? ` (${busqueda.n} ${busqueda.n === 1 ? 'cambio' : 'cambios'})` : ''}.`
+                      ? `Hay actualizaciones disponibles${busqueda.area ? ` de ${busqueda.area.toLowerCase()}` : ''}${busqueda.n ? ` (${busqueda.n} ${busqueda.n === 1 ? 'cambio' : 'cambios'})` : ''}.`
                       : busqueda.error
                         ? `No se pudo consultar GitHub: ${busqueda.error}`
                         : 'Estás en la última versión.'}
@@ -528,7 +529,10 @@ export function AjusteActualizar() {
                     {mejoras.map((m, idx) => (
                       <li key={idx} className="flex items-start gap-2">
                         <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-ok" aria-hidden="true" />
-                        <span>{m}</span>
+                        <span>
+                          {etiquetas[idx] ? <strong>{etiquetas[idx]}: </strong> : null}
+                          {m}
+                        </span>
                       </li>
                     ))}
                   </ul>
@@ -684,11 +688,13 @@ export function AjusteActualizar() {
                 <tbody>
                   {historial.map((c) => (
                     <tr key={c.sha}>
-                      <Td valor={c.nuevo ? 'Nuevo' : 'Instalado'}>
+                      <Td valor={c.nuevo ? 'Nuevo' : c.sin_efecto ? 'No instala' : 'Instalado'}>
                         {c.nuevo ? (
                           <Chip variante="ok">Nuevo</Chip>
                         ) : (
-                          <span className="text-xs text-ink-3">Instalado</span>
+                          <span className="text-xs text-ink-3">
+                            {c.sin_efecto ? 'No instala' : 'Instalado'}
+                          </span>
                         )}
                       </Td>
                       <Td valor={c.sha}>

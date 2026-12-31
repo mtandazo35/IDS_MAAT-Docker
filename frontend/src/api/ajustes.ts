@@ -1103,6 +1103,8 @@ export interface HistorialCommit {
   asunto: string
   fecha: string
   nuevo: boolean
+  /** Posterior a lo instalado, pero sin nada que instalar (documentación, pruebas). */
+  sin_efecto?: boolean
 }
 
 export interface BusquedaActualizacion {
@@ -1119,6 +1121,10 @@ export interface BusquedaActualizacion {
   fecha?: string
   n?: number
   mejoras?: string[]
+  /** Lado de cada mejora («Backend», «Frontend», «Backend y frontend» o ""), en el mismo orden. */
+  etiquetas?: string[]
+  /** Lado del total; vacío si no se sabe. */
+  area?: string
   historial?: HistorialCommit[]
   error?: string
 }
