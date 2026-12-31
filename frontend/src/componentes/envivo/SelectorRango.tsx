@@ -1,7 +1,7 @@
 import * as React from 'react'
 import * as Popover from '@radix-ui/react-popover'
 import { ChevronDown, Clock, Search } from 'lucide-react'
-import { cn } from '../../lib/cn'
+import { cn } from '../../lib/utils'
 import type { Rango } from './rangos'
 
 const sinTildes = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
