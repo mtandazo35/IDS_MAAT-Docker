@@ -105,6 +105,23 @@ test('captura del índice de Ajustes en oscuro', async ({ page }) => {
   await capturar(page, 'ajustes-mikrotik-escritorio-oscuro')
 })
 
+test('captura de editar un usuario con caducidad vigente: salen los días que le quedan', async ({ page }) => {
+  await preparar(page)
+  // vence dentro de 14 días contando desde hoy en Ecuador: quedan 15
+  const vence = new Date(Date.now() - 5 * 3_600_000 + 14 * 86_400_000).toISOString().slice(0, 10)
+  const datos = cargarJson('ajustes-usuarios.json') as { usuarios: { user: string; vence?: string }[] }
+  for (const u of datos.usuarios) if (u.user === 'operador') u.vence = vence
+  await page.route('**/api/v1/usuarios', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(datos) })
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/ajustes/usuarios')
+  await page.getByRole('button', { name: 'Editar: operador' }).click()
+  await expect(page.getByLabel('Vigencia (días, contando hoy)')).toHaveValue('15')
+  await capturar(page, 'ajustes-usuarios-modal-vigencia-activa', false)
+})
+
 test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS y aviso', async ({ page }) => {
   test.setTimeout(120_000)
   await preparar(page)
@@ -116,15 +133,6 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await page.getByRole('button', { name: 'Nuevo usuario' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await capturar(page, 'ajustes-usuarios-modal-alta', false)
-  await page.keyboard.press('Escape')
-  await expect(page.getByRole('dialog')).toBeHidden()
-
-  // editar una cuenta con caducidad vigente: el campo sale con los días que le quedan
-  await page.clock.setFixedTime(new Date('2099-12-17T17:00:00Z'))
-  await page.getByRole('button', { name: 'Editar: operador' }).click()
-  await expect(page.getByLabel('Vigencia (días, contando hoy)')).toHaveValue('15')
-  await page.getByLabel('Vigencia (días, contando hoy)').scrollIntoViewIfNeeded()
-  await capturar(page, 'ajustes-usuarios-modal-vigencia-activa', false)
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toBeHidden()
 
