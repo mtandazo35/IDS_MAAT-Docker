@@ -28,6 +28,13 @@ class DnsIds(unittest.TestCase):
         import dns_ids
         self.n = importlib.reload(nodos)
         self.d = importlib.reload(dns_ids)
+
+    def test_direccion_guardada_de_la_lista_de_serie_no_manda(self):
+        os.makedirs(os.path.dirname(self.d.ruta()), exist_ok=True)
+        with open(self.d.ruta(), "w", encoding="utf-8") as f:
+            json.dump({"listas": [dict(self.d._serie(), url="https://example.net/vieja.txt", dominios=7)]}, f)
+        lista = self.d.cargar()["listas"][0]
+        self.assertEqual((lista["url"], lista["dominios"]), (self.d.URL_CONOCIDOS, 7))
         os.makedirs(self.n.CONF, exist_ok=True)
         os.makedirs(os.path.join(self.n.FEEDS, "src"), exist_ok=True)
         # ninguna prueba resuelve nombres de verdad: todo nombre es una IP pública de ejemplo,

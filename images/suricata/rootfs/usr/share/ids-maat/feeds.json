@@ -13,7 +13,7 @@
     },
     {
       "nombre": "hagezi-tif-mini",
-      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt",
+      "url": "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/tif.mini-onlydomains.txt",
       "tipo": "dominios",
       "licencia": "GPL-3.0",
       "ttl_horas": 72,

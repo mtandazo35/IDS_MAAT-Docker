@@ -582,7 +582,7 @@
       "nombre": "HaGeZi TIF mini",
       "proveedor": "HaGeZi",
       "urls": [
-        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/"
+        "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/"
       ],
       "usos": [
         "reglas"
@@ -610,7 +610,7 @@
       "nombre": "HaGeZi TIF medium",
       "proveedor": "HaGeZi",
       "urls": [
-        "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/"
+        "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/"
       ],
       "usos": [
         "dns"

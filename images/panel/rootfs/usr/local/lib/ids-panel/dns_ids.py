@@ -18,7 +18,7 @@ import licencias_feeds
 import nodos
 
 ARCHIVO = "dns-ids.json"
-URL_CONOCIDOS = "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.medium-onlydomains.txt"
+URL_CONOCIDOS = "https://gitlab.com/hagezi/mirror/-/raw/main/dns-blocklists/wildcard/tif.medium-onlydomains.txt"
 TOPE_PUBLICADOS = 420000
 MAX_BYTES = 40 * 1024 * 1024
 REINTENTO_ERROR_S = 3600   # tras una descarga fallida se reintenta a la hora, no a las intervalo_h
@@ -294,6 +294,8 @@ def _cargar():
             base.update(lista)
             if lista["id"] == "hagezi-tif-medium":
                 base["de_serie"] = True
+                # la dirección de la lista de serie la pone el código: la guardada puede haber muerto
+                base["url"] = URL_CONOCIDOS
                 base["agregada_por"] = ""
                 base["agregada"] = None
             listas.append(base)
