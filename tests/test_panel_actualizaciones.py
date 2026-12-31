@@ -181,7 +181,7 @@ class Modulo(unittest.TestCase):
                 b = A.buscar({"canal": canal}, "0.1.99", pedir=gh)
                 self.assertEqual((b["objetivo"], b["disponible"], b["error"], b["canal"]), (esperada, True, "", canal))
                 self.assertEqual(b["mejoras"], ["Panel: botón Actualizar", "Orquestador: sistema.actualizar"])
-        self.assertFalse([u for u in gh.pedidas if "/commits" in u])
+        self.assertFalse([u for u in gh.pedidas if "/commits?" in u])     # la lista de main no se pide
         b = A.buscar({"canal": "estable"}, "0.1.100", pedir=gh)
         self.assertEqual((b["disponible"], b["n"], b["error"]), (False, 0, ""))
 
