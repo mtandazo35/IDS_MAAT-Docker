@@ -63,15 +63,15 @@ function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDest
   const [ip, punto, alertas] = principal
   const otros = datos.total - 1
   return (
-    <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-x-1.5">
+    <span className="inline-grid grid-cols-[15ch_4ch] items-center gap-x-5 text-left font-mono text-xs">
       <span title={`${punto ? `${punto} · ` : ''}${alertas.toLocaleString('es-EC')} alertas`}>
-        <Copiar texto={ip} className="text-xs text-brand-ink" />
+        <Copiar texto={ip} flotante className="text-xs text-brand-ink" />
       </span>
       {otros > 0 && (
         <DropdownMenu.Root>
           <DropdownMenu.Trigger
             aria-label={`Ver quién ataca a ${destino}: ${otros} más`}
-            className="toque relative cursor-pointer rounded px-0.5 font-mono text-xs text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
+            className="toque relative cursor-pointer justify-self-start rounded px-0.5 font-mono text-xs text-ink-2 hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50"
           >
             +{otros}
           </DropdownMenu.Trigger>
@@ -105,7 +105,7 @@ function AtacadoPor({ destino, datos }: { destino: string; datos?: AtacantesDest
         </DropdownMenu.Root>
       )}
       {/* en «Todos» la misma IP privada existe en varios puntos: sin el nombre no se sabe cuál es */}
-      {punto && <span className="w-full truncate text-[11px] text-ink-3">{punto}</span>}
+      {punto && <span className="col-span-2 truncate text-[11px] text-ink-3">{punto}</span>}
     </span>
   )
 }
@@ -164,7 +164,13 @@ function TablaRanking({
             {filas.map((f, i) => (
               <tr key={`${f.principal}-${f.punto}-${f.puerto}-${i}`}>
                 <Td title={f.principal}>
-                  {esIp ? <Copiar texto={f.principal} flotante className="text-xs text-brand-ink" /> : f.principal}
+                  {esIp ? (
+                    <span className="inline-block w-[15ch] text-left font-mono text-xs">
+                      <Copiar texto={f.principal} flotante className="text-xs text-brand-ink" />
+                    </span>
+                  ) : (
+                    f.principal
+                  )}
                 </Td>
                 {atacantes && (
                   <Td valor={atacantes[f.principal]?.top[0]?.[0] ?? ''}>
@@ -174,12 +180,12 @@ function TablaRanking({
                 {conPunto && <Td title={f.punto || undefined}>{f.punto || '—'}</Td>}
                 {conPuerto && (
                   <Td className="font-mono text-xs">
-                    {f.puerto || '—'}
-                    {f.otros && (
-                      <span className="ml-1.5 text-ink-2" title={`${f.otros} puertos más`}>
+                    <span className="inline-grid grid-cols-[9ch_4ch] gap-x-2 text-left">
+                      <span>{f.puerto || '—'}</span>
+                      <span className="text-ink-2" title={f.otros ? `${f.otros} puertos más` : undefined}>
                         {f.otros}
                       </span>
-                    )}
+                    </span>
                   </Td>
                 )}
                 <Td valor={f.valor} className="font-mono font-semibold">
