@@ -37,6 +37,17 @@ BUSCAR_CADA_S = 1800        # búsqueda automática como mucho cada 30 min (la A
 AVANCE_COLGADO_S = 3600     # «en curso» sin moverse tanto tiempo: la actualización murió
 TIMEOUT_S = 15
 
+MAX_DETALLE = 20            # commits nuevos de los que se piden sus archivos en una búsqueda
+TOPE_ARCHIVOS = 300         # GitHub corta ahí la lista de archivos: con tantos no se sabe qué falta
+
+# Qué ruta del repo instala ids-actualizar.sh, y en qué lado. Lo que no está aquí (docs, pruebas,
+# .github, install.sh, lo del host que este botón no toca) no cambia nada en el servidor.
+RUTAS_FRONTEND = ("frontend/", "images/web/")
+RUTAS_BACKEND = ("images/panel/", "images/dns/", "images/base.env", "images/build.sh",
+                 "orquestador/", "host/systemd/", "host/logrotate/")
+RUTAS_SOLO_VERSION = ("images/vpn/", "images/suricata/")   # solo llegan con las imágenes firmadas
+RE_SIN_EFECTO = re.compile(r"\.md\Z|\Afrontend/(?:e2e|src/test)/|\.test\.tsx?\Z")
+
 FICHERO_BUSQUEDA = "actualizacion-busqueda.json"
 FICHERO_AVANCE = "actualizacion.json"
 
@@ -78,6 +89,68 @@ def instalada(estado, version_imagen=""):
         if m:
             return "v" + m.group(1), "v" + m.group(1)
     return "", version_imagen or ""
+
+
+def area_de(archivos, firmado=False):
+    """"Backend", "Frontend", "Backend y frontend", "" (nada de eso se instala) o None si no se sabe
+    (GitHub no dio la lista, o la cortó). `firmado`: canales estable y canario."""
+    if not isinstance(archivos, list) or len(archivos) >= TOPE_ARCHIVOS:
+        return None
+    detras = front = False
+    for f in archivos:
+        if not isinstance(f, dict) or not isinstance(f.get("filename"), str):
+            return None
+        for ruta in (f["filename"], f.get("previous_filename")):
+            if not isinstance(ruta, str) or RE_SIN_EFECTO.search(ruta):
+                continue
+            front = front or ruta.startswith(RUTAS_FRONTEND)
+            detras = detras or ruta.startswith(RUTAS_BACKEND + (RUTAS_SOLO_VERSION if firmado else ()))
+    return _junta(detras, front)
+
+
+def _junta(detras, front):
+    if detras and front:
+        return "Backend y frontend"
+    return "Backend" if detras else "Frontend" if front else ""
+
+
+def _novedades(out, cmp, commits, delante, pedir):
+    """Rellena disponible/n/mejoras/etiquetas/area con lo que de verdad se instala entre lo instalado
+    y lo último. Devuelve los sha que instalan algo (o de los que no se sabe). Los archivos de cada
+    commit no cambian nunca: se guardan en out["archivos"] y no se vuelven a pedir. Ante la duda se
+    avisa como antes."""
+    firmado = out["canal"] in CANALES_FIRMADOS
+    total = area_de(cmp.get("files"), firmado)
+    if total == "":                                  # entre los dos puntos no cambia nada instalable
+        return set()
+    propios = [c for c in reversed(commits) if not _es_merge(c) and _asunto(c)]
+    cache, sabidos, pedidos, sin_red = out["archivos"], {}, 0, False
+    for c in propios:
+        sha = str(c.get("sha", ""))
+        area = cache.get(sha)
+        if area is None and not sin_red and pedidos < MAX_DETALLE and RE_SHA.match(sha):
+            pedidos += 1
+            try:
+                area = area_de((pedir("%s/commits/%s" % (API, sha)) or {}).get("files"), firmado)
+            except Exception:  # noqa: BLE001 - límite de la API o sin red: el resto sin etiqueta
+                sin_red = True
+        if area is not None:
+            sabidos[sha] = area
+    out["archivos"] = sabidos
+    utiles = [c for c in propios if sabidos.get(str(c.get("sha", ""))) != ""]
+    if total is None:
+        areas = [sabidos.get(str(c.get("sha", ""))) for c in utiles]
+        if None not in areas and utiles:
+            total = _junta(any("ackend" in a for a in areas), any("rontend" in a for a in areas))
+        elif not utiles and propios and len(commits) >= delante:
+            return set()
+    out["disponible"] = True
+    out["area"] = total or ""
+    # con más commits de los que GitHub lista, o sin commits sueltos, vale la cuenta de GitHub
+    out["n"] = len(utiles) + max(0, delante - len(commits)) if propios else delante
+    out["mejoras"] = [_asunto(c) for c in utiles][:MAX_MEJORAS]
+    out["etiquetas"] = [sabidos.get(str(c.get("sha", "")), "") for c in utiles][:MAX_MEJORAS]
+    return {c.get("sha") for c in utiles}
 
 
 def pedir_github(url, timeout=TIMEOUT_S):
@@ -159,10 +232,8 @@ def _buscar_version(out, ref, texto, pedir):
         # con un commit de main instalado, solo si la versión lo lleva dentro («ahead»): nunca atrás
         if cmp is not None and (puesta is not None or cmp.get("status") == "ahead"):
             commits = [c for c in (cmp.get("commits") or []) if isinstance(c, dict)]
-            out["disponible"] = True
-            out["n"] = cmp.get("ahead_by") if isinstance(cmp.get("ahead_by"), int) else len(commits)
-            out["mejoras"] = [_asunto(c) for c in reversed(commits)
-                              if not _es_merge(c) and _asunto(c)][:MAX_MEJORAS]
+            delante = cmp.get("ahead_by") if isinstance(cmp.get("ahead_by"), int) else len(commits)
+            _novedades(out, cmp, commits, delante, pedir)
     out["historial"] = [{"sha": r["tag_name"], "asunto": linea(r), "fecha": str(r.get("published_at") or ""),
                          "nuevo": out["disponible"] and (_numeros(r["tag_name"]) > puesta if puesta
                                                          else r is vers[0])}
@@ -170,18 +241,26 @@ def _buscar_version(out, ref, texto, pedir):
     return out
 
 
-def buscar(estado, version_imagen="", pedir=None, ahora=None):
+def buscar(estado, version_imagen="", pedir=None, ahora=None, previa=None):
     """Lo que hay nuevo en main respecto a lo instalado. Nunca lanza: un fallo vuelve en «error».
 
     {"v", "checked", "instalada", "ref", "disponible", "objetivo" (sha de 40 del último commit de
      main), "ultimo" (su asunto), "fecha" (ISO en UTC), "n" (commits nuevos), "mejoras" [asuntos,
-     del más nuevo al más viejo], "historial" [{"sha", "asunto", "fecha", "nuevo"}], "error"}"""
+     del más nuevo al más viejo], "etiquetas" [lado de cada una], "area" (lado del total), "historial"
+     [{"sha", "asunto", "fecha", "nuevo"}], "archivos" {sha: lado}, "error"}
+
+    Solo cuentan los cambios que ids-actualizar.sh instala (area_de); `previa` es la búsqueda
+    anterior, de la que se aprovechan los archivos ya consultados."""
     pedir = pedir or pedir_github
     ahora = int(ahora if ahora is not None else time.time())
     ref, texto = instalada(estado, version_imagen)
     out = {"v": 1, "checked": ahora, "instalada": texto, "ref": ref, "disponible": False,
            "objetivo": "", "ultimo": "", "fecha": "", "n": 0, "mejoras": [], "historial": [],
-           "error": "", "canal": canal(estado)}
+           "error": "", "canal": canal(estado), "area": "", "etiquetas": [], "archivos": {}}
+    guardados = (previa or {}).get("archivos")
+    # las rutas que cuentan cambian con el canal: lo consultado en otro no vale
+    if isinstance(guardados, dict) and previa.get("canal") == out["canal"]:
+        out["archivos"] = {k: v for k, v in guardados.items() if isinstance(v, str)}
     if out["canal"] in CANALES_FIRMADOS:
         return _buscar_version(out, ref, texto, pedir)
     try:
@@ -215,10 +294,7 @@ def buscar(estado, version_imagen="", pedir=None, ahora=None):
             commits = [c for c in (cmp.get("commits") or []) if isinstance(c, dict)]
             delante = cmp.get("ahead_by") if isinstance(cmp.get("ahead_by"), int) else len(commits)
             if cmp.get("status") in ("ahead", "diverged") and delante > 0:
-                out["disponible"] = True
-                out["n"] = delante
-                nuevos = {c.get("sha") for c in commits}
-                out["mejoras"] = [_asunto(c) for c in reversed(commits) if not _es_merge(c) and _asunto(c)][:MAX_MEJORAS]
+                nuevos = _novedades(out, cmp, commits, delante, pedir)
     out["historial"] = [{"sha": str(c.get("sha", ""))[:7], "asunto": _asunto(c), "fecha": _fecha(c),
                          "nuevo": c.get("sha") in nuevos}
                         for c in lista if isinstance(c, dict) and not _es_merge(c) and _asunto(c)]

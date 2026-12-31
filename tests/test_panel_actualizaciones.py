@@ -43,12 +43,18 @@ COMPARA = {"status": "ahead", "ahead_by": 3, "base_commit": {"sha": VIEJO},
                        commit(MERGE, "Merge branch x", padres=2), commit(NUEVO2, "Panel: botón Actualizar")]}
 
 
+def archivos(*rutas):
+    return {"files": [{"filename": r} for r in rutas]}
+
+
 def github(respuestas):
     """pedir() falso: {fragmento de URL: respuesta o excepción}; apunta las URL pedidas."""
     pedidas = []
 
     def pedir(url):
         pedidas.append(url)
+        if "/commits/" in url and not any(f.startswith("/commits/") for f in respuestas):
+            return {}                                # detalle de un commit sin lista de archivos
         for frag, r in respuestas.items():
             if frag in url:
                 if isinstance(r, Exception):
@@ -72,6 +78,49 @@ class Modulo(unittest.TestCase):
         self.assertEqual(A.instalada({}, "v0.1.2"), ("v0.1.2", "v0.1.2"))
         self.assertEqual(A.instalada({"commit": "no-es-sha"}, "dev"), ("", "dev"))
 
+    def test_area_de_los_archivos(self):
+        for rutas, area in ((["docs/A.md", "tests/test_x.py", ".github/workflows/ci.yml", "README.md",
+                              "install.sh", "frontend/e2e/a.ts", "frontend/src/a.test.tsx"], ""),
+                            (["images/panel/x.py", "docs/A.md"], "Backend"),
+                            (["orquestador/ids_orq.py"], "Backend"),
+                            (["frontend/src/documentacion/contenido.ts"], "Frontend"),
+                            (["images/web/nginx.conf", "images/dns/Dockerfile"], "Backend y frontend"),
+                            (["images/suricata/Dockerfile"], "")):
+            self.assertEqual(A.area_de(archivos(*rutas)["files"]), area, rutas)
+        self.assertEqual(A.area_de([{"filename": "images/vpn/x"}], firmado=True), "Backend")
+        self.assertIsNone(A.area_de(None))
+        self.assertIsNone(A.area_de([{"filename": "docs/a"}] * A.TOPE_ARCHIVOS))
+
+    def test_solo_documentacion_es_estar_al_dia(self):
+        p = github({"/commits?": LISTA, "/compare/": dict(COMPARA, **archivos("docs/A.md", "tests/t.py"))})
+        d = A.buscar({"commit": VIEJO}, pedir=p)
+        self.assertFalse(d["disponible"])
+        self.assertEqual((d["n"], d["mejoras"], d["error"]), (0, [], ""))
+        self.assertEqual(len(p.pedidas), 2)                  # sin consultar commit por commit
+        self.assertFalse(any(c["nuevo"] for c in d["historial"]))
+
+    def test_cada_mejora_con_su_lado_y_sin_las_que_no_instalan(self):
+        compara = dict(COMPARA, **archivos("docs/A.md", "frontend/src/a.tsx"))
+        p = github({"/commits?": LISTA, "/compare/": compara,
+                    "/commits/" + NUEVO2: archivos("frontend/src/a.tsx"),
+                    "/commits/" + NUEVO1: archivos("docs/A.md")})
+        d = A.buscar({"commit": VIEJO}, pedir=p)
+        self.assertTrue(d["disponible"])
+        self.assertEqual((d["area"], d["n"]), ("Frontend", 1))
+        self.assertEqual((d["mejoras"], d["etiquetas"]), (["Panel: botón Actualizar"], ["Frontend"]))
+        # la siguiente búsqueda no vuelve a pedir lo que ya sabe
+        antes = len(p.pedidas)
+        d2 = A.buscar({"commit": VIEJO}, pedir=p, previa=d)
+        self.assertEqual(len(p.pedidas), antes + 2)
+        self.assertEqual(d2["mejoras"], d["mejoras"])
+
+    def test_sin_saber_que_cambio_se_avisa_como_antes(self):
+        p = github({"/commits?": LISTA, "/compare/": COMPARA, "/commits/": http_error(403)})
+        d = A.buscar({"commit": VIEJO}, pedir=p)
+        self.assertTrue(d["disponible"])
+        self.assertEqual((d["area"], d["n"], d["etiquetas"]), ("", 2, ["", ""]))
+        self.assertEqual(sum("/commits/" in u for u in p.pedidas), 1)     # al primer fallo para
+
     def test_al_dia(self):
         p = github({"/commits?": [commit(VIEJO, "Lo instalado")]})
         d = A.buscar({"commit": VIEJO}, pedir=p, ahora=100)
@@ -85,7 +134,7 @@ class Modulo(unittest.TestCase):
         d = A.buscar({"commit": VIEJO}, pedir=p)
         self.assertTrue(d["disponible"])
         self.assertEqual(d["objetivo"], NUEVO2)
-        self.assertEqual(d["n"], 3)
+        self.assertEqual(d["n"], 2)                  # el merge no cuenta
         self.assertEqual(d["mejoras"], ["Panel: botón Actualizar", "Orquestador: sistema.actualizar"])
         self.assertIn("/compare/%s...%s" % (VIEJO, NUEVO2), p.pedidas[1])
         self.assertEqual([(h["sha"], h["nuevo"]) for h in d["historial"]],

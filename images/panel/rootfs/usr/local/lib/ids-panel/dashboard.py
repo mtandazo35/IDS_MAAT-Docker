@@ -13786,7 +13786,8 @@ def act_avance():
 
 def act_buscar_ahora():
     """Pregunta ya a GitHub (boton «Buscar actualizaciones») y guarda el resultado."""
-    d = actualizaciones.buscar(nodos.leer_estado(), PANEL_VERSION)
+    d = actualizaciones.buscar(nodos.leer_estado(), PANEL_VERSION,
+                               previa=actualizaciones.leer_busqueda(nodos.ESTADO))
     try:
         actualizaciones.guardar_busqueda(nodos.ESTADO, d)
     except OSError:
@@ -13839,6 +13840,12 @@ def _act_form(objetivo, fid, etiqueta="&#8681; Actualizar ahora", clase="updgo")
 _IC_ACT = ('<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" '
            'd="M5 20h14v-2H5v2zM19 9h-4V3H9v6H5l7 7 7-7z"/></svg>')
 
+def _act_mejoras(b):
+    """Las novedades ya escapadas, cada una con su lado («Backend», «Frontend») si se sabe."""
+    etiquetas = b.get("etiquetas") or []
+    return [(f"<b>{html.escape(etiquetas[i])}:</b> " if i < len(etiquetas) and etiquetas[i] else "")
+            + html.escape(m) for i, m in enumerate(b.get("mejoras") or [])]
+
 def _actualizacion_nav():
     """(aviso, ventana) para el admin: el aviso va en el menu del usuario como la notificacion de
     una app («Actualizacion disponible», y el punto sobre su foto) cuando hay commits nuevos en main;
@@ -13855,7 +13862,7 @@ def _actualizacion_nav():
     if not b.get("disponible") or not b.get("objetivo"):
         return "", ""
     mej = b.get("mejoras") or []
-    items = "".join(f"<li>{html.escape(m)}</li>" for m in mej) or "<li>Varias mejoras del panel y del orquestador.</li>"
+    items = "".join(f"<li>{m}</li>" for m in _act_mejoras(b)) or "<li>Varias mejoras del panel y del orquestador.</li>"
     try:
         resto = max(0, int(b.get("n") or 0) - len(mej))
     except (TypeError, ValueError):
@@ -13866,12 +13873,14 @@ def _actualizacion_nav():
         n = int(b.get("n") or 0)
     except (TypeError, ValueError):
         n = 0
-    detalle = (f"{n} cambio(s) nuevo(s)" if n else "Hay una versión nueva") + ": pulsa para ver las mejoras."
+    area = b.get("area") or ""
+    detalle = ((area + " &middot; " if area else "")
+               + (f"{n} cambio(s) nuevo(s)" if n else "Hay una versión nueva") + ": pulsa para ver las mejoras.")
     aviso = ("<button type=button role=menuitem class=unotif "
              "onclick=\"var m=document.getElementById('umenu');if(m)m.hidden=true;"
              "document.getElementById('updov').style.display='flex'\">"
              "<span class=unic>" + _IC_ACT + "</span><span class=untx><b>Actualizaci&oacute;n disponible</b>"
-             f"<small>{html.escape(detalle)}</small></span></button>")
+             f"<small>{detalle}</small></span></button>")
     ventana = (
         "<div id=updov class=updov onmousedown=\"this._dn=event.target\" onclick=\"if(event.target===this&&this._dn===this){this.style.display='none'}\">"
         "<div class=updbox role=dialog aria-modal=true aria-labelledby=updtit>"
@@ -14057,6 +14066,7 @@ def tarjeta_version():
         n = b.get("n") or 0
         badge = "<span class='verbadge new'>hay una versión nueva</span>"
         estado = ("<div class='verstatus new'>&#9432; Hay actualizaciones disponibles"
+                  + (f" de {esc(b['area'].lower())}" if b.get("area") else "")
                   + (f" ({esc(str(n))} cambio(s))" if n else "") + "</div>")
     elif err:
         badge = "<span class='verbadge warn'>sin verificar</span>"
@@ -14067,7 +14077,7 @@ def tarjeta_version():
     aviso_err = (f"<p class=hint style='text-align:center;margin:-6px 0 12px'>{esc(err)}</p>"
                  if disp and err else "")
     mejoras = b.get("mejoras") or []
-    lista_mej = ("<ul class=vermej>" + "".join(f"<li>{esc(m)}</li>" for m in mejoras) + "</ul>") if disp and mejoras else ""
+    lista_mej = ("<ul class=vermej>" + "".join(f"<li>{m}</li>" for m in _act_mejoras(b)) + "</ul>") if disp and mejoras else ""
     if actualizaciones.en_curso(av):
         acciones = ("<div class=veractions><a class=updgo style='text-decoration:none' href='/actualizando'>"
                     "Actualizando&hellip; ver el avance</a></div>")

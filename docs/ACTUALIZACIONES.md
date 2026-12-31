@@ -155,6 +155,19 @@ que actualice el **panel y el orquestador**, sin tocar los puntos, y que salga d
   - en un hilo de fondo, cada 30 min, o al pulsar Buscar;
   - lo guarda en `/srv/ids/panel/estado/actualizacion-busqueda.json`;
   - el módulo es `idspanel/actualizaciones.py`.
+- **Solo se anuncia lo que se instala.** `area_de` clasifica los archivos cambiados:
+
+  | Rutas | Lado |
+  |---|---|
+  | `frontend/`, `images/web/` | Frontend |
+  | `images/panel/`, `images/dns/`, `images/base.env`, `images/build.sh`, `orquestador/`, `host/systemd/`, `host/logrotate/` | Backend |
+  | `images/vpn/`, `images/suricata/` | Backend, solo en `estable` y `canario` (imágenes firmadas) |
+  | `docs/`, `tests/`, `.github/`, `scripts/`, `*.md`, `install.sh`, `frontend/e2e/`, `*.test.tsx` | nada |
+
+  Si entre lo instalado y lo último no cambia nada instalable, el panel queda «al día». El aviso, las
+  novedades y **Ajustes → Versión** dicen «Backend», «Frontend» o ambos, y solo se listan los commits que
+  instalan algo. Los archivos de cada commit se piden una vez (como mucho 20 por búsqueda) y se guardan con
+  la búsqueda. Si GitHub no contesta o corta la lista (300 archivos), se avisa como antes, sin etiqueta.
 - Lo instalado se sabe por el primero de estos que exista:
   1. el `commit` de `estado.json`;
   2. la versión de la imagen del panel (`main-<sha>` / `lab-<sha>`);

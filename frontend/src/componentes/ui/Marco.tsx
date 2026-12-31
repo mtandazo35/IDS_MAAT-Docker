@@ -304,7 +304,7 @@ function MenuUsuario() {
                 <small className="text-xs text-ink-2">
                   {actualizando
                     ? 'Pulsa para ver el avance.'
-                    : `${nCambios > 0 ? `${nCambios} cambio(s) nuevo(s)` : 'Hay una versión nueva'}: pulsa para ver las mejoras.`}
+                    : `${busqueda?.area ? `${busqueda.area} · ` : ''}${nCambios > 0 ? `${nCambios} cambio(s) nuevo(s)` : 'Hay una versión nueva'}: pulsa para ver las mejoras.`}
                 </small>
               </span>
             </DropdownMenu.Item>

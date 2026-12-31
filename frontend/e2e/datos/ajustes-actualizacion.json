@@ -12,6 +12,8 @@
     "ultimo": "e4f5a6b",
     "fecha": "2026-12-22T18:00:00-05:00",
     "n": 3,
+    "area": "Backend y frontend",
+    "etiquetas": ["Backend", "Frontend", "Frontend"],
     "mejoras": [
       "Registro con paginación por cursor",
       "Ajustes en tarjetas separadas",
