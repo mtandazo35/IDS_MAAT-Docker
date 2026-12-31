@@ -469,6 +469,53 @@ describe('Ajustes', () => {
     })
   })
 
+  it('Usuarios: al editar salen los días que quedan y solo un número distinto mueve la fecha', async () => {
+    // 04:30 UTC del día 11 todavía es el día 10 en Ecuador
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2030-03-11T04:30:00Z'))
+    const cuerpos: string[] = []
+    montar('/ajustes/usuarios', sesion('admin', ['usuarios.ver', 'usuarios.editar']), (url, init) => {
+      if (url === '/api/v1/usuarios/lectura1' && init?.method === 'PUT') {
+        cuerpos.push(String(init.body))
+        return crearRespuesta({ ok: true, mensaje: 'Guardado.' })
+      }
+      if (url === '/api/v1/usuarios')
+        return crearRespuesta({ ok: true, usuarios: [usuarios.usuarios[0], { ...usuarios.usuarios[1], vence: '2030-03-24' }] })
+      return undefined
+    })
+    const abrir = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Editar: lectura1' }))
+      return screen.findByRole('dialog')
+    }
+    const guardar = async (dialogo: HTMLElement, veces: number) => {
+      fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar cambios' }))
+      await waitFor(() => expect(cuerpos).toHaveLength(veces))
+      await waitFor(() => expect(screen.queryByLabelText('Vigencia (días, contando hoy)')).not.toBeInTheDocument())
+    }
+
+    let dialogo = await abrir()
+    const campo = () => within(dialogo).getByLabelText('Vigencia (días, contando hoy)')
+    expect(campo()).toHaveValue(15)
+    expect(within(dialogo).getByText(/Activo hasta el 24\/03\/2030/)).toBeInTheDocument()
+    // pasa la medianoche con la ventana abierta: la fecha no se manda
+    vi.setSystemTime(new Date('2030-03-11T05:30:00Z'))
+    await guardar(dialogo, 1)
+    expect(cuerpos[0]).not.toContain('vigencia')
+
+    dialogo = await abrir()
+    fireEvent.change(campo(), { target: { value: '' } })
+    expect(within(dialogo).getByText(/dejarlo vacío no cambia nada/)).toBeInTheDocument()
+    await guardar(dialogo, 2)
+    expect(cuerpos[1]).not.toContain('vigencia')
+
+    dialogo = await abrir()
+    fireEvent.change(campo(), { target: { value: '30' } })
+    await guardar(dialogo, 3)
+    expect(cuerpos[2]).toContain('vigencia_dias')
+    expect(cuerpos[2]).toContain('30')
+    vi.useRealTimers()
+  })
+
   it('IPs de confianza: lista redes y bloqueos y desbloquea una IP', async () => {
     const fetchSpy = montar('/ajustes/confianza', sesion('admin', ['ajustes.confianza']), (url, init) => {
       if (url === '/api/v1/ajustes/confianza/desbloquear' && init?.method === 'POST') {

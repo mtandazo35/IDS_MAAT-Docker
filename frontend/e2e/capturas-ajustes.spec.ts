@@ -119,6 +119,15 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toBeHidden()
 
+  // editar una cuenta con caducidad vigente: el campo sale con los días que le quedan
+  await page.clock.setFixedTime(new Date('2099-12-17T17:00:00Z'))
+  await page.getByRole('button', { name: 'Editar: operador' }).click()
+  await expect(page.getByLabel('Vigencia (días, contando hoy)')).toHaveValue('15')
+  await page.getByLabel('Vigencia (días, contando hoy)').scrollIntoViewIfNeeded()
+  await capturar(page, 'ajustes-usuarios-modal-vigencia-activa', false)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+
   // editar una cuenta vencida: la fecha, «Quitar la caducidad» y días nuevos
   await page.getByRole('button', { name: 'Editar: lectura1' }).click()
   await expect(page.getByText(/Venció el 15\/01\/2020/).last()).toBeVisible()

@@ -66,6 +66,11 @@ function ultimoDia(dias: number) {
   return new Date(ecuador + (dias - 1) * 86_400_000).toISOString().slice(0, 10)
 }
 
+/** Días que le quedan hasta `vence` contando hoy (Ecuador); 0 o menos si ya pasó. */
+function diasQueQuedan(vence: string) {
+  return Math.round((Date.parse(vence) - Date.parse(ultimoDia(1))) / 86_400_000) + 1
+}
+
 /** Sub-ruta `/ajustes/usuarios`: gestión de usuarios, roles, puntos y permisos propios. */
 export function AjusteUsuarios() {
   const { sesion, puede } = useSesion()
@@ -120,6 +125,9 @@ export function AjusteUsuarios() {
   const [fModoPermisos, setFModoPermisos] = React.useState<'rol' | 'propios'>('rol')
   const [fPermisos, setFPermisos] = React.useState<string[]>([])
   const [fDias, setFDias] = React.useState('')
+  // lo que traía el campo al abrir: solo un número distinto cambia la fecha (aunque pase la medianoche)
+  const [fDiasInicial, setFDiasInicial] = React.useState('')
+  const diasCambiados = fDias !== fDiasInicial
   const [fSinCaducidad, setFSinCaducidad] = React.useState(false)
 
   const rolesDisponibles = React.useMemo(() => {
@@ -149,6 +157,7 @@ export function AjusteUsuarios() {
     setFModoPermisos('rol')
     setFPermisos([...(PLANTILLAS_ROL[rolInicial] ?? [])])
     setFDias('')
+    setFDiasInicial('')
     setFSinCaducidad(false)
     setModalAlta(true)
   }
@@ -168,7 +177,10 @@ export function AjusteUsuarios() {
     setFPuntos(u.puntos ?? [])
     setFModoPermisos(tienePropios ? 'propios' : 'rol')
     setFPermisos(tienePropios ? [...(u.permisos ?? [])] : [...(PLANTILLAS_ROL[u.role] ?? [])])
-    setFDias('')
+    const quedan = u.vence && !u.vencido ? diasQueQuedan(u.vence) : 0
+    const dias = quedan > 0 ? String(quedan) : ''
+    setFDias(dias)
+    setFDiasInicial(dias)
     setFSinCaducidad(false)
     setUsuarioEditar(u)
   }
@@ -341,7 +353,7 @@ export function AjusteUsuarios() {
   }
 
   const diasValidos = () => {
-    if (!fDias) return true
+    if (!fDias || !diasCambiados) return true
     const n = Number(fDias)
     if (Number.isInteger(n) && n >= 1 && n <= VIGENCIA_MAX_DIAS) return true
     setAviso({
@@ -419,7 +431,7 @@ export function AjusteUsuarios() {
     }
     if (!diasValidos()) return
     if (fSinCaducidad) cuerpo.vigencia_quitar = '1'
-    else if (fDias) cuerpo.vigencia_dias = fDias
+    else if (fDias && diasCambiados) cuerpo.vigencia_dias = fDias
     mutEditar.mutate({ user: usuarioEditar.user, datos: cuerpo })
   }
 
@@ -428,17 +440,21 @@ export function AjusteUsuarios() {
     const esMia = u !== null && u.user === sesion?.usuario
     const dias = Number(fDias)
     const nueva =
-      fDias && Number.isInteger(dias) && dias >= 1 && dias <= VIGENCIA_MAX_DIAS
+      fDias && diasCambiados && Number.isInteger(dias) && dias >= 1 && dias <= VIGENCIA_MAX_DIAS
         ? ultimoDia(dias)
         : ''
     let estado = 'Vacía = la cuenta no caduca.'
-    if (esMia) estado = 'No puedes cambiar la vigencia de tu propia cuenta.'
+    const vigente = u?.vence && !u.vencido ? fechaCorta(u.vence) : ''
+    if (esMia)
+      estado = `${vigente ? `Activo hasta el ${vigente}. ` : ''}No puedes cambiar la vigencia de tu propia cuenta.`
     else if (fSinCaducidad) estado = 'Al guardar, la cuenta dejará de caducar.'
     else if (nueva) estado = `Activo hasta el ${fechaCorta(nueva)} incluido (hora de Ecuador).`
     else if (u?.vence)
       estado = u.vencido
         ? `Venció el ${fechaCorta(u.vence)}: no puede entrar. Escribe días nuevos para renovarla.`
-        : `Activo hasta el ${fechaCorta(u.vence)}. Vacía = no se cambia.`
+        : fDias
+          ? `Activo hasta el ${vigente} incluido. Si no cambias el número, la fecha no se mueve.`
+          : `Sigue activo hasta el ${vigente}: dejarlo vacío no cambia nada. Para que no caduque, marca «Quitar la caducidad».`
     else if (u) estado = 'Sin caducidad. Escribe días para ponerle una.'
 
     return (
@@ -452,7 +468,8 @@ export function AjusteUsuarios() {
             type="number"
             inputMode="numeric"
             min={1}
-            max={VIGENCIA_MAX_DIAS}
+            // lo que ya traía la cuenta no lo frena el navegador aunque pase del tope
+            max={diasCambiados ? VIGENCIA_MAX_DIAS : undefined}
             step={1}
             value={fDias}
             onChange={(e) => setFDias(e.target.value)}
