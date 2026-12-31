@@ -131,6 +131,10 @@ function TablaRanking({
   const maxVal = filas.reduce((m, f) => Math.max(m, f.valor), 0) || 1
   const conPunto = filas.some((f) => f.punto)
   const conPuerto = filas.some((f) => f.puerto)
+  // puerto y «+N» en dos huecos del ancho del texto más largo: quedan en columna sin ensanchar la tabla
+  const anchoPuerto = Math.max(1, ...filas.map((f) => f.puerto?.length ?? 0))
+  const anchoOtros = Math.max(0, ...filas.map((f) => f.otros?.length ?? 0))
+  const huecosPuerto = anchoOtros ? `${anchoPuerto}ch ${anchoOtros}ch` : `${anchoPuerto}ch`
 
   return (
     <Tarjeta className="flex min-w-0 flex-col overflow-hidden">
@@ -180,11 +184,13 @@ function TablaRanking({
                 {conPunto && <Td title={f.punto || undefined}>{f.punto || '—'}</Td>}
                 {conPuerto && (
                   <Td className="font-mono text-xs">
-                    <span className="inline-grid grid-cols-[9ch_4ch] gap-x-2 text-left">
+                    <span className="inline-grid gap-x-1.5 text-left" style={{ gridTemplateColumns: huecosPuerto }}>
                       <span>{f.puerto || '—'}</span>
-                      <span className="text-ink-2" title={f.otros ? `${f.otros} puertos más` : undefined}>
-                        {f.otros}
-                      </span>
+                      {f.otros && (
+                        <span className="text-ink-2" title={`${f.otros} puertos más`}>
+                          {f.otros}
+                        </span>
+                      )}
                     </span>
                   </Td>
                 )}
