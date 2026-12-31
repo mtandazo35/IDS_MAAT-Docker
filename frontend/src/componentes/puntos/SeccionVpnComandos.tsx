@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Check, Copy, KeyRound, Loader2, RefreshCw } from 'lucide-react'
 import { ErrorApi } from '../../api/cliente'
 import { copiarTexto } from '../../lib/copiar'
-import { obtenerComandosPunto, textoRouterOs } from '../../api/puntos'
+import { obtenerComandosPunto, partirVersiones, textoRouterOs } from '../../api/puntos'
+import { cn } from '../../lib/utils'
 import { Boton } from '../ui/Boton'
 import { Copiar } from '../ui/Copiar'
 
@@ -61,16 +62,19 @@ export function BloqueComandos({
   texto: string
 }) {
   const [copiado, setCopiado] = React.useState(false)
+  const [version, setVersion] = React.useState<'v7' | 'v6'>('v7')
+  const versiones = partirVersiones(texto)
+  const visible = versiones ? versiones[version] : texto
 
   const alCopiar = async () => {
     // si no se puede, el bloque sigue siendo seleccionable
-    if (!(await copiarTexto(texto))) return
+    if (!(await copiarTexto(visible))) return
     setCopiado(true)
     window.setTimeout(() => setCopiado(false), 1500)
   }
 
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 space-y-1.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-semibold text-ink">{titulo}</span>
@@ -85,8 +89,33 @@ export function BloqueComandos({
           {copiado ? 'Copiado' : 'Copiar comandos'}
         </Boton>
       </div>
+      {versiones && (
+        <div role="tablist" aria-label="Versión de RouterOS" className="inline-flex gap-1 rounded-[10px] border border-line bg-surface-2 p-1">
+          {(['v7', 'v6'] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={version === v}
+              onClick={() => {
+                setVersion(v)
+                setCopiado(false)
+              }}
+              className={cn(
+                'cursor-pointer rounded-[7px] px-3 py-1 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/50',
+                version === v ? 'bg-brand text-white' : 'text-ink-2 hover:text-ink',
+              )}
+            >
+              RouterOS {v}
+            </button>
+          ))}
+        </div>
+      )}
+      {versiones?.soloV7 && version === 'v6' && (
+        <p className="text-xs text-warn">Este punto está declarado RouterOS 7: el bloque v6 no conecta hasta cambiarlo a RouterOS 6.</p>
+      )}
       <pre className="max-h-[380px] overflow-auto rounded-[10px] border border-transparent bg-[#0f1720] p-3 dark:border-line font-mono text-xs leading-relaxed text-[#e6edf3]">
-        {texto}
+        {visible}
       </pre>
     </div>
   )
@@ -162,20 +191,20 @@ export function SeccionVpnComandos({
   }
 
   return (
-    <div className="space-y-4 border-t border-line-2 pt-4">
+    <div className="min-w-0 space-y-4 border-t border-line-2 pt-4">
       {datos.clave_puesta ? (
         <>
           <div className="grid gap-3 rounded-[10px] border border-line bg-surface-2 p-3 sm:grid-cols-2">
             <div>
               <div className="text-xs font-medium text-ink-3">Usuario de la VPN</div>
               <div className="mt-1 text-sm font-semibold text-ink">
-                <Copiar texto={datos.usuario} />
+                <Copiar texto={datos.usuario} className="[&>button]:opacity-100" />
               </div>
             </div>
             <div>
               <div className="text-xs font-medium text-ink-3">Clave de la VPN</div>
               <div className="mt-1 text-sm font-semibold text-ink">
-                <Copiar texto={datos.clave} />
+                <Copiar texto={datos.clave} className="[&>button]:opacity-100" />
               </div>
             </div>
           </div>

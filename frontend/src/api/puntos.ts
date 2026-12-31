@@ -389,6 +389,26 @@ export function textoRouterOs(rosVersion: string | number | null | undefined): s
   return '—'
 }
 
+/** Los dos bloques del script del orquestador, cada uno tal cual se pega (sus líneas sin tocar, con el salto
+ * final para que se ejecute la última). Sin las dos marcas, `null`: se enseña y se copia entero. */
+export function partirVersiones(texto: string): { v7: string; v6: string; soloV7: boolean } | null {
+  const lineas = texto.split('\n')
+  const i7 = lineas.findIndex((l) => l.startsWith('# --- RouterOS v7'))
+  const i6 = lineas.findIndex((l) => l.startsWith('# --- RouterOS v6'))
+  if (i7 < 0 || i6 <= i7) return null
+  const bloque = (desde: number, hasta?: number) => {
+    const trozo = lineas.slice(desde, hasta)
+    while (trozo.length && ['', '#'].includes(trozo[trozo.length - 1].trim())) trozo.pop()
+    return `${trozo.join('\n')}\n`
+  }
+  return {
+    v7: bloque(i7, i6),
+    v6: bloque(i6),
+    // lo dice la cabecera del script en un punto declarado RouterOS 7
+    soloV7: lineas.slice(0, i7).some((l) => l.includes('El bloque v6 solo conecta')),
+  }
+}
+
 export function formatearEdadIso(iso: string | null | undefined, ahoraMs = Date.now()): string | null {
   if (!iso) return null
   const t = Date.parse(iso)

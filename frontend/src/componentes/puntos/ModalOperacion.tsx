@@ -20,29 +20,24 @@ import { AvisosYRecomendaciones, BloqueComandos } from './SeccionVpnComandos'
 /** Lo que entrega una operación con la clave de la VPN (alta o Regenerar): se ve UNA vez. */
 function ResultadoClave({ credenciales: c }: { credenciales: CredencialesOperacion }) {
   return (
-    <div className="space-y-3" data-prueba="resultado-clave">
-      <div
-        className={
-          c.clave_guardada
-            ? 'rounded-[10px] border border-[#b7e0c2] bg-ok-soft p-3 text-xs text-ok dark:border-ok/30'
-            : 'rounded-[10px] border border-[#f2d3ad] bg-warn-soft p-3 text-xs text-warn dark:border-warn/30'
-        }
-      >
-        {c.clave_guardada
-          ? 'Listo. La clave de la VPN ya va puesta en los comandos de abajo y la ficha del punto los vuelve a dar completos.'
-          : 'Listo. Copia ahora la clave: el panel no la pudo guardar (falta la clave maestra) y no la vuelve a mostrar. Si la pierdes, regenérala desde la ficha del punto.'}
-      </div>
+    <div className="min-w-0 space-y-3" data-prueba="resultado-clave">
+      {!c.clave_guardada && (
+        <div className="rounded-[10px] border border-[#f2d3ad] bg-warn-soft p-3 text-xs text-warn dark:border-warn/30">
+          Copia ahora la clave: el panel no la pudo guardar (falta la clave maestra) y no la vuelve a mostrar. Si
+          la pierdes, regenérala desde la ficha del punto.
+        </div>
+      )}
       <div className="grid gap-3 rounded-[10px] border border-line bg-surface-2 p-3 sm:grid-cols-2">
         <div>
           <div className="text-xs font-medium text-ink-3">Usuario de la VPN</div>
           <div className="mt-1 text-sm font-semibold text-ink">
-            <Copiar texto={c.usuario || ''} />
+            <Copiar texto={c.usuario || ''} className="[&>button]:opacity-100" />
           </div>
         </div>
         <div>
           <div className="text-xs font-medium text-ink-3">Clave de la VPN</div>
           <div className="mt-1 text-sm font-semibold text-ink">
-            <Copiar texto={c.clave} />
+            <Copiar texto={c.clave} className="[&>button]:opacity-100" />
           </div>
         </div>
       </div>
@@ -63,11 +58,9 @@ function ResultadoClave({ credenciales: c }: { credenciales: CredencialesOperaci
         </div>
       )}
       {c.comandos && (
-        <div className="space-y-1.5">
-          <p className="text-sm font-semibold text-ink">Comandos para el MikroTik</p>
-          <p className="text-xs text-ink-2">Ya llevan la clave de la VPN: solo crean la VPN.</p>
+        <div className="min-w-0 space-y-1.5">
           <AvisosYRecomendaciones avisos={c.avisos} recomendaciones={c.recomendaciones} />
-          <BloqueComandos titulo="Comandos para el MikroTik" texto={c.comandos} />
+          <BloqueComandos titulo="Comandos para el MikroTik" subtitulo="solo crean la VPN" texto={c.comandos} />
         </div>
       )}
     </div>
@@ -81,6 +74,8 @@ export interface PropsContenidoOperacion {
   notaInicial?: string
   onTerminada?: (estado: EstadoOperacion) => void
   onIrDestino?: () => void
+  /** En la ventana, que ya tiene título: al terminar bien no se repite debajo. */
+  enModal?: boolean
 }
 
 /** Seguimiento en vivo de una operación del orquestador o del panel (sondeo cada 1,5-2 s, 5 s pasado 1 min). */
@@ -89,6 +84,7 @@ export function ContenidoOperacion({
   notaInicial,
   onTerminada,
   onIrDestino,
+  enModal = false,
 }: PropsContenidoOperacion) {
   const navigate = useNavigate()
   const { puede } = useSesion()
@@ -226,7 +222,11 @@ export function ContenidoOperacion({
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            className={
+              enModal && estado.terminada && estado.ok ? 'hidden' : 'flex flex-wrap items-center justify-between gap-2'
+            }
+          >
             <span className="text-sm font-semibold text-ink">
               {estado.terminada ? estado.titulo_fin || tituloOrden : tituloOrden}
             </span>
@@ -303,7 +303,12 @@ export function ContenidoOperacion({
                 <p className="font-medium">
                   {estado.mensaje || (estado.ok ? 'La operación terminó bien.' : 'La operación no terminó bien.')}
                 </p>
-                {estado.ok && estado.orden === 'punto.crear' && (
+                {estado.ok && estado.credenciales?.clave_guardada && (
+                  <p className="text-xs opacity-90">
+                    La clave de la VPN ya va puesta en los comandos de abajo; la ficha del punto los vuelve a dar.
+                  </p>
+                )}
+                {estado.ok && estado.orden === 'punto.crear' && !estado.credenciales && (
                   <p className="text-xs opacity-90">
                     Los comandos de la VPN (con la clave puesta) o los datos del espejo están listos en la
                     ficha del punto.
@@ -430,14 +435,18 @@ export function ModalOperacion({
   onTerminada,
 }: PropsModalOperacion) {
   const [terminada, setTerminada] = React.useState(false)
+  // con los comandos delante hace falta más ancho
+  const [conComandos, setConComandos] = React.useState(false)
 
   React.useEffect(() => {
     setTerminada(false)
+    setConComandos(false)
   }, [opId])
 
   const manejarFin = React.useCallback(
     (est: EstadoOperacion) => {
       setTerminada(true)
+      setConComandos(Boolean(est.ok && est.credenciales))
       onTerminada?.(est)
     },
     [onTerminada],
@@ -448,7 +457,8 @@ export function ModalOperacion({
       abierto={Boolean(opId)}
       onCerrar={onCerrar}
       titulo={titulo}
-      tamano="lg"
+      tamano={conComandos ? 'xl' : 'lg'}
+      pieFijo
       pie={
         <Boton variante="contorno" onClick={onCerrar}>
           {terminada ? 'Entendido' : 'Seguir en segundo plano'}
@@ -461,6 +471,7 @@ export function ModalOperacion({
           notaInicial={notaInicial}
           onTerminada={manejarFin}
           onIrDestino={onCerrar}
+          enModal
         />
       )}
     </Modal>

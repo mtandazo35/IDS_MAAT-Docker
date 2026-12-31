@@ -151,3 +151,36 @@ test('capturas de Ficha de punto en escritorio, teléfono, oscuro y modales', as
   await expect(page.getByRole('heading', { name: 'norte' })).toBeVisible()
   await capturar(page, 'puntos-ficha-escritorio-oscuro')
 })
+
+test('captura de la ventana «Crear punto» con los comandos', async ({ page }) => {
+  await prepararMockPuntos(page)
+  const datos = comandosData as { comandos: string; usuario: string; clave: string }
+  await page.route('**/api/v1/operaciones/**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        orden: 'punto.crear', titulo: 'Crear punto', pid: 'p004', terminada: true, ok: true,
+        mensaje: 'punto p004 creado',
+        pasos: [{ nombre: 'Preparar contenedores VPN y Suricata', estado: 'ok', dur_s: 8.2 }],
+        credenciales: {
+          usuario: datos.usuario, clave: datos.clave, clave_guardada: true, comandos: datos.comandos,
+          recomendaciones: ['Comprueba que el reloj del router está en hora.'], avisos: [],
+        },
+      }),
+    })
+  })
+  for (const [nombre, ancho, alto] of [['escritorio', 1440, 900], ['movil', 390, 844]] as const) {
+    await ponerTema(page, 'light')
+    await page.setViewportSize({ width: ancho, height: alto })
+    await page.goto('/puntos')
+    await page.getByRole('button', { name: 'Agregar punto' }).click()
+    await page.getByLabel(/Nombre del punto/i).fill('oeste')
+    await page.getByRole('button', { name: 'Crear punto' }).click()
+    await expect(page.getByRole('tab', { name: 'RouterOS v7' })).toBeVisible()
+    await page.screenshot({ path: `capturas/puntos-modal-comandos-${nombre}.png` })
+    // nada se sale a lo ancho: solo el bloque de código se desplaza
+    const sobra = await page.getByRole('dialog').evaluate((el) => el.scrollWidth - el.clientWidth)
+    expect(sobra).toBeLessThanOrEqual(1)
+  }
+})
