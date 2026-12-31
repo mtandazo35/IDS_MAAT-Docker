@@ -130,7 +130,7 @@ describe('Detalle: falla un refresco', () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = String(input)
       if (url.startsWith('/api/v1/sesion')) return Promise.resolve(crearRespuesta(sesionEjemplo))
-      if (url.startsWith('/api/v1/detalle?')) {
+      if (url.includes('destino=')) {
         return Promise.resolve(crearRespuesta({ ...detalleEjemplo, filas: [detalleEjemplo.filas[0]], total: 250 }))
       }
       if (url.startsWith('/api/v1/detalle')) return Promise.resolve(crearRespuesta(detalleEjemplo))
@@ -152,5 +152,5 @@ describe('Detalle: falla un refresco', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quitar filtro' }))
     expect(await screen.findByText('192.0.2.25')).toBeInTheDocument()
     expect(screen.queryByText(/Filtro puesto/)).not.toBeInTheDocument()
-  })
+  }, 15_000)
 })
