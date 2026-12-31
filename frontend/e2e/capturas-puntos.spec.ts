@@ -178,7 +178,9 @@ test('captura de la ventana «Crear punto» con los comandos', async ({ page }) 
     await page.getByLabel(/Nombre del punto/i).fill('oeste')
     await page.getByRole('button', { name: 'Crear punto' }).click()
     await expect(page.getByRole('tab', { name: 'RouterOS v7' })).toBeVisible()
-    await page.screenshot({ path: `capturas/puntos-modal-comandos-${nombre}.png` })
+    // la ventana anterior se cierra con animación: esperar a que quede solo esta
+    await expect(page.getByRole('dialog')).toHaveCount(1)
+    await page.screenshot({ path: `capturas/puntos-modal-comandos-${nombre}.png`, animations: 'disabled' })
     // nada se sale a lo ancho: solo el bloque de código se desplaza
     const sobra = await page.getByRole('dialog').evaluate((el) => el.scrollWidth - el.clientWidth)
     expect(sobra).toBeLessThanOrEqual(1)
