@@ -58,9 +58,10 @@ def _accion_perfil(pet, accion, form):
 
 def usuarios(pet):
     if pet.metodo == "GET":
-        campos = ("user", "nombre", "correo", "role", "activo", "avatar", "puntos", "permisos")
+        campos = ("user", "nombre", "correo", "role", "activo", "avatar", "puntos", "permisos", "vence")
         yo = pet.sesion.get("user")
-        filas = [{k: u[k] for k in campos if k in u} for u in pet.d.cargar_usuarios()
+        filas = [dict({k: u[k] for k in campos if k in u}, vencido=pet.d.usuario_vencido(u))
+                 for u in pet.d.cargar_usuarios()
                  if u.get("user") == yo or pet.d.usuario_gestionable(u)]
         return 200, {"ok": True, "usuarios": filas}
     form = _formulario(pet.cuerpo)

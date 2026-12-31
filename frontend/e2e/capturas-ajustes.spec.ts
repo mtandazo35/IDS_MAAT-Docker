@@ -119,6 +119,14 @@ test('capturas de los modales de Ajustes: formulario, confirmar, reglas RouterOS
   await page.keyboard.press('Escape')
   await expect(page.getByRole('dialog')).toBeHidden()
 
+  // editar una cuenta vencida: la fecha, «Quitar la caducidad» y días nuevos
+  await page.getByRole('button', { name: 'Editar: lectura1' }).click()
+  await expect(page.getByText(/Venció el 15\/01\/2020/).last()).toBeVisible()
+  await page.getByLabel('Vigencia (días, contando hoy)').scrollIntoViewIfNeeded()
+  await capturar(page, 'ajustes-usuarios-modal-vigencia', false)
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toBeHidden()
+
   // confirmar destructivo: eliminar usuario
   await page.getByRole('button', { name: 'Eliminar: lectura1' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()

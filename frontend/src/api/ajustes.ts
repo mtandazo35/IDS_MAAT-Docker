@@ -282,6 +282,9 @@ export interface UsuarioAjustes {
   avatar?: string
   puntos?: string[]
   permisos?: string[]
+  /** Último día en que vale la cuenta (AAAA-MM-DD, hora de Ecuador). Sin él no caduca. */
+  vence?: string
+  vencido?: boolean
 }
 
 export interface UsuariosRespuesta {
@@ -300,6 +303,8 @@ export interface DatosAltaUsuario {
   puntos?: string[]
   perm_grupos?: string
   perm?: string[]
+  /** Días de vigencia contando hoy; sin él no caduca. */
+  vigencia_dias?: string
 }
 
 export interface DatosEdicionUsuario {
@@ -313,6 +318,9 @@ export interface DatosEdicionUsuario {
   usar_rol?: string
   perm_grupos?: string
   perm?: string[]
+  /** Días nuevos contando hoy; sin él ni `vigencia_quitar`, la fecha no cambia. */
+  vigencia_dias?: string
+  vigencia_quitar?: '1'
 }
 
 export function obtenerUsuarios() {

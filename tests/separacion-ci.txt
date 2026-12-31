@@ -10,6 +10,7 @@ test_n_web
 test_ataques
 test_informe_amenazas
 test_ajustes_confianza
+test_vigencia_usuarios
 legado.test_abuso_saliente
 legado.test_abuseipdb
 legado.test_conducta_3dias

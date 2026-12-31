@@ -55,6 +55,16 @@ import {
 
 const RANGO_ROL: Record<RolUsuario, number> = { lectura: 0, operador: 1, admin: 2 }
 const RE_USUARIO = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/
+const VIGENCIA_MAX_DIAS = 3650
+
+/** AAAA-MM-DD → DD/MM/AAAA, sin pasar por `Date` (no depende de la zona del equipo). */
+const fechaCorta = (iso: string) => iso.split('-').reverse().join('/')
+
+/** Último día de una vigencia de `dias` contando hoy, en hora de Ecuador (UTC-5). */
+function ultimoDia(dias: number) {
+  const ecuador = Date.now() - 5 * 3_600_000
+  return new Date(ecuador + (dias - 1) * 86_400_000).toISOString().slice(0, 10)
+}
 
 /** Sub-ruta `/ajustes/usuarios`: gestión de usuarios, roles, puntos y permisos propios. */
 export function AjusteUsuarios() {
@@ -109,6 +119,8 @@ export function AjusteUsuarios() {
   const [fPuntos, setFPuntos] = React.useState<string[]>([])
   const [fModoPermisos, setFModoPermisos] = React.useState<'rol' | 'propios'>('rol')
   const [fPermisos, setFPermisos] = React.useState<string[]>([])
+  const [fDias, setFDias] = React.useState('')
+  const [fSinCaducidad, setFSinCaducidad] = React.useState(false)
 
   const rolesDisponibles = React.useMemo(() => {
     const miRol = (sesion?.rol as RolUsuario | undefined) ?? 'lectura'
@@ -136,6 +148,8 @@ export function AjusteUsuarios() {
     setFPuntos([])
     setFModoPermisos('rol')
     setFPermisos([...(PLANTILLAS_ROL[rolInicial] ?? [])])
+    setFDias('')
+    setFSinCaducidad(false)
     setModalAlta(true)
   }
 
@@ -154,6 +168,8 @@ export function AjusteUsuarios() {
     setFPuntos(u.puntos ?? [])
     setFModoPermisos(tienePropios ? 'propios' : 'rol')
     setFPermisos(tienePropios ? [...(u.permisos ?? [])] : [...(PLANTILLAS_ROL[u.role] ?? [])])
+    setFDias('')
+    setFSinCaducidad(false)
     setUsuarioEditar(u)
   }
 
@@ -324,6 +340,18 @@ export function AjusteUsuarios() {
     )
   }
 
+  const diasValidos = () => {
+    if (!fDias) return true
+    const n = Number(fDias)
+    if (Number.isInteger(n) && n >= 1 && n <= VIGENCIA_MAX_DIAS) return true
+    setAviso({
+      titulo: 'Vigencia no válida',
+      mensaje: `La vigencia son días: un número entre 1 y ${VIGENCIA_MAX_DIAS}.`,
+      tono: 'bad',
+    })
+    return false
+  }
+
   const enviarAlta = (e: React.FormEvent) => {
     e.preventDefault()
     const usuarioLimpio = fUsuario.trim().toLowerCase()
@@ -358,6 +386,8 @@ export function AjusteUsuarios() {
       cuerpo.perm_grupos = GRUPOS_EDITABLES
       cuerpo.perm = fPermisos
     }
+    if (!diasValidos()) return
+    if (fDias) cuerpo.vigencia_dias = fDias
     mutCrear.mutate(cuerpo)
   }
 
@@ -387,7 +417,66 @@ export function AjusteUsuarios() {
     } else if (Array.isArray(usuarioEditar.permisos)) {
       cuerpo.usar_rol = '1'
     }
+    if (!diasValidos()) return
+    if (fSinCaducidad) cuerpo.vigencia_quitar = '1'
+    else if (fDias) cuerpo.vigencia_dias = fDias
     mutEditar.mutate({ user: usuarioEditar.user, datos: cuerpo })
+  }
+
+  const renderVigencia = (esEdicion: boolean) => {
+    const u = esEdicion ? usuarioEditar : null
+    const esMia = u !== null && u.user === sesion?.usuario
+    const dias = Number(fDias)
+    const nueva =
+      fDias && Number.isInteger(dias) && dias >= 1 && dias <= VIGENCIA_MAX_DIAS
+        ? ultimoDia(dias)
+        : ''
+    let estado = 'Vacía = la cuenta no caduca.'
+    if (esMia) estado = 'No puedes cambiar la vigencia de tu propia cuenta.'
+    else if (fSinCaducidad) estado = 'Al guardar, la cuenta dejará de caducar.'
+    else if (nueva) estado = `Activo hasta el ${fechaCorta(nueva)} incluido (hora de Ecuador).`
+    else if (u?.vence)
+      estado = u.vencido
+        ? `Venció el ${fechaCorta(u.vence)}: no puede entrar. Escribe días nuevos para renovarla.`
+        : `Activo hasta el ${fechaCorta(u.vence)}. Vacía = no se cambia.`
+    else if (u) estado = 'Sin caducidad. Escribe días para ponerle una.'
+
+    return (
+      <div>
+        <label htmlFor="usr-vigencia" className="mb-1 block text-xs font-semibold text-ink-2">
+          Vigencia (días, contando hoy)
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
+          <input
+            id="usr-vigencia"
+            type="number"
+            inputMode="numeric"
+            min={1}
+            max={VIGENCIA_MAX_DIAS}
+            step={1}
+            value={fDias}
+            onChange={(e) => setFDias(e.target.value)}
+            disabled={esMia || fSinCaducidad}
+            placeholder="ej. 30"
+            className="h-9 w-32 rounded-[8px] border border-line bg-surface px-3 text-sm text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:bg-surface-2"
+          />
+          {u?.vence && !esMia && (
+            <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-ink">
+              <input
+                type="checkbox"
+                checked={fSinCaducidad}
+                onChange={(e) => setFSinCaducidad(e.target.checked)}
+                className="size-4 accent-brand"
+              />
+              Quitar la caducidad
+            </label>
+          )}
+        </div>
+        <p className={`mt-1 text-xs ${u?.vencido && !nueva ? 'font-semibold text-bad' : 'text-ink-3'}`}>
+          {estado}
+        </p>
+      </div>
+    )
   }
 
   const renderCamposComunes = (esEdicion: boolean) => (
@@ -473,6 +562,8 @@ export function AjusteUsuarios() {
         </div>
       </div>
       <p className="-mt-2 text-xs text-ink-2">{ROL_DESCRIPCION[fRol]}</p>
+
+      {renderVigencia(esEdicion)}
 
       <div className="space-y-2 rounded-[10px] border border-line bg-surface-2 p-3">
         <span className="block text-xs font-semibold text-ink">Puntos que ve</span>
@@ -734,6 +825,7 @@ export function AjusteUsuarios() {
                 <Th>Correo</Th>
                 <Th>Rol</Th>
                 <Th>Estado</Th>
+                <Th>Vigencia</Th>
                 <Th>Puntos</Th>
                 <Th sinOrden>
                   Acciones
@@ -838,10 +930,23 @@ export function AjusteUsuarios() {
                         )}
                       </div>
                     </Td>
-                    <Td valor={activo ? 'Activo' : 'Desactivado'}>
-                      <Punto tono={activo ? 'ok' : 'muted'} className="text-xs font-semibold">
-                        {activo ? 'Activo' : 'Desactivado'}
+                    <Td valor={!activo ? 'Desactivado' : u.vencido ? 'Vencido' : 'Activo'}>
+                      <Punto
+                        tono={!activo ? 'muted' : u.vencido ? 'bad' : 'ok'}
+                        className="text-xs font-semibold"
+                      >
+                        {!activo ? 'Desactivado' : u.vencido ? 'Vencido' : 'Activo'}
                       </Punto>
+                    </Td>
+                    <Td valor={u.vence ?? '9999-99-99'} className="whitespace-nowrap text-xs">
+                      {u.vence ? (
+                        <span className={u.vencido ? 'font-bold text-bad' : 'text-ink'}>
+                          {u.vencido ? 'Venció el ' : 'Hasta el '}
+                          {fechaCorta(u.vence)}
+                        </span>
+                      ) : (
+                        <span className="text-ink-3">Sin caducidad</span>
+                      )}
                     </Td>
                     <Td valor={pts.texto} className="max-w-[16rem] truncate text-xs">
                       <span

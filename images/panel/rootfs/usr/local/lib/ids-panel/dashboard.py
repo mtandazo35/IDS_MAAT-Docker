@@ -216,7 +216,7 @@ def sesion_de(token):
     if not s or s.get("exp", 0) <= time.time():
         return None
     r = buscar_usuario(s.get("user"))
-    if (not r or r.get("activo", True) is False or r.get("role") not in ROLES
+    if (not r or r.get("activo", True) is False or usuario_vencido(r) or r.get("role") not in ROLES
             or not secrets.compare_digest(str(s.get("marca", "")), marca_usuario(r))):
         with _SES_LOCK:
             SESSIONS.pop(k, None)
@@ -228,6 +228,40 @@ def sesion_de(token):
     cargar_roles()                      # los permisos de los roles editados (Ajustes › Roles)
     v["permisos"] = sorted(permisos.de_usuario(r))   # igual: los suyos o los de la plantilla de su rol
     return v
+
+# Vigencia (usuarios.json `vence` = AAAA-MM-DD): ultimo dia en que la cuenta vale, entero y en
+# hora de Ecuador (el contenedor corre en UTC). Sin la clave no caduca. La cuenta no se borra.
+ZONA_VIGENCIA = timezone(timedelta(hours=-5))
+VIGENCIA_MAX_DIAS = 3650
+
+def hoy_ecuador():
+    return datetime.now(ZONA_VIGENCIA).date()
+
+def usuario_vencido(r):
+    """Paso su ultimo dia. Una fecha mal formada cuenta como vencida: nunca se amplia."""
+    if not r or "vence" not in r:
+        return False
+    try:
+        fin = datetime.strptime(str(r.get("vence")), "%Y-%m-%d").date()
+    except ValueError:
+        return True
+    return hoy_ecuador() > fin
+
+def vigencia_pedida(q):
+    """(cambia, vence, error) segun el formulario. `vigencia_dias` = dias contando hoy (1 = solo
+    hoy); `vigencia_quitar` = 1 quita la caducidad. Sin ninguno de los dos no se toca."""
+    if (q.get("vigencia_quitar", [""])[0] or "") == "1":
+        return True, None, ""
+    t = (q.get("vigencia_dias", [""])[0] or "").strip()
+    if not t:
+        return False, None, ""
+    if not re.match(r"^[0-9]{1,4}$", t) or not 1 <= int(t) <= VIGENCIA_MAX_DIAS:
+        return False, None, f"La vigencia son días: un número entre 1 y {VIGENCIA_MAX_DIAS}."
+    return True, (hoy_ecuador() + timedelta(days=int(t) - 1)).isoformat(), ""
+
+def admin_permanente(r):
+    """Administrador con todo, activo y sin caducidad: siempre tiene que quedar uno."""
+    return admin_total(r) and r.get("activo", True) is not False and "vence" not in r
 
 def puntos_de_usuario(r):
     """Los puntos que ve un usuario (2026-10-22): None = todos (usuario sin lista `puntos`); si
@@ -12276,12 +12310,12 @@ def guardar_empresa(d):
     os.replace(tmp, EMPRESA_FILE)
 
 def verificar_login(user, pw):
-    """Devuelve el rol si user/clave son correctos y la cuenta esta activa; si no None.
+    """Devuelve el rol si user/clave son correctos y la cuenta esta activa y sin vencer; si no None.
     Mismo coste con usuario inexistente que con clave mala (no se distingue por tiempo)."""
     r = buscar_usuario(user) if isinstance(user, str) else None
     if not isinstance(pw, str) or len(pw) > 256:
         pw = ""
-    if not r or r.get("activo", True) is False:
+    if not r or r.get("activo", True) is False or usuario_vencido(r):
         _hash_pw(pw or "x")                         # mismo trabajo que una clave mala
         return None
     try:
@@ -24375,12 +24409,21 @@ def accion_perfil(self, q):
         pmodo = (q.get("puntos_modo", [""])[0] or "").strip()
         if pmodo not in ("", "todos", "solo"):
             return _resultado_perfil("Puntos que ve: opción no válida.", ok=False)
+        cambia_vig, vence, error_vig = vigencia_pedida(q)
+        if error_vig:
+            return _resultado_perfil(error_vig, ok=False)
         us = cargar_usuarios()
+        # quien tiene caducidad no crea cuentas que duren mas que la suya
+        mio = next((r.get("vence") for r in us if r.get("user") == yo), None)
+        if mio and (vence is None or vence > mio):
+            vence = mio
         if any(r.get("user") == nu for r in us):
             return _resultado_perfil(f"Ya existe un usuario llamado {nu}.", ok=False)
         salt, h = _hash_pw(npw)
         nuevo = {"user": nu, "salt": salt, "hash": h, "role": nrole,
                  "nombre": nombre, "correo": correo, "activo": True, "avatar": foto}
+        if vence:
+            nuevo["vence"] = vence
         if pmodo == "solo":
             nuevo["puntos"] = puntos_marcados(q.get("puntos", []))
         # permisos del acordeon (fase 2): solo se guarda la lista si no es la de su plantilla
@@ -24395,7 +24438,7 @@ def accion_perfil(self, q):
             guardar_usuarios(us)
         except OSError as ex:
             return _resultado_perfil(f"No se pudo guardar: {error_es(ex)}", ok=False)
-        bitacora("USUARIO-CREADO", f"{nu} rol={nrole}"
+        bitacora("USUARIO-CREADO", f"{nu} rol={nrole}" + (f" vence={vence}" if vence else "")
                  + (" puntos=%s" % (",".join(nuevo["puntos"]) or "ninguno") if "puntos" in nuevo else ""))
         return _resultado_perfil(f"Usuario '{nu}' creado como {nrole}."
                                       + (" No ve ningún punto hasta que le asignes uno."
@@ -24403,11 +24446,11 @@ def accion_perfil(self, q):
     if accion == "del_user":
         objetivo = q.get("user", [""])[0]
         us = cargar_usuarios()
-        admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        admins = [r for r in us if admin_permanente(r)]
         obj = next((r for r in us if r.get("user") == objetivo), None)
         if not obj:
             return _resultado_perfil("Ese usuario no existe.", ok=False)
-        if admin_total(obj) and obj.get("activo", True) and len(admins) <= 1:
+        if admin_permanente(obj) and len(admins) <= 1:
             return _resultado_perfil("No puedes borrar el único administrador con todos los puntos.", ok=False)
         if objetivo == yo:
             return _resultado_perfil("No puedes eliminar tu propia cuenta: pide a otro administrador "
@@ -24429,11 +24472,11 @@ def accion_perfil(self, q):
         if nrole not in ROLES:
             return _resultado_perfil("Rol inválido.", ok=False)
         us = cargar_usuarios()
-        admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        admins = [r for r in us if admin_permanente(r)]
         obj = next((r for r in us if r.get("user") == objetivo), None)
         if not obj:
             return _resultado_perfil("Ese usuario no existe.", ok=False)
-        if admin_total(obj) and obj.get("activo", True) and nrole != "admin" and len(admins) <= 1:
+        if admin_permanente(obj) and nrole != "admin" and len(admins) <= 1:
             return _resultado_perfil("No puedes quitar el rol al único administrador con todos "
                                           "los puntos.", ok=False)
         obj["role"] = nrole
@@ -24470,15 +24513,29 @@ def accion_perfil(self, q):
         if pmodo not in ("", "todos", "solo"):
             return _resultado_perfil("Puntos que ve: opción no válida.", ok=False)
         us = cargar_usuarios()
-        admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        admins = [r for r in us if admin_permanente(r)]
         obj = next((r for r in us if r.get("user") == objetivo), None)
         if not obj:
             return _resultado_perfil("Ese usuario no existe.", ok=False)
         # salvaguarda: siempre queda un administrador activo con todos los puntos
-        if (admin_total(obj) and obj.get("activo", True) and len(admins) <= 1
+        if (admin_permanente(obj) and len(admins) <= 1
                 and (nrole != "admin" or pmodo == "solo")):
             return _resultado_perfil("No puedes quitar el rol ni limitar los puntos del único "
                                           "administrador con todos los puntos.", ok=False)
+        cambia_vig, vence, error_vig = vigencia_pedida(q)
+        if error_vig:
+            return _resultado_perfil(error_vig, ok=False)
+        if cambia_vig:
+            if objetivo == yo:
+                return _resultado_perfil("No puedes cambiar la vigencia de tu propia cuenta: pide a otro "
+                                         "administrador que lo haga.", ok=False)
+            mio = next((r.get("vence") for r in us if r.get("user") == yo), None)
+            if mio and (vence is None or vence > mio):
+                return _resultado_perfil("No puedes dar una vigencia más larga que la de tu cuenta.", ok=False)
+            if vence:
+                obj["vence"] = vence
+            else:
+                obj.pop("vence", None)
         foto = q.get("avatar", [""])[0]
         if npw:
             if len(npw) < CLAVE_MIN:
@@ -24515,9 +24572,10 @@ def accion_perfil(self, q):
                 obj["permisos"] = _pm
         # salvaguarda (fase 6): tras el cambio sigue habiendo un administrador activo con todos los
         # puntos y todos los permisos; si no, nadie podria volver a tocar los ajustes ni los usuarios
-        if not any(admin_total(x) and x.get("activo", True) for x in us):
+        if not any(admin_permanente(x) for x in us):
             return _resultado_perfil("No se guardó: tiene que quedar al menos un administrador "
-                                          "activo con todos los puntos y todos los permisos.", ok=False)
+                                          "activo, sin caducidad, con todos los puntos y todos los "
+                                          "permisos.", ok=False)
         try:
             guardar_usuarios(us)
         except OSError as ex:
@@ -24526,7 +24584,8 @@ def accion_perfil(self, q):
         _ptxt = ("todos" if _pl is None else
                  (",".join(str(x) for x in _pl) or "ninguno") if isinstance(_pl, list) else "ninguno")
         bitacora("USUARIO-EDITADO", f"{objetivo} rol={nrole}" + (" clave=cambiada" if npw else "")
-                 + " puntos=" + _ptxt)
+                 + " puntos=" + _ptxt
+                 + (" vence=" + (vence or "nunca") if cambia_vig else ""))
         if npw and objetivo == yo:
             sesion_renovar(self._sid())   # el admin que cambia su propia clave sigue dentro
         _sin_pts = " No ve ningún punto hasta que le asignes uno." if _ptxt == "ninguno" else ""
@@ -24544,9 +24603,9 @@ def accion_perfil(self, q):
         if objetivo == yo:
             return _resultado_perfil("No puedes desactivar tu propia cuenta: pide a otro administrador "
                                           "que lo haga.", ok=False)
-        act_admins = [r for r in us if admin_total(r) and r.get("activo", True)]
+        act_admins = [r for r in us if admin_permanente(r)]
         va_desactivar = obj.get("activo", True)
-        if va_desactivar and admin_total(obj) and len(act_admins) <= 1:
+        if va_desactivar and admin_permanente(obj) and len(act_admins) <= 1:
             return _resultado_perfil("No puedes desactivar el único administrador activo con todos "
                                           "los puntos.", ok=False)
         obj["activo"] = not va_desactivar

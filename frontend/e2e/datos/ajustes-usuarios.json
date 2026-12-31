@@ -14,6 +14,8 @@
       "correo": "operador@example.com",
       "role": "operador",
       "activo": true,
+      "vence": "2099-12-31",
+      "vencido": false,
       "puntos": [
         "p001"
       ]
@@ -24,6 +26,8 @@
       "correo": "",
       "role": "lectura",
       "activo": true,
+      "vence": "2020-01-15",
+      "vencido": true,
       "permisos": [
         "resumen.ver",
         "resumen.historico",

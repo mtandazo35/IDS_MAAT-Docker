@@ -131,6 +131,7 @@ def restablecer(usuario, dash=None):
         clave = nueva_clave()
         r["salt"], r["hash"] = d._hash_pw(clave)
         r["activo"] = True                  # sirve también para recuperar un admin desactivado
+        r.pop("vence", None)                # y uno al que se le venció la vigencia
         r["clave_temporal"] = True
         r["cambiado"] = int(time.time())
         d.guardar_usuarios(lst)
