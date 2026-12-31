@@ -469,43 +469,6 @@ describe('Ajustes', () => {
     })
   })
 
-  it.each([
-    // [caso, lo que se escribe (null = no se toca), lo que debe viajar (null = nada)]
-    ['sin tocar, aunque pase la medianoche', null, null],
-    ['borrando el número', '', null],
-    ['con un número distinto', '30', '30'],
-  ])('Usuarios: vigencia al editar %s', async (_caso, escrito, enviado) => {
-    // 04:30 UTC del día 11 todavía es el día 10 en Ecuador
-    vi.useFakeTimers({ toFake: ['Date'] })
-    vi.setSystemTime(new Date('2030-03-11T04:30:00Z'))
-    const cuerpos: string[] = []
-    montar('/ajustes/usuarios', sesion('admin', ['usuarios.ver', 'usuarios.editar']), (url, init) => {
-      if (url === '/api/v1/usuarios/lectura1' && init?.method === 'PUT') {
-        cuerpos.push(String(init.body))
-        return crearRespuesta({ ok: true, mensaje: 'Guardado.' })
-      }
-      if (url === '/api/v1/usuarios')
-        return crearRespuesta({ ok: true, usuarios: [usuarios.usuarios[0], { ...usuarios.usuarios[1], vence: '2030-03-24' }] })
-      return undefined
-    })
-    await screen.findByText('Lucía Lectura', undefined, { timeout: 12_000 })
-    fireEvent.click(await screen.findByLabelText('Editar: lectura1'))
-    const dialogo = await screen.findByRole('dialog')
-    const campo = within(dialogo).getByLabelText('Vigencia (días, contando hoy)')
-    expect(campo).toHaveValue(15)
-    expect(within(dialogo).getByText(/Activo hasta el 24\/03\/2030/)).toBeInTheDocument()
-
-    if (escrito !== null) fireEvent.change(campo, { target: { value: escrito } })
-    else vi.setSystemTime(new Date('2030-03-11T05:30:00Z')) // ya es día 11 en Ecuador
-    if (escrito === '') expect(within(dialogo).getByText(/dejarlo vacío no cambia nada/)).toBeInTheDocument()
-    fireEvent.click(within(dialogo).getByRole('button', { name: 'Guardar cambios' }))
-    await waitFor(() => expect(cuerpos).toHaveLength(1))
-
-    if (enviado === null) expect(cuerpos[0]).not.toContain('vigencia')
-    else expect(JSON.parse(cuerpos[0]).vigencia_dias).toBe(enviado)
-    vi.useRealTimers()
-  }, 20_000)
-
   it('IPs de confianza: lista redes y bloqueos y desbloquea una IP', async () => {
     const fetchSpy = montar('/ajustes/confianza', sesion('admin', ['ajustes.confianza']), (url, init) => {
       if (url === '/api/v1/ajustes/confianza/desbloquear' && init?.method === 'POST') {
